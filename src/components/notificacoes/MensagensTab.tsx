@@ -148,6 +148,134 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
   // Active persistent receipts modal
   const [selectedPersistentReceipts, setSelectedPersistentReceipts] = useState<Notification | null>(null);
 
+  // Delete confirmation modal state
+  const [notifToDelete, setNotifToDelete] = useState<Notification | null>(null);
+  const [isDeletingNotif, setIsDeletingNotif] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // User name resolution map for audit receipts & persistence (zero N+1 requests)
+  const userLookupMap = useMemo(() => {
+    const map = new Map<string, { nome: string; email?: string; perfil?: string }>();
+
+    // 1. Map from usuarios
+    (usuarios || []).forEach((u) => {
+      const data = { nome: u.nome, email: u.email, perfil: u.tipo || u.perfilLabel };
+      if (u.id !== undefined && u.id !== null) {
+        map.set(String(u.id), data);
+      }
+      if (u.uid) {
+        map.set(String(u.uid), data);
+      }
+      if (u.email) {
+        map.set(String(u.email).toLowerCase(), data);
+      }
+      if (u.cpf) {
+        const cpfDigits = u.cpf.replace(/\D/g, '');
+        if (cpfDigits) map.set(cpfDigits, data);
+        map.set(u.cpf, data);
+      }
+    });
+
+    // 2. Supplement / fallback from alunos
+    (alunos || []).forEach((a) => {
+      const data = { nome: a.nome, email: a.email, perfil: 'Aluno' };
+      if (a.id !== undefined && a.id !== null && !map.has(String(a.id))) {
+        map.set(String(a.id), data);
+      }
+      if (a.userId && !map.has(String(a.userId))) {
+        map.set(String(a.userId), data);
+      }
+      if (a.usuarioId && !map.has(String(a.usuarioId))) {
+        map.set(String(a.usuarioId), data);
+      }
+      if (a.uid && !map.has(String(a.uid))) {
+        map.set(String(a.uid), data);
+      }
+      if (a.email && !map.has(String(a.email).toLowerCase())) {
+        map.set(String(a.email).toLowerCase(), data);
+      }
+      if (a.cpf) {
+        const cpfDigits = a.cpf.replace(/\D/g, '');
+        if (cpfDigits && !map.has(cpfDigits)) map.set(cpfDigits, data);
+      }
+    });
+
+    // 3. Fallback for admin / self
+    if (user) {
+      const selfData = { nome: user.nome || 'Administrador', email: user.email, perfil: user.tipo || 'Admin' };
+      map.set('admin', selfData);
+      if (user.id !== undefined && user.id !== null) map.set(String(user.id), selfData);
+      if (user.uid) map.set(String(user.uid), selfData);
+      if (user.email) map.set(String(user.email).toLowerCase(), selfData);
+    }
+
+    return map;
+  }, [usuarios, alunos, user]);
+
+  const resolveUserInfo = (userKey: string | number) => {
+    const keyStr = String(userKey).trim();
+    if (!keyStr) return { nome: 'Usuário', email: undefined, perfil: undefined };
+
+    const found = userLookupMap.get(keyStr) || userLookupMap.get(keyStr.toLowerCase());
+    if (found && found.nome) {
+      return found;
+    }
+
+    // Try matching if keyStr is a number as number id
+    const numId = parseInt(keyStr, 10);
+    if (!isNaN(numId)) {
+      const u = (usuarios || []).find((usr) => usr.id === numId);
+      if (u && u.nome) return { nome: u.nome, email: u.email, perfil: u.tipo || u.perfilLabel };
+      const al = (alunos || []).find((st) => st.usuarioId === numId || (typeof st.id === 'number' && st.id === numId) || String(st.id) === keyStr);
+      if (al && al.nome) return { nome: al.nome, email: al.email, perfil: 'Aluno' };
+    }
+
+    if (keyStr.toLowerCase() === 'admin' || keyStr.toLowerCase() === 'admin@admin.com') {
+      return { nome: user?.nome || 'Administrador Geral ACBJJ', email: user?.email || 'admin@admin.com', perfil: 'Admin' };
+    }
+
+    // Fallback if not mapped
+    return {
+      nome: isNaN(numId) ? keyStr : `Usuário #${keyStr}`,
+      email: undefined,
+      perfil: undefined,
+    };
+  };
+
+  // Keyboard escape listener for modals
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (notifToDelete && !isDeletingNotif) {
+          setNotifToDelete(null);
+          setDeleteError(null);
+        }
+        if (selectedPersistentReceipts) {
+          setSelectedPersistentReceipts(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [notifToDelete, isDeletingNotif, selectedPersistentReceipts]);
+
+  // Handler for confirmed persistent communication deletion
+  const handleConfirmDeleteNotif = async () => {
+    if (!notifToDelete || !onRemoverNotificacao || isDeletingNotif) return;
+    setIsDeletingNotif(true);
+    setDeleteError(null);
+    try {
+      await Promise.resolve(onRemoverNotificacao(notifToDelete.id));
+      showToast('Comunicação excluída com sucesso.');
+      setNotifToDelete(null);
+    } catch (err: any) {
+      console.error('Erro ao excluir comunicação persistente:', err);
+      setDeleteError('Não foi possível excluir a comunicação. Tente novamente.');
+    } finally {
+      setIsDeletingNotif(false);
+    }
+  };
+
   // Simulated Preview Student
   const [previewStudentId, setPreviewStudentId] = useState<number>(alunos[0]?.id || 0);
 
@@ -1163,10 +1291,8 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if (window.confirm('Tem certeza que deseja excluir esta comunicação persistente?')) {
-                              onRemoverNotificacao(notif.id);
-                              showToast('Comunicação excluída com sucesso.');
-                            }
+                            setDeleteError(null);
+                            setNotifToDelete(notif);
                           }}
                           className="p-1.5 text-neutral-500 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition cursor-pointer"
                           title="Excluir comunicação"
@@ -1189,19 +1315,24 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
 
       {/* 4. AUDIT RECEIPTS MODAL */}
       {selectedPersistentReceipts && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-recibos-title"
+        >
           <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-6 max-w-lg w-full space-y-4 shadow-2xl animate-fade-in text-left">
             <div className="flex items-center justify-between pb-3 border-b border-neutral-900">
               <div className="flex items-center gap-2">
                 <UserCheck className="w-5 h-5 text-blue-400" />
-                <h4 className="text-sm font-extrabold text-white uppercase tracking-wider">
+                <h4 id="modal-recibos-title" className="text-sm font-extrabold text-white uppercase tracking-wider">
                   Recibos de Entrega & Leitura
                 </h4>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedPersistentReceipts(null)}
-                className="text-neutral-500 hover:text-white text-xs font-bold px-2 py-1 bg-neutral-900 rounded-lg cursor-pointer"
+                className="text-neutral-500 hover:text-white text-xs font-bold px-2 py-1 bg-neutral-900 rounded-lg cursor-pointer transition"
               >
                 ✕ Fechar
               </button>
@@ -1217,45 +1348,156 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
                 Usuários que já visualizaram / confirmaram leitura:
               </div>
 
-              <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+              <div className="max-h-64 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
                 {selectedPersistentReceipts.recibos && selectedPersistentReceipts.recibos.length > 0 ? (
-                  selectedPersistentReceipts.recibos.map((r, idx) => (
-                    <div
-                      key={idx}
-                      className="p-2.5 rounded-xl bg-[#0c0c0c] border border-neutral-850 flex items-center justify-between text-xs"
-                    >
-                      <div>
-                        <div className="font-bold text-white">{r.userNome || `Usuário #${r.userId}`}</div>
-                        <div className="text-[10px] text-neutral-500">{r.userEmail || ''}</div>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                          {r.status || 'Visualizado'}
-                        </span>
-                        {r.readAt && (
-                          <div className="text-[9px] text-neutral-500 mt-0.5 font-mono">
-                            {new Date(r.readAt).toLocaleString('pt-BR')}
+                  selectedPersistentReceipts.recibos.map((r, idx) => {
+                    const resolved = resolveUserInfo(r.userId);
+                    const displayName = r.userNome || resolved.nome;
+                    const displayEmail = r.userEmail || resolved.email;
+                    const initialLetter = displayName ? displayName.charAt(0).toUpperCase() : 'U';
+
+                    return (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-xl bg-[#0c0c0c] border border-neutral-850 flex items-center justify-between text-xs gap-3 hover:border-neutral-750 transition"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-7 h-7 rounded-full bg-neutral-800 border border-neutral-700 flex items-center justify-center text-[10px] font-extrabold text-neutral-200 shrink-0 uppercase">
+                            {initialLetter}
                           </div>
-                        )}
+                          <div className="min-w-0">
+                            <div className="font-bold text-white truncate">{displayName}</div>
+                            {displayEmail && (
+                              <div className="text-[10px] text-neutral-500 truncate">{displayEmail}</div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            {r.status === 'dispensado' ? 'Dispensado' : r.status === 'lido' ? 'Lido' : 'Visualizado'}
+                          </span>
+                          {r.readAt && (
+                            <div className="text-[9px] text-neutral-500 mt-0.5 font-mono">
+                              {new Date(r.readAt).toLocaleString('pt-BR')}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 ) : (selectedPersistentReceipts.lidaPor || []).length > 0 ? (
-                  selectedPersistentReceipts.lidaPor?.map((uKey, idx) => (
-                    <div
-                      key={idx}
-                      className="p-2 rounded-lg bg-[#0c0c0c] border border-neutral-850 flex items-center justify-between text-xs"
-                    >
-                      <span className="text-neutral-300 font-medium">{uKey}</span>
-                      <span className="text-[10px] text-emerald-400 font-bold">Lido</span>
-                    </div>
-                  ))
+                  selectedPersistentReceipts.lidaPor?.map((uKey, idx) => {
+                    const resolved = resolveUserInfo(uKey);
+                    const initialLetter = resolved.nome ? resolved.nome.charAt(0).toUpperCase() : 'U';
+
+                    return (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-xl bg-[#0c0c0c] border border-neutral-850 flex items-center justify-between text-xs gap-3 hover:border-neutral-750 transition"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-7 h-7 rounded-full bg-neutral-800 border border-neutral-700 flex items-center justify-center text-[10px] font-extrabold text-neutral-200 shrink-0 uppercase">
+                            {initialLetter}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-bold text-white truncate">{resolved.nome}</div>
+                            {resolved.email && (
+                              <div className="text-[10px] text-neutral-500 truncate">{resolved.email}</div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="text-[10px] font-bold px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            Lido
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
                 ) : (
                   <div className="text-center py-6 text-xs text-neutral-500">
                     Nenhum usuário visualizou ou marcou como lida ainda.
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. CUSTOM MODAL: EXCLUSÃO DE COMUNICAÇÃO PERSISTENTE */}
+      {notifToDelete && (
+        <div
+          className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-delete-comm-title"
+        >
+          <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-6 max-w-md w-full shadow-2xl relative animate-scale-in text-left space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 shrink-0">
+                <Trash2 className="w-5 h-5 text-red-500" />
+              </div>
+              <div className="space-y-1">
+                <h3 id="modal-delete-comm-title" className="text-base font-extrabold text-white">
+                  Excluir comunicação?
+                </h3>
+                <p className="text-xs text-neutral-400 leading-relaxed">
+                  Tem certeza de que deseja excluir esta comunicação persistente?
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-[#0a0a0a] border border-neutral-850 rounded-2xl space-y-1">
+              <div className="text-xs font-bold text-white line-clamp-1">
+                {notifToDelete.titulo || 'Comunicado Persistente'}
+              </div>
+              <div className="text-[11px] text-neutral-400 line-clamp-2 leading-relaxed">
+                {notifToDelete.texto}
+              </div>
+            </div>
+
+            <p className="text-[11px] text-neutral-500 leading-relaxed">
+              Esta ação removerá a comunicação da lista de comunicações ativas.
+            </p>
+
+            {deleteError && (
+              <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-medium flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-neutral-900">
+              <button
+                type="button"
+                disabled={isDeletingNotif}
+                onClick={() => {
+                  setNotifToDelete(null);
+                  setDeleteError(null);
+                }}
+                className="bg-[#1a1a1a] hover:bg-neutral-800 text-neutral-300 font-semibold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer border border-neutral-800 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingNotif}
+                onClick={handleConfirmDeleteNotif}
+                className="bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs py-2.5 px-5 rounded-xl shadow-lg shadow-red-600/20 transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isDeletingNotif ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Excluindo...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Excluir comunicação</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>
