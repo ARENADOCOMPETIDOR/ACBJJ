@@ -29,7 +29,7 @@ interface SolicitacoesPendentesPaneProps {
   usuarios: User[];
   alunos?: Student[];
   onAprovarUsuario: (id: number) => Promise<boolean> | boolean | void;
-  onDeletarUsuario: (id: number) => void;
+  onDeletarUsuario: (id: number | string, userObj?: User) => void;
 }
 
 export default function SolicitacoesPendentesPane({
@@ -43,7 +43,7 @@ export default function SolicitacoesPendentesPane({
   const [typeFilter, setTypeFilter] = useState<'todos' | 'admin' | 'professor' | 'instrutor' | 'aluno'>('todos');
   
   // Modal states
-  const [userToReject, setUserToReject] = useState<{ id: number; nome: string; isDeleteAction?: boolean } | null>(null);
+  const [userToReject, setUserToReject] = useState<{ id: number | string; nome: string; isDeleteAction?: boolean; user?: User } | null>(null);
   const [selectedUserDetail, setSelectedUserDetail] = useState<User | null>(null);
 
   const isGlobalAdmin = isStrictAdmin(currentUser);
@@ -402,7 +402,10 @@ export default function SolicitacoesPendentesPane({
                   </button>
 
                   <button
-                    onClick={() => setUserToReject({ id: user.id, nome: user.nome, isDeleteAction: false })}
+                    onClick={() => {
+                      const identifier = user.uid || user.id;
+                      setUserToReject({ id: identifier, nome: user.nome, isDeleteAction: false, user });
+                    }}
                     className="bg-red-500/10 hover:bg-red-600 text-red-400 hover:text-white border border-red-500/30 font-bold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer"
                     title="Recusar cadastro"
                   >
@@ -410,7 +413,10 @@ export default function SolicitacoesPendentesPane({
                   </button>
 
                   <button
-                    onClick={() => setUserToReject({ id: user.id, nome: user.nome, isDeleteAction: true })}
+                    onClick={() => {
+                      const identifier = user.uid || user.id;
+                      setUserToReject({ id: identifier, nome: user.nome, isDeleteAction: true, user });
+                    }}
                     className="bg-neutral-900 hover:bg-neutral-800 text-neutral-400 hover:text-red-400 border border-neutral-800 py-2 px-2.5 rounded-xl transition cursor-pointer"
                     title="Excluir solicitação"
                   >
@@ -461,7 +467,7 @@ export default function SolicitacoesPendentesPane({
               </button>
               <button
                 onClick={() => {
-                  onDeletarUsuario(userToReject.id);
+                  onDeletarUsuario(userToReject.id, userToReject.user);
                   setUserToReject(null);
                 }}
                 className="bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl shadow-lg shadow-red-600/15 transition cursor-pointer"

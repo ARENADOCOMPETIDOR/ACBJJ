@@ -1122,125 +1122,244 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'UID inválido' });
     }
 
+    const cleanParam = uid.trim();
+    const numId = parseInt(cleanParam, 10);
+    const isNum = !isNaN(numId) && String(numId) === cleanParam;
+
     let deletedCount = { users: 0, alunos: 0, carteirinhas: 0 };
 
     if (isDatabaseUrlConfigured) {
       await ensureSchema().catch(() => {});
 
       let isAdminAttempt = false;
+      let matchedBy: 'uid' | 'id' | 'raw_user' | 'aluno_link' | 'none' = 'none';
 
       await db.transaction(async (tx) => {
-        const numId = parseInt(uid, 10);
-        const userConds = [eq(schema.users.uid, uid)];
-        if (!isNaN(numId)) {
-          userConds.push(eq(schema.users.id, numId));
+        // --- 1. RESOLUÇÃO EM ETAPAS DO USUÁRIO ---
+        let targetUsers: any[] = [];
+
+        // 1ª Prioridade: Match por UID exato
+        const matchByUid = await tx.select().from(schema.users).where(eq(schema.users.uid, cleanParam));
+        if (matchByUid.length > 0) {
+          targetUsers = matchByUid;
+          matchedBy = 'uid';
         }
 
-        // 1. Locate target user(s)
-        const targetUsers = await tx.select().from(schema.users).where(or(...userConds));
+        // 2ª Prioridade: Match por users.id (serial numérico)
+        if (targetUsers.length === 0 && isNum) {
+          const matchById = await tx.select().from(schema.users).where(eq(schema.users.id, numId));
+          if (matchById.length > 0) {
+            targetUsers = matchById;
+            matchedBy = 'id';
+          }
+        }
 
-        // Protect admin account from deletion
+        // 3ª Prioridade: Match por raw_user legado (id, rawId, uid, userId dentro do jsonb)
+        if (targetUsers.length === 0) {
+          const matchByRaw = await tx.select().from(schema.users).where(
+            or(
+              sql`${schema.users.rawUser}->>'id' = ${cleanParam}`,
+              sql`${schema.users.rawUser}->>'rawId' = ${cleanParam}`,
+              sql`${schema.users.rawUser}->>'uid' = ${cleanParam}`,
+              sql`${schema.users.rawUser}->>'userId' = ${cleanParam}`
+            )
+          );
+          if (matchByRaw.length > 0) {
+            targetUsers = matchByRaw;
+            matchedBy = 'raw_user';
+          }
+        }
+
+        // 4ª Prioridade: Buscar via tabela de ALUNOS se o identificador corresponder a um aluno
+        let linkedAlunosFromParam: any[] = [];
+        if (targetUsers.length === 0) {
+          const alunoConds = [
+            eq(schema.alunos.id, cleanParam),
+            eq(schema.alunos.userId, cleanParam),
+            sql`${schema.alunos.rawStudent}->>'id' = ${cleanParam}`,
+            sql`${schema.alunos.rawStudent}->>'usuarioId' = ${cleanParam}`,
+            sql`${schema.alunos.rawStudent}->>'userId' = ${cleanParam}`
+          ];
+          linkedAlunosFromParam = await tx.select().from(schema.alunos).where(or(...alunoConds));
+          if (linkedAlunosFromParam.length > 0) {
+            matchedBy = 'aluno_link';
+            // Localizar users correspondentes aos alunos encontrados
+            const userLookupFromAlunos: any[] = [];
+            for (const al of linkedAlunosFromParam) {
+              if (al.userId) {
+                userLookupFromAlunos.push(eq(schema.users.uid, String(al.userId)));
+                const n = parseInt(String(al.userId), 10);
+                if (!isNaN(n)) userLookupFromAlunos.push(eq(schema.users.id, n));
+              }
+              if (al.cpf) {
+                const cpfDigits = String(al.cpf).replace(/\D/g, '');
+                if (cpfDigits.length === 11) {
+                  userLookupFromAlunos.push(sql`REGEXP_REPLACE(${schema.users.cpf}, '[^0-9]', '', 'g') = ${cpfDigits}`);
+                  userLookupFromAlunos.push(sql`REGEXP_REPLACE(${schema.users.rawUser}->>'cpf', '[^0-9]', '', 'g') = ${cpfDigits}`);
+                }
+              }
+            }
+            if (userLookupFromAlunos.length > 0) {
+              const usersFound = await tx.select().from(schema.users).where(or(...userLookupFromAlunos));
+              if (usersFound.length > 0) {
+                targetUsers = usersFound;
+              }
+            }
+          }
+        }
+
+        // --- 2. PROTEÇÃO ESTRITA DA CONTA ADMINISTRADORA ---
         for (const u of targetUsers) {
-          if (u.tipo === 'admin' || u.email === 'admin@admin.com') {
+          const raw = u.rawUser as any;
+          if (
+            u.tipo === 'admin' ||
+            u.email === 'admin@admin.com' ||
+            raw?.tipo === 'admin' ||
+            raw?.email === 'admin@admin.com'
+          ) {
             isAdminAttempt = true;
             return;
           }
         }
+        if (cleanParam.toLowerCase() === 'admin@admin.com' || cleanParam === 'admin') {
+          isAdminAttempt = true;
+          return;
+        }
 
-        const userIds = new Set<number>();
-        const userUids = new Set<string>();
-        const userCpfs = new Set<string>();
+        // --- 3. COLETAR TODOS OS IDENTIFICADORES CANÔNICOS ---
+        const canonicalUserIds = new Set<number>();
+        const canonicalUserUids = new Set<string>();
+        const canonicalCpfs = new Set<string>();
 
         targetUsers.forEach((u) => {
-          if (u.id != null) userIds.add(u.id);
-          if (u.uid) userUids.add(u.uid);
+          if (u.id != null) canonicalUserIds.add(u.id);
+          if (u.uid) canonicalUserUids.add(u.uid);
+          if (u.cpf) {
+            const c = String(u.cpf).replace(/\D/g, '');
+            if (c.length === 11) canonicalCpfs.add(c);
+          }
           const raw = u.rawUser as any;
+          if (raw?.uid) canonicalUserUids.add(String(raw.uid));
+          if (raw?.id != null && !isNaN(Number(raw.id))) canonicalUserIds.add(Number(raw.id));
           if (raw?.cpf) {
-            const clean = String(raw.cpf).replace(/\D/g, '');
-            if (clean.length === 11) userCpfs.add(clean);
+            const c = String(raw.cpf).replace(/\D/g, '');
+            if (c.length === 11) canonicalCpfs.add(c);
           }
         });
 
-        // 2. Locate target student(s) linked to target users
-        const studentConds: any[] = [];
-        userIds.forEach((id) => {
-          studentConds.push(eq(schema.alunos.userId, String(id)));
-          studentConds.push(eq(schema.alunos.id, String(id)));
+        // 4. Localizar alunos vinculados aos usuários canônicos
+        const studentLookupConds: any[] = [];
+        canonicalUserIds.forEach((id) => {
+          studentLookupConds.push(eq(schema.alunos.userId, String(id)));
+          studentLookupConds.push(eq(schema.alunos.id, String(id)));
         });
-        userUids.forEach((u) => {
-          studentConds.push(eq(schema.alunos.userId, u));
-          studentConds.push(eq(schema.alunos.id, u));
+        canonicalUserUids.forEach((u) => {
+          studentLookupConds.push(eq(schema.alunos.userId, u));
+          studentLookupConds.push(eq(schema.alunos.id, u));
         });
-        userCpfs.forEach((cpf) => {
-          studentConds.push(eq(schema.alunos.cpf, cpf));
-          studentConds.push(sql`REPLACE(REPLACE(${schema.alunos.cpf}, '.', ''), '-', '') = ${cpf}`);
+        canonicalCpfs.forEach((cpf) => {
+          studentLookupConds.push(eq(schema.alunos.cpf, cpf));
+          studentLookupConds.push(sql`REPLACE(REPLACE(${schema.alunos.cpf}, '.', ''), '-', '') = ${cpf}`);
         });
 
-        let targetStudents: any[] = [];
-        if (studentConds.length > 0) {
-          targetStudents = await tx.select().from(schema.alunos).where(or(...studentConds));
+        let targetStudents: any[] = [...linkedAlunosFromParam];
+        if (studentLookupConds.length > 0) {
+          const stList = await tx.select().from(schema.alunos).where(or(...studentLookupConds));
+          stList.forEach((s) => {
+            if (!targetStudents.some((ts) => String(ts.id) === String(s.id))) {
+              targetStudents.push(s);
+            }
+          });
         }
 
-        const studentIds = new Set<string>();
+        const canonicalStudentIds = new Set<string>();
         targetStudents.forEach((s) => {
-          if (s.id != null) studentIds.add(String(s.id));
+          if (s.id != null) canonicalStudentIds.add(String(s.id));
           if (s.cpf) {
-            const clean = String(s.cpf).replace(/\D/g, '');
-            if (clean.length === 11) userCpfs.add(clean);
+            const c = String(s.cpf).replace(/\D/g, '');
+            if (c.length === 11) canonicalCpfs.add(c);
           }
         });
 
-        // 3. Locate carteirinhas linked to users or students
-        const carteirinhaConds: any[] = [];
+        // Log diagnóstico controlado
+        console.log(`[CloudSQL Delete User] Requested identifier: "${cleanParam}" | Matched by: ${matchedBy} | Real users.id: [${Array.from(canonicalUserIds).join(', ')}] | UIDs: [${Array.from(canonicalUserUids).join(', ')}] | Alunos: [${Array.from(canonicalStudentIds).join(', ')}]`);
 
-        // Primary links: entity_type + entity_id
-        userIds.forEach((id) => {
-          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'user'), eq(schema.carteirinhas.entityId, String(id))));
-          carteirinhaConds.push(eq(schema.carteirinhas.userId, String(id)));
-          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'userId' = ${String(id)}`);
+        // --- 5. EXECUTAR DELEÇÕES UTILIZANDO IDENTIFICADORES CANÔNICOS ---
+
+        // 5.1 Carteirinhas
+        const carteirinhaDeleteConds: any[] = [];
+        canonicalUserIds.forEach((id) => {
+          carteirinhaDeleteConds.push(and(eq(schema.carteirinhas.entityType, 'user'), eq(schema.carteirinhas.entityId, String(id))));
+          carteirinhaDeleteConds.push(eq(schema.carteirinhas.userId, String(id)));
+          carteirinhaDeleteConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'userId' = ${String(id)}`);
         });
-        userUids.forEach((u) => {
-          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'user'), eq(schema.carteirinhas.entityId, u)));
-          carteirinhaConds.push(eq(schema.carteirinhas.userId, u));
-          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'userId' = ${u}`);
+        canonicalUserUids.forEach((u) => {
+          carteirinhaDeleteConds.push(and(eq(schema.carteirinhas.entityType, 'user'), eq(schema.carteirinhas.entityId, u)));
+          carteirinhaDeleteConds.push(eq(schema.carteirinhas.userId, u));
+          carteirinhaDeleteConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'userId' = ${u}`);
+        });
+        canonicalStudentIds.forEach((sid) => {
+          carteirinhaDeleteConds.push(and(eq(schema.carteirinhas.entityType, 'student'), eq(schema.carteirinhas.entityId, sid)));
+          carteirinhaDeleteConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'alunoId' = ${sid}`);
+        });
+        canonicalCpfs.forEach((cpf) => {
+          carteirinhaDeleteConds.push(sql`REPLACE(REPLACE(${schema.carteirinhas.rawCarteirinha}->>'cpf', '.', ''), '-', '') = ${cpf}`);
         });
 
-        studentIds.forEach((sid) => {
-          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'student'), eq(schema.carteirinhas.entityId, sid)));
-          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'alunoId' = ${sid}`);
-        });
-
-        // Fallback for legacy carteirinhas with CPF matching target user/student
-        userCpfs.forEach((cpf) => {
-          carteirinhaConds.push(sql`REPLACE(REPLACE(${schema.carteirinhas.rawCarteirinha}->>'cpf', '.', ''), '-', '') = ${cpf}`);
-        });
-
-        // Delete carteirinhas
-        if (carteirinhaConds.length > 0) {
-          const deletedCarteirinhas = await tx.delete(schema.carteirinhas).where(or(...carteirinhaConds)).returning({ id: schema.carteirinhas.id });
-          deletedCount.carteirinhas = deletedCarteirinhas.length;
+        if (carteirinhaDeleteConds.length > 0) {
+          const deleted = await tx.delete(schema.carteirinhas).where(or(...carteirinhaDeleteConds)).returning({ id: schema.carteirinhas.id });
+          deletedCount.carteirinhas = deleted.length;
         }
 
-        // Delete alunos
-        if (studentConds.length > 0) {
-          const deletedAlunos = await tx.delete(schema.alunos).where(or(...studentConds)).returning({ id: schema.alunos.id });
-          deletedCount.alunos = deletedAlunos.length;
+        // 5.2 Alunos
+        const alunoDeleteConds: any[] = [];
+        canonicalStudentIds.forEach((sid) => {
+          alunoDeleteConds.push(eq(schema.alunos.id, sid));
+        });
+        canonicalUserIds.forEach((id) => {
+          alunoDeleteConds.push(eq(schema.alunos.userId, String(id)));
+        });
+        canonicalUserUids.forEach((u) => {
+          alunoDeleteConds.push(eq(schema.alunos.userId, u));
+        });
+        canonicalCpfs.forEach((cpf) => {
+          alunoDeleteConds.push(eq(schema.alunos.cpf, cpf));
+        });
+
+        if (alunoDeleteConds.length > 0) {
+          const deleted = await tx.delete(schema.alunos).where(or(...alunoDeleteConds)).returning({ id: schema.alunos.id });
+          deletedCount.alunos = deleted.length;
         }
 
-        // Delete users
-        if (userConds.length > 0) {
-          const deletedUsers = await tx.delete(schema.users).where(or(...userConds)).returning({ id: schema.users.id });
-          deletedCount.users = deletedUsers.length;
+        // 5.3 Users
+        const userDeleteConds: any[] = [];
+        canonicalUserIds.forEach((id) => {
+          userDeleteConds.push(eq(schema.users.id, id));
+        });
+        canonicalUserUids.forEach((u) => {
+          userDeleteConds.push(eq(schema.users.uid, u));
+        });
+
+        if (userDeleteConds.length > 0) {
+          const deleted = await tx.delete(schema.users).where(or(...userDeleteConds)).returning({ id: schema.users.id });
+          deletedCount.users = deleted.length;
         }
 
-        // Audit log
+        // 5.4 Auditoria
         try {
           await tx.insert(schema.auditLogs).values({
-            id: `audit-del-user-${uid}-${Date.now()}`,
+            id: `audit-del-user-${cleanParam}-${Date.now()}`,
             userId: req.user?.uid || 'system',
             acao: 'USUARIO_EXCLUIDO',
-            detalhe: `Usuário UID/ID ${uid} excluído. Removidos: ${deletedCount.users} usuário(s), ${deletedCount.alunos} aluno(s), ${deletedCount.carteirinhas} carteirinha(s).`,
-            rawLog: { uid, deletedBy: req.user?.uid, deletedCount },
+            detalhe: `Usuário ${cleanParam} excluído (matched by ${matchedBy}). Removidos: ${deletedCount.users} usuário(s), ${deletedCount.alunos} aluno(s), ${deletedCount.carteirinhas} carteirinha(s).`,
+            rawLog: {
+              requestedIdentifier: cleanParam,
+              matchedBy,
+              deletedBy: req.user?.uid,
+              canonicalUserIds: Array.from(canonicalUserIds),
+              canonicalUserUids: Array.from(canonicalUserUids),
+              deletedCount
+            },
           });
         } catch (auditErr) {
           console.warn('Non-blocking audit log error:', auditErr);
@@ -1248,13 +1367,13 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
       });
 
       if (isAdminAttempt) {
-        return res.status(403).json({ error: 'A conta administradora não pode ser excluída.' });
+        return res.status(403).json({ success: false, error: 'A conta administradora não pode ser excluída.' });
       }
 
       if (deletedCount.users === 0 && deletedCount.alunos === 0 && deletedCount.carteirinhas === 0) {
         return res.status(404).json({
           success: false,
-          error: 'Nenhum cadastro correspondente foi encontrado para exclusão.',
+          error: `Nenhum usuário correspondente foi encontrado para o identificador informado: "${cleanParam}".`,
           deletedCount
         });
       }

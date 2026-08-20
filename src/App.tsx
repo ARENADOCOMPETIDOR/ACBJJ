@@ -4447,19 +4447,26 @@ export default function App() {
     }
   };
 
-  const handleDeletarUsuario = async (id: number) => {
-    const user = usuarios.find((u) => u.id === id);
-    if (!user) return;
-    if (user.tipo === 'admin' || user.email === 'admin@admin.com') {
+  const handleDeletarUsuario = async (idOrUid: number | string, userObj?: User) => {
+    const user = userObj || usuarios.find((u) => (
+      String(u.id) === String(idOrUid) ||
+      (u.uid && String(u.uid) === String(idOrUid)) ||
+      (typeof idOrUid === 'number' && u.id === idOrUid)
+    ));
+
+    if (user && (user.tipo === 'admin' || user.email === 'admin@admin.com')) {
       alert('A conta administradora é a conta base da plataforma e não pode ser excluída.');
       return;
     }
 
+    // Use user.uid as preferred identifier, fallback to user.id or param
+    const targetIdentifier = (user?.uid && user.uid.trim()) ? user.uid.trim() : (user?.id !== undefined && user?.id !== null ? String(user.id) : String(idOrUid));
+
     try {
       const headers = await getFreshAuthHeaders();
 
-      // 1. Send DELETE request to Cloud SQL API first
-      const res = await fetch(`/api/cloudsql/users/${id}`, {
+      // 1. Send DELETE request to Cloud SQL API
+      const res = await fetch(`/api/cloudsql/users/${encodeURIComponent(targetIdentifier)}`, {
         method: 'DELETE',
         headers,
       });
@@ -4472,39 +4479,61 @@ export default function App() {
       }
 
       // 2. Only on HTTP 2xx success: update React state & purge local storage caches
-      const userCpfClean = user.cpf && !user.cpf.startsWith('INF-') ? user.cpf.replace(/\D/g, '') : '';
-      const userEmailClean = user.email ? user.email.trim().toLowerCase() : '';
-      const uNameNorm = user.nome ? user.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
+      const rawId = user ? user.id : (typeof idOrUid === 'number' ? idOrUid : parseInt(String(idOrUid), 10));
+      const rawUid = user?.uid || (typeof idOrUid === 'string' ? idOrUid : '');
+      const userCpfClean = user?.cpf && !user.cpf.startsWith('INF-') ? user.cpf.replace(/\D/g, '') : '';
+      const userEmailClean = user?.email ? user.email.trim().toLowerCase() : '';
+      const uNameNorm = user?.nome ? user.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
 
       const linkedStudent = alunos.find((a) => {
-        if (a.usuarioId != null && Number(a.usuarioId) === Number(id)) return true;
-        if (a.uid && user.uid && String(a.uid) === String(user.uid)) return true;
+        if (rawId && a.usuarioId != null && Number(a.usuarioId) === Number(rawId)) return true;
+        if (rawUid && a.uid && String(a.uid) === String(rawUid)) return true;
+        if (rawUid && a.userId && String(a.userId) === String(rawUid)) return true;
         if (userCpfClean && a.cpf && a.cpf.replace(/\D/g, '') === userCpfClean) return true;
         return false;
       });
 
-      const nextUsers = usuarios.filter((u) => Number(u.id) !== Number(id));
+      const nextUsers = usuarios.filter((u) => {
+        if (rawId && Number(u.id) === Number(rawId)) return false;
+        if (rawUid && u.uid && String(u.uid) === String(rawUid)) return false;
+        if (userEmailClean && u.email && u.email.trim().toLowerCase() === userEmailClean) return false;
+        return true;
+      });
+
       const nextAlunos = alunos.filter((a) => {
-        if (a.usuarioId != null && Number(a.usuarioId) === Number(id)) return false;
+        if (rawId && a.usuarioId != null && Number(a.usuarioId) === Number(rawId)) return false;
+        if (rawId && Number(a.id) === Number(rawId)) return false;
         if (linkedStudent && Number(a.id) === Number(linkedStudent.id)) return false;
+        if (rawUid && a.uid && String(a.uid) === String(rawUid)) return false;
+        if (rawUid && a.userId && String(a.userId) === String(rawUid)) return false;
+        if (userCpfClean && a.cpf && a.cpf.replace(/\D/g, '') === userCpfClean) return false;
+        if (userEmailClean && a.email && a.email.trim().toLowerCase() === userEmailClean) return false;
         const aNameNorm = a.nome ? a.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
-        if (uNameNorm && aNameNorm === uNameNorm && user.tipo === 'aluno') return false;
+        if (uNameNorm && aNameNorm === uNameNorm && user?.tipo === 'aluno') return false;
         return true;
       });
 
       setUsuarios(nextUsers);
       setAlunos(nextAlunos);
       setProfessores((prev) => prev.filter((p) => {
-        if (Number(p.id) === Number(id)) return false;
+        if (rawId && Number(p.id) === Number(rawId)) return false;
+        if (rawUid && (p as any).uid && String((p as any).uid) === String(rawUid)) return false;
         if (userEmailClean && p.email.trim().toLowerCase() === userEmailClean) return false;
         return true;
       }));
 
       // Cascade remove non-historical local UI state
-      setCheckinsPendentes((prev) => prev.filter(c => Number(c.alunoId) !== Number(id) && (!c.alunoNome || c.alunoNome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") !== uNameNorm)));
-      setNotificacoes((prev) => prev.filter(n => Number(n.usuarioId) !== Number(id) && Number(n.destinatarioId) !== Number(id)));
+      setCheckinsPendentes((prev) => prev.filter(c => {
+        if (rawId && Number(c.alunoId) === Number(rawId)) return false;
+        if (uNameNorm && c.alunoNome && c.alunoNome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") === uNameNorm) return false;
+        return true;
+      }));
+      setNotificacoes((prev) => prev.filter(n => {
+        if (rawId && (Number(n.usuarioId) === Number(rawId) || Number(n.destinatarioId) === Number(rawId))) return false;
+        return true;
+      }));
 
-      alert(`✅ O cadastro de "${user.nome}" foi excluído com sucesso!`);
+      alert(`✅ O cadastro ${user?.nome ? `de "${user.nome}"` : ''} foi excluído com sucesso!`);
     } catch (err: any) {
       alert(`⚠️ Erro de rede ou servidor ao tentar excluir o usuário: ${err?.message || String(err)}`);
     }
