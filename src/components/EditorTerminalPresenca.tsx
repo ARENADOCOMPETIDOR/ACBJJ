@@ -57,6 +57,7 @@ import {
   saveTerminalLayoutToApi,
 } from '../utils/terminalLayoutUtils';
 import { getContractLogoConfig, saveContractLogoConfig } from '../utils/contractLogoUtils';
+import { processAndResizeUploadedImage } from '../utils/imageUtils';
 import {
   TerminalGridMeshOverlay,
   TerminalCenterGuides,
@@ -232,6 +233,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
 
   // Logo config state
   const [logoConfig, setLogoConfig] = useState(getContractLogoConfig());
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Canvas Dragging & Marquee Selection State
@@ -449,21 +451,32 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
     }
   };
 
-  // Upload Logo
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Upload Logo with automatic compression and quota protection
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      if (base64) {
+    try {
+      setIsUploadingLogo(true);
+      const optimizedBase64 = await processAndResizeUploadedImage(file, 480, 480, 0.88);
+      if (optimizedBase64) {
         const currentLogo = getContractLogoConfig();
-        saveContractLogoConfig({ imageUrl: base64, showBox: currentLogo.showBox ?? true, boxColor: currentLogo.boxColor || '#ea580c' });
-        setLogoConfig(getContractLogoConfig());
-        setConfig((prev) => ({ ...prev, logoUrl: base64 }));
+        const updatedConfig = {
+          imageUrl: optimizedBase64,
+          showBox: currentLogo.showBox ?? true,
+          boxColor: currentLogo.boxColor || '#ea580c',
+        };
+        await saveContractLogoConfig(updatedConfig);
+        setLogoConfig(updatedConfig);
+        setConfig((prev) => ({ ...prev, logoUrl: optimizedBase64 }));
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err: any) {
+      console.error('Erro ao processar imagem de logo:', err);
+    } finally {
+      setIsUploadingLogo(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
   };
 
   // Handle Drag / Selection on Canvas
@@ -1015,10 +1028,20 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </div>
                     <div className="flex-1 space-y-1">
                       <button
+                        type="button"
+                        disabled={isUploadingLogo}
                         onClick={() => fileInputRef.current?.click()}
-                        className="w-full py-2 bg-neutral-800 hover:bg-neutral-700 text-white rounded-xl font-bold text-[11px] flex items-center justify-center gap-1.5 transition cursor-pointer border border-neutral-700"
+                        className="w-full py-2 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-bold text-[11px] flex items-center justify-center gap-1.5 transition cursor-pointer border border-neutral-700"
                       >
-                        <Upload className="w-3.5 h-3.5 text-orange-400" /> Alterar Foto Logo
+                        {isUploadingLogo ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 text-orange-400 animate-spin" /> Otimizando Imagem...
+                          </>
+                        ) : (
+                          <>
+                            <Upload className="w-3.5 h-3.5 text-orange-400" /> Alterar Foto Logo
+                          </>
+                        )}
                       </button>
                       <input ref={fileInputRef} type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
                     </div>

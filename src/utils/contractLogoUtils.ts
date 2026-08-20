@@ -26,7 +26,20 @@ export function getContractLogoConfig(): ContractLogoConfig {
 
 export async function saveContractLogoConfig(config: ContractLogoConfig): Promise<{ success: boolean; error?: string }> {
   try {
-    localStorage.setItem(STORAGE_KEY_LOGO_CONFIG, JSON.stringify(config));
+    try {
+      localStorage.setItem(STORAGE_KEY_LOGO_CONFIG, JSON.stringify(config));
+    } catch (storageErr) {
+      console.warn('Quota exceeded ao salvar no localStorage arena_contract_logo_config. Executando limpeza preventiva...', storageErr);
+      try {
+        // Clear non-critical temporary keys if quota is tight
+        const disposableKeys = ['arena_temp_cache', 'arena_audit_logs_cache', 'arena_backup_history_temp'];
+        disposableKeys.forEach((k) => localStorage.removeItem(k));
+        localStorage.setItem(STORAGE_KEY_LOGO_CONFIG, JSON.stringify(config));
+      } catch (retryErr) {
+        console.warn('Persistência local ignorada por limite de cota; sincronizando diretamente com servidor.', retryErr);
+      }
+    }
+
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('arena_contract_logo_updated'));
       window.dispatchEvent(new Event('storage'));

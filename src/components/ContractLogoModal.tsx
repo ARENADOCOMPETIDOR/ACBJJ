@@ -7,6 +7,7 @@ import {
   DEFAULT_CONTRACT_LOGO_CONFIG,
 } from '../utils/contractLogoUtils';
 import { ContractLogoHeader } from './ContractLogoHeader';
+import { processAndResizeUploadedImage } from '../utils/imageUtils';
 
 interface ContractLogoModalProps {
   isOpen: boolean;
@@ -42,25 +43,19 @@ export default function ContractLogoModal({ isOpen, onClose, onSaved }: Contract
 
   if (!isOpen) return null;
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Validate size (max 5MB)
-    if (file.size > 5 * 1024 * 1024) {
-      alert('A imagem selecionada excede o limite de 5MB. Por favor escolha um arquivo menor.');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
+    try {
+      const optimized = await processAndResizeUploadedImage(file, 480, 480, 0.88);
       setConfig((prev) => ({
         ...prev,
-        imageUrl: result,
+        imageUrl: optimized,
       }));
-    };
-    reader.readAsDataURL(file);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Falha ao processar arquivo de imagem.');
+    }
   };
 
   const handleRemoveImage = () => {

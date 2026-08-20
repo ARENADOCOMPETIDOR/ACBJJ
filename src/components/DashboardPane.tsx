@@ -28,6 +28,7 @@ import {
   calculateManagementIntelligence,
   DashboardFilterState,
 } from '../utils/managementAnalytics';
+import { processAndResizeUploadedImage } from '../utils/imageUtils';
 
 export function formatDiasSemana(diasStr: string): string {
   if (!diasStr) return '';
@@ -499,20 +500,17 @@ export default function DashboardPane({
     }
   };
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      if (file.type !== 'image/png') {
-        alert('⚠️ O arquivo de logotipo deve estar obrigatoriamente no formato PNG para preservar a transparência original.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          onLogoChange(event.target.result as string);
+      try {
+        const optimized = await processAndResizeUploadedImage(file, 480, 480, 0.88);
+        if (optimized) {
+          onLogoChange(optimized);
         }
-      };
-      reader.readAsDataURL(file);
+      } catch (err: any) {
+        alert(err?.message || 'Falha ao processar arquivo de imagem do logotipo.');
+      }
     }
   };
 
