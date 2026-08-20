@@ -780,7 +780,7 @@ export default function App() {
       if (data.digitalContracts) safeSync('digitalContracts', data.digitalContracts, setDigitalContracts);
       if (data.userDigitalDocuments) safeSync('userDigitalDocuments', data.userDigitalDocuments, setUserDigitalDocuments);
       if (data.backupRecords) safeSync('backupRecords', data.backupRecords, setBackupRecords);
-      if (data.aulasExperimentais) safeSync('aulasExperimentais', data.aulasExperimentais, setAulasExperimentais);
+      if (data.aulasExperimentais !== undefined) safeSync('aulasExperimentais', data.aulasExperimentais, setAulasExperimentais);
       if (data.contratosOficiais) {
         if (Array.isArray(data.contratosOficiais) && data.contratosOficiais.length > 0) {
           safeSync('contratosOficiais', data.contratosOficiais, setContratosOficiais);
@@ -1065,57 +1065,9 @@ export default function App() {
     return saved;
   });
 
-  const [aulasExperimentais, setAulasExperimentais] = useState<AulaExperimental[]>(() => {
-    const saved = localStorage.getItem('arena_aulas_experimentais');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.warn(e);
-      }
-    }
-    return [
-      {
-        id: 'exp_1',
-        nome: 'CARLOS EDUARDO SILVA',
-        whatsapp: '(11) 98765-4321',
-        email: 'carlos.eduardo@gmail.com',
-        turma: 'Jiu-Jitsu Adulto',
-        horario: '19:00 - 20:30',
-        dataAula: getSaoPauloDateInfo().dateStr,
-        status: 'Pendente',
-        professorNome: 'Mestre Carlos Gracie',
-        observacoes: 'Deseja conhecer a estrutura da academia.',
-        createdAt: new Date().toISOString(),
-      },
-      {
-        id: 'exp_2',
-        nome: 'FERNANDA LIMA',
-        whatsapp: '(11) 97654-3210',
-        email: 'fernanda.lima@outlook.com',
-        turma: 'Feminino',
-        horario: '18:00 - 19:00',
-        dataAula: getSaoPauloDateInfo(new Date(Date.now() + 86400000)).dateStr,
-        status: 'Confirmado',
-        professorNome: 'Mestre Carlos Gracie',
-        observacoes: 'Iniciante, indicação de aluna.',
-        createdAt: new Date().toISOString(),
-      },
-      {
-        id: 'exp_3',
-        nome: 'LUCAS GABRIEL SANTOS',
-        whatsapp: '(11) 96543-2109',
-        email: 'lucas.santos@hotmail.com',
-        turma: 'Jiu-Jitsu Infantil',
-        horario: '17:00 - 18:00',
-        dataAula: getSaoPauloDateInfo(new Date(Date.now() - 86400000)).dateStr,
-        status: 'Concluído',
-        professorNome: 'Instrutor Rodrigo',
-        observacoes: 'Participante da aula experimental infantil.',
-        createdAt: new Date().toISOString(),
-      },
-    ];
-  });
+  const [aulasExperimentais, setAulasExperimentais] = useState<AulaExperimental[]>(() => 
+    safeStorageParse('arena_aulas_experimentais', [])
+  );
 
   useEffect(() => {
     try {
@@ -3636,6 +3588,82 @@ export default function App() {
     }
   };
 
+  const handleExcluirAulaExperimental = async (id: string) => {
+    const updatedList = aulasExperimentais.filter((a) => String(a.id) !== String(id));
+    setAulasExperimentais(updatedList);
+
+    try {
+      localStorage.setItem('arena_aulas_experimentais', JSON.stringify(updatedList));
+    } catch (err) {
+      console.warn('Erro ao salvar arena_aulas_experimentais:', err);
+    }
+
+    try {
+      await fetch(`/api/cloudsql/aulas-experimentais/${encodeURIComponent(String(id))}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+    } catch (err) {
+      console.warn('Erro ao deletar aula experimental do Cloud SQL:', err);
+    }
+
+    try {
+      await syncState('aulasExperimentais', updatedList);
+    } catch (err) {
+      console.warn('Erro ao sincronizar aulasExperimentais após exclusão:', err);
+    }
+  };
+
+  const handleUpdateAulasExperimentais = async (
+    updater: AulaExperimental[] | ((prev: AulaExperimental[]) => AulaExperimental[])
+  ) => {
+    const newList = typeof updater === 'function' ? updater(aulasExperimentais) : updater;
+    setAulasExperimentais(newList);
+
+    try {
+      localStorage.setItem('arena_aulas_experimentais', JSON.stringify(newList));
+    } catch (err) {
+      console.warn('Erro ao salvar arena_aulas_experimentais:', err);
+    }
+
+    const oldMap = new Map<string, AulaExperimental>(aulasExperimentais.map((a) => [String(a.id), a]));
+    const newMap = new Map<string, AulaExperimental>(newList.map((a) => [String(a.id), a]));
+
+    for (const [id] of oldMap) {
+      if (!newMap.has(id)) {
+        try {
+          await fetch(`/api/cloudsql/aulas-experimentais/${encodeURIComponent(String(id))}`, {
+            method: 'DELETE',
+            headers: getAuthHeaders(),
+          });
+        } catch (err) {
+          console.warn('Erro ao deletar aula experimental:', err);
+        }
+      }
+    }
+
+    for (const [id, item] of newMap) {
+      const oldItem = oldMap.get(id);
+      if (!oldItem || JSON.stringify(oldItem) !== JSON.stringify(item)) {
+        try {
+          await fetch('/api/cloudsql/aulas-experimentais/save', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ aula: item }),
+          });
+        } catch (err) {
+          console.warn('Erro ao salvar aula experimental:', err);
+        }
+      }
+    }
+
+    try {
+      await syncState('aulasExperimentais', newList);
+    } catch (err) {
+      console.warn('Erro ao sincronizar aulasExperimentais:', err);
+    }
+  };
+
   const handleCriarNotificacao = async (newNotif: Notification) => {
     setNotificacoes((prev) => [newNotif, ...prev]);
 
@@ -5322,7 +5350,8 @@ export default function App() {
             trainingSchedules={trainingSchedules}
             professores={professores}
             aulasExperimentais={aulasExperimentais}
-            onUpdateAulasExperimentais={setAulasExperimentais}
+            onUpdateAulasExperimentais={handleUpdateAulasExperimentais}
+            onExcluirAulaExperimental={handleExcluirAulaExperimental}
             onUpdateSchedules={setTrainingSchedules}
           />
         );

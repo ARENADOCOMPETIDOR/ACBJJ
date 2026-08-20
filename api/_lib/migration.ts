@@ -233,43 +233,57 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
     stats.trainingSchedules = scheduleCount;
 
     // 6. AULAS EXPERIMENTAIS
-    const aulasExp = normalizeList(sourceData.aulasExperimentais);
-    let aulaCount = 0;
-    for (const a of aulasExp) {
-      if (!a) continue;
+    if (sourceData.aulasExperimentais !== undefined) {
+      const aulasExp = normalizeList(sourceData.aulasExperimentais);
+      let aulaCount = 0;
+      const incomingIds = aulasExp.map((a: any) => String(a.id || '')).filter(Boolean);
+
       try {
-        const id = String(a.id || `aulaexp-${aulaCount + 1}`);
-        await db.insert(schema.aulasExperimentais)
-          .values({
-            id,
-            nome: a.nome || 'Visitante',
-            email: a.email || null,
-            telefone: a.telefone || null,
-            turmaId: a.turmaId ? String(a.turmaId) : null,
-            data: a.data || null,
-            status: a.status || 'pendente',
-            observacoes: a.observacoes || null,
-            rawAula: typeof a === 'object' ? a : { val: a },
-          })
-          .onConflictDoUpdate({
-            target: schema.aulasExperimentais.id,
-            set: {
+        if (incomingIds.length > 0) {
+          await db.delete(schema.aulasExperimentais).where(not(inArray(schema.aulasExperimentais.id, incomingIds))).catch(() => {});
+        } else {
+          await db.delete(schema.aulasExperimentais).catch(() => {});
+        }
+      } catch (delErr) {
+        console.warn('Notice pruning deleted aulas experimentais:', delErr);
+      }
+
+      for (const a of aulasExp) {
+        if (!a) continue;
+        try {
+          const id = String(a.id || `aulaexp-${aulaCount + 1}`);
+          await db.insert(schema.aulasExperimentais)
+            .values({
+              id,
               nome: a.nome || 'Visitante',
               email: a.email || null,
-              telefone: a.telefone || null,
-              turmaId: a.turmaId ? String(a.turmaId) : null,
-              data: a.data || null,
+              telefone: a.whatsapp || a.telefone || null,
+              turmaId: a.turma || a.turmaId ? String(a.turma || a.turmaId) : null,
+              data: a.dataAula || a.data || null,
               status: a.status || 'pendente',
               observacoes: a.observacoes || null,
               rawAula: typeof a === 'object' ? a : { val: a },
-            },
-          });
-        aulaCount++;
-      } catch (err) {
-        console.error('Error inserting aula experimental record:', err);
+            })
+            .onConflictDoUpdate({
+              target: schema.aulasExperimentais.id,
+              set: {
+                nome: a.nome || 'Visitante',
+                email: a.email || null,
+                telefone: a.whatsapp || a.telefone || null,
+                turmaId: a.turma || a.turmaId ? String(a.turma || a.turmaId) : null,
+                data: a.dataAula || a.data || null,
+                status: a.status || 'pendente',
+                observacoes: a.observacoes || null,
+                rawAula: typeof a === 'object' ? a : { val: a },
+              },
+            });
+          aulaCount++;
+        } catch (err) {
+          console.error('Error inserting aula experimental record:', err);
+        }
       }
+      stats.aulasExperimentais = aulaCount;
     }
-    stats.aulasExperimentais = aulaCount;
 
     // 7. CHECKINS
     const allCheckins = [

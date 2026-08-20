@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
-  Plus,
   Search,
   Filter,
   Trash2,
@@ -15,6 +14,7 @@ import {
   MessageSquare,
   Shield,
   Layers,
+  RefreshCw,
 } from 'lucide-react';
 import {
   User,
@@ -33,6 +33,7 @@ interface Props {
   onUpdateAulasExperimentais: (
     aulas: AulaExperimental[] | ((prev: AulaExperimental[]) => AulaExperimental[])
   ) => void;
+  onExcluirAulaExperimental?: (id: string) => Promise<boolean | void> | void;
   onUpdateSchedules: (
     schedules: TrainingSchedule[] | ((prev: TrainingSchedule[]) => TrainingSchedule[])
   ) => void;
@@ -45,30 +46,13 @@ export default function AgendaAulasExperimentaisPane({
   professores,
   aulasExperimentais,
   onUpdateAulasExperimentais,
+  onExcluirAulaExperimental,
   onUpdateSchedules,
 }: Props) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('todos');
-  const [isNewModalOpen, setIsNewModalOpen] = useState(false);
-
-  // Form state
-  const [formData, setFormData] = useState<{
-    nome: string;
-    whatsapp: string;
-    email: string;
-    turma: string;
-    horario: string;
-    dataAula: string;
-    observacoes: string;
-  }>({
-    nome: '',
-    whatsapp: '',
-    email: '',
-    turma: turmas[0]?.nome || '',
-    horario: '19:00',
-    dataAula: new Date().toISOString().split('T')[0],
-    observacoes: '',
-  });
+  const [deletingAulaConfirmItem, setDeletingAulaConfirmItem] = useState<AulaExperimental | null>(null);
+  const [isDeletingAula, setIsDeletingAula] = useState(false);
 
   const filteredAulas = useMemo(() => {
     return (aulasExperimentais || []).filter((item) => {
@@ -84,45 +68,54 @@ export default function AgendaAulasExperimentaisPane({
     });
   }, [aulasExperimentais, searchTerm, statusFilter]);
 
-  const handleCreateAula = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formData.nome.trim()) return;
-
-    const newAula: AulaExperimental = {
-      id: `aula-exp-${Date.now()}`,
-      nome: formData.nome.trim(),
-      whatsapp: formData.whatsapp.trim(),
-      email: formData.email.trim() || undefined,
-      turma: formData.turma,
-      horario: formData.horario,
-      dataAula: formData.dataAula,
-      status: 'Pendente',
-      observacoes: formData.observacoes.trim() || undefined,
-      createdAt: new Date().toISOString(),
-    };
-
-    onUpdateAulasExperimentais((prev) => [newAula, ...(prev || [])]);
-    setIsNewModalOpen(false);
-    setFormData({
-      nome: '',
-      whatsapp: '',
-      email: '',
-      turma: turmas[0]?.nome || '',
-      horario: '19:00',
-      dataAula: new Date().toISOString().split('T')[0],
-      observacoes: '',
-    });
-  };
-
   const handleUpdateStatus = (id: string, newStatus: AulaExperimental['status']) => {
     onUpdateAulasExperimentais((prev) =>
       (prev || []).map((a) => (a.id === id ? { ...a, status: newStatus } : a))
     );
   };
 
-  const handleDeleteAula = (id: string) => {
-    if (window.confirm('Tem certeza que deseja remover este agendamento?')) {
-      onUpdateAulasExperimentais((prev) => (prev || []).filter((a) => a.id !== id));
+  const handleConfirmDeleteAula = async () => {
+    if (!deletingAulaConfirmItem || isDeletingAula) return;
+    const targetItem = deletingAulaConfirmItem;
+    setIsDeletingAula(true);
+
+    try {
+      const updatedList = (aulasExperimentais || []).filter((a) => String(a.id) !== String(targetItem.id));
+
+      // 1. Update localStorage immediately
+      try {
+        localStorage.setItem('arena_aulas_experimentais', JSON.stringify(updatedList));
+      } catch (err) {
+        console.warn('Erro ao atualizar arena_aulas_experimentais no localStorage:', err);
+      }
+
+      // 2. Call server DELETE endpoint
+      try {
+        const token = localStorage.getItem('arena_user_token') || localStorage.getItem('token');
+        await fetch(`/api/cloudsql/aulas-experimentais/${encodeURIComponent(String(targetItem.id))}`, {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        });
+      } catch (err) {
+        console.warn('Erro ao deletar aula experimental via API:', err);
+      }
+
+      // 3. Trigger state update and sync
+      if (onExcluirAulaExperimental) {
+        await onExcluirAulaExperimental(String(targetItem.id));
+      } else if (onUpdateAulasExperimentais) {
+        onUpdateAulasExperimentais(updatedList);
+      }
+
+      setDeletingAulaConfirmItem(null);
+    } catch (err) {
+      console.error('Erro ao excluir agendamento:', err);
+      alert('⚠️ Ocorreu um erro ao excluir o agendamento. Tente novamente.');
+    } finally {
+      setIsDeletingAula(false);
     }
   };
 
@@ -148,15 +141,6 @@ export default function AgendaAulasExperimentaisPane({
             Gerencie os agendamentos, recepção de novos alunos e acompanhamento de aulas experimentais.
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setIsNewModalOpen(true)}
-          className="flex items-center justify-center gap-2 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white font-bold py-2.5 px-4 rounded-xl text-xs uppercase tracking-wider transition shadow-lg cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Novo Agendamento
-        </button>
       </div>
 
       {/* Filters & Search */}
@@ -197,7 +181,7 @@ export default function AgendaAulasExperimentaisPane({
             Nenhuma aula experimental encontrada
           </h3>
           <p className="text-xs text-neutral-400 max-w-md mx-auto">
-            Não foram encontrados agendamentos com os filtros aplicados. Clique no botão "Novo Agendamento" para cadastrar um novo visitante.
+            Não foram encontrados agendamentos com os filtros aplicados. Os agendamentos são realizados pelos próprios visitantes na tela inicial / recepção.
           </p>
         </div>
       ) : (
@@ -293,7 +277,7 @@ export default function AgendaAulasExperimentaisPane({
 
                   <button
                     type="button"
-                    onClick={() => handleDeleteAula(aula.id)}
+                    onClick={() => setDeletingAulaConfirmItem(aula)}
                     className="p-2 text-neutral-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition cursor-pointer"
                     title="Excluir"
                   >
@@ -306,147 +290,103 @@ export default function AgendaAulasExperimentaisPane({
         </div>
       )}
 
-      {/* Modal Novo Agendamento */}
-      {isNewModalOpen && (
+      {/* Modal Confirmação de Exclusão de Agendamento */}
+      {deletingAulaConfirmItem && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#141414] border border-neutral-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-fade-in">
+          <div className="bg-[#141414] border border-neutral-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5 animate-fade-in">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
-              <h3 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
-                <Plus className="w-5 h-5 text-orange-500" />
-                Agendar Aula Experimental
-              </h3>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white uppercase tracking-wider">
+                    Excluir Agendamento
+                  </h3>
+                  <p className="text-[11px] text-neutral-400">
+                    Confirmação de exclusão definitiva
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => setIsNewModalOpen(false)}
-                className="text-neutral-500 hover:text-white transition"
+                disabled={isDeletingAula}
+                onClick={() => setDeletingAulaConfirmItem(null)}
+                className="text-neutral-500 hover:text-white transition disabled:opacity-50"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleCreateAula} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-neutral-400 uppercase tracking-wider mb-1">
-                  Nome Completo do Aluno / Visitante *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.nome}
-                  onChange={(e) => setFormData({ ...formData, nome: e.target.value })}
-                  placeholder="Ex: Carlos Silva"
-                  className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-orange-500"
-                />
-              </div>
+            <div className="space-y-3 text-xs text-neutral-300">
+              <p className="text-neutral-300">
+                Tem certeza que deseja remover este agendamento de aula experimental?
+              </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-neutral-400 uppercase tracking-wider mb-1">
-                    WhatsApp *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.whatsapp}
-                    onChange={(e) => setFormData({ ...formData, whatsapp: e.target.value })}
-                    placeholder="(11) 99999-9999"
-                    className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-orange-500"
-                  />
+              <div className="bg-neutral-900/90 border border-neutral-800 rounded-xl p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-neutral-400 text-[11px]">Aluno / Visitante:</span>
+                  <span className="font-bold text-white uppercase truncate max-w-[200px]">
+                    {deletingAulaConfirmItem.nome}
+                  </span>
                 </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-neutral-400 uppercase tracking-wider mb-1">
-                    E-mail (opcional)
-                  </label>
-                  <input
-                    type="email"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    placeholder="email@exemplo.com"
-                    className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-orange-500"
-                  />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-neutral-400 text-[11px]">Turma:</span>
+                  <span className="text-orange-400 font-semibold truncate max-w-[200px]">
+                    {deletingAulaConfirmItem.turma || 'Turma Geral'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-neutral-400 text-[11px]">Data e Horário:</span>
+                  <span className="text-neutral-200">
+                    {deletingAulaConfirmItem.dataAula || 'Data não def.'} às {deletingAulaConfirmItem.horario || '—'}
+                  </span>
+                </div>
+                {deletingAulaConfirmItem.whatsapp && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-400 text-[11px]">WhatsApp:</span>
+                    <span className="text-neutral-300">{deletingAulaConfirmItem.whatsapp}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-neutral-400 text-[11px]">Status:</span>
+                  <span className="font-bold text-amber-400">{deletingAulaConfirmItem.status}</span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-neutral-400 uppercase tracking-wider mb-1">
-                    Turma / Modalidade
-                  </label>
-                  <select
-                    value={formData.turma}
-                    onChange={(e) => setFormData({ ...formData, turma: e.target.value })}
-                    className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-orange-500 cursor-pointer"
-                  >
-                    {turmas.map((t) => (
-                      <option key={t.id} value={t.nome} className="bg-neutral-900">
-                        {t.nome}
-                      </option>
-                    ))}
-                    {turmas.length === 0 && (
-                      <option value="Geral" className="bg-neutral-900">
-                        Geral
-                      </option>
-                    )}
-                  </select>
-                </div>
+              <p className="text-[11px] text-red-400/90 bg-red-500/10 border border-red-500/20 p-2.5 rounded-xl">
+                ⚠️ Esta ação removerá o agendamento do banco de dados e do calendário da academia de forma permanente.
+              </p>
+            </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-neutral-400 uppercase tracking-wider mb-1">
-                    Data da Aula *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={formData.dataAula}
-                    onChange={(e) => setFormData({ ...formData, dataAula: e.target.value })}
-                    className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-orange-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-neutral-400 uppercase tracking-wider mb-1">
-                    Horário *
-                  </label>
-                  <input
-                    type="time"
-                    required
-                    value={formData.horario}
-                    onChange={(e) => setFormData({ ...formData, horario: e.target.value })}
-                    className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-orange-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-neutral-400 uppercase tracking-wider mb-1">
-                  Observações / Experiência Prévia
-                </label>
-                <textarea
-                  rows={3}
-                  value={formData.observacoes}
-                  onChange={(e) => setFormData({ ...formData, observacoes: e.target.value })}
-                  placeholder="Ex: Já treinou Judô, quer conhecer o Jiu-Jitsu..."
-                  className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-orange-500 resize-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-neutral-800">
-                <button
-                  type="button"
-                  onClick={() => setIsNewModalOpen(false)}
-                  className="bg-neutral-900 hover:bg-neutral-800 text-neutral-400 font-bold py-2.5 px-4 rounded-xl text-xs uppercase tracking-wider transition cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white font-bold py-2.5 px-5 rounded-xl text-xs uppercase tracking-wider transition shadow-lg cursor-pointer"
-                >
-                  Salvar Agendamento
-                </button>
-              </div>
-            </form>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingAula}
+                onClick={() => setDeletingAulaConfirmItem(null)}
+                className="bg-neutral-800 hover:bg-neutral-750 disabled:opacity-50 text-neutral-300 font-extrabold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingAula}
+                onClick={handleConfirmDeleteAula}
+                className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-extrabold text-xs py-2.5 px-5 rounded-xl transition shadow-lg shadow-red-600/30 cursor-pointer flex items-center gap-2"
+              >
+                {isDeletingAula ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    Excluindo...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" />
+                    Sim, Excluir Agendamento
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

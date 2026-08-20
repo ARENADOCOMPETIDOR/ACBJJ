@@ -6980,6 +6980,100 @@ router.post(['/live-streams/delete', '/live_streams/delete'], requireAdmin, asyn
   }
 });
 
+// --- AULAS EXPERIMENTAIS ENDPOINTS ---
+router.get(['/aulas-experimentais', '/aulas_experimentais'], async (req: Request, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      const records = await db.select().from(schema.aulasExperimentais);
+      const list = records.map((r) => (r.rawAula as any) || {
+        id: r.id,
+        nome: r.nome,
+        email: r.email,
+        telefone: r.telefone,
+        whatsapp: r.telefone,
+        turma: r.turmaId,
+        dataAula: r.data,
+        status: r.status,
+        observacoes: r.observacoes,
+      });
+      return res.json({ success: true, aulasExperimentais: list });
+    }
+    res.json({ success: true, aulasExperimentais: [] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch aulas experimentais', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post(['/aulas-experimentais/save', '/aulas_experimentais/save'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const aula = req.body?.aula || req.body;
+    if (!aula || !aula.id) {
+      return res.status(400).json({ error: 'Aula experimental data with id is required' });
+    }
+    const id = String(aula.id);
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.aulasExperimentais).values({
+        id,
+        nome: aula.nome || 'Visitante',
+        email: aula.email || null,
+        telefone: aula.whatsapp || aula.telefone || null,
+        turmaId: aula.turma || aula.turmaId ? String(aula.turma || aula.turmaId) : null,
+        data: aula.dataAula || aula.data || null,
+        status: aula.status || 'Pendente',
+        observacoes: aula.observacoes || null,
+        rawAula: typeof aula === 'object' ? aula : { val: aula },
+      }).onConflictDoUpdate({
+        target: schema.aulasExperimentais.id,
+        set: {
+          nome: aula.nome || 'Visitante',
+          email: aula.email || null,
+          telefone: aula.whatsapp || aula.telefone || null,
+          turmaId: aula.turma || aula.turmaId ? String(aula.turma || aula.turmaId) : null,
+          data: aula.dataAula || aula.data || null,
+          status: aula.status || 'Pendente',
+          observacoes: aula.observacoes || null,
+          rawAula: typeof aula === 'object' ? aula : { val: aula },
+        },
+      });
+    }
+    res.json({ success: true, aula });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save aula experimental', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.delete(['/aulas-experimentais/:id', '/aulas_experimentais/:id', '/aulas-experimentais/delete', '/aulas_experimentais/delete'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = req.params.id || req.query.id || req.body?.id;
+    const id = rawId ? String(rawId).trim() : '';
+    if (!id) {
+      return res.status(400).json({ error: 'ID da aula experimental é obrigatório para exclusão' });
+    }
+    if (isDatabaseUrlConfigured) {
+      await db.delete(schema.aulasExperimentais).where(eq(schema.aulasExperimentais.id, id));
+    }
+    res.json({ success: true, id, message: 'Aula experimental excluída com sucesso' });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete aula experimental', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post(['/aulas-experimentais/delete', '/aulas_experimentais/delete'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = req.body?.id || req.query?.id;
+    const id = rawId ? String(rawId).trim() : '';
+    if (!id) {
+      return res.status(400).json({ error: 'ID da aula experimental é obrigatório para exclusão' });
+    }
+    if (isDatabaseUrlConfigured) {
+      await db.delete(schema.aulasExperimentais).where(eq(schema.aulasExperimentais.id, id));
+    }
+    res.json({ success: true, id, message: 'Aula experimental excluída com sucesso' });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete aula experimental', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
 // --- TERMINAL PRESENÇA LAYOUT CONFIG ENDPOINTS ---
 router.get('/terminal-layout', async (req: Request, res: Response) => {
   try {

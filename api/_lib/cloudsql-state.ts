@@ -199,7 +199,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       });
     }
 
-    if (aulasRows && aulasRows.length > 0) {
+    if (aulasRows) {
       state.aulasExperimentais = aulasRows.map((r: any) => r.rawAula || {
         id: r.id,
         nome: r.nome,
@@ -209,6 +209,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         dataAula: r.data,
         status: r.status,
       });
+    } else {
+      state.aulasExperimentais = [];
     }
 
     if (checkinsRows && checkinsRows.length > 0) {
