@@ -1,0 +1,3815 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno } from '../types';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, XCircle, Menu, X, Shield, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap } from 'lucide-react';
+import PublicidadeCarousel from './PublicidadeCarousel';
+import CarteirinhaCard from './CarteirinhaCard';
+import VideosPane from './VideosPane';
+import CertificadosPane from './CertificadosPane';
+import GamificacaoPane from './GamificacaoPane';
+import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
+import { calculateGamificationProfile } from '../utils/gamificationEngine';
+import { getCarteirinhaConfig, getUserCarteirinhaData } from '../utils/carteirinhaUtils';
+import { getStudentClassesForToday, getSaoPauloDateInfo, parseScheduleDayIndices, validateStudentCheckinWindow } from '../utils/scheduleUtils';
+import { maskPhone, formatDateBR } from '../utils/formatters';
+import { processAndResizeUploadedImage } from '../utils/imageUtils';
+import {
+  getUserScopedNotifications,
+  getUserUnreadCount,
+  markUserNotifsAsRead,
+  deleteUserNotification,
+  deleteAllUserNotifications,
+  getUserKey,
+  getPendingWelcomeMessagesForUser,
+  getPendingPersistentNoticesForUser,
+  recordNotificationReceipt,
+} from '../utils/notificationUtils';
+import { isAlunoOperacional } from '../utils/operationalEligibility';
+import { formatProfessorDisplayName } from '../utils/professorUtils';
+import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
+
+export function formatDiasSemana(diasStr: string): string {
+  if (!diasStr) return '';
+  const dias = diasStr.split(', ');
+  const formattedDays = dias.map(d => d.replace('-feira', ''));
+  if (formattedDays.length === 1) return diasStr; // Keep full name if only 1 day, e.g. "Segunda-feira"
+  const lastDay = formattedDays[formattedDays.length - 1];
+  const otherDays = formattedDays.slice(0, -1);
+  return `${otherDays.join(', ')} e ${lastDay}`;
+}
+
+
+const getSharedRankFreq = (index: number, list: Student[]) => {
+  if (index === 0) return 1;
+  let rank = 1;
+  for (let i = 1; i <= index; i++) {
+    const prevVal = list[i-1]?.checkins?.length || 0;
+    const currVal = list[i]?.checkins?.length || 0;
+    if (currVal < prevVal) {
+      rank = i + 1;
+    }
+  }
+  return rank;
+};
+
+interface AlunoAreaProps {
+  user: User;
+  alunos: Student[];
+  provasEnviadas: SentExam[];
+  noticias: NewsItem[];
+  videos: VideoItem[];
+  certificados: CertificateItem[];
+  notificacoes: Notification[];
+  carouselFotos: string[];
+  carouselPaginas?: string[];
+  onSolicitarCheckin: () => void;
+  onSubmitProvaRespostas: (provaId: number, respostas: { [questionIndex: number]: string }) => void;
+  onOpenParabensModal: (alunoId: number) => void;
+  trainingSchedules?: TrainingSchedule[];
+  checkinsPendentes: CheckinRequest[];
+  checkinsConfirmados: CheckinRequest[];
+  themeClasses?: any;
+  publicidades?: PublicidadeItem[];
+  justificativasFaltas?: JustificativaFalta[];
+  onAddJustificativa?: (
+    alunoId: number,
+    alunoNome: string,
+    data: string,
+    motivo: string,
+    turma?: string,
+    horario?: string,
+    professorNome?: string,
+    status?: 'pendente' | 'aprovada' | 'rejeitada'
+  ) => void;
+  onSaveProfile?: (updatedUser: User) => void;
+  usuarios?: User[];
+  publicidadePosicao?: 'topo' | 'meio' | 'fim';
+  onOpenAiCentral?: () => void;
+  liveStreams?: LiveStreamItem[];
+  onUpdateLiveStreams?: (streams: LiveStreamItem[]) => void;
+  turmas?: ClassUnit[];
+  confrontoCampeonatos?: any[];
+  onAddNotification?: (texto: string, para: string) => void;
+  onAtualizarNotificacao?: (notif: Notification) => void;
+  onRemoverNotificacao?: (id: string) => void;
+  onRemoverVariasNotificacoes?: (ids: string[]) => void;
+  contratosOficiais?: OfficialContract[];
+  aceitesContratos?: ContractAcceptanceRecord[];
+  studentDocuments?: StudentDocumentItem[];
+  onSaveDocument?: (doc: StudentDocumentItem) => void;
+  onDeleteDocument?: (id: string) => void;
+  onApproveDocument?: (docId: string, aprovadoPor: string) => void;
+  onRejectDocument?: (docId: string, motivo: string) => void;
+  onRequestDocument?: (alunoId: number, tipoDoc: string, categoria: CategoriaDocumentoAluno, obrigatorio: boolean, instrucoes?: string, dataLimite?: string) => void;
+  onRegistrarCliquePublicidade?: (id: string, pagina: string) => void;
+  onRegistrarVisualizacaoPublicidade?: (id: string) => void;
+}
+
+export default function AlunoArea({
+  user,
+  alunos,
+  provasEnviadas,
+  noticias,
+  videos,
+  certificados,
+  contratosOficiais = [],
+  aceitesContratos = [],
+  studentDocuments = [],
+  onSaveDocument = () => {},
+  onDeleteDocument,
+  onApproveDocument,
+  onRejectDocument,
+  onRequestDocument,
+  notificacoes,
+  carouselFotos,
+  carouselPaginas = ['inicio'],
+  onSolicitarCheckin,
+  onSubmitProvaRespostas,
+  onOpenParabensModal,
+  trainingSchedules = [],
+  checkinsPendentes = [],
+  checkinsConfirmados = [],
+  themeClasses,
+  publicidades = [],
+  justificativasFaltas = [],
+  onAddJustificativa,
+  onSaveProfile,
+  usuarios = [],
+  publicidadePosicao = 'topo',
+  onOpenAiCentral,
+  liveStreams = [],
+  onUpdateLiveStreams,
+  turmas = [],
+  confrontoCampeonatos = [],
+  onAddNotification,
+  onAtualizarNotificacao,
+  onRemoverNotificacao,
+  onRemoverVariasNotificacoes,
+  onRegistrarCliquePublicidade,
+  onRegistrarVisualizacaoPublicidade,
+}: AlunoAreaProps) {
+  const [activeTab, setActiveTab] = useState<'inicio' | 'documentos' | 'provas' | 'competicao' | 'gamificacao' | 'rankingPresenca' | 'aniversariantes' | 'noticias' | 'videos' | 'certificados' | 'notificacoes' | 'cadastro' | 'carteira' | 'historicoPresencas'>('inicio');
+  const [minhasPresencas, setMinhasPresencas] = useState<any[]>([]);
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showBellNotificationsModal, setShowBellNotificationsModal] = useState(false);
+  const [showNoClassAlertModal, setShowNoClassAlertModal] = useState(false);
+  const [showCheckinBlockedModal, setShowCheckinBlockedModal] = useState(false);
+  const [showCheckinExpiredModal, setShowCheckinExpiredModal] = useState(false);
+  const [blockedModalDetails, setBlockedModalDetails] = useState<{ earliestTime: string; windowStartTime: string; windowEndTime?: string; userClickedTime: string } | null>(null);
+  const [expiredModalDetails, setExpiredModalDetails] = useState<{ classTime: string; windowEndTime: string; userClickedTime: string } | null>(null);
+
+  const [notifStateVersion, setNotifStateVersion] = useState(0);
+  const [confirmDeleteNotifId, setConfirmDeleteNotifId] = useState<string | null>(null);
+  const [showConfirmDeleteAllNotifs, setShowConfirmDeleteAllNotifs] = useState(false);
+
+  const studentUserKey = getUserKey(user);
+  const personalNotifications = getUserScopedNotifications(notificacoes, user, false, alunos);
+  const unreadCount = getUserUnreadCount(notificacoes, user, alunos);
+
+  // Pending welcome message for first-time or unread welcome
+  const pendingWelcomeList = useMemo(() => {
+    return getPendingWelcomeMessagesForUser(notificacoes, user, alunos);
+  }, [notificacoes, user, alunos, notifStateVersion]);
+
+  const [activeWelcomeModal, setActiveWelcomeModal] = useState<Notification | null>(null);
+
+  useEffect(() => {
+    if (pendingWelcomeList.length > 0 && !activeWelcomeModal) {
+      setActiveWelcomeModal(pendingWelcomeList[0]);
+    }
+  }, [pendingWelcomeList]);
+
+  const handleDismissWelcomeModal = (welcomeNotif: Notification) => {
+    recordNotificationReceipt(notificacoes, welcomeNotif.id, user, 'lido');
+    markUserNotifsAsRead(studentUserKey, [welcomeNotif.id]);
+    if (onAtualizarNotificacao) {
+      const updated = notificacoes.find((n) => n.id === welcomeNotif.id);
+      if (updated) onAtualizarNotificacao(updated);
+    }
+    if (user && !user.primeiroLoginRealizado) {
+      const updatedUser: User = {
+        ...user,
+        primeiroLoginRealizado: true,
+        dataPrimeiroLogin: user.dataPrimeiroLogin || new Date().toISOString(),
+      };
+      if (onSaveProfile) onSaveProfile(updatedUser);
+    }
+    setActiveWelcomeModal(null);
+    setNotifStateVersion((v) => v + 1);
+  };
+
+  // Active student matching the logged in user with robust fallback
+  const userCpfClean = user.cpf ? user.cpf.replace(/\D/g, '') : '';
+  const foundStudent = alunos.find((a) => {
+    if (a.usuarioId != null && user.id != null && (String(a.usuarioId) === String(user.id) || Number(a.usuarioId) === Number(user.id))) return true;
+    if (a.id != null && user.id != null && (String(a.id) === String(user.id) || Number(a.id) === Number(user.id))) return true;
+    if (userCpfClean && a.cpf) {
+      const aCpfClean = a.cpf.replace(/\D/g, '');
+      if (aCpfClean && aCpfClean.length >= 6 && aCpfClean === userCpfClean) return true;
+    }
+    if (a.email && user.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
+    return false;
+  });
+  const currentStudent: Student = foundStudent || {
+    id: user.id || 0,
+    usuarioId: user.id || null,
+    nome: user.nome || 'Aluno',
+    email: user.email || '',
+    whatsapp: user.whatsapp || '',
+    faixa: user.faixa || 'Faixa Branca',
+    graus: 0,
+    checkins: [],
+    pontosCompeticao: 0,
+    notaAvaliacao: null,
+    mediaGeral: 10,
+    medalhasOuro: 0,
+    medalhasPrata: 0,
+    medalhasBronze: 0,
+    ativo: true,
+    idade: 20,
+    dataNascimento: user.dataNascimento || '',
+    cpf: user.cpf || '',
+    endereco: user.endereco || '',
+    tipoSangue: user.tipoSangue || 'A+',
+    alergico: user.alergico || 'Não',
+    contatoEmergenciaNome: user.contatoEmergenciaNome || '',
+    contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || '',
+    fotoPerfil: user.fotoPerfil || '',
+    professorResponsavelNome: user.professorResponsavelNome || '',
+    dataInicioTreino: user.dataInicioTreino || '',
+    historicoProvas: [],
+    historicoGraduacoes: [],
+  };
+
+  useEffect(() => {
+    if (activeTab === 'notificacoes') {
+      markUserNotifsAsRead(studentUserKey, personalNotifications.map((n) => n.id));
+      setNotifStateVersion((v) => v + 1);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const fetchMinhasPresencas = async () => {
+      try {
+        const res = await fetch(`/api/cloudsql/presencas?limit=500`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.presencas)) {
+            const myUserCpfClean = user.cpf ? user.cpf.replace(/\D/g, '') : '';
+            const filtered = json.presencas.filter((p: any) => {
+              const uMatch = String(p.userId) === String(user.id) || String(p.uid) === String(user.id);
+              const aMatch = currentStudent && (String(p.alunoId) === String(currentStudent.id) || Number(p.alunoId) === Number(currentStudent.id));
+              const pCpfClean = p.cpf ? String(p.cpf).replace(/\D/g, '') : '';
+              const cpfMatch = Boolean(myUserCpfClean) && myUserCpfClean === pCpfClean && myUserCpfClean.length >= 6;
+              return uMatch || aMatch || cpfMatch;
+            });
+            setMinhasPresencas(filtered);
+          }
+        }
+      } catch (e) {}
+    };
+
+    fetchMinhasPresencas();
+
+    const handleSyncEvent = () => {
+      fetchMinhasPresencas();
+    };
+
+    window.addEventListener('arena_firestore_sync', handleSyncEvent);
+    window.addEventListener('storage', handleSyncEvent);
+
+    return () => {
+      window.removeEventListener('arena_firestore_sync', handleSyncEvent);
+      window.removeEventListener('storage', handleSyncEvent);
+    };
+  }, [activeTab, user.id, user.cpf, currentStudent?.id]);
+
+  
+  // PDF Viewer states
+  const [pdfViewerUrl, setPdfViewerUrl] = useState<string | null>(null);
+  const [pdfViewerTitle, setPdfViewerTitle] = useState<string>('');
+
+  const [currentSlide, setCurrentSlide] = useState(0);
+  const [justifyingDate, setJustifyingDate] = useState<string | null>(null);
+  const [blockingJustificationText, setBlockingJustificationText] = useState('');
+
+  // Helper to format professor / instrutor names cleanly and ensure Administrador becomes PROFESSOR YURI CRUZ
+  const formatProfName = (pName?: string) => {
+    if (!pName || pName.trim() === '') return 'PROFESSOR YURI CRUZ';
+    let clean = pName.trim().toUpperCase();
+    clean = clean.replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI');
+    if (clean.includes('ADMINISTRADOR') || clean === 'ADMIN') {
+      return 'PROFESSOR YURI CRUZ';
+    }
+    if (clean === 'YURI' || clean === 'YURI CRUZ') {
+      return 'PROFESSOR YURI CRUZ';
+    }
+    return formatProfessorDisplayName(clean, 'PROFESSOR YURI CRUZ').toUpperCase();
+  };
+
+  // Helper to check if a specific day is an eligible class day for the current student
+  const isStudentClassDay = React.useCallback(
+    (targetDate: Date) => {
+      if (!currentStudent) return { hasClass: false, turmaName: '', horario: '', professor: '' };
+
+      const dSpInfo = getSaoPauloDateInfo(targetDate);
+      const dayName = dSpInfo.dayName;
+      const dayOfWeek = dSpInfo.dayOfWeek;
+
+      // 1. Direct days configured on student record (e.g. "Segunda, Quarta e Sexta")
+      const directDays =
+        (currentStudent as any).diasAula ||
+        (currentStudent as any).dias ||
+        (currentStudent as any).diaSemana ||
+        (currentStudent as any).diasTreino ||
+        (user as any)?.diasAula ||
+        (user as any)?.diasTreino;
+
+      if (directDays) {
+        const parsedIndices = parseScheduleDayIndices(directDays);
+        if (
+          parsedIndices.has(dayOfWeek) ||
+          String(directDays).toLowerCase().includes(dayName.toLowerCase().replace('-feira', ''))
+        ) {
+          return {
+            hasClass: true,
+            turmaName: currentStudent.turma || 'Turma Cadastrada',
+            horario: (currentStudent as any).horario || 'Horário Oficial',
+            professor: currentStudent.professorResponsavelNome || '',
+          };
+        }
+      }
+
+      // 2. Student Turma Keys
+      const studentTurmaKeys = new Set<string>();
+      if (currentStudent.turmaId) studentTurmaKeys.add(String(currentStudent.turmaId).trim().toLowerCase());
+      if (currentStudent.turma) {
+        String(currentStudent.turma)
+          .split(/[,;/+&|]+/)
+          .forEach((p) => {
+            const trimmed = p.trim().toLowerCase();
+            if (trimmed) studentTurmaKeys.add(trimmed);
+          });
+      }
+      if (user.turmaId) studentTurmaKeys.add(String(user.turmaId).trim().toLowerCase());
+      if (user.turma) {
+        String(user.turma)
+          .split(/[,;/+&|]+/)
+          .forEach((p) => {
+            const trimmed = p.trim().toLowerCase();
+            if (trimmed) studentTurmaKeys.add(trimmed);
+          });
+      }
+
+      // Check if student is listed in any turma's enrolled student list
+      for (const t of turmas) {
+        if (!t) continue;
+        const enrolled = (t as any).alunos || (t as any).studentIds || (t as any).alunoIds;
+        if (Array.isArray(enrolled)) {
+          const isEnrolled = enrolled.some((al: any) => {
+            if (!al) return false;
+            const alId = String(
+              typeof al === 'object' ? al.id || al.alunoId || al.userId || '' : al
+            )
+              .trim()
+              .toLowerCase();
+            const sId = String(currentStudent.id).trim().toLowerCase();
+            const uId = String(user.id).trim().toLowerCase();
+            return alId && (alId === sId || alId === uId);
+          });
+          if (isEnrolled) {
+            if (t.id) studentTurmaKeys.add(String(t.id).trim().toLowerCase());
+            if (t.nome) studentTurmaKeys.add(String(t.nome).trim().toLowerCase());
+          }
+        }
+      }
+
+      // If no turma is associated with the student, they do not have unassigned mandatory class days
+      if (studentTurmaKeys.size === 0) {
+        return { hasClass: false, turmaName: '', horario: '', professor: '' };
+      }
+
+      // 3. Match against training schedules belonging to the student's turma(s)
+      for (const sched of trainingSchedules) {
+        if (!sched || sched.status === 'cancelado') continue;
+        const schedDayIndices = parseScheduleDayIndices(sched.diaSemana);
+        const dayMatches =
+          schedDayIndices.has(dayOfWeek) || (sched.diaSemana && sched.diaSemana.includes(dayName));
+        if (!dayMatches) continue;
+
+        const schedTurmaId = String((sched as any).turmaId || sched.nomeTurma || '').trim().toLowerCase();
+        const schedTurmaName = String(sched.nomeTurma || (sched as any).disciplina || '').trim().toLowerCase();
+
+        const isTurmaMatch =
+          (schedTurmaId && studentTurmaKeys.has(schedTurmaId)) ||
+          (schedTurmaName && studentTurmaKeys.has(schedTurmaName)) ||
+          Array.from(studentTurmaKeys).some(
+            (k) => (schedTurmaName && schedTurmaName.includes(k)) || (k && schedTurmaName.includes(k))
+          );
+
+        const linkedTurma = turmas.find(
+          (t) =>
+            (t && t.id && String(t.id).trim().toLowerCase() === schedTurmaId) ||
+            (t && t.nome && schedTurmaName && String(t.nome).trim().toLowerCase() === schedTurmaName)
+        );
+        const resolvedInstrutor = sched.instrutorNome || (sched as any).instrutor || (sched as any).instrutorResponsavelNome || linkedTurma?.instrutorNome || linkedTurma?.instrutorResponsavelNome || '';
+        const resolvedProf = sched.professorNome || (sched as any).professor || (sched as any).professorResponsavelNome || linkedTurma?.professorNome || linkedTurma?.professorResponsavelNome || currentStudent.professorResponsavelNome || '';
+
+        if (isTurmaMatch) {
+          return {
+            hasClass: true,
+            turmaName: sched.nomeTurma || currentStudent.turma || 'Turma Cadastrada',
+            horario: sched.horario || 'Horário Oficial',
+            professor: resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || ''),
+          };
+        }
+      }
+
+      // 4. Match against turmas list
+      for (const t of turmas) {
+        if (!t || t.status === 'cancelado' || (t as any).status === 'inativa') continue;
+        const tDayIndices = parseScheduleDayIndices(t.diaSemana || (t as any).dias);
+        const dayMatches = tDayIndices.has(dayOfWeek) || (t.diaSemana && t.diaSemana.includes(dayName));
+        if (!dayMatches) continue;
+
+        const tId = String(t.id).trim().toLowerCase();
+        const tNome = String(t.nome || '').trim().toLowerCase();
+
+        const resolvedInstrutor = t.instrutorNome || t.instrutorResponsavelNome || (t as any).instrutor || '';
+        const resolvedProf = t.professorNome || (t as any).professor || currentStudent.professorResponsavelNome || '';
+
+        const isTurmaMatch =
+          (tId && studentTurmaKeys.has(tId)) ||
+          (tNome && studentTurmaKeys.has(tNome)) ||
+          Array.from(studentTurmaKeys).some(
+            (k) => (tNome && tNome.includes(k)) || (k && tNome.includes(k))
+          );
+
+        if (isTurmaMatch) {
+          return {
+            hasClass: true,
+            turmaName: t.nome || currentStudent.turma || 'Turma Cadastrada',
+            horario: t.horario || 'Horário Oficial',
+            professor: resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || ''),
+          };
+        }
+      }
+
+      return { hasClass: false, turmaName: '', horario: '', professor: '' };
+    },
+    [currentStudent, user, trainingSchedules, turmas]
+  );
+
+  // Identify all past unconfirmed class dates for current student (Pending Absences)
+  const pendingAbsenceDates = React.useMemo(() => {
+    if (!currentStudent) return [];
+
+    const dates: { dateStr: string; turma: string; horario: string; professorNome: string }[] = [];
+    const spInfo = getSaoPauloDateInfo();
+    const todayStr = spInfo.dateStr;
+    const [tYear, tMonth, tDay] = todayStr.split('-').map(Number);
+    const baseToday = new Date(tYear, tMonth - 1, tDay, 12, 0, 0);
+
+    // Effective entry date in class/system - absences and pending items start ONLY from this date
+    const rawEntryDate =
+      currentStudent.dataInicioTreino ||
+      (currentStudent as any).dataAprovacao ||
+      (currentStudent as any).dataCadastro ||
+      (currentStudent as any).createdAt ||
+      user.dataInicioTreino ||
+      user.dataAprovacao ||
+      user.dataCadastro ||
+      user.createdAt ||
+      todayStr;
+    const effectiveApprovalDate = rawEntryDate.slice(0, 10);
+
+    // Search past dates up to 30 days back (yesterday back to 30 days ago), but never earlier than effective approval date
+    for (let i = 30; i >= 1; i--) {
+      const d = new Date(baseToday);
+      d.setDate(baseToday.getDate() - i);
+      const dSpInfo = getSaoPauloDateInfo(d);
+      const dateStr = dSpInfo.dateStr;
+
+      // Skip dates prior to effective account approval/creation date
+      if (dateStr < effectiveApprovalDate) {
+        continue;
+      }
+
+      // Check if student had class on this day (scoped strictly to student's own turma)
+      const classCheck = isStudentClassDay(d);
+
+      if (classCheck.hasClass) {
+        const hasCheckin =
+          (currentStudent.checkins || []).includes(dateStr) ||
+          checkinsConfirmados.some(
+            (c) =>
+              (String(c.alunoId) === String(currentStudent.id) ||
+                Number(c.alunoId) === Number(currentStudent.id)) &&
+              c.data === dateStr &&
+              (c.status === 'confirmado' || c.status === 'confirmada' || !c.status)
+          );
+        const hasPendingCheckin = checkinsPendentes.some(
+          (c) =>
+            (String(c.alunoId) === String(currentStudent.id) ||
+              Number(c.alunoId) === Number(currentStudent.id)) &&
+            c.data === dateStr
+        );
+        const hasJustification = justificativasFaltas.some(
+          (j) =>
+            (String(j.alunoId) === String(currentStudent.id) ||
+              Number(j.alunoId) === Number(currentStudent.id)) &&
+            j.data === dateStr
+        );
+
+        if (!hasCheckin && !hasPendingCheckin && !hasJustification) {
+          dates.push({
+            dateStr,
+            turma: classCheck.turmaName || 'Turma Geral',
+            horario: classCheck.horario || 'Horário Oficial',
+            professorNome: formatProfName(classCheck.professor || currentStudent.professorResponsavelNome),
+          });
+        }
+      }
+    }
+
+    return dates.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
+  }, [
+    currentStudent,
+    user,
+    isStudentClassDay,
+    checkinsConfirmados,
+    checkinsPendentes,
+    justificativasFaltas,
+  ]);
+  const [justificationReason, setJustificationReason] = useState('');
+
+  // Local profile states
+  const [nome, setNome] = useState(user.nome);
+  const [email, setEmail] = useState(user.email || '');
+  const [senha, setSenha] = useState(user.senha || '');
+  const [whatsapp, setWhatsapp] = useState(user.whatsapp || '');
+  const [cpf, setCpf] = useState(user.cpf || '');
+  const [dataNascimento, setDataNascimento] = useState(user.dataNascimento || '');
+  const [endereco, setEndereco] = useState(user.endereco || '');
+  const [tipoSangue, setTipoSangue] = useState(user.tipoSangue || '');
+  const [alergico, setAlergico] = useState(user.alergico || '');
+  const [contatoEmergenciaNome, setContatoEmergenciaNome] = useState(user.contatoEmergenciaNome || '');
+  const [contatoEmergenciaTelefone, setContatoEmergenciaTelefone] = useState(user.contatoEmergenciaTelefone || '');
+  const [foto, setFoto] = useState(user.fotoPerfil || '');
+  const [faixa, setFaixa] = useState(user.faixa || '');
+  const [profId, setProfId] = useState<number | ''>(user.professorResponsavelId || '');
+  const [profNome, setProfNome] = useState(user.professorResponsavelNome || '');
+
+  const prevUserIdRef = React.useRef(user.id);
+  React.useEffect(() => {
+    if (prevUserIdRef.current !== user.id) {
+      prevUserIdRef.current = user.id;
+      setNome(user.nome);
+      setEmail(user.email || '');
+      setSenha(user.senha || '');
+      setWhatsapp(user.whatsapp || '');
+      setCpf(user.cpf || '');
+      setDataNascimento(user.dataNascimento || '');
+      setEndereco(user.endereco || '');
+      setTipoSangue(user.tipoSangue || '');
+      setAlergico(user.alergico || '');
+      setContatoEmergenciaNome(user.contatoEmergenciaNome || '');
+      setContatoEmergenciaTelefone(user.contatoEmergenciaTelefone || '');
+      setFoto(user.fotoPerfil || '');
+      setFaixa(user.faixa || '');
+      setProfId(user.professorResponsavelId || '');
+      setProfNome(user.professorResponsavelNome || '');
+    }
+  }, [user.id]);
+
+  React.useEffect(() => {
+    if (carouselFotos.length <= 1) return;
+    const interval = setInterval(() => {
+      setCurrentSlide((prev) => (prev + 1) % carouselFotos.length);
+    }, 60000); // 1 minute transition
+    return () => clearInterval(interval);
+  }, [carouselFotos.length]);
+
+  const handlePrintCarteirinha = () => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert('⚠️ Por favor, permita pop-ups para gerar o documento da carteirinha.');
+      return;
+    }
+
+    const beltName = currentStudent?.faixa || user.faixa || 'Faixa Branca';
+    const isPreta = beltName.toLowerCase().includes('preta');
+    const isMarrom = beltName.toLowerCase().includes('marrom');
+    const isRoxa = beltName.toLowerCase().includes('roxa');
+    const isAzul = beltName.toLowerCase().includes('azul');
+    const isVerde = beltName.toLowerCase().includes('verde');
+    const isLaranja = beltName.toLowerCase().includes('laranja');
+    const isAmarela = beltName.toLowerCase().includes('amarela');
+    const isCinza = beltName.toLowerCase().includes('cinza');
+    const isBranca = beltName.toLowerCase().includes('branca');
+
+    let beltBg = 'background-color: #ffffff; color: #000000; border: 1px solid #ccc;';
+    let barBg = 'background-color: #000000;';
+    if (isPreta) { beltBg = 'background-color: #000000; color: #ffffff; border: 1px solid #333;'; barBg = 'background-color: #dc2626;'; }
+    else if (isMarrom) { beltBg = 'background-color: #5c3818; color: #ffffff;'; barBg = 'background-color: #000000;'; }
+    else if (isRoxa) { beltBg = 'background-color: #6b21a8; color: #ffffff;'; barBg = 'background-color: #000000;'; }
+    else if (isAzul) { beltBg = 'background-color: #1d4ed8; color: #ffffff;'; barBg = 'background-color: #000000;'; }
+    else if (isVerde) { beltBg = 'background-color: #047857; color: #ffffff;'; barBg = 'background-color: #000000;'; }
+    else if (isLaranja) { beltBg = 'background-color: #f97316; color: #ffffff;'; barBg = 'background-color: #000000;'; }
+    else if (isAmarela) { beltBg = 'background-color: #facc15; color: #000000;'; barBg = 'background-color: #000000;'; }
+    else if (isCinza) { beltBg = 'background-color: #737373; color: #ffffff;'; barBg = 'background-color: #000000;'; }
+    else if (isBranca) { beltBg = 'background-color: #ffffff; color: #000000; border: 1px solid #bbb;'; barBg = 'background-color: #000000;'; }
+
+    const studentReg = (() => {
+      const index = alunos.findIndex(a => a.id === currentStudent?.id);
+      const orderNo = index !== -1 ? index + 1 : 1;
+      return `ACBJJ2026${String(orderNo).padStart(3, '0')}`;
+    })();
+
+    const photoHtml = foto 
+      ? `<img src="${foto}" style="width: 100%; height: 100%; object-fit: cover;" />`
+      : `<div style="font-size: 32px; color: #444; text-align: center; line-height: 80px;">🥋</div>`;
+
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>Carteira Virtual ACBJJ - ${user.nome}</title>
+          <style>
+            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&family=JetBrains+Mono:wght@700&display=swap');
+            
+            body {
+              margin: 0;
+              padding: 40px;
+              display: flex;
+              justify-content: center;
+              align-items: center;
+              background-color: #0a0a0a;
+              font-family: 'Inter', sans-serif;
+              color: #ffffff;
+            }
+
+            .card {
+              width: 480px;
+              height: 300px;
+              background: linear-gradient(135deg, #0f0f0f 0%, #1c1c1c 100%);
+              border: 1px solid #333;
+              border-radius: 16px;
+              padding: 20px;
+              box-sizing: border-box;
+              display: flex;
+              flex-direction: column;
+              justify-content: space-between;
+              position: relative;
+              box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+              overflow: hidden;
+            }
+
+            .card::before {
+              content: '';
+              position: absolute;
+              inset: 0;
+              border: 2px solid rgba(249, 115, 22, 0.1);
+              border-radius: 16px;
+              pointer-events: none;
+            }
+
+            .header {
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+            }
+
+            .logo-area {
+              display: flex;
+              align-items: center;
+              gap: 10px;
+            }
+
+            .logo-icon {
+              width: 36px;
+              height: 36px;
+              background: linear-gradient(135deg, #f97316 0%, #dc2626 100%);
+              border-radius: 8px;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              font-size: 18px;
+              color: white;
+              font-weight: bold;
+            }
+
+            .logo-text h4 {
+              margin: 0;
+              font-size: 11px;
+              font-weight: 900;
+              letter-spacing: 2px;
+            }
+
+            .logo-text span {
+              margin: 0;
+              font-size: 8px;
+              color: #888;
+              font-weight: bold;
+            }
+
+            .status-badge {
+              font-size: 8px;
+              background-color: rgba(16, 185, 129, 0.15);
+              color: #10b981;
+              border: 1px solid rgba(16, 185, 129, 0.3);
+              padding: 4px 8px;
+              border-radius: 99px;
+              font-weight: bold;
+              letter-spacing: 1px;
+            }
+
+            .content {
+              display: flex;
+              gap: 15px;
+              align-items: center;
+              margin: auto 0;
+            }
+
+            .photo {
+              width: 80px;
+              height: 80px;
+              border-radius: 8px;
+              border: 2px solid #333;
+              background-color: #111;
+              overflow: hidden;
+              flex-shrink: 0;
+            }
+
+            .metadata {
+              display: flex;
+              flex-direction: column;
+              gap: 8px;
+              flex-grow: 1;
+              min-width: 0;
+            }
+
+            .meta-item {
+              display: flex;
+              flex-direction: column;
+            }
+
+            .meta-label {
+              font-size: 7px;
+              color: #666;
+              font-weight: bold;
+              text-transform: uppercase;
+              letter-spacing: 1px;
+            }
+
+            .meta-val {
+              font-size: 13px;
+              font-weight: 900;
+              color: #fff;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+
+            .meta-val.reg {
+              color: #f97316;
+              font-family: 'JetBrains Mono', monospace;
+              font-size: 11px;
+            }
+
+            .meta-val.prof {
+              color: #ccc;
+              font-size: 11px;
+            }
+
+            .grid {
+              display: grid;
+              grid-template-columns: 1fr 1fr;
+              gap: 10px;
+            }
+
+            .footer {
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              border-top: 1px solid #222;
+              padding-top: 10px;
+            }
+
+            .validity-val {
+              font-size: 9px;
+              font-weight: bold;
+              color: #ccc;
+            }
+
+            .belt {
+              height: 24px;
+              border-radius: 4px;
+              padding: 0 36px 0 10px;
+              display: flex;
+              align-items: center;
+              justify-content: flex-start;
+              font-family: 'JetBrains Mono', monospace;
+              font-size: 9px;
+              font-weight: 900;
+              text-transform: uppercase;
+              letter-spacing: 0.5px;
+              width: fit-content;
+              min-width: 115px;
+              max-width: 210px;
+              white-space: nowrap;
+              position: relative;
+              box-sizing: border-box;
+              ${beltBg}
+            }
+
+            .belt-bar {
+              position: absolute;
+              right: 0;
+              top: 0;
+              bottom: 0;
+              width: 32px;
+              ${barBg}
+              display: flex;
+              align-items: center;
+              justify-content: center;
+            }
+
+            .belt-stripe {
+              display: flex;
+              gap: 2px;
+            }
+
+            .stripe {
+              width: 2px;
+              height: 12px;
+              background-color: #fff;
+            }
+
+            @media print {
+              body {
+                background-color: #ffffff;
+                padding: 0;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                height: 100vh;
+              }
+              .card {
+                box-shadow: none;
+                border: 1px solid #111;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+              }
+              .no-print {
+                display: none;
+              }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="header">
+              <div class="logo-area">
+                <div class="logo-icon">🛡️</div>
+                <div class="logo-text">
+                  <h4>ARENA DO COMPETIDOR</h4>
+                  <span>ID DA ACADEMIA: #9240</span>
+                </div>
+              </div>
+              <div class="status-badge">● ATIVO</div>
+            </div>
+
+            <div class="content">
+              <div class="photo">
+                ${photoHtml}
+              </div>
+              <div class="metadata">
+                <div class="meta-item">
+                  <span class="meta-label">Atleta</span>
+                  <span class="meta-val">${user.nome}</span>
+                </div>
+                <div class="grid">
+                  <div class="meta-item">
+                    <span class="meta-label">Registro ACBJJ</span>
+                    <span class="meta-val reg">${studentReg}</span>
+                  </div>
+                  <div class="meta-item">
+                    <span class="meta-label">Professor</span>
+                    <span class="meta-val prof">${currentStudent?.professorResponsavelNome || 'Mestre Arena'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="footer">
+              <div class="meta-item">
+                <span class="meta-label">Validade</span>
+                <span class="validity-val">DEZ/2026</span>
+              </div>
+              <div class="belt">
+                <span>${beltName.replace('Faixa ', '')}</span>
+                <div class="belt-bar">
+                  <div class="belt-stripe">
+                    <div class="stripe"></div>
+                    <div class="stripe"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          
+          <script>
+            window.onload = function() {
+              setTimeout(function() {
+                window.print();
+              }, 500);
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
+
+  const getStartTime = (horario: string): { hour: number; minute: number } | null => {
+    const match = horario.match(/(\d{1,2}):(\d{2})/);
+    if (match) {
+      return {
+        hour: parseInt(match[1], 10),
+        minute: parseInt(match[2], 10),
+      };
+    }
+    return null;
+  };
+
+  const handleCheckinClick = () => {
+    const spInfo = getSaoPauloDateInfo();
+    const hojeStr = spInfo.dateStr;
+
+    // Duplicate verification
+    const isAlreadyConfirmed =
+      (Array.isArray(currentStudent.checkins) && currentStudent.checkins.includes(hojeStr)) ||
+      checkinsConfirmados.some(
+        (c) =>
+          ((String(c.alunoId) === String(currentStudent.id) || Number(c.alunoId) === Number(currentStudent.id)) ||
+           (String(c.userId) === String(user.id) || String(c.userId) === String(currentStudent.id)) ||
+           c.id === `chk-aluno-${currentStudent.id}-${hojeStr}`) &&
+          c.data === hojeStr &&
+          (c.status === 'confirmado' || c.status === 'confirmada')
+      ) ||
+      minhasPresencas.some(
+        (p) =>
+          (p.data === hojeStr || (p.dataHora && String(p.dataHora).startsWith(hojeStr))) &&
+          (p.status === 'confirmada' || p.status === 'confirmado')
+      );
+
+    if (isAlreadyConfirmed) {
+      alert('Sua presença de hoje já foi confirmada nos registros oficiais.');
+      return;
+    }
+
+    const isAlreadyPending =
+      checkinsPendentes.some(
+        (c) =>
+          ((String(c.alunoId) === String(currentStudent.id) || Number(c.alunoId) === Number(currentStudent.id)) ||
+           (String(c.userId) === String(user.id) || String(c.userId) === String(currentStudent.id)) ||
+           c.id === `chk-aluno-${currentStudent.id}-${hojeStr}`) &&
+          c.data === hojeStr &&
+          (c.status === 'pendente' || !c.status)
+      ) ||
+      minhasPresencas.some(
+        (p) =>
+          (p.data === hojeStr || (p.dataHora && String(p.dataHora).startsWith(hojeStr))) &&
+          (p.status === 'pendente' || p.status === 'aguardando' || !p.status)
+      );
+
+    if (isAlreadyPending) {
+      alert('Você já possui uma presença registrada para hoje (na portaria ou no aplicativo) aguardando homologação do professor.');
+      return;
+    }
+
+    const userTimeStr = spInfo.timeStr.substring(0, 5); // HH:mm
+    const windowValidation = validateStudentCheckinWindow(
+      currentStudent,
+      user,
+      trainingSchedules,
+      turmas
+    );
+
+    if (!windowValidation.allowed) {
+      if (windowValidation.status === 'BEFORE_WINDOW') {
+        setBlockedModalDetails({
+          earliestTime: windowValidation.classTimeStr || '--:--',
+          windowStartTime: windowValidation.windowStartStr || '--:--',
+          windowEndTime: windowValidation.windowEndStr || '--:--',
+          userClickedTime: userTimeStr,
+        });
+        setShowCheckinBlockedModal(true);
+        return;
+      }
+      if (windowValidation.status === 'AFTER_WINDOW') {
+        setExpiredModalDetails({
+          classTime: windowValidation.classTimeStr || '--:--',
+          windowEndTime: windowValidation.windowEndStr || '--:--',
+          userClickedTime: userTimeStr,
+        });
+        setShowCheckinExpiredModal(true);
+        return;
+      }
+      // NO_CLASS
+      setShowNoClassAlertModal(true);
+      return;
+    }
+
+    onSolicitarCheckin();
+  };
+
+  // SÃO PAULO DATE INFO & UNIFIED PRESENCE SETS
+  const spTodayInfo = getSaoPauloDateInfo();
+  const hojeStr = spTodayInfo.dateStr;
+  const anoAtual = parseInt(hojeStr.split('-')[0], 10);
+  const mesAtualNum = parseInt(hojeStr.split('-')[1], 10);
+
+  // Set of all unique confirmed dates across all sources for currentStudent
+  const allUniqueConfirmedDates = React.useMemo(() => {
+    const dates = new Set<string>();
+    if (!currentStudent) return dates;
+
+    if (Array.isArray(currentStudent.checkins)) {
+      currentStudent.checkins.forEach((d) => {
+        if (d && typeof d === 'string') dates.add(d);
+      });
+    }
+
+    checkinsConfirmados.forEach((c) => {
+      const isStudentMatch =
+        (String(c.alunoId) === String(currentStudent.id) || Number(c.alunoId) === Number(currentStudent.id)) ||
+        (String(c.userId) === String(user.id) || String(c.userId) === String(currentStudent.id));
+      if (isStudentMatch && (c.status === 'confirmado' || c.status === 'confirmada') && c.data) {
+        dates.add(c.data);
+      }
+    });
+
+    minhasPresencas.forEach((p) => {
+      const isStudentMatch =
+        (String(p.alunoId) === String(currentStudent.id) || Number(p.alunoId) === Number(currentStudent.id)) ||
+        (String(p.userId) === String(user.id) || String(p.userId) === String(currentStudent.id));
+      if (isStudentMatch && (p.status === 'confirmado' || p.status === 'confirmada' || !p.status)) {
+        const dStr = p.data || (p.dataHora ? String(p.dataHora).slice(0, 10) : '');
+        if (dStr) dates.add(dStr);
+      }
+    });
+
+    return dates;
+  }, [currentStudent, checkinsConfirmados, minhasPresencas, user.id]);
+
+  // Set of approved justification dates
+  const approvedJustificationDates = React.useMemo(() => {
+    const dates = new Set<string>();
+    if (!currentStudent) return dates;
+    justificativasFaltas.forEach((j) => {
+      if (
+        (String(j.alunoId) === String(currentStudent.id) || Number(j.alunoId) === Number(currentStudent.id)) &&
+        j.status === 'aprovada' &&
+        j.data
+      ) {
+        dates.add(j.data);
+      }
+    });
+    return dates;
+  }, [currentStudent, justificativasFaltas]);
+
+  // Set of rejected justification dates (explicit absences)
+  const rejectedJustificationDates = React.useMemo(() => {
+    const dates = new Set<string>();
+    if (!currentStudent) return dates;
+    justificativasFaltas.forEach((j) => {
+      if (
+        (String(j.alunoId) === String(currentStudent.id) || Number(j.alunoId) === Number(currentStudent.id)) &&
+        j.status === 'rejeitada' &&
+        j.data
+      ) {
+        dates.add(j.data);
+      }
+    });
+    return dates;
+  }, [currentStudent, justificativasFaltas]);
+
+  // Account effective start/approval date
+  const rawEntryDate =
+    currentStudent?.dataInicioTreino ||
+    (currentStudent as any)?.dataAprovacao ||
+    (currentStudent as any)?.dataCadastro ||
+    (currentStudent as any)?.createdAt ||
+    user.dataInicioTreino ||
+    user.dataAprovacao ||
+    user.dataCadastro ||
+    user.createdAt ||
+    hojeStr;
+  const effectiveApprovalDate = rawEntryDate.slice(0, 10);
+
+  // Function to evaluate attendance in a given date range [startDateStr, endDateStr]
+  const calculateAttendanceForRange = React.useCallback(
+    (startDateStr: string, endDateStr: string) => {
+      if (!currentStudent) {
+        return { presencas: 0, faltas: 0, totalConsideradas: 0, aproveitamento: 0 };
+      }
+
+      const [sYear, sMonth, sDay] = startDateStr.split('-').map(Number);
+      const [eYear, eMonth, eDay] = endDateStr.split('-').map(Number);
+      const startDate = new Date(sYear, sMonth - 1, sDay, 12, 0, 0);
+      const endDate = new Date(eYear, eMonth - 1, eDay, 12, 0, 0);
+
+      let presencasCount = 0;
+      let faltasCount = 0;
+
+      const curr = new Date(startDate);
+      while (curr <= endDate) {
+        const dSpInfo = getSaoPauloDateInfo(curr);
+        const dateStr = dSpInfo.dateStr;
+
+        if (dateStr >= effectiveApprovalDate) {
+          const isPresent = allUniqueConfirmedDates.has(dateStr);
+          const isJustified = approvedJustificationDates.has(dateStr);
+          const isRejected = rejectedJustificationDates.has(dateStr);
+
+          const classCheck = isStudentClassDay(curr);
+
+          if (isPresent) {
+            presencasCount++;
+          } else if (classCheck.hasClass || isRejected) {
+            if (!isJustified && dateStr <= hojeStr) {
+              faltasCount++;
+            }
+          }
+        }
+
+        curr.setDate(curr.getDate() + 1);
+      }
+
+      const totalConsideradas = presencasCount + faltasCount;
+      const aproveitamento =
+        totalConsideradas > 0
+          ? Math.min(100, Math.round((presencasCount / totalConsideradas) * 100))
+          : presencasCount > 0
+          ? 100
+          : 0;
+
+      return {
+        presencas: presencasCount,
+        faltas: faltasCount,
+        totalConsideradas,
+        aproveitamento,
+      };
+    },
+    [
+      currentStudent,
+      effectiveApprovalDate,
+      allUniqueConfirmedDates,
+      approvedJustificationDates,
+      rejectedJustificationDates,
+      isStudentClassDay,
+      hojeStr,
+    ]
+  );
+
+  // 1. FREQUÊNCIA MENSAL
+  const primeiroDiaMesStr = `${anoAtual}-${String(mesAtualNum).padStart(2, '0')}-01`;
+  const metricsMes = calculateAttendanceForRange(primeiroDiaMesStr, hojeStr);
+
+  // 2. ÚLTIMOS 30 DIAS
+  const [tYear, tMonth, tDay] = hojeStr.split('-').map(Number);
+  const baseToday = new Date(tYear, tMonth - 1, tDay, 12, 0, 0);
+  const d30Ago = new Date(baseToday);
+  d30Ago.setDate(baseToday.getDate() - 30);
+  const d30AgoStr = getSaoPauloDateInfo(d30Ago).dateStr;
+  const metrics30Dias = calculateAttendanceForRange(d30AgoStr, hojeStr);
+
+  // 3. FREQUÊNCIA DO CICLO SEMESTRAL
+  const isPrimeiroSemestre = mesAtualNum <= 6;
+  const inicioCicloStr = isPrimeiroSemestre ? `${anoAtual}-01-01` : `${anoAtual}-07-01`;
+  const metricsCiclo = calculateAttendanceForRange(inicioCicloStr, hojeStr);
+
+  // 4. ESCALA DINÂMICA DA BARRA DE PROGRESSO DO CICLO
+  const referenceBase = 54; // Referência interna base (~9 aulas/mês × 6 meses)
+  const totalPrevistoOuReal = Math.max(referenceBase, metricsCiclo.totalConsideradas);
+  const scaleMax = Math.max(totalPrevistoOuReal, metricsCiclo.presencas);
+  const barPercentage = scaleMax > 0 ? Math.min(100, Math.round((metricsCiclo.presencas / scaleMax) * 100)) : 0;
+
+  // Month select for student presence grid
+  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
+
+  // Exam answering state
+  const [answeringExam, setAnsweringExam] = useState<SentExam | null>(null);
+  const [studentAnswers, setStudentAnswers] = useState<{ [qIdx: number]: string }>({});
+  const [lockedQuestions, setLockedQuestions] = useState<{ [qIdx: number]: boolean }>({});
+
+  const studentAnswersRef = React.useRef(studentAnswers);
+  studentAnswersRef.current = studentAnswers;
+  const answeringExamRef = React.useRef(answeringExam);
+  answeringExamRef.current = answeringExam;
+
+  React.useEffect(() => {
+    if (!answeringExam) return;
+
+    const handleVisibilityChange = () => {
+      if (document.hidden && answeringExamRef.current) {
+        alert('⚠️ COLA OU FRAUDE DETECTADA! Você saiu do aplicativo ou alterou a visualização da tela durante a realização da prova. O desafio foi encerrado imediatamente e suas respostas salvas até o momento foram enviadas para avaliação do Mestre!');
+        
+        // Auto-submit and close
+        onSubmitProvaRespostas(answeringExamRef.current.id, studentAnswersRef.current);
+        setAnsweringExam(null);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [answeringExam]);
+
+  const handleStartExam = (exam: SentExam) => {
+    setAnsweringExam(exam);
+    setStudentAnswers({});
+    setLockedQuestions({});
+  };
+
+  const handleSelectOption = (qIdx: number, val: string) => {
+    if (lockedQuestions[qIdx]) return;
+    setStudentAnswers((prev) => ({ ...prev, [qIdx]: val }));
+    setLockedQuestions((prev) => ({ ...prev, [qIdx]: true }));
+  };
+
+  const handleTextAnswerChange = (qIdx: number, val: string) => {
+    if (lockedQuestions[qIdx]) return;
+    setStudentAnswers((prev) => ({ ...prev, [qIdx]: val }));
+  };
+
+  const handleConfirmDiscursiva = (qIdx: number) => {
+    const val = studentAnswers[qIdx]?.trim();
+    if (!val) {
+      alert('Por favor, digite sua resposta antes de travar!');
+      return;
+    }
+    setLockedQuestions((prev) => ({ ...prev, [qIdx]: true }));
+  };
+
+  const handleSubmitExamAnswers = () => {
+    if (!answeringExam || !currentStudent) return;
+    const qCount = answeringExam.questoes.length;
+    const allLocked = answeringExam.questoes.every((_, idx) => lockedQuestions[idx]);
+
+    if (!allLocked) {
+      alert(`⚠️ Você precisa responder e travar todas as ${qCount} questões antes de submeter a prova!`);
+      return;
+    }
+
+    onSubmitProvaRespostas(answeringExam.id, studentAnswers);
+    alert('🥋 Parabéns por concluir o desafio! Suas respostas foram salvas e enviadas ao Mestre.');
+    setAnsweringExam(null);
+  };
+
+  // Helper Stats
+  const totalTreinos = currentStudent?.checkins.length || 0;
+  const pontosCompeticao = currentStudent?.pontosCompeticao || 0;
+  const mediaAvaliacao = currentStudent?.notaAvaliacao !== null && currentStudent?.notaAvaliacao !== undefined
+    ? currentStudent.notaAvaliacao.toFixed(1)
+    : 'N/A';
+
+  const meses = MONTH_NAMES_PTBR;
+
+  // Filter personal exams
+  const personalExams = currentStudent
+    ? provasEnviadas.filter((p) => p.alunoId === 'todos' || p.alunoId === currentStudent.id)
+    : [];
+
+  // Gamification profile computed for student header summary and cards
+  const gamifProfile = React.useMemo(() => {
+    if (!currentStudent) return null;
+    return calculateGamificationProfile(
+      currentStudent,
+      Array.from(allUniqueConfirmedDates),
+      personalExams || []
+    );
+  }, [currentStudent, allUniqueConfirmedDates, personalExams]);
+
+  // Filter personal certificates
+  const personalCertificates = currentStudent
+    ? certificados.filter((c) => c.alunoId === currentStudent.id)
+    : [];
+
+  // Leaderboard lists
+  const renderNormalCarousel = () => {
+    if (!carouselPaginas.includes(activeTab) || !carouselFotos || carouselFotos.length === 0) return null;
+    return (
+      <div className="relative w-full h-[180px] bg-neutral-900 rounded-2xl overflow-hidden shadow-md border border-neutral-800 animate-fade-in">
+        <div
+          className="flex flex-row flex-nowrap h-full transition-transform duration-700 ease-out"
+          style={{ transform: `translate3d(-${currentSlide * 100}%, 0, 0)`, width: '100%' }}
+        >
+          {carouselFotos.map((foto, idx) => (
+            <div
+              key={idx}
+              className="h-full w-full flex-shrink-0 shrink-0 bg-cover bg-center"
+              style={{ backgroundImage: `url('${foto}')` }}
+            />
+          ))}
+        </div>
+        {carouselFotos.length > 1 && (
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 z-10">
+            {carouselFotos.map((_, idx) => (
+              <button
+                key={idx}
+                onClick={() => setCurrentSlide(idx)}
+                className={`w-1.5 h-1.5 rounded-full transition-all cursor-pointer ${
+                  idx === currentSlide ? 'bg-orange-500 w-4' : 'bg-white/40'
+                }`}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderPublicidade = () => {
+    if (!publicidades || publicidades.length === 0) return null;
+    return (
+      <PublicidadeCarousel
+        pagina={activeTab}
+        publicidades={publicidades}
+        onRegistrarClique={onRegistrarCliquePublicidade}
+        onRegistrarVisualizacao={onRegistrarVisualizacaoPublicidade}
+      />
+    );
+  };
+
+  // Filter only operational (approved and active) students for rankings and leaderboards
+  const operacionaisAlunos = React.useMemo(() => {
+    return alunos.filter((a) => isAlunoOperacional(a, usuarios));
+  }, [alunos, usuarios]);
+
+  const sortedComp = [...operacionaisAlunos].sort((a, b) => b.pontosCompeticao - a.pontosCompeticao);
+  const myLeaderboardRank = currentStudent ? sortedComp.findIndex((a) => a.id === currentStudent.id) + 1 : 'N/A';
+
+  const sortedFreq = [...operacionaisAlunos].sort((a, b) => (b.checkins?.length || 0) - (a.checkins?.length || 0));
+  const myFreqRankIndexInSorted = currentStudent ? sortedFreq.findIndex((a) => a.id === currentStudent.id) : -1;
+  const myFreqSharedRank = myFreqRankIndexInSorted !== -1 ? getSharedRankFreq(myFreqRankIndexInSorted, sortedFreq) : -1;
+
+  // Birthday listing helper
+  const getAniversariantesMes = () => {
+    const hoje = new Date();
+    const mesAtual = hoje.getMonth() + 1;
+    return operacionaisAlunos
+      .filter((a) => {
+        if (!a.dataNascimento) return false;
+        const partes = a.dataNascimento.split('-');
+        if (partes.length < 3) return false;
+        return parseInt(partes[1]) === mesAtual;
+      })
+      .sort((a, b) => {
+        const dA = parseInt(a.dataNascimento.split('-')[2]);
+        const dB = parseInt(b.dataNascimento.split('-')[2]);
+        return dA - dB;
+      });
+  };
+
+  const getAniversariantesHoje = () => {
+    const hoje = new Date();
+    const dh = hoje.getDate();
+    const mh = hoje.getMonth() + 1;
+    return operacionaisAlunos.filter((a) => {
+      if (!a.dataNascimento) return false;
+      const partes = a.dataNascimento.split('-');
+      if (partes.length < 3) return false;
+      return parseInt(partes[2]) === dh && parseInt(partes[1]) === mh;
+    });
+  };
+
+  const localDownloadCertificate = (cert: CertificateItem) => {
+    const link = document.createElement('a');
+    link.href = cert.arquivoPDF;
+    link.download = cert.nomeArquivo;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // 30 Days presence calculator (Returns calculated attendance percentage)
+  const calculate30DaysPresence = () => {
+    return `${metrics30Dias.aproveitamento}%`;
+  };
+
+  const renderTodayTrainingStatus = () => {
+    if (!currentStudent) return null;
+    const spInfo = getSaoPauloDateInfo();
+    const hojeStr = spInfo.dateStr;
+
+    const isCheckinConfirmadoHoje =
+      (Array.isArray(currentStudent.checkins) && currentStudent.checkins.includes(hojeStr)) ||
+      checkinsConfirmados.some(
+        (c) =>
+          ((String(c.alunoId) === String(currentStudent.id) || Number(c.alunoId) === Number(currentStudent.id)) ||
+           (String(c.userId) === String(user.id) || String(c.userId) === String(currentStudent.id)) ||
+           c.id === `chk-aluno-${currentStudent.id}-${hojeStr}`) &&
+          c.data === hojeStr &&
+          (c.status === 'confirmado' || c.status === 'confirmada')
+      ) ||
+      minhasPresencas.some(
+        (p) =>
+          (p.data === hojeStr || (p.dataHora && String(p.dataHora).startsWith(hojeStr))) &&
+          (p.status === 'confirmada' || p.status === 'confirmado')
+      );
+
+    const isCheckinPendenteHoje =
+      !isCheckinConfirmadoHoje && (
+        checkinsPendentes.some(
+          (c) =>
+            ((String(c.alunoId) === String(currentStudent.id) || Number(c.alunoId) === Number(currentStudent.id)) ||
+             (String(c.userId) === String(user.id) || String(c.userId) === String(currentStudent.id)) ||
+             c.id === `chk-aluno-${currentStudent.id}-${hojeStr}`) &&
+            c.data === hojeStr &&
+            (c.status === 'pendente' || !c.status)
+        ) ||
+        minhasPresencas.some(
+          (p) =>
+            (p.data === hojeStr || (p.dataHora && String(p.dataHora).startsWith(hojeStr))) &&
+            (p.status === 'pendente' || p.status === 'aguardando' || !p.status)
+        ) ||
+        (() => {
+          try {
+            const rawPending = JSON.parse(localStorage.getItem('arena_checkinsPendentes') || '[]');
+            return rawPending.some(
+              (c: any) =>
+                ((String(c.alunoId) === String(currentStudent.id) || Number(c.alunoId) === Number(currentStudent.id)) ||
+                 String(c.userId) === String(user.id)) &&
+                c.data === hojeStr &&
+                (c.status === 'pendente' || !c.status)
+            );
+          } catch (e) {
+            return false;
+          }
+        })() ||
+        (() => {
+          try {
+            const rawPres = JSON.parse(localStorage.getItem('arena_presencas') || '[]');
+            return rawPres.some(
+              (p: any) =>
+                ((String(p.alunoId) === String(currentStudent.id) || Number(p.alunoId) === Number(currentStudent.id)) ||
+                 String(p.userId) === String(user.id)) &&
+                p.data === hojeStr &&
+                (p.status === 'pendente' || p.status === 'aguardando' || !p.status)
+            );
+          } catch (e) {
+            return false;
+          }
+        })()
+      );
+
+    const justificativaHoje = justificativasFaltas?.find(
+      (j) =>
+        (String(j.alunoId) === String(currentStudent.id) || Number(j.alunoId) === Number(currentStudent.id)) &&
+        j.data === hojeStr
+    );
+
+    if (isCheckinConfirmadoHoje) {
+      return (
+        <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl flex items-center gap-2.5">
+          <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div>
+            <span className="text-xs font-bold text-emerald-400 block">Presença Confirmada (Treino Validado Hoje)</span>
+            <span className="text-[10px] text-emerald-300/80 block">Homologado pelo corpo docente</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (isCheckinPendenteHoje) {
+      return (
+        <div className="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-xl flex items-center gap-2.5">
+          <Clock className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
+          <div>
+            <span className="text-xs font-bold text-amber-400 block">Presença Registrada na Portaria</span>
+            <span className="text-[10px] text-amber-300/80 block">Aguardando confirmação do professor em aula</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (justificativaHoje) {
+      return (
+        <div className="bg-rose-500/10 border border-rose-500/30 p-3.5 rounded-xl flex items-center gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+          <div>
+            <span className="text-xs font-bold text-rose-400 block">Falta Registrada ({justificativaHoje.status || 'Registrada'})</span>
+            <span className="text-[10px] text-rose-300/80 block">{justificativaHoje.motivo || 'Ausência registrada para hoje'}</span>
+          </div>
+        </div>
+      );
+    }
+
+    const scheduleResult = getStudentClassesForToday(currentStudent, user, trainingSchedules, turmas);
+    const classesToday = scheduleResult.classesToday;
+
+    if (scheduleResult.hasClassToday) {
+      return (
+        <div className="bg-orange-500/10 border border-orange-500/30 p-3.5 rounded-xl space-y-2 text-left">
+          <div className="flex items-center gap-2.5 text-xs font-bold text-orange-400">
+            <Flame className="w-4 h-4 text-orange-500 shrink-0 animate-pulse" />
+            <span>Hoje é dia de treino ({spInfo.dayName})! Faça check-in:</span>
+          </div>
+          <div className="pl-6 space-y-0.5 text-[11px] text-neutral-400">
+            {classesToday && classesToday.length > 0 ? (
+              classesToday.map((c, idx) => {
+                const linkedTurma = turmas?.find(
+                  (t) =>
+                    String(t?.id).trim().toLowerCase() === String((c as any).turmaId || c.id).trim().toLowerCase() ||
+                    (t?.nome && c.nomeTurma && t.nome.trim().toLowerCase() === c.nomeTurma.trim().toLowerCase())
+                );
+
+                const rawInst =
+                  c.instrutorNome ||
+                  (c as any).instrutor ||
+                  (c as any).instrutorResponsavelNome ||
+                  linkedTurma?.instrutorNome ||
+                  linkedTurma?.instrutorResponsavelNome ||
+                  '';
+
+                const rawProf =
+                  c.professorNome ||
+                  (c as any).professor ||
+                  (c as any).professorResponsavelNome ||
+                  linkedTurma?.professorNome ||
+                  linkedTurma?.professorResponsavelNome ||
+                  '';
+
+                let docenteDisplay = '';
+                if (rawInst && rawInst.trim()) {
+                  let cleanInst = rawInst.trim().toUpperCase().replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI');
+                  if (!cleanInst.startsWith('INSTRUTOR')) {
+                    cleanInst = `INSTRUTOR ${cleanInst}`;
+                  }
+                  docenteDisplay = `Instrutor: ${cleanInst}`;
+                } else if (rawProf && rawProf.trim()) {
+                  const profFormatted = formatProfName(rawProf);
+                  docenteDisplay = `Docente Responsável: ${profFormatted}`;
+                } else {
+                  docenteDisplay = `Docente Responsável: PROFESSOR YURI CRUZ`;
+                }
+
+                return (
+                  <div key={idx}>• {c.horario}{docenteDisplay ? ` - ${docenteDisplay}` : ''}</div>
+                );
+              })
+            ) : (
+              <div>• {scheduleResult.turmaInfo || 'Horário Oficial de Treino'}</div>
+            )}
+          </div>
+          <button
+            onClick={handleCheckinClick}
+            className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg shadow cursor-pointer active:scale-95 transition"
+          >
+            Confirmar Presença Agora
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="bg-neutral-900/60 border border-neutral-850 p-3.5 rounded-xl space-y-2 text-left">
+        <div className="flex items-center gap-2.5 text-xs font-bold text-neutral-400">
+          <XCircle className="w-4 h-4 text-neutral-500 shrink-0" />
+          <span>Hoje ({spInfo.dayName}) não há nenhuma aula programada na grade.</span>
+        </div>
+        <button
+          onClick={() => setShowNoClassAlertModal(true)}
+          className="w-full bg-neutral-800 hover:bg-neutral-750 text-neutral-300 hover:text-white font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg border border-neutral-700 cursor-pointer active:scale-95 transition"
+        >
+          Confirmar Presença Agora
+        </button>
+      </div>
+    );
+  };
+
+  const renderProfileWelcomeBlock = () => {
+    if (!currentStudent) return null;
+
+    return (
+      <div className="bg-gradient-to-b from-[#1c1c1c] to-[#121212] border border-neutral-800 rounded-3xl p-5 md:p-6 shadow-2xl relative overflow-hidden flex flex-col md:flex-row gap-5 justify-between items-start md:items-stretch text-left">
+        <div className="absolute -top-12 -right-12 w-32 h-32 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
+
+        <div className="flex-1 space-y-4 w-full">
+          <div className="flex items-center justify-between border-b border-neutral-900 pb-3">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-full border-2 border-orange-500 overflow-hidden bg-neutral-900 flex items-center justify-center shrink-0 shadow-lg relative">
+                {user.fotoPerfil ? (
+                  <img src={user.fotoPerfil} alt="Perfil" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                ) : (
+                  <span className="text-white font-black text-lg uppercase">{(user?.nome || 'Aluno').charAt(0)}</span>
+                )}
+              </div>
+              <div>
+                <h2 className="text-lg md:text-xl font-black text-white tracking-tight">
+                  Olá, {user?.nome || 'Aluno'}!
+                </h2>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  setShowBellNotificationsModal(true);
+                  markUserNotifsAsRead(studentUserKey, personalNotifications.map((n) => n.id));
+                  setNotifStateVersion((v) => v + 1);
+                }}
+                className="relative p-2.5 bg-neutral-900 hover:bg-neutral-850 text-orange-500 hover:text-white rounded-xl border border-neutral-800 transition active:scale-95 cursor-pointer group"
+                title="Minhas Notificações"
+              >
+                <Bell className={`w-5 h-5 group-hover:rotate-12 transition-transform ${unreadCount > 0 ? 'animate-bounce text-orange-400' : ''}`} />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full animate-ping" />
+                )}
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border border-neutral-900" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="text-xs text-neutral-400 font-semibold flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-orange-500 shrink-0" />
+              <span>
+                {new Date().toLocaleDateString('pt-BR', {
+                  timeZone: 'America/Sao_Paulo',
+                  weekday: 'long',
+                  year: 'numeric',
+                  month: 'long',
+                  day: 'numeric'
+                })}
+              </span>
+            </div>
+
+            {renderTodayTrainingStatus()}
+          </div>
+        </div>
+
+        <div className="w-full md:w-64 bg-neutral-950/60 border border-neutral-850 p-4 rounded-2xl flex flex-col justify-between shrink-0">
+          <div className="space-y-2.5 text-left">
+            <span className="text-[10px] text-orange-500 font-extrabold uppercase tracking-wider block">Verificação de Credenciais</span>
+            
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <div className="w-4 h-4 rounded bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-500 text-[10px] shrink-0 font-bold">✓</div>
+                <span>Status do Perfil: <span className="text-emerald-400 font-extrabold inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>Ativo</span></span>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <div className="w-4 h-4 rounded bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-500 text-[10px] shrink-0 font-bold">✓</div>
+                <span className="capitalize">Tipo: Competidor</span>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <div className="w-4 h-4 rounded bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-500 text-[10px] shrink-0 font-bold">✓</div>
+                <span>Graduação: <strong className="text-orange-400 uppercase text-[11px]">{currentStudent.faixa}</strong></span>
+              </div>
+            </div>
+          </div>
+          
+          <div className="mt-4 pt-3 border-t border-neutral-900 text-left">
+            {(() => {
+              const f = currentStudent.faixa.toLowerCase();
+              let mainColor = '#4b5563'; // neutral-600
+              let tipColor = '#000000'; // black sleeve
+              let textColor = 'text-white';
+
+              if (f.includes('azul')) {
+                mainColor = '#2563eb';
+                textColor = 'text-white';
+              } else if (f.includes('roxa') || f.includes('roxo')) {
+                mainColor = '#7c3aed';
+                textColor = 'text-white';
+              } else if (f.includes('marrom')) {
+                mainColor = '#78350f';
+                textColor = 'text-white';
+              } else if (f.includes('preta') || f.includes('preto')) {
+                mainColor = '#171717';
+                tipColor = '#dc2626'; // red sleeve for black belt
+                textColor = 'text-white';
+              } else if (f.includes('branca') || f.includes('branco')) {
+                mainColor = '#ffffff';
+                textColor = 'text-neutral-900 font-extrabold';
+              } else if (f.includes('amarela') || f.includes('amarelo')) {
+                mainColor = '#eab308';
+                textColor = 'text-neutral-950 font-extrabold';
+              } else if (f.includes('laranja')) {
+                mainColor = '#f97316';
+                textColor = 'text-white';
+              } else if (f.includes('verde')) {
+                mainColor = '#10b981';
+                textColor = 'text-white';
+              } else if (f.includes('cinza')) {
+                mainColor = '#9ca3af';
+                textColor = 'text-neutral-900 font-extrabold';
+              } else if (f.includes('coral') || f.includes('vermelha') || f.includes('vermelho')) {
+                mainColor = '#dc2626';
+                textColor = 'text-white';
+              }
+
+              const getFaixaContainerStyle = (faixa: string) => {
+                const f = faixa.toLowerCase();
+                if (f.includes('branca') || f.includes('branco')) {
+                  return {
+                    bg: 'bg-[#fafafa]',
+                    border: 'border-neutral-400 border-2',
+                    shadow: 'shadow-[0_0_8px_rgba(150,150,150,0.4)]'
+                  };
+                }
+                return {
+                  bg: 'bg-[#eeeeee]',
+                  border: 'border-white border-2',
+                  shadow: 'shadow-[0_0_8px_rgba(255,255,255,0.45)]'
+                };
+              };
+              const style = getFaixaContainerStyle(currentStudent.faixa);
+
+              return (
+                <div 
+                  className={`w-full h-8 rounded-xl p-[2px] ${style.bg} ${style.border} ${style.shadow} relative overflow-hidden flex items-center`} 
+                  title={`Faixa ${currentStudent.faixa}`}
+                >
+                  <div className="w-full h-full rounded-lg relative overflow-hidden flex">
+                    <div className="w-full h-full flex items-center justify-between" style={{ backgroundColor: mainColor }}>
+                      <span className={`text-[10px] uppercase font-black tracking-widest pl-3 flex items-center gap-1.5 ${textColor}`}>
+                        <span>🥋 Faixa Atual</span>
+                      </span>
+                      <div className="flex h-full items-center shrink-0">
+                        <div className="h-full w-[2px] bg-white opacity-40" />
+                        <div className="h-full w-12 flex items-center justify-center font-bold text-[9px] text-white tracking-tighter shrink-0" style={{ backgroundColor: tipColor }}>
+                          <div className="flex gap-[2px]">
+                            <span className="w-[1.5px] h-3 bg-white/70" />
+                            <span className="w-[1.5px] h-3 bg-white/70" />
+                            <span className="w-[1.5px] h-3 bg-white/70" />
+                            <span className="w-[1.5px] h-3 bg-white/70" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* TABS HEADER ALUNO - UNIVERSAL HAMBURGER BUTTON */}
+      <div className="sticky top-[64px] z-40 bg-[#0c0c0c] py-2">
+        <button
+          onClick={() => setMobileMenuOpen(true)}
+          className="w-full bg-[#141414] border border-neutral-800 text-white font-bold py-3.5 px-4 rounded-2xl flex items-center justify-between shadow-lg active:scale-[0.98] transition cursor-pointer"
+        >
+          <Menu className="w-5 h-5 text-orange-500 shrink-0" />
+          <span className="text-sm font-black uppercase tracking-wider text-center flex-1">
+            {[
+              { id: 'inicio', label: 'Início' },
+              { id: 'documentos', label: 'Meus Documentos' },
+              { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas' },
+              { id: 'carteira', label: 'Carteira Virtual' },
+              { id: 'historicoPresencas', label: 'Registro de Presença (Entrada)' },
+              { id: 'provas', label: 'Provas' },
+              { id: 'aniversariantes', label: 'Aniversariantes' },
+              { id: 'videos', label: 'VÍDEO AULAS / AO VIVO' },
+              { id: 'certificados', label: 'Certificados e Contratos' },
+              { id: 'cadastro', label: 'Meu Cadastro' },
+            ].find((t) => t.id === activeTab)?.label || ((activeTab as any) === 'competicao' || (activeTab as any) === 'rankingPresenca' ? 'Gamificação, Metas & Conquistas' : 'Início')}
+          </span>
+          <div className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* MOBILE FULLSCREEN OVERLAY MENU */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 bg-black/95 backdrop-blur-xl z-[9999] flex flex-col justify-start p-6 overflow-y-auto animate-fade-in text-left">
+          <div className="flex items-center justify-between border-b border-neutral-900 pb-4 mb-6">
+            <div className="flex items-center gap-2">
+              <Shield className="w-5 h-5 text-orange-500" />
+              <span className="font-black text-white text-sm tracking-widest uppercase">ÁREA DO ALUNO</span>
+            </div>
+            <button
+              onClick={() => setMobileMenuOpen(false)}
+              className={`py-1.5 px-3 bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1 ${themeClasses?.text || 'text-orange-500'}`}
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Fechar</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-w-lg mx-auto w-full pt-4 pb-12">
+            {[
+              { id: 'inicio', label: 'Início', icon: Home },
+              { id: 'documentos', label: 'Meus Documentos', icon: FileText },
+              { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas', icon: Trophy },
+              { id: 'carteira', label: 'Carteira Virtual', icon: Wallet },
+              { id: 'historicoPresencas', label: 'Registro de Entrada', icon: Clock },
+              { id: 'provas', label: 'Provas', icon: ClipboardList },
+              { id: 'aniversariantes', label: 'Aniversariantes', icon: Gift },
+              { id: 'videos', label: 'VÍDEO AULAS / AO VIVO', icon: PlayCircle },
+              { id: 'certificados', label: 'Certificados e Contratos', icon: FileText },
+              { id: 'cadastro', label: 'Meu Cadastro', icon: UserIcon },
+            ].map((tab) => {
+
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => {
+                    setActiveTab(tab.id as any);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`flex flex-col items-center justify-center p-5 rounded-2xl border transition-all text-center gap-2.5 group active:scale-95 cursor-pointer ${
+                    active
+                      ? 'bg-gradient-to-br from-orange-500 to-red-600 border-transparent text-white shadow-lg shadow-orange-500/25'
+                      : 'bg-neutral-900/40 border-neutral-850 hover:border-neutral-750 text-neutral-300 hover:text-white hover:bg-neutral-900'
+                  }`}
+                >
+                  <div className={`p-3 rounded-xl transition ${active ? 'bg-white/10' : 'bg-[#1a1a1a] group-hover:bg-[#222]'}`}>
+                    <Icon className="w-5 h-5 text-orange-500 group-hover:scale-110 transition-transform" />
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* PANES CONTENT */}
+      {currentStudent ? (
+        <div className="space-y-6">
+          {/* USER WELCOME HEADER BLOCK (O Bloco Geral) */}
+          {renderProfileWelcomeBlock()}
+
+          {/* DYNAMIC CAROUSEL SLOTS BASED ON PREFERENCE */}
+          {publicidadePosicao === 'topo' ? renderPublicidade() : renderNormalCarousel()}
+
+          {/* INICIO TAB */}
+          {activeTab === 'inicio' && (
+            <div className="space-y-6 animate-fade-in text-left">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* 1. FREQUENCY SUMMARY */}
+                <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md space-y-4 text-left">
+                  <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
+                    <div className="flex items-center gap-2">
+                      <Trophy className="w-5 h-5 text-amber-500" />
+                      <span className="text-neutral-200 font-extrabold text-sm uppercase tracking-wider">
+                        Resumo de Frequência
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-bold text-orange-400 uppercase bg-orange-500/10 px-2.5 py-1 rounded-lg border border-orange-500/20">
+                      {new Date(anoAtual, mesAtualNum - 1, 1).toLocaleString('pt-BR', { month: 'long' })} / {anoAtual}
+                    </span>
+                  </div>
+
+                  {/* 3 METRIC CARDS IN GRID: MENSAL, ÚLTIMOS 30 DIAS, CICLO */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {/* A) FREQUÊNCIA MENSAL */}
+                    <div className="bg-neutral-900/80 p-3 rounded-xl border border-neutral-800 flex flex-col justify-between">
+                      <div>
+                        <span className="text-[10px] text-neutral-400 font-extrabold uppercase tracking-wider block">
+                          Frequência Mensal
+                        </span>
+                        <div className="mt-2 space-y-0.5">
+                          <p className="text-xs text-neutral-300 font-medium">
+                            Presenças: <strong className="text-emerald-400 font-bold">{metricsMes.presencas}</strong>
+                          </p>
+                          <p className="text-xs text-neutral-300 font-medium">
+                            Faltas: <strong className="text-red-400 font-bold">{metricsMes.faltas}</strong>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 pt-2 border-t border-neutral-800/60 flex items-center justify-between">
+                        <span className="text-[9px] text-neutral-400 font-bold uppercase">Aproveitamento</span>
+                        <span className="text-sm font-black text-emerald-400">{metricsMes.aproveitamento}%</span>
+                      </div>
+                    </div>
+
+                    {/* B) ÚLTIMOS 30 DIAS */}
+                    <div className="bg-neutral-900/80 p-3 rounded-xl border border-neutral-800 flex flex-col justify-between">
+                      <div>
+                        <span className="text-[10px] text-neutral-400 font-extrabold uppercase tracking-wider block">
+                          Últimos 30 Dias
+                        </span>
+                        <div className="mt-2 space-y-0.5">
+                          <p className="text-xs text-neutral-300 font-medium">
+                            Presenças: <strong className="text-emerald-400 font-bold">{metrics30Dias.presencas}</strong>
+                          </p>
+                          <p className="text-xs text-neutral-300 font-medium">
+                            Faltas: <strong className="text-red-400 font-bold">{metrics30Dias.faltas}</strong>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 pt-2 border-t border-neutral-800/60 flex items-center justify-between">
+                        <span className="text-[9px] text-neutral-400 font-bold uppercase">Aproveitamento</span>
+                        <span className="text-sm font-black text-emerald-400">{metrics30Dias.aproveitamento}%</span>
+                      </div>
+                    </div>
+
+                    {/* C) FREQUÊNCIA DO CICLO */}
+                    <div className="bg-neutral-900/80 p-3 rounded-xl border border-neutral-800 flex flex-col justify-between">
+                      <div>
+                        <span className="text-[10px] text-neutral-400 font-extrabold uppercase tracking-wider block">
+                          Frequência do Ciclo
+                        </span>
+                        <div className="mt-2 space-y-0.5">
+                          <p className="text-xs text-neutral-300 font-medium">
+                            Presenças: <strong className="text-emerald-400 font-bold">{metricsCiclo.presencas}</strong>
+                          </p>
+                          <p className="text-xs text-neutral-300 font-medium">
+                            Faltas: <strong className="text-red-400 font-bold">{metricsCiclo.faltas}</strong>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 pt-2 border-t border-neutral-800/60 flex items-center justify-between">
+                        <span className="text-[9px] text-neutral-400 font-bold uppercase">Ciclo Ativo</span>
+                        <span className="text-sm font-black text-orange-400">{metricsCiclo.aproveitamento}%</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* DYNAMIC PROGRESS BAR */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex justify-between text-[11px] font-bold text-neutral-400">
+                      <span>Consistência no Ciclo Semestral</span>
+                      <span className="text-orange-400 font-black">{barPercentage}%</span>
+                    </div>
+                    <div className="w-full bg-neutral-900 h-2.5 rounded-full overflow-hidden border border-neutral-800/50">
+                      <div
+                        className="bg-gradient-to-r from-orange-500 via-amber-500 to-emerald-500 h-full rounded-full transition-all duration-500"
+                        style={{ width: `${barPercentage}%` }}
+                      />
+                    </div>
+                    <p className="text-[10px] text-neutral-400 font-medium">
+                      Acompanhe sua consistência e evolução ao longo do ciclo de avaliação.
+                    </p>
+                  </div>
+                </div>
+
+                {/* 2. CALENDAR-STYLE DAY/WEEK INDICATOR */}
+                <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md space-y-2 text-left">
+                  <span className="text-[10px] text-neutral-400 font-black uppercase tracking-wider block">
+                    Cronograma de Hoje
+                  </span>
+                  <div className="grid grid-cols-7 gap-1.5 bg-neutral-950/60 p-2 rounded-xl border border-neutral-850/60 text-center">
+                    {(() => {
+                      const spInfo = getSaoPauloDateInfo();
+                      const todayWeekday = spInfo.dayOfWeek; // 0 = Dom, 1 = Seg, ..., 6 = Sab
+                      const [tYear, tMonth, tDay] = spInfo.dateStr.split('-').map(Number);
+                      const todayDate = new Date(tYear, tMonth - 1, tDay, 12, 0, 0);
+                      const startOfWeek = new Date(todayDate);
+                      const dayDiff = todayWeekday === 0 ? -6 : 1 - todayWeekday;
+                      startOfWeek.setDate(todayDate.getDate() + dayDiff);
+
+                      return Array.from({ length: 7 }, (_, i) => {
+                        const d = new Date(startOfWeek);
+                        d.setDate(startOfWeek.getDate() + i);
+                        const dSpInfo = getSaoPauloDateInfo(d);
+                        const dayNames = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+                        const isToday = dSpInfo.dateStr === spInfo.dateStr;
+                        const dayNumber = parseInt(dSpInfo.dateStr.split('-')[2], 10);
+                        return (
+                          <div
+                            key={i}
+                            className={`py-2 px-1 rounded-xl transition flex flex-col items-center gap-1 select-none ${
+                              isToday
+                                ? 'bg-gradient-to-br from-orange-500 to-red-600 text-white shadow-lg shadow-orange-500/25 ring-2 ring-orange-500/30'
+                                : 'bg-neutral-900/60 text-neutral-400 hover:text-white'
+                            }`}
+                          >
+                            <span className="text-[9px] font-black uppercase tracking-wider opacity-80">{dayNames[i]}</span>
+                            <span className="text-sm font-black tracking-tight">{dayNumber}</span>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              {/* PUBLICIDADE CAROUSEL PATROCINADA - AGORA NO TOPO */}
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+
+              {/* GAMIFICAÇÃO, METAS & CONQUISTAS QUICK ACCESS BANNER */}
+              <div
+                onClick={() => setActiveTab('gamificacao')}
+                className="bg-gradient-to-r from-[#181818] via-[#1c1815] to-[#20150f] p-5 rounded-2xl border border-orange-500/30 hover:border-orange-500/60 shadow-lg shadow-orange-500/5 hover:shadow-orange-500/15 transition-all cursor-pointer group text-left relative overflow-hidden"
+              >
+                <div className="absolute top-0 right-0 w-32 h-32 bg-orange-500/10 rounded-full blur-2xl pointer-events-none group-hover:bg-orange-500/20 transition-all" />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center text-white shadow-lg shadow-orange-500/30 group-hover:scale-105 transition-transform shrink-0">
+                      <Trophy className="w-6 h-6 animate-pulse" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-orange-400 bg-orange-500/10 px-2 py-0.5 rounded border border-orange-500/20">
+                          ACBJJ PRO • Nível {gamifProfile?.nivel || 1}
+                        </span>
+                        {Boolean(gamifProfile?.sequencia?.semanas && gamifProfile.sequencia.semanas > 0) && (
+                          <span className="text-[10px] font-bold text-amber-400 flex items-center gap-1">
+                            <Flame className="w-3.5 h-3.5 text-orange-500" />
+                            {gamifProfile?.sequencia?.semanas} {gamifProfile?.sequencia?.semanas === 1 ? 'sem. ativa' : 'sem. ativas'}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-base font-black text-white mt-1 flex items-center gap-1.5">
+                        <span>Gamificação, Metas & Conquistas</span>
+                        <span className="text-xs text-neutral-400 font-medium">({gamifProfile?.tituloNivel || 'Iniciante do Tatame'})</span>
+                      </h3>
+                      <p className="text-xs text-neutral-300 mt-0.5">
+                        <strong className="text-amber-400 font-extrabold">{gamifProfile?.xpTotal || 0} XP</strong> acumulados • {gamifProfile?.conquistas?.filter((c: any) => c.desbloqueada).length || 0} conquistas desbloqueadas • Competição & Ranking
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 self-end sm:self-center">
+                    <div className="hidden md:block text-right">
+                      <div className="text-[10px] font-bold text-neutral-400">Progresso do Nível</div>
+                      <div className="w-28 bg-neutral-900 h-2 rounded-full overflow-hidden border border-neutral-800 mt-1">
+                        <div
+                          className="bg-gradient-to-r from-orange-500 to-amber-500 h-full rounded-full transition-all"
+                          style={{ width: `${gamifProfile?.progressoNivelPct || 0}%` }}
+                        />
+                      </div>
+                    </div>
+                    <button className="bg-orange-500/20 group-hover:bg-orange-500 text-orange-400 group-hover:text-white border border-orange-500/40 text-xs font-black uppercase tracking-wider py-2.5 px-4 rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md">
+                      <span>Acessar Painel</span>
+                      <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* MEUS DOCUMENTOS & SOLICITAÇÕES QUICK ACCESS BANNER */}
+              {(() => {
+                const myDocs = (studentDocuments || []).filter((doc) => {
+                  if (currentStudent && Number(doc.alunoId) === Number(currentStudent.id)) return true;
+                  if (Number(doc.alunoId) === Number(user.id)) return true;
+                  if (userCpfClean && doc.alunoCpf && doc.alunoCpf.replace(/\D/g, '') === userCpfClean) return true;
+                  if (doc.alunoNome && user.nome && doc.alunoNome.trim().toLowerCase() === user.nome.trim().toLowerCase()) return true;
+                  return false;
+                });
+                const pendingCount = myDocs.filter((d) => d.status === 'pendente').length;
+                const rejectedCount = myDocs.filter((d) => d.status === 'rejeitado').length;
+                const inAnalysisCount = myDocs.filter((d) => d.status === 'em_analise').length;
+                const approvedCount = myDocs.filter((d) => d.status === 'aprovado').length;
+                const hasUrgent = pendingCount > 0 || rejectedCount > 0;
+
+                return (
+                  <div
+                    onClick={() => setActiveTab('documentos')}
+                    className={`p-5 rounded-2xl border transition-all cursor-pointer group text-left relative overflow-hidden shadow-lg ${
+                      hasUrgent
+                        ? 'bg-gradient-to-r from-[#201111] via-[#1c1515] to-[#181414] border-red-500/40 hover:border-red-500/70 shadow-red-500/10'
+                        : 'bg-gradient-to-r from-[#181818] via-[#1c1815] to-[#20150f] border-orange-500/30 hover:border-orange-500/60 shadow-orange-500/5'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
+                      <div className="flex items-center gap-3.5">
+                        <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-lg group-hover:scale-105 transition-transform shrink-0 ${
+                          hasUrgent
+                            ? 'bg-gradient-to-br from-red-600 to-rose-700 shadow-red-600/30'
+                            : 'bg-gradient-to-br from-orange-500 to-amber-600 shadow-orange-500/30'
+                        }`}>
+                          <FileText className="w-6 h-6" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className={`text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded border ${
+                              hasUrgent
+                                ? 'text-red-400 bg-red-500/15 border-red-500/30'
+                                : 'text-orange-400 bg-orange-500/10 border-orange-500/20'
+                            }`}>
+                              {hasUrgent ? 'Ação Necessária' : 'Documentação Oficial'}
+                            </span>
+                            {hasUrgent && (
+                              <span className="text-[10px] font-bold text-red-400 flex items-center gap-1">
+                                <AlertTriangle className="w-3.5 h-3.5 animate-bounce" />
+                                {pendingCount + rejectedCount} pendência(s)
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-base font-black text-white mt-1 flex items-center gap-1.5">
+                            <span>Meus Documentos & Solicitações</span>
+                          </h3>
+                          <p className="text-xs text-neutral-300 mt-0.5">
+                            {hasUrgent 
+                              ? `${pendingCount + rejectedCount} solicitação(ões) da administração aguardando envio ou correção.`
+                              : `${approvedCount} documento(s) aprovado(s) • ${inAnalysisCount} em análise`}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 self-end sm:self-center">
+                        <button className={`text-xs font-black uppercase tracking-wider py-2.5 px-4 rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md ${
+                          hasUrgent
+                            ? 'bg-red-600 hover:bg-red-700 text-white shadow-red-600/20'
+                            : 'bg-orange-500/20 group-hover:bg-orange-500 text-orange-400 group-hover:text-white border border-orange-500/40'
+                        }`}>
+                          <span>{hasUrgent ? 'Resolver Pendências' : 'Acessar Documentos'}</span>
+                          <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* OTHER STATS GRID */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md text-left">
+                  <span className="text-neutral-400 text-[10px] font-extrabold uppercase tracking-widest block">Tempo de Treino</span>
+                  <p className="text-lg font-black text-rose-500 mt-2 truncate">
+                    {(() => {
+                      if (!currentStudent.dataInicioTreino) return 'Não inf.';
+                      const inicio = new Date(currentStudent.dataInicioTreino);
+                      if (isNaN(inicio.getTime())) return 'Não inf.';
+                      const hoje = new Date();
+                      const diffAnos = hoje.getFullYear() - inicio.getFullYear();
+                      const diffMeses = hoje.getMonth() - inicio.getMonth();
+                      const totalMeses = diffAnos * 12 + diffMeses;
+                      if (totalMeses <= 0) return '1 mês';
+                      if (totalMeses === 1) return '1 mês';
+                      if (totalMeses < 12) return `${totalMeses} meses`;
+                      const anos = Math.floor(totalMeses / 12);
+                      const restos = totalMeses % 12;
+                      if (restos === 0) return `${anos} ${anos === 1 ? 'ano' : 'anos'}`;
+                      return `${anos} ${anos === 1 ? 'ano' : 'anos'} e ${restos} ${restos === 1 ? 'mês' : 'meses'}`;
+                    })()}
+                  </p>
+                </div>
+                <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md text-left">
+                  <span className="text-neutral-400 text-[10px] font-extrabold uppercase tracking-widest block">Graduação</span>
+                  <p className="text-lg font-black text-orange-500 mt-2 truncate">🥋 {currentStudent.faixa}</p>
+                </div>
+                <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md text-left">
+                  <span className="text-neutral-400 text-[10px] font-extrabold uppercase tracking-widest block">Comp. Pontos</span>
+                  <p className="text-lg font-black text-amber-500 mt-2">{pontosCompeticao} pts</p>
+                </div>
+                <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md text-left">
+                  <span className="text-neutral-400 text-[10px] font-extrabold uppercase tracking-widest block">Média Teórica</span>
+                  <p className="text-lg font-black text-blue-500 mt-2">{mediaAvaliacao}</p>
+                </div>
+              </div>
+
+              {/* ANIVERSARIANTES HOJE */}
+              {getAniversariantesHoje().length > 0 && (
+                <div className="bg-[#141414] p-5 rounded-2xl border border-yellow-500/20 bg-gradient-to-r from-yellow-500/5 to-orange-500/5 shadow-md">
+                  <div className="flex items-center gap-2 mb-3 text-amber-500">
+                    <Gift className="w-5 h-5" />
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">Aniversariante de Hoje!</h3>
+                  </div>
+                  {getAniversariantesHoje().map((a) => (
+                    <div key={a.id} className="flex justify-between items-center bg-neutral-900/60 p-3.5 rounded-xl border border-neutral-850">
+                      <span className="text-white text-sm font-semibold">🥋 {a.nome}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* CALENDARIO DE FREQUENCIA */}
+              <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
+                <div className="flex justify-between items-center mb-4 border-b border-neutral-900 pb-3">
+                  <div className="flex items-center gap-2 text-orange-500">
+                    <Calendar className="w-5 h-5" />
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">Grade de Frequência</h3>
+                  </div>
+                  <select
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(parseInt(e.target.value))}
+                    className="bg-[#1a1a1a] text-xs text-white border border-neutral-800 rounded-lg py-1 px-2 focus:border-orange-500 outline-none cursor-pointer"
+                  >
+                    {meses.map((m, i) => (
+                      <option key={i} value={i}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <FrequencyCalendar
+                  student={currentStudent}
+                  confirmedDates={allUniqueConfirmedDates}
+                  justificativasFaltas={justificativasFaltas}
+                  selectedMonth={selectedMonth}
+                  onDateClick={(dateStr, state) => {
+                    if (state === 'falta') {
+                      setJustifyingDate(dateStr);
+                    }
+                  }}
+                />
+              </div>
+
+              {/* CRONOGRAMA DE TREINOS DA SEMANA (ESTUDANTE) */}
+              <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md text-left flex flex-col min-h-[250px]">
+                <div className="flex items-center justify-between gap-2 mb-4 border-b border-neutral-900 pb-3 shrink-0">
+                  <div className="flex items-center gap-2 text-orange-500">
+                    <Calendar className="w-5.5 h-5.5 text-orange-500 shrink-0" />
+                    <div>
+                      <h3 className="text-base font-bold text-white uppercase tracking-wider">Cronograma de Treinos da Semana</h3>
+                      <p className="text-xs text-neutral-400 mt-0.5 font-medium">Confira a agenda e a confirmação de treinos definidos pelos mestres</p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] text-neutral-400 font-semibold bg-neutral-900/80 px-2.5 py-1 rounded-full border border-neutral-800 shrink-0">
+                    {trainingSchedules ? trainingSchedules.length : 0} {trainingSchedules?.length === 1 ? 'aula' : 'aulas'}
+                  </span>
+                </div>
+
+                <div className="flex-1 overflow-y-auto max-h-[500px] pr-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {trainingSchedules && trainingSchedules.length > 0 ? (
+                      trainingSchedules.map((item) => {
+                        const linkedTurma = turmas?.find(
+                          (t) =>
+                            String(t.id).trim().toLowerCase() === String((item as any).turmaId || item.id).trim().toLowerCase() ||
+                            (t.nome && item.nomeTurma && t.nome.trim().toLowerCase() === item.nomeTurma.trim().toLowerCase())
+                        );
+
+                        const rawTurmaNome =
+                          item.nomeTurma ||
+                          (item as any).nome ||
+                          linkedTurma?.nome ||
+                          'Turma Geral';
+
+                        const turmaNome = rawTurmaNome.toUpperCase();
+
+                        const rawProf =
+                          item.professorNome ||
+                          (item as any).professor ||
+                          (item as any).professorResponsavelNome ||
+                          linkedTurma?.professorNome ||
+                          linkedTurma?.professorResponsavelNome ||
+                          'Não informado';
+
+                        const profDisplay = rawProf
+                          .replace(/Y+URI/gi, 'YURI')
+                          .replace(/\bURI\b/gi, 'YURI')
+                          .toUpperCase();
+
+                        const rawInstrutor =
+                          item.instrutorNome ||
+                          (item as any).instrutor ||
+                          (item as any).instrutorResponsavelNome ||
+                          linkedTurma?.instrutorNome ||
+                          linkedTurma?.instrutorResponsavelNome ||
+                          '';
+
+                        const instrutorDisplay = rawInstrutor
+                          ? rawInstrutor
+                              .replace(/Y+URI/gi, 'YURI')
+                              .replace(/\bURI\b/gi, 'YURI')
+                              .toUpperCase()
+                          : '';
+
+                        const diaSemana = item.diaSemana || linkedTurma?.diaSemana || '';
+                        const horario = item.horario || linkedTurma?.horario || '';
+                        const status = item.status || linkedTurma?.status || 'confirmado';
+
+                        return (
+                          <div
+                            key={item.id}
+                            className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800/80 hover:border-neutral-700 flex flex-col justify-between gap-3 text-xs shadow-sm transition"
+                          >
+                            <div className="flex items-start justify-between gap-2 border-b border-neutral-800/60 pb-2">
+                              {/* 1. Nome da Aula / Turma */}
+                              <div className="font-extrabold text-white text-xs sm:text-sm tracking-tight uppercase leading-snug break-words">
+                                {turmaNome}
+                              </div>
+
+                              <span
+                                className={`text-[9px] font-extrabold uppercase py-1 px-2.5 rounded-lg border tracking-wide select-none shrink-0 ${
+                                  status === 'confirmado'
+                                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                    : status === 'cancelado'
+                                    ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                                    : 'bg-yellow-500/15 text-yellow-400 border-yellow-500/30'
+                                }`}
+                              >
+                                {status === 'confirmado'
+                                  ? 'Confirmado'
+                                  : status === 'cancelado'
+                                  ? 'Cancelado'
+                                  : 'Aguardando'}
+                              </span>
+                            </div>
+
+                            <div className="text-left space-y-1.5 pt-0.5">
+                              {/* 2. Nome do Professor Responsável */}
+                              <div className="text-xs text-orange-500 font-bold tracking-normal flex items-center gap-1.5 break-words">
+                                <span className="shrink-0 text-sm">🥋</span>
+                                <span className="break-words font-bold uppercase text-orange-500">Professor: {profDisplay}</span>
+                              </div>
+
+                              {/* 3. Nome do Instrutor se houver */}
+                              {instrutorDisplay && (
+                                <div className="text-xs text-sky-400 font-bold tracking-normal flex items-center gap-1.5 break-words">
+                                  <span className="shrink-0 text-sm">🥋</span>
+                                  <span className="break-words font-bold uppercase text-sky-400">Instrutor: {instrutorDisplay}</span>
+                                </div>
+                              )}
+
+                              {/* 4. Dia da Semana */}
+                              <div className="text-xs text-neutral-300 font-medium flex items-center gap-1.5 break-words">
+                                <span className="shrink-0 text-sm">🗓️</span>
+                                <span className="break-words">{formatDiasSemana(diaSemana)}</span>
+                              </div>
+
+                              {/* 5. Horário da Aula */}
+                              <div className="text-xs text-neutral-400 font-medium flex items-center gap-1.5 break-words">
+                                <span className="shrink-0 text-sm">⏰</span>
+                                <span className="break-words">{horario}</span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="col-span-full text-center py-8 text-xs text-neutral-500">
+                        Nenhum treino agendado para esta semana.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* CARTEIRA VIRTUAL TAB */}
+          {activeTab === 'carteira' && (
+            <div className="space-y-6 animate-fade-in text-left max-w-xl mx-auto">
+              <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md">
+                <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
+                  <Wallet className="w-5.5 h-5.5 text-orange-500" />
+                  <div>
+                    <h3 className="text-base font-bold text-white uppercase tracking-wider">💳 Carteira Virtual ACBJJ</h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">Sua identificação oficial de atleta da Arena do Competidor</p>
+                  </div>
+                </div>
+
+                <CarteirinhaCard
+                  user={user}
+                  student={currentStudent}
+                  config={getCarteirinhaConfig()}
+                  userCardData={getUserCarteirinhaData(user.id, currentStudent || user)}
+                  showPrintButton={true}
+                />
+
+                <div className="mt-4 text-center">
+                  <p className="text-[10px] text-neutral-500">
+                    Apresente esta carteira virtual na entrada da academia ou durante campeonatos oficiais ACBJJ.
+                  </p>
+                </div>
+              </div>
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+            </div>
+          )}
+
+          {/* HISTÓRICO DE PRESENÇAS / ENTRADA FÍSICA TAB */}
+          {activeTab === 'historicoPresencas' && (
+            <div className="space-y-6 animate-fade-in text-left max-w-3xl mx-auto">
+              <div className="bg-[#141414] p-6 rounded-3xl border border-neutral-800 shadow-xl space-y-6">
+                <div className="flex items-center justify-between border-b border-neutral-850 pb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="p-3 bg-orange-500/10 text-orange-400 rounded-2xl border border-orange-500/20">
+                      <ScanLine className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
+                        Meu Histórico de Entrada Física
+                      </h3>
+                      <p className="text-xs text-neutral-400 mt-0.5">
+                        Registros de presença realizados na portaria através do leitor de código de barras
+                      </p>
+                    </div>
+                  </div>
+
+                  <span className="px-3 py-1 text-xs font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full">
+                    {minhasPresencas.length} {minhasPresencas.length === 1 ? 'entrada' : 'entradas'}
+                  </span>
+                </div>
+
+                {minhasPresencas.length > 0 ? (
+                  <div className="space-y-3">
+                    {minhasPresencas.map((pres) => (
+                      <div
+                        key={pres.id}
+                        className="bg-[#0c0c0c] border border-neutral-850 hover:border-neutral-750 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                            <CheckCircle className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="text-sm font-bold text-white">Entrada Confirmada na Portaria</div>
+                            <div className="text-[11px] text-neutral-400 flex items-center gap-2 mt-0.5">
+                              <span>Origem: <strong className="text-orange-400 uppercase">{pres.origem || 'leitor'}</strong></span>
+                              <span>•</span>
+                              <span>Código: <strong className="text-neutral-300 font-mono">{pres.carteirinhaCode || '---'}</strong></span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right font-mono text-xs border-t sm:border-t-0 border-neutral-850 pt-2 sm:pt-0">
+                          <div className="text-emerald-400 font-black text-sm">{pres.horario}</div>
+                          <div className="text-neutral-500 text-[10px]">{pres.data}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-12 bg-[#0c0c0c] border border-neutral-850 border-dashed rounded-2xl space-y-2">
+                    <ScanLine className="w-10 h-10 text-neutral-600 mx-auto animate-pulse" />
+                    <h4 className="text-sm font-bold text-neutral-400 uppercase">Nenhum registro de entrada física encontrado</h4>
+                    <p className="text-xs text-neutral-500 max-w-sm mx-auto">
+                      Sua presença será registrada aqui automaticamente sempre que você passar sua carteirinha virtual no leitor da portaria.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+
+          {/* PROVAS TAB (Assigned tests / exam taking interface) */}
+          {activeTab === 'provas' && (
+            <div className="space-y-6 animate-fade-in text-left">
+              {answeringExam ? (
+                // ACTIVE EXAM TAKER PANEL
+                <div className="bg-[#141414] p-6 rounded-2xl border-2 border-orange-500/40 shadow-xl max-w-2xl mx-auto space-y-6">
+                  <div className="flex justify-between items-start border-b border-neutral-900 pb-4 flex-wrap gap-2">
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-orange-500 block">Desafio em Lançamento</span>
+                      <h3 className="text-lg font-bold text-white mt-1">{answeringExam.tituloProva}</h3>
+                    </div>
+                    <button
+                      onClick={() => setAnsweringExam(null)}
+                      className="text-xs text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 py-1.5 px-3 rounded-lg"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+
+                  <div className="space-y-5">
+                    {answeringExam.questoes.map((q, idx) => {
+                      const isLocked = lockedQuestions[idx];
+                      const chosenAnswer = studentAnswers[idx];
+
+                      return (
+                        <div key={idx} className="bg-neutral-950/40 p-4 rounded-xl border border-neutral-900 space-y-3">
+                          <div className="flex justify-between items-center">
+                            <span className="text-xs text-orange-400 font-extrabold uppercase">Questão {q.numero} ({q.pontuacao} pts)</span>
+                            {isLocked ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-red-400 bg-red-500/10 py-0.5 px-2.5 rounded border border-red-500/25 font-bold uppercase">
+                                🔒 Travada
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-amber-400 bg-amber-500/10 py-0.5 px-2.5 rounded border border-amber-500/25 font-bold uppercase animate-pulse">
+                                🔓 Aberta
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-white text-sm font-semibold">{q.pergunta}</p>
+
+                          {q.tipo === 'objetiva' ? (
+                            <div className="space-y-2 pt-2">
+                              {['A', 'B', 'C', 'D', 'E'].map((letter) => {
+                                const optionText = (q as any)[`opcao${letter}`];
+                                if (!optionText) return null;
+                                const isSelected = chosenAnswer === letter;
+                                const isCorrectOption = letter === q.respostaCorreta;
+
+                                // Style definitions depending on lock state
+                                let buttonClass = '';
+                                if (isLocked) {
+                                  if (isSelected) {
+                                    buttonClass = isCorrectOption
+                                      ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400'
+                                      : 'bg-red-500/10 border-red-500 text-red-400';
+                                  } else if (isCorrectOption) {
+                                    buttonClass = 'bg-emerald-500/5 border-dashed border-emerald-500/40 text-emerald-400 opacity-80';
+                                  } else {
+                                    buttonClass = 'bg-[#1a1a1a]/40 border-neutral-900 text-neutral-500 opacity-50 cursor-not-allowed';
+                                  }
+                                } else {
+                                  buttonClass = isSelected
+                                    ? 'bg-orange-500/10 border-orange-500 text-orange-400 cursor-pointer'
+                                    : 'bg-[#1a1a1a] border-neutral-850 text-neutral-300 hover:border-neutral-700 cursor-pointer';
+                                }
+
+                                let badgeClass = '';
+                                if (isLocked) {
+                                  if (isSelected) {
+                                    badgeClass = isCorrectOption ? 'bg-emerald-500 text-white' : 'bg-red-500 text-white';
+                                  } else if (isCorrectOption) {
+                                    badgeClass = 'bg-emerald-500 text-white';
+                                  } else {
+                                    badgeClass = 'bg-neutral-800 text-neutral-600';
+                                  }
+                                } else {
+                                  badgeClass = isSelected ? 'bg-orange-500 text-white' : 'bg-neutral-800 text-neutral-400';
+                                }
+
+                                return (
+                                  <button
+                                    key={letter}
+                                    type="button"
+                                    disabled={isLocked}
+                                    onClick={() => handleSelectOption(idx, letter)}
+                                    className={`w-full flex items-center gap-3 p-3 rounded-xl text-left border text-xs font-medium transition ${buttonClass}`}
+                                  >
+                                    <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${badgeClass}`}>
+                                      {letter}
+                                    </span>
+                                    {optionText}
+                                  </button>
+                                );
+                              })}
+
+                              {/* Immediate feedback banner */}
+                              {isLocked && (
+                                <div className="mt-3 animate-scale-in">
+                                  {chosenAnswer === q.respostaCorreta ? (
+                                    <div className="flex items-center gap-2 p-3 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-xl text-xs font-bold">
+                                      ✨ Resposta Correta! Você acertou e somou {q.pontuacao} pts.
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center gap-2 p-3 bg-red-500/10 text-red-400 border border-red-500/20 rounded-xl text-xs font-bold">
+                                      ❌ Resposta Incorreta! O gabarito oficial era a Alternativa {q.respostaCorreta}.
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-2 pt-2">
+                              <textarea
+                                rows={3}
+                                disabled={isLocked}
+                                placeholder="Escreva detalhadamente sua resposta discursiva..."
+                                value={chosenAnswer || ''}
+                                onChange={(e) => handleTextAnswerChange(idx, e.target.value)}
+                                className={`w-full text-white border rounded-xl py-2.5 px-3.5 text-xs outline-none transition min-h-[80px] ${
+                                  isLocked
+                                    ? 'bg-[#1a1a1a]/50 border-neutral-900 text-neutral-400 cursor-not-allowed'
+                                    : 'bg-[#1a1a1a] border-neutral-800 focus:border-orange-500'
+                                }`}
+                              />
+                              {!isLocked ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmDiscursiva(idx)}
+                                  className="text-xs font-bold bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-neutral-300 hover:text-white py-1.5 px-3.5 rounded-xl transition flex items-center gap-1.5 cursor-pointer ml-auto"
+                                >
+                                  <span>🔒 Confirmar e Bloquear Resposta</span>
+                                </button>
+                              ) : (
+                                <div className="flex items-center gap-2 p-3 bg-blue-500/10 text-blue-400 border border-blue-500/20 rounded-xl text-xs font-bold animate-scale-in">
+                                  <span>🔒 Resposta gravada e bloqueada! Aguardando a avaliação do Mestre.</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    onClick={handleSubmitExamAnswers}
+                    className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-sm py-3 px-4 rounded-xl shadow-lg shadow-orange-500/10 cursor-pointer"
+                  >
+                    Enviar Minhas Respostas
+                  </button>
+                </div>
+              ) : (
+                // PROVAS LIST
+                <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
+                  <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
+                    <ClipboardList className="w-5.5 h-5.5 text-orange-500" />
+                    <div>
+                      <h3 className="text-base font-bold text-white uppercase tracking-wider">Desafios & Provas Teóricas</h3>
+                      <p className="text-xs text-neutral-400 mt-0.5">Responda aos testes de graduação e regras da IBJJF</p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {personalExams.length > 0 ? (
+                      personalExams.map((p) => {
+                        const solved = p.respostas && p.respostas[currentStudent.id] !== undefined;
+                        const score = p.notas && p.notas[currentStudent.id] !== undefined ? p.notas[currentStudent.id] : null;
+
+                        return (
+                          <div
+                            key={p.id}
+                            className={`p-5 rounded-2xl border bg-neutral-950/40 text-left space-y-3 relative ${
+                              solved ? 'border-neutral-850' : 'border-orange-500/20'
+                            }`}
+                          >
+                            <span className="text-[9px] font-extrabold uppercase tracking-widest bg-neutral-900 text-neutral-400 py-1 px-2.5 rounded-md">
+                              {p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}
+                            </span>
+
+                            <h4 className="font-bold text-white text-sm pt-1">{p.tituloProva}</h4>
+
+                            <div className="text-xs text-neutral-400 space-y-1">
+                              <p>Questões: <strong className="text-neutral-300">{p.questoes.length}</strong> | Pontuação máxima: <strong className="text-neutral-300">{p.pontuacaoTotal} pts</strong></p>
+                              {solved && (
+                                <p className="text-emerald-400 font-semibold flex items-center gap-1">
+                                  <CheckCircle className="w-4 h-4" /> Resolvida com Sucesso!
+                                </p>
+                              )}
+                              {score !== null && (
+                                <p className="text-orange-500 font-bold">
+                                  🎯 Sua Nota: <span className="text-white text-sm font-black">{score} / {p.pontuacaoTotal}</span> pontos
+                                </p>
+                              )}
+                            </div>
+
+                            {!solved ? (
+                              <button
+                                onClick={() => handleStartExam(p)}
+                                className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2 px-4 rounded-xl shadow-md cursor-pointer transition mt-2"
+                              >
+                                Responder Desafio
+                              </button>
+                            ) : (
+                              <div className="pt-2 border-t border-neutral-900/60 mt-3 text-[10px] text-neutral-500">
+                                Respondida em {p.data}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="col-span-full text-center py-12 opacity-50 text-sm">Nenhum desafio teórico atribuído a você ainda.</div>
+                    )}
+                  </div>
+                </div>
+              )}
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+            </div>
+          )}
+
+          {/* GAMIFICAÇÃO, METAS & CONQUISTAS TAB (UNIFICADA) */}
+          {(activeTab === 'gamificacao' || (activeTab as any) === 'competicao' || (activeTab as any) === 'rankingPresenca') && (
+            <div className="space-y-6 animate-fade-in text-left">
+              <GamificacaoPane
+                currentUser={user}
+                alunos={alunos}
+                initialTab={(activeTab as any) === 'competicao' ? 'competicao' : (activeTab as any) === 'rankingPresenca' ? 'frequencia' : 'visao_geral'}
+              />
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+            </div>
+          )}
+
+          {/* ANIVERSARIANTES TAB */}
+          {activeTab === 'aniversariantes' && (
+            <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md animate-fade-in text-left space-y-6">
+              <div className="flex items-center gap-2 pb-3 border-b border-neutral-900">
+                <Gift className="w-5.5 h-5.5 text-orange-500" />
+                <div>
+                  <h3 className="text-base font-bold text-white uppercase tracking-wider">🎂 Aniversariantes do Mês</h3>
+                  <p className="text-xs text-neutral-400 mt-0.5">Parabenize seus irmãos de tatame por completar mais um ano de conquistas</p>
+                </div>
+              </div>
+
+              {(() => {
+                if (!currentStudent || !currentStudent.dataNascimento) return null;
+                const partes = currentStudent.dataNascimento.split('-');
+                if (partes.length < 3) return null;
+                const dia = parseInt(partes[2], 10);
+                const mes = parseInt(partes[1], 10);
+                const spInfo = getSaoPauloDateInfo();
+                const [spYear, spMonth, spDay] = spInfo.dateStr.split('-').map(Number);
+                const isStudentBirthdayToday = dia === spDay && mes === spMonth;
+                if (!isStudentBirthdayToday) return null;
+                return (
+                  <div className="p-5 rounded-2xl border-2 border-yellow-500 bg-gradient-to-r from-yellow-500/25 via-orange-500/20 to-red-500/10 text-center space-y-2 shadow-lg shadow-yellow-500/15">
+                    <span className="text-4xl block">🥳🎂🎉</span>
+                    <h4 className="text-lg font-black text-white uppercase tracking-wider">Hoje é o seu dia, {currentStudent?.nome.split(' ')[0]}!</h4>
+                    <p className="text-xs text-neutral-200 max-w-md mx-auto leading-relaxed">
+                      Parabéns por mais um ano de vida! A Arena do Competidor te deseja muita saúde, paz, conquistas e evolução constante dentro e fora dos tatames. Oss! 🥋👊
+                    </p>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {getAniversariantesMes().length > 0 ? (
+                  getAniversariantesMes().map((a) => {
+                    const partes = a.dataNascimento.split('-');
+                    const dia = parseInt(partes[2], 10);
+                    const mes = parseInt(partes[1], 10);
+                    const mesNome = new Date(2026, mes - 1, 1).toLocaleString('pt-BR', { month: 'long' });
+                    const spInfo = getSaoPauloDateInfo();
+                    const [spYear, spMonth, spDay] = spInfo.dateStr.split('-').map(Number);
+                    const isHoje = dia === spDay && mes === spMonth;
+
+                    return (
+                      <div
+                        key={a.id}
+                        className={`p-4 rounded-xl border flex items-center justify-between gap-4 ${
+                          isHoje ? 'border-yellow-500/40 bg-gradient-to-r from-yellow-500/10 to-orange-500/5' : 'border-neutral-850 bg-[#1a1a1a]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-2xl">🎂</span>
+                          <div>
+                            <strong className="text-white text-sm block">
+                              {a.nome} {a.usuarioId === user.id && <span className="text-[10px] bg-orange-500/25 text-orange-400 py-0.5 px-2 rounded-full font-black ml-1 uppercase tracking-wider">Você</span>}
+                            </strong>
+                            <span className="text-xs text-neutral-400 block mt-0.5">
+                              Dia {dia} de {mesNome} {isHoje && (
+                                <strong className="text-yellow-500 font-semibold block mt-0.5">
+                                  🎉 {a.usuarioId === user.id ? "HOJE É SEU DIA! PARABÉNS! 🥳" : "É HOJE! 🎉"}
+                                </strong>
+                              )}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div className="col-span-full text-center py-10 opacity-50 text-sm">Nenhum aniversariante registrado neste mês.</div>
+                )}
+              </div>
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+            </div>
+          )}
+
+          {/* NOTICIAS TAB */}
+          {activeTab === 'noticias' && (
+            <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md animate-fade-in text-left">
+              <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
+                <Newspaper className="w-5.5 h-5.5 text-orange-500" />
+                <div>
+                  <h3 className="text-base font-bold text-white uppercase tracking-wider">Quadro Geral de Notícias</h3>
+                  <p className="text-xs text-neutral-400 mt-0.5">Informativos e regras publicados pela comissão</p>
+                </div>
+              </div>
+
+              <div className="space-y-4 max-w-2xl">
+                {noticias.length > 0 ? (
+                  noticias.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`p-5 rounded-2xl bg-[#1a1a1a] border-l-4 ${
+                        item.tipo === 'urgente' ? 'border-l-red-500' : item.tipo === 'aviso' ? 'border-l-amber-500' : 'border-l-blue-500'
+                      } border-r border-t border-b border-neutral-850 hover:border-neutral-700 transition shadow-sm text-left`}
+                    >
+                      <div className="flex justify-between items-start gap-4 mb-2 flex-wrap">
+                        <span className={`text-[9px] font-black uppercase tracking-wider py-1 px-3 rounded-full ${
+                          item.tipo === 'urgente'
+                            ? 'bg-red-500/10 text-red-400 border border-red-500/25'
+                            : item.tipo === 'aviso'
+                            ? 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
+                            : 'bg-blue-500/10 text-blue-400 border border-blue-500/25'
+                        }`}>
+                          {item.tipo}
+                        </span>
+                        <span className="text-[10px] text-neutral-500 font-mono">{formatDateBR(item.data)}</span>
+                      </div>
+
+                      <h4 className="text-base font-bold text-white tracking-tight">{item.titulo}</h4>
+                      <p className="text-neutral-300 text-xs mt-2.5 leading-relaxed whitespace-pre-wrap">{item.conteudo}</p>
+
+                      <div className="mt-4 pt-3 border-t border-neutral-900 flex justify-between text-[10px] text-neutral-500">
+                        <span>Autor: <strong className="text-neutral-400">{item.autor}</strong></span>
+                        <span>ACBJJ PRO</span>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-center py-10 opacity-50 text-sm">Nenhuma notícia publicada.</div>
+                )}
+              </div>
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+            </div>
+          )}
+
+          {/* MEUS DOCUMENTOS TAB */}
+          {activeTab === 'documentos' && (
+            <div className="space-y-6">
+              <MeusDocumentosAlunoPane
+                user={user}
+                currentStudent={currentStudent}
+                studentDocuments={studentDocuments}
+                onSaveDocument={onSaveDocument}
+                themeKey="orange"
+              />
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+            </div>
+          )}
+
+          {/* VIDEOS TAB */}
+          {activeTab === 'videos' && (
+            <VideosPane
+              user={user}
+              videos={videos}
+              onAddVideo={() => {}}
+              onExcluirVideo={() => {}}
+              liveStreams={liveStreams}
+              onUpdateLiveStreams={onUpdateLiveStreams}
+              alunos={alunos}
+              turmas={turmas}
+              confrontoCampeonatos={confrontoCampeonatos}
+              onAddNotification={onAddNotification}
+              themeKey="orange"
+            />
+          )}
+
+          {/* CERTIFICADOS E CONTRATOS TAB */}
+          {activeTab === 'certificados' && (
+            <div className="space-y-6">
+              <CertificadosPane
+                user={user}
+                certificados={certificados}
+                contratosOficiais={contratosOficiais}
+                aceitesContratos={aceitesContratos}
+              />
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+            </div>
+          )}
+
+          {/* NOTIFICACOES TAB */}
+          {activeTab === 'notificacoes' && (
+            <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md animate-fade-in text-left">
+              <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
+                <Bell className="w-5.5 h-5.5 text-orange-500" />
+                <div>
+                  <h3 className="text-base font-bold text-white uppercase tracking-wider">Minha Caixa de Mensagens</h3>
+                  <p className="text-xs text-neutral-400 mt-0.5 font-medium">Recados importantes de diretoria emitidos para você</p>
+                </div>
+              </div>
+
+              <div className="space-y-3.5 max-w-xl">
+                {personalNotifications.length > 0 ? (
+                  personalNotifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800 text-left space-y-2 hover:border-neutral-750 transition shadow-sm relative group"
+                    >
+                      <div className="flex justify-between items-start gap-2 flex-wrap">
+                        <span className="text-[10px] text-neutral-500 font-mono">📅 {formatDateBR(n.data)}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[9px] font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/5 py-0.5 px-2 rounded border border-orange-500/10">
+                            De: {n.de}
+                          </span>
+                          <button
+                            onClick={() => setConfirmDeleteNotifId(confirmDeleteNotifId === n.id ? null : n.id)}
+                            className="text-neutral-500 hover:text-red-400 p-1 rounded-lg transition cursor-pointer hover:bg-red-500/10 flex items-center gap-1"
+                            title="Apagar Notificação"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span className="text-[10px] font-bold">Apagar</span>
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-xs text-neutral-200 whitespace-pre-wrap leading-relaxed">{n.texto}</p>
+
+                      {confirmDeleteNotifId === n.id && (
+                        <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 mt-2 animate-fade-in">
+                          <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar esta notificação?</p>
+                          <div className="flex gap-2 justify-end">
+                            <button
+                              onClick={() => setConfirmDeleteNotifId(null)}
+                              className="px-2.5 py-1 text-[10px] bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              onClick={() => {
+                                if (onRemoverNotificacao) {
+                                  onRemoverNotificacao(n.id);
+                                }
+                                deleteUserNotification(studentUserKey, n.id);
+                                setConfirmDeleteNotifId(null);
+                                setNotifStateVersion((v) => v + 1);
+                              }}
+                              className="px-2.5 py-1 text-[10px] bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-md transition cursor-pointer"
+                            >
+                              Confirmar Exclusão
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-center py-10 opacity-50 text-sm">Sua caixa de mensagens está limpa.</div>
+                )}
+              </div>
+
+              {personalNotifications.length > 0 && (
+                <div className="max-w-xl pt-4 border-t border-neutral-900 mt-6">
+                  {showConfirmDeleteAllNotifs ? (
+                    <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 text-left animate-fade-in">
+                      <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar TODAS as suas notificações? Esta ação não pode ser desfeita.</p>
+                      <div className="flex gap-2 justify-end">
+                        <button
+                          onClick={() => setShowConfirmDeleteAllNotifs(false)}
+                          className="px-3 py-1.5 text-xs bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          onClick={() => {
+                            const idsToDelete = personalNotifications.map((n) => n.id);
+                            if (onRemoverVariasNotificacoes) {
+                              onRemoverVariasNotificacoes(idsToDelete);
+                            } else if (onRemoverNotificacao) {
+                              idsToDelete.forEach((id) => onRemoverNotificacao(id));
+                            }
+                            deleteAllUserNotifications(studentUserKey, idsToDelete);
+                            setShowConfirmDeleteAllNotifs(false);
+                            setNotifStateVersion((v) => v + 1);
+                          }}
+                          className="px-3 py-1.5 text-xs bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-lg transition cursor-pointer"
+                        >
+                          Sim, Apagar Todas
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setShowConfirmDeleteAllNotifs(true)}
+                      className="flex items-center gap-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 font-bold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Apagar Todas as Notificações</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+            </div>
+          )}
+
+          {/* CADASTRO TAB */}
+          {activeTab === 'cadastro' && (
+            <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md animate-fade-in text-left">
+              <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
+                <UserIcon className="w-5.5 h-5.5 text-orange-500" />
+                <div>
+                  <h3 className="text-base font-bold text-white uppercase tracking-wider">Meu Cadastro Pessoal</h3>
+                  <p className="text-xs text-neutral-400 mt-0.5 font-medium">Mantenha suas informações cadastrais e médicas sempre atualizadas</p>
+                </div>
+              </div>
+
+              {(() => {
+                const isUserCpfProvisorio = Boolean(user.isCpfProvisorio || cpf?.startsWith('INF-') || user.cpf?.startsWith('INF-'));
+                const userBirthDate = dataNascimento || user.dataNascimento;
+                const userAge = (() => {
+                  if (!userBirthDate) return 99;
+                  const bDate = new Date(userBirthDate);
+                  if (isNaN(bDate.getTime())) return 99;
+                  const today = new Date();
+                  let age = today.getFullYear() - bDate.getFullYear();
+                  const m = today.getMonth() - bDate.getMonth();
+                  if (m < 0 || (m === 0 && today.getDate() < bDate.getDate())) age--;
+                  return age;
+                })();
+                const isMinorStudent = userAge < 18 && userAge >= 0;
+                const isMinorProvisorio = isMinorStudent && isUserCpfProvisorio;
+
+                const cleanWa = whatsapp.replace(/\D/g, '');
+                const cleanEmerg = contatoEmergenciaTelefone.replace(/\D/g, '');
+                const isPhoneEqual = cleanWa.length > 0 && cleanEmerg.length > 0 && cleanWa === cleanEmerg;
+                const showEmergencyPhoneError = !isMinorProvisorio && isPhoneEqual;
+
+                const assignedProfName = formatProfName(
+                  currentStudent?.professorResponsavelNome ||
+                  user.professorResponsavelNome ||
+                  (usuarios.find((u) => u.id === (currentStudent?.professorResponsavelId || user.professorResponsavelId))?.nome) ||
+                  'PROFESSOR YURI CRUZ'
+                );
+
+                return (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (showEmergencyPhoneError) {
+                        alert('Atenção! O número de emergência não pode ser igual ao número do WhatsApp. Informe um contato de emergência diferente.');
+                        return;
+                      }
+                      if (isMinorStudent && !isUserCpfProvisorio) {
+                        if (!contatoEmergenciaNome.trim() || !contatoEmergenciaTelefone.trim()) {
+                          alert('Para alunos menores de idade com CPF oficial, o Contato de Emergência (Nome e Telefone) é obrigatório!');
+                          return;
+                        }
+                      }
+
+                      // Only validate CPF duplicity if the CPF is changed to a different value
+                      const cleanOriginalUserCpf = (user.cpf || '').replace(/\D/g, '');
+                      const cleanNewCpf = (cpf || '').replace(/\D/g, '');
+                      if (!isMinorStudent && cleanNewCpf && cleanNewCpf !== cleanOriginalUserCpf && cleanNewCpf.length === 11) {
+                        const adultCpfExists =
+                          usuarios.some((u) => u.id !== user.id && isAdultPerson(u) && u.cpf && !u.cpf.startsWith('INF-') && u.cpf.replace(/\D/g, '') === cleanNewCpf) ||
+                          alunos.some((a) => a.usuarioId !== user.id && a.id !== currentStudent.id && a.id !== user.id && isAdultPerson(a) && a.cpf && !a.cpf.startsWith('INF-') && a.cpf.replace(/\D/g, '') === cleanNewCpf);
+                        if (adultCpfExists) {
+                          alert('Este CPF já está cadastrado no sistema!');
+                          return;
+                        }
+                      }
+
+                      if (onSaveProfile) {
+                        onSaveProfile({
+                          ...user,
+                          // Strictly preserve immutable administrative fields
+                          nome: user.nome,
+                          cpf: user.cpf,
+                          dataNascimento: user.dataNascimento,
+                          faixa: user.faixa || faixa,
+                          professorResponsavelId: user.professorResponsavelId || currentStudent?.professorResponsavelId || null,
+                          professorResponsavelNome: user.professorResponsavelNome || currentStudent?.professorResponsavelNome || assignedProfName,
+                          tipo: user.tipo,
+                          aprovado: user.aprovado,
+                          // Update permitted editable fields
+                          email: email.trim(),
+                          senha: senha.trim(),
+                          whatsapp: whatsapp.trim(),
+                          endereco: endereco.trim(),
+                          tipoSangue: tipoSangue.trim(),
+                          alergico: alergico.trim(),
+                          contatoEmergenciaNome: contatoEmergenciaNome.trim(),
+                          contatoEmergenciaTelefone: contatoEmergenciaTelefone.trim(),
+                          fotoPerfil: foto,
+                        });
+                        alert('Seu cadastro pessoal foi atualizado com sucesso!');
+                      }
+                    }}
+                    className="space-y-4 text-xs max-w-2xl"
+                  >
+                    <div className="bg-neutral-900/60 p-3.5 rounded-xl border border-neutral-800 text-left text-[11px] text-neutral-400 mb-4 flex items-center gap-2 sm:col-span-2">
+                      <span>🔒 Nome Completo, CPF, Data de Nascimento, Faixa e Professor Responsável são protegidos e só podem ser alterados pela Administração.</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Nome Completo</label>
+                        <input
+                          type="text"
+                          required
+                          disabled
+                          value={nome}
+                          onChange={(e) => setNome(e.target.value.toUpperCase())}
+                          className="w-full bg-[#151515] text-neutral-400 border border-neutral-850 rounded-xl py-2.5 px-3 outline-none cursor-not-allowed opacity-75 uppercase font-semibold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">WhatsApp</label>
+                        <input
+                          type="text"
+                          required
+                          value={whatsapp}
+                          onChange={(e) => {
+                            const newPhone = maskPhone(e.target.value);
+                            setWhatsapp(newPhone);
+                            if (isMinorProvisorio) {
+                              setContatoEmergenciaTelefone(newPhone);
+                            }
+                          }}
+                          placeholder="(98) 99999-9999"
+                          className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none font-mono ${
+                            showEmergencyPhoneError
+                              ? 'border-red-500 bg-red-500/10'
+                              : 'border-neutral-800'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Email de Acesso</label>
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Senha de Acesso</label>
+                        <input
+                          type="text"
+                          required
+                          value={senha}
+                          onChange={(e) => setSenha(e.target.value)}
+                          className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">CPF</label>
+                        <input
+                          type="text"
+                          disabled
+                          placeholder="Ex: 000.000.000-00"
+                          value={cpf}
+                          onChange={(e) => setCpf(e.target.value)}
+                          className="w-full bg-[#151515] text-neutral-400 border border-neutral-850 rounded-xl py-2.5 px-3 outline-none font-mono cursor-not-allowed opacity-75"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Data de Nascimento</label>
+                        <input
+                          type="date"
+                          disabled
+                          value={dataNascimento}
+                          onChange={(e) => setDataNascimento(e.target.value)}
+                          className="w-full bg-[#151515] text-neutral-400 border border-neutral-850 rounded-xl py-2.5 px-3 outline-none font-mono cursor-not-allowed opacity-75"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Graduação (Faixa)</label>
+                        <select
+                          disabled
+                          value={faixa}
+                          onChange={(e) => setFaixa(e.target.value)}
+                          className="w-full bg-[#151515] text-neutral-400 border border-neutral-850 rounded-xl py-2.5 px-3 outline-none cursor-not-allowed opacity-75"
+                        >
+                          <option value="Faixa Branca">Faixa Branca</option>
+                          <option value="Faixa Cinza">Faixa Cinza</option>
+                          <option value="Faixa Amarela">Faixa Amarela</option>
+                          <option value="Faixa Laranja">Faixa Laranja</option>
+                          <option value="Faixa Verde">Faixa Verde</option>
+                          <option value="Faixa Azul">Faixa Azul</option>
+                          <option value="Faixa Roxa">Faixa Roxa</option>
+                          <option value="Faixa Marrom">Faixa Marrom</option>
+                          <option value="Faixa Preta">Faixa Preta</option>
+                          <option value="Faixa Preta-Vermelha">Faixa Preta-Vermelha</option>
+                          <option value="Faixa Vermelha-Branca">Faixa Vermelha-Branca</option>
+                          <option value="Faixa Vermelha">Faixa Vermelha</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="space-y-1 sm:col-span-2">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Endereço Residencial</label>
+                        <input
+                          type="text"
+                          placeholder="Rua, número, bairro, cidade"
+                          value={endereco}
+                          onChange={(e) => setEndereco(e.target.value)}
+                          className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                        />
+                      </div>
+                      <div className="space-y-1 sm:col-span-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Tipo Sanguíneo</label>
+                        <input
+                          type="text"
+                          placeholder="Ex: AB+, O-"
+                          value={tipoSangue}
+                          onChange={(e) => setTipoSangue(e.target.value)}
+                          className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Fatores Alérgicos / Observações Médicas</label>
+                      <input
+                        type="text"
+                        placeholder="Ex: Asma, alergia a dipirona ou 'Sem alergias'"
+                        value={alergico}
+                        onChange={(e) => setAlergico(e.target.value)}
+                        className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                          Falar Com (Contato de Emergência) {isMinorStudent && !isUserCpfProvisorio ? '*' : ''}
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="NOME DO CONTATO"
+                          value={contatoEmergenciaNome}
+                          onChange={(e) => setContatoEmergenciaNome(e.target.value.toUpperCase())}
+                          className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none uppercase font-semibold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                          Nº de Emergência {isMinorStudent && !isUserCpfProvisorio ? '*' : ''}
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="(98) 99999-9999"
+                          value={contatoEmergenciaTelefone}
+                          onChange={(e) => {
+                            const newPhone = maskPhone(e.target.value);
+                            setContatoEmergenciaTelefone(newPhone);
+                            if (isMinorProvisorio) {
+                              setWhatsapp(newPhone);
+                            }
+                          }}
+                          className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none font-mono ${
+                            showEmergencyPhoneError
+                              ? 'border-red-500 bg-red-500/10'
+                              : 'border-neutral-800'
+                          }`}
+                        />
+                        {showEmergencyPhoneError && (
+                          <p className="text-[11px] text-red-500 font-bold mt-1.5 bg-red-500/10 border border-red-500/30 p-2 rounded-lg leading-snug">
+                            Atenção! O número de emergência não pode ser igual ao número do WhatsApp. Informe um contato de emergência diferente.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Foto de Perfil</label>
+                      <div className="flex items-center gap-3 bg-[#1a1a1a] p-2.5 rounded-xl border border-neutral-800">
+                        {foto ? (
+                          <img src={foto} alt="Avatar" className="w-10 h-10 rounded-lg object-cover border border-neutral-700 shrink-0" />
+                        ) : (
+                          <div className="w-10 h-10 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-[8px] text-neutral-500 shrink-0 font-bold uppercase">Sem Foto</div>
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              try {
+                                const resizedDataUrl = await processAndResizeUploadedImage(file, 400, 400);
+                                setFoto(resizedDataUrl);
+                              } catch (err: any) {
+                                alert(err?.message || 'Erro ao processar imagem.');
+                              }
+                            }
+                          }}
+                          className="flex-1 text-[10px] text-neutral-400 focus:outline-none file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[9px] file:bg-orange-500 file:text-white cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                        Professor(a) ou Instrutor(a) Responsável (Vínculo Administrativo)
+                      </label>
+                      <input
+                        type="text"
+                        disabled
+                        value={assignedProfName}
+                        className="w-full bg-[#151515] text-neutral-400 border border-neutral-850 rounded-xl py-2.5 px-3 outline-none cursor-not-allowed opacity-75 font-semibold uppercase"
+                      />
+                    </div>
+
+                    <div className="flex justify-end pt-4">
+                      <button
+                        type="submit"
+                        className="w-full sm:w-auto bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-3 px-6 rounded-xl transition shadow-lg shadow-orange-500/15 cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+                      >
+                        <span>Salvar Cadastro Pessoal</span>
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()}
+              {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="bg-[#141414] p-10 rounded-2xl border border-neutral-800 text-center py-12">
+          <p className="text-neutral-400 text-sm">Aguarde... Vinculando seu perfil de atleta à sua conta.</p>
+        </div>
+      )}
+
+      {/* MODAL DE BOAS-VINDAS / PRIMEIRO ACESSO DO ALUNO */}
+      {activeWelcomeModal && (
+        <div className="fixed inset-0 bg-black/90 backdrop-blur-md z-[1200] flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+          <div className="bg-[#141414] border border-amber-500/50 rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl relative text-left space-y-5 animate-scale-in">
+            {/* Background Glow */}
+            <div className="absolute -top-10 -right-10 w-44 h-44 bg-amber-500/15 rounded-full blur-3xl pointer-events-none" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-3 bg-gradient-to-br from-amber-500/20 to-orange-500/20 border border-amber-500/40 rounded-2xl text-amber-400 shadow-lg">
+                  <Award className="w-8 h-8" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-full border border-amber-500/30">
+                    Primeiro Acesso • Boas-Vindas
+                  </span>
+                  <h3 className="text-lg font-black text-white mt-1">
+                    {activeWelcomeModal.titulo || 'Bem-vindo(a) à Família ACBJJ!'}
+                  </h3>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleDismissWelcomeModal(activeWelcomeModal)}
+                className="text-neutral-500 hover:text-white p-1 rounded-lg transition cursor-pointer"
+                title="Fechar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#0c0c0c] border border-neutral-850 text-neutral-200 text-xs sm:text-sm leading-relaxed space-y-3 whitespace-pre-line max-h-[50vh] overflow-y-auto">
+              {activeWelcomeModal.texto}
+            </div>
+
+            <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="text-[10px] text-neutral-500">
+                Emitido por {activeWelcomeModal.de || 'Administração ACBJJ'}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleDismissWelcomeModal(activeWelcomeModal)}
+                className="w-full sm:w-auto py-3 px-6 bg-gradient-to-r from-amber-600 via-orange-600 to-red-600 hover:from-amber-500 hover:to-red-500 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+              >
+                <CheckCircle className="w-4 h-4" />
+                <span>Entendido / Iniciar Meus Treinos (OSS!)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL SINO NOTIFICACOES */}
+      {showBellNotificationsModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-start justify-center p-4 pt-12 sm:pt-16 md:pt-20 overflow-y-auto">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
+            <button
+              onClick={() => {
+                setShowBellNotificationsModal(false);
+                setConfirmDeleteNotifId(null);
+                setShowConfirmDeleteAllNotifs(false);
+              }}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-orange-500 mb-6 pb-2 border-b border-neutral-900">
+              <Bell className="w-6 h-6 animate-pulse" />
+              <div>
+                <h2 className="text-xl font-bold text-white">Minhas Notificações</h2>
+                <p className="text-xs text-neutral-400 mt-0.5">Recados importantes para você</p>
+              </div>
+            </div>
+
+            <div className="space-y-3.5 max-h-[55vh] overflow-y-auto pr-1">
+              {personalNotifications.length > 0 ? (
+                personalNotifications.map((n) => (
+                  <div
+                    key={n.id}
+                    className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800 text-left space-y-2 hover:border-neutral-750 transition shadow-sm relative group"
+                  >
+                    <div className="flex justify-between items-start gap-2 flex-wrap">
+                      <span className="text-[10px] text-neutral-500 font-mono">📅 {n.data}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[9px] font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/5 py-0.5 px-2 rounded border border-orange-500/10">
+                          De: {n.de}
+                        </span>
+                        <button
+                          onClick={() => setConfirmDeleteNotifId(confirmDeleteNotifId === n.id ? null : n.id)}
+                          className="text-neutral-500 hover:text-red-400 p-1 rounded-lg transition cursor-pointer hover:bg-red-500/10 flex items-center gap-1"
+                          title="Apagar Notificação"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="text-[10px] font-bold">Apagar</span>
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-xs text-neutral-200 whitespace-pre-wrap leading-relaxed">{n.texto}</p>
+
+                    {confirmDeleteNotifId === n.id && (
+                      <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 mt-2 animate-fade-in">
+                        <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar esta notificação?</p>
+                        <div className="flex gap-2 justify-end">
+                          <button
+                            onClick={() => setConfirmDeleteNotifId(null)}
+                            className="px-2.5 py-1 text-[10px] bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            onClick={() => {
+                              deleteUserNotification(studentUserKey, n.id);
+                              setConfirmDeleteNotifId(null);
+                              setNotifStateVersion((v) => v + 1);
+                            }}
+                            className="px-2.5 py-1 text-[10px] bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-md transition cursor-pointer"
+                          >
+                            Confirmar Exclusão
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <div className="text-center py-10 opacity-50 text-sm text-neutral-400">Sua caixa de mensagens está limpa.</div>
+              )}
+            </div>
+
+            {personalNotifications.length > 0 && (
+              <div className="pt-3 border-t border-neutral-900 mt-4">
+                {showConfirmDeleteAllNotifs ? (
+                  <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 text-left animate-fade-in">
+                    <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar TODAS as suas notificações? Esta ação não pode ser desfeita.</p>
+                    <div className="flex gap-2 justify-end">
+                      <button
+                        onClick={() => setShowConfirmDeleteAllNotifs(false)}
+                        className="px-3 py-1.5 text-xs bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        onClick={() => {
+                          deleteAllUserNotifications(
+                            studentUserKey,
+                            personalNotifications.map((n) => n.id)
+                          );
+                          setShowConfirmDeleteAllNotifs(false);
+                          setNotifStateVersion((v) => v + 1);
+                        }}
+                        className="px-3 py-1.5 text-xs bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-lg transition cursor-pointer"
+                      >
+                        Sim, Apagar Todas
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setShowConfirmDeleteAllNotifs(true)}
+                    className="w-full flex items-center justify-center gap-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 font-bold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Apagar Todas as Notificações</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              onClick={() => {
+                setShowBellNotificationsModal(false);
+                setConfirmDeleteNotifId(null);
+                setShowConfirmDeleteAllNotifs(false);
+              }}
+              className="mt-4 w-full bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white font-bold py-3 px-4 rounded-xl transition cursor-pointer"
+            >
+              Fechar Notificações
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL NENHUMA AULA PROGRAMADA */}
+      {showNoClassAlertModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-center">
+            <button
+              onClick={() => setShowNoClassAlertModal(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col items-center">
+              <span className="text-5xl mb-4 animate-bounce">⚠️</span>
+              <h3 className="text-lg font-bold text-white mb-2">Sem Aula Programada</h3>
+              <p className="text-neutral-400 text-xs leading-relaxed mb-6">
+                Não há nenhuma aula ou treino agendado na grade para o dia de hoje. 
+                <br /><br />
+                Por este motivo, a confirmação automática de presença não está disponível no momento. Caso tenha ocorrido um treino extra ou reposição, por favor solicite o lançamento manual diretamente ao seu professor ou administrador da academia.
+              </p>
+              
+              <button
+                onClick={() => setShowNoClassAlertModal(false)}
+                className="w-full bg-orange-500 hover:bg-orange-600 text-white font-extrabold py-2.5 px-4 rounded-xl shadow-lg shadow-orange-500/25 cursor-pointer transition active:scale-95"
+              >
+                Entendi, Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CHECK-IN BLOQUEADO ANTES DO HORÁRIO */}
+      {showCheckinBlockedModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-start justify-center p-4 pt-12 sm:pt-16 md:pt-20 overflow-y-auto animate-fade-in">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-center">
+            <button
+              onClick={() => setShowCheckinBlockedModal(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col items-center">
+              <span className="text-5xl mb-4 animate-bounce">🥋</span>
+              <h3 className="text-lg font-bold text-white mb-2 uppercase tracking-wide text-orange-500">Check-in Ainda Não Liberado</h3>
+              <p className="text-neutral-300 text-xs leading-relaxed mb-4">
+                O registro de presença para a aula de hoje ainda não está aberto. A janela de presença é liberada 15 minutos antes do início oficial da aula!
+              </p>
+              <div className="bg-[#1c1c1c] rounded-xl p-3 w-full border border-neutral-800 text-left space-y-1.5 text-xs mb-6">
+                <p className="text-neutral-400">📅 <span className="font-semibold text-neutral-200">Dia:</span> Hoje</p>
+                <p className="text-neutral-400">⏰ <span className="font-semibold text-neutral-200">Início da Aula:</span> {blockedModalDetails?.earliestTime || '--:--'}</p>
+                <p className="text-neutral-400">🔓 <span className="font-semibold text-neutral-200">Janela Liberada a partir de:</span> <span className="text-emerald-400 font-bold">{blockedModalDetails?.windowStartTime || '--:--'}</span></p>
+                <p className="text-neutral-400">⏱️ <span className="font-semibold text-neutral-200">Sua Hora Atual:</span> {blockedModalDetails?.userClickedTime || '--:--'}</p>
+                <div className="bg-orange-500/10 border border-orange-500/30 rounded-lg p-2 mt-2">
+                  <p className="text-[10px] text-orange-400 font-bold leading-normal uppercase">
+                    * Regra de Presença: Check-in permitido de {blockedModalDetails?.windowStartTime || '--:--'} (15 min antes) até 3h após o início da aula.
+                  </p>
+                </div>
+              </div>
+              
+              <button
+                onClick={() => setShowCheckinBlockedModal(false)}
+                className="w-full bg-orange-500 hover:bg-orange-600 text-white font-extrabold py-2.5 px-4 rounded-xl shadow-lg shadow-orange-500/25 cursor-pointer transition active:scale-95"
+              >
+                Entendi, Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CHECK-IN ENCERRADO (EXPIRADO) */}
+      {showCheckinExpiredModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-start justify-center p-4 pt-12 sm:pt-16 md:pt-20 overflow-y-auto animate-fade-in">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-center">
+            <button
+              onClick={() => setShowCheckinExpiredModal(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col items-center">
+              <div className="w-14 h-14 rounded-full bg-rose-500/15 border-2 border-rose-500/40 flex items-center justify-center mb-4">
+                <Clock className="w-7 h-7 text-rose-500" />
+              </div>
+              <h3 className="text-lg font-bold text-white mb-2 uppercase tracking-wide text-rose-500">Check-in Encerrado</h3>
+              <p className="text-neutral-300 text-xs leading-relaxed mb-4">
+                O período para confirmação de presença nesta aula já encerrou. O limite para check-in é de até 3 horas após o horário de início da aula.
+              </p>
+              <div className="bg-[#1c1c1c] rounded-xl p-3 w-full border border-neutral-800 text-left space-y-1.5 text-xs mb-6">
+                <p className="text-neutral-400">📅 <span className="font-semibold text-neutral-200">Dia:</span> Hoje</p>
+                <p className="text-neutral-400">⏰ <span className="font-semibold text-neutral-200">Início da Aula:</span> {expiredModalDetails?.classTime || '--:--'}</p>
+                <p className="text-neutral-400">🔒 <span className="font-semibold text-neutral-200">Janela Encerrou às:</span> <span className="text-rose-400 font-bold">{expiredModalDetails?.windowEndTime || '--:--'}</span></p>
+                <p className="text-neutral-400">⏱️ <span className="font-semibold text-neutral-200">Sua Hora Atual:</span> {expiredModalDetails?.userClickedTime || '--:--'}</p>
+                <div className="bg-rose-500/10 border border-rose-500/30 rounded-lg p-2 mt-2">
+                  <p className="text-[10px] text-rose-300 font-bold leading-normal">
+                    Procure a recepção da academia ou seu professor para verificar a regularização de sua frequência.
+                  </p>
+                </div>
+              </div>
+              
+              <button
+                onClick={() => setShowCheckinExpiredModal(false)}
+                className="w-full bg-rose-600 hover:bg-rose-700 text-white font-extrabold py-2.5 px-4 rounded-xl shadow-lg shadow-rose-600/25 cursor-pointer transition active:scale-95"
+              >
+                Entendi, Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL JUSTIFICAR FALTA */}
+      {justifyingDate && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1150] flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
+            <button
+              onClick={() => { setJustifyingDate(null); setJustificationReason(''); }}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col">
+              <div className="flex items-center gap-2 text-orange-500 mb-3 border-b border-neutral-900 pb-2">
+                <AlertTriangle className="w-5 h-5" />
+                <h3 className="text-base font-black text-white">Justificar Ausência</h3>
+              </div>
+              <p className="text-neutral-400 text-xs leading-relaxed mb-4">
+                Preencha o campo abaixo informando o motivo de sua falta no dia <strong className="text-orange-500">{justifyingDate}</strong>. 
+                Sua solicitação será enviada para homologação do professor responsável.
+              </p>
+              
+              <div className="space-y-1.5 mb-5">
+                <label className="text-[10px] text-neutral-400 font-black uppercase tracking-wider block">Motivo da Falta</label>
+                <textarea
+                  value={justificationReason}
+                  onChange={(e) => setJustificationReason(e.target.value)}
+                  placeholder="Ex: Consulta médica / Motivos de trabalho / Problema de saúde..."
+                  className="w-full bg-[#1e1e1e] border border-neutral-800 rounded-xl px-3.5 py-3 text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 font-bold h-24 resize-none"
+                />
+              </div>
+
+              <div className="flex gap-2 text-xs">
+                <button
+                  onClick={() => { setJustifyingDate(null); setJustificationReason(''); }}
+                  className="flex-1 bg-neutral-900 hover:bg-neutral-850 text-neutral-400 border border-neutral-800 py-2.5 rounded-xl font-bold transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={() => {
+                    if (!justificationReason.trim()) {
+                      alert('⚠️ Por favor informe o motivo da sua ausência.');
+                      return;
+                    }
+                    onAddJustificativa?.(currentStudent.id, currentStudent.nome, justifyingDate, justificationReason.trim());
+                    setJustificationReason('');
+                    setJustifyingDate(null);
+                  }}
+                  className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-extrabold py-2.5 rounded-xl shadow-lg shadow-orange-500/25 cursor-pointer transition active:scale-95"
+                >
+                  Enviar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL VISUALIZAR PDF */}
+      {pdfViewerUrl && (
+        <div className="fixed inset-0 bg-black/90 backdrop-blur-sm z-[1200] flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-4xl w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left flex flex-col h-[85vh]">
+            <button
+              onClick={() => { setPdfViewerUrl(null); setPdfViewerTitle(''); }}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer z-10"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-orange-500 mb-4 pb-2 border-b border-neutral-900">
+              <Award className="w-6 h-6" />
+              <h2 className="text-base font-bold text-white truncate pr-8">{pdfViewerTitle}</h2>
+            </div>
+
+            <div className="flex-1 bg-black rounded-xl overflow-hidden relative">
+              <iframe
+                src={pdfViewerUrl}
+                className="w-full h-full border-0 rounded-xl"
+                title={pdfViewerTitle}
+              />
+            </div>
+
+            <div className="flex gap-3 mt-4 pt-4 border-t border-neutral-900 justify-end">
+              <button
+                onClick={() => { setPdfViewerUrl(null); setPdfViewerTitle(''); }}
+                className="border border-neutral-800 hover:border-neutral-700 text-neutral-400 hover:text-white font-bold py-2.5 px-5 rounded-xl transition cursor-pointer"
+              >
+                Fechar Visualização
+              </button>
+              <a
+                href={pdfViewerUrl}
+                download={pdfViewerTitle || 'documento.pdf'}
+                className="bg-orange-500 hover:bg-orange-600 text-white font-extrabold py-2.5 px-5 rounded-xl shadow transition cursor-pointer flex items-center gap-2"
+              >
+                <Download className="w-4 h-4" /> Baixar PDF
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MANDATORY BLOCKING MODAL FOR PENDING ABSENCES */}
+      {pendingAbsenceDates.length > 0 && currentStudent && (
+        <div className="fixed inset-0 z-[9999] bg-black/95 backdrop-blur-md flex items-start justify-center pt-4 sm:pt-10 p-4 overflow-y-auto animate-fade-in select-none">
+          <div className="bg-[#141414] border-2 border-orange-500/50 rounded-3xl p-6 sm:p-8 max-w-lg w-full text-left shadow-2xl space-y-6 relative overflow-hidden my-auto sm:my-0">
+            <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-orange-500 via-red-500 to-amber-500" />
+            
+            <div className="flex items-center gap-3 border-b border-neutral-850 pb-4">
+              <div className="p-3 bg-red-500/10 border border-red-500/30 text-red-500 rounded-2xl shrink-0 animate-pulse">
+                <AlertTriangle className="w-7 h-7" />
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-widest text-orange-500 block">
+                  Pendente de Presença ({pendingAbsenceDates.length} {pendingAbsenceDates.length === 1 ? 'aula' : 'aulas'})
+                </span>
+                <h3 className="text-lg font-black text-white uppercase tracking-wider mt-0.5">
+                  Aula Não Confirmada
+                </h3>
+              </div>
+            </div>
+
+            <p className="text-xs text-neutral-300 leading-relaxed font-medium">
+              Para prosseguir e liberar o acesso à sua área do aluno, por favor envie uma justificativa para cada uma das suas faltas abaixo.
+            </p>
+
+            {/* DETAILS OF THE CLASS */}
+            <div className="bg-[#1a1a1a] border border-neutral-800 rounded-2xl p-4 space-y-2 text-xs">
+              <div className="flex justify-between items-center text-neutral-400">
+                <span>Data da Aula:</span>
+                <strong className="text-white text-sm font-bold">{pendingAbsenceDates[0].dateStr.split('-').reverse().join('/')}</strong>
+              </div>
+              <div className="flex justify-between items-center text-neutral-400">
+                <span>Turma:</span>
+                <strong className="text-orange-400 font-bold">{pendingAbsenceDates[0].turma}</strong>
+              </div>
+              <div className="flex justify-between items-center text-neutral-400">
+                <span>Horário:</span>
+                <strong className="text-neutral-200 font-semibold">{pendingAbsenceDates[0].horario}</strong>
+              </div>
+              <div className="flex justify-between items-center text-neutral-400">
+                <span>Professor:</span>
+                <strong className="text-neutral-200 font-black uppercase">{formatProfName(pendingAbsenceDates[0].professorNome)}</strong>
+              </div>
+            </div>
+
+            {/* JUSTIFICATION TEXTAREA */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider block">
+                Motivo da Ausência (Obrigatório para Justificar):
+              </label>
+              <textarea
+                value={blockingJustificationText}
+                onChange={(e) => setBlockingJustificationText(e.target.value)}
+                placeholder="Descreva aqui o motivo de não ter comparecido à aula..."
+                rows={3}
+                className="w-full bg-[#0d0d0d] border border-neutral-800 focus:border-orange-500 rounded-xl p-3 text-xs text-white placeholder-neutral-600 focus:outline-none transition resize-none"
+              />
+            </div>
+
+            {/* ACTION BUTTONS */}
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!onAddJustificativa || !blockingJustificationText.trim()) return;
+                  const item = pendingAbsenceDates[0];
+                  onAddJustificativa(
+                    currentStudent.id,
+                    currentStudent.nome,
+                    item.dateStr,
+                    blockingJustificationText.trim(),
+                    item.turma,
+                    item.horario,
+                    formatProfName(item.professorNome),
+                    'pendente'
+                  );
+                  setBlockingJustificationText('');
+                }}
+                disabled={!blockingJustificationText.trim()}
+                className={`py-3 px-4 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer ${
+                  blockingJustificationText.trim()
+                    ? 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-lg shadow-orange-500/20 active:scale-95'
+                    : 'bg-neutral-800 text-neutral-500 cursor-not-allowed opacity-50'
+                }`}
+              >
+                <CheckCircle className="w-4 h-4" />
+                <span>Justificar</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!onAddJustificativa) return;
+                  const item = pendingAbsenceDates[0];
+                  onAddJustificativa(
+                    currentStudent.id,
+                    currentStudent.nome,
+                    item.dateStr,
+                    '[Falta Registrada - Ignorado pelo Aluno]',
+                    item.turma,
+                    item.horario,
+                    formatProfName(item.professorNome),
+                    'rejeitada'
+                  );
+                  setBlockingJustificationText('');
+                }}
+                className="py-3 px-4 bg-red-600 hover:bg-red-700 border border-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer active:scale-95 shadow-lg shadow-red-600/30 animate-[pulse_2s_cubic-bezier(0.4,0,0.6,1)_infinite]"
+              >
+                <XCircle className="w-4 h-4" />
+                <span>Ignorar</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

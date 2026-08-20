@@ -1,0 +1,508 @@
+import { User, Student, ClassUnit, Turma } from '../types';
+
+/**
+ * Normalizes text for robust comparison (removes accents, trims, lowercases).
+ */
+export function normalizeAuthText(val?: string | null): string {
+  if (!val) return '';
+  return String(val)
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Checks if a user is the strict system Administrator (YURI CRUZ / ADMIN).
+ * Admin accounts possess global visibility and full management capabilities.
+ */
+export function isStrictAdmin(user?: Partial<User> | null): boolean {
+  if (!user) return false;
+  if (user.tipo === 'admin') return true;
+
+  const email = (user.email || '').trim().toLowerCase();
+  if (
+    email === 'admin@admin.com' ||
+    email === 'uricruz@gmail.com' ||
+    email === 'smerelatorios@gmail.com'
+  ) {
+    return true;
+  }
+
+  const idStr = String(user.id || '').trim();
+  if (idStr === '1' || idStr === '349' || idStr === 'usr-admin' || idStr === 'admin') {
+    return true;
+  }
+
+  const nome = normalizeAuthText(user.nome);
+  if (
+    nome.includes('yuri cruz') ||
+    nome.includes('uri cruz') ||
+    nome.includes('administrador')
+  ) {
+    if ((user as any).isAdmin === true || (user as any).tipo === 'admin') {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks if a user is a Teacher or Instructor without administrative master privileges.
+ */
+export function isProfessorOnly(user?: Partial<User> | null): boolean {
+  if (!user) return false;
+  if (isStrictAdmin(user)) return false;
+  return user.tipo === 'professor' || user.tipo === 'instrutor';
+}
+
+/**
+ * Checks if a student (or user record) is canonically assigned to the given professor.
+ * Returns true for strict admin (global scope), or matches via professorResponsavelId,
+ * legacy professorId, or normalized professorResponsavelNome fallback.
+ */
+export function isStudentAssignedToProfessor(
+  student: Student | User | any,
+  professor: User | any
+): boolean {
+  if (!student || !professor) return false;
+  if (isStrictAdmin(professor)) return true;
+
+  const profId = professor.id !== undefined && professor.id !== null ? Number(professor.id) : null;
+  const profUidStr = String(professor.uid || professor.id || '').trim().toLowerCase();
+  const profNameNorm = normalizeAuthText(professor.nome);
+
+  // 1. Check direct professorResponsavelId
+  const studentProfRespId =
+    student.professorResponsavelId !== undefined && student.professorResponsavelId !== null
+      ? Number(student.professorResponsavelId)
+      : null;
+  if (
+    profId !== null &&
+    studentProfRespId !== null &&
+    !isNaN(profId) &&
+    !isNaN(studentProfRespId) &&
+    profId === studentProfRespId
+  ) {
+    return true;
+  }
+
+  // 2. Check legacy professorId
+  const studentLegacyProfId =
+    student.professorId !== undefined && student.professorId !== null
+      ? Number(student.professorId)
+      : null;
+  if (
+    profId !== null &&
+    studentLegacyProfId !== null &&
+    !isNaN(profId) &&
+    !isNaN(studentLegacyProfId) &&
+    profId === studentLegacyProfId
+  ) {
+    return true;
+  }
+
+  // 3. String UID match
+  if (student.professorResponsavelId !== undefined && student.professorResponsavelId !== null) {
+    const sProfIdStr = String(student.professorResponsavelId).trim().toLowerCase();
+    if (sProfIdStr && (sProfIdStr === profUidStr || sProfIdStr === String(profId))) {
+      return true;
+    }
+  }
+
+  // 4. Normalized name fallback for legacy records
+  const studentProfName =
+    student.professorResponsavelNome ||
+    student.professorResponsavel ||
+    student.professor ||
+    student.professorNome;
+  const studentProfNameNorm = normalizeAuthText(studentProfName);
+
+  if (profNameNorm && studentProfNameNorm) {
+    if (studentProfNameNorm === profNameNorm) return true;
+    const cleanedS = studentProfNameNorm.replace(/^(prof\.|professor|mestre|instrutor)\s+/i, '').trim();
+    const cleanedP = profNameNorm.replace(/^(prof\.|professor|mestre|instrutor)\s+/i, '').trim();
+    if (cleanedS && cleanedP && (cleanedS === cleanedP || cleanedS.includes(cleanedP) || cleanedP.includes(cleanedS))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks if a class (turma) belongs to the given professor.
+ * Strict admin owns and sees all classes.
+ * Instructors DO NOT match this rule.
+ */
+export function isTurmaOwnedByProfessor(
+  turma: ClassUnit | Turma | any,
+  professor: User | any
+): boolean {
+  if (!turma || !professor) return false;
+  if (isStrictAdmin(professor)) return true;
+  if (professor.tipo !== 'professor') return false;
+
+  const profId = professor.id !== undefined && professor.id !== null ? Number(professor.id) : null;
+  const profUidStr = String(professor.uid || professor.id || '').trim().toLowerCase();
+  const profNameNorm = normalizeAuthText(professor.nome);
+
+  // 1. Check direct turma.professorId or turma.professorResponsavelId
+  const turmaProfId =
+    turma.professorId !== undefined && turma.professorId !== null
+      ? Number(turma.professorId)
+      : turma.professorResponsavelId !== undefined && turma.professorResponsavelId !== null
+      ? Number(turma.professorResponsavelId)
+      : null;
+
+  if (
+    profId !== null &&
+    turmaProfId !== null &&
+    !isNaN(profId) &&
+    !isNaN(turmaProfId) &&
+    profId === turmaProfId
+  ) {
+    return true;
+  }
+
+  // 2. String ID match
+  if (turma.professorId !== undefined && turma.professorId !== null) {
+    const tProfIdStr = String(turma.professorId).trim().toLowerCase();
+    if (tProfIdStr && (tProfIdStr === profUidStr || tProfIdStr === String(profId))) {
+      return true;
+    }
+  }
+  if (turma.professorResponsavelId !== undefined && turma.professorResponsavelId !== null) {
+    const tProfRespIdStr = String(turma.professorResponsavelId).trim().toLowerCase();
+    if (tProfRespIdStr && (tProfRespIdStr === profUidStr || tProfRespIdStr === String(profId))) {
+      return true;
+    }
+  }
+
+  // 3. Normalized name fallback for legacy records
+  const turmaProfName = turma.professorNome || turma.professorResponsavelNome || turma.professor;
+  const turmaProfNameNorm = normalizeAuthText(turmaProfName);
+  if (profNameNorm && turmaProfNameNorm) {
+    if (turmaProfNameNorm === profNameNorm) return true;
+    const cleanedT = turmaProfNameNorm.replace(/^(prof\.|professor|mestre)\s+/i, '').trim();
+    const cleanedP = profNameNorm.replace(/^(prof\.|professor|mestre)\s+/i, '').trim();
+    if (cleanedT && cleanedP && (cleanedT === cleanedP || cleanedT.includes(cleanedP) || cleanedP.includes(cleanedT))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks if a class (turma) belongs to the given instructor.
+ * Strict admin owns and sees all classes.
+ * Professors DO NOT match this rule.
+ */
+export function isTurmaOwnedByInstructor(
+  turma: ClassUnit | Turma | any,
+  instructor: User | any
+): boolean {
+  if (!turma || !instructor) return false;
+  if (isStrictAdmin(instructor)) return true;
+  if (instructor.tipo !== 'instrutor') return false;
+
+  const instId = instructor.id !== undefined && instructor.id !== null ? Number(instructor.id) : null;
+  const instUidStr = String(instructor.uid || instructor.id || '').trim().toLowerCase();
+  const instNameNorm = normalizeAuthText(instructor.nome);
+
+  // 1. Check direct turma.instrutorId or turma.instrutorResponsavelId
+  const turmaInstId =
+    turma.instrutorId !== undefined && turma.instrutorId !== null
+      ? Number(turma.instrutorId)
+      : turma.instrutorResponsavelId !== undefined && turma.instrutorResponsavelId !== null
+      ? Number(turma.instrutorResponsavelId)
+      : null;
+
+  if (
+    instId !== null &&
+    turmaInstId !== null &&
+    !isNaN(instId) &&
+    !isNaN(turmaInstId) &&
+    instId === turmaInstId
+  ) {
+    return true;
+  }
+
+  // 2. String ID match
+  if (turma.instrutorId !== undefined && turma.instrutorId !== null) {
+    const tInstIdStr = String(turma.instrutorId).trim().toLowerCase();
+    if (tInstIdStr && (tInstIdStr === instUidStr || tInstIdStr === String(instId))) {
+      return true;
+    }
+  }
+  if (turma.instrutorResponsavelId !== undefined && turma.instrutorResponsavelId !== null) {
+    const tInstRespIdStr = String(turma.instrutorResponsavelId).trim().toLowerCase();
+    if (tInstRespIdStr && (tInstRespIdStr === instUidStr || tInstRespIdStr === String(instId))) {
+      return true;
+    }
+  }
+
+  // 3. Normalized name fallback
+  const turmaInstName = turma.instrutorNome || turma.instrutorResponsavelNome || turma.instrutor;
+  const turmaInstNameNorm = normalizeAuthText(turmaInstName);
+  if (instNameNorm && turmaInstNameNorm) {
+    if (turmaInstNameNorm === instNameNorm) return true;
+    const cleanedT = turmaInstNameNorm.replace(/^(instr\.|instrutor)\s+/i, '').trim();
+    const cleanedI = instNameNorm.replace(/^(instr\.|instrutor)\s+/i, '').trim();
+    if (cleanedT && cleanedI && (cleanedT === cleanedI || cleanedT.includes(cleanedI) || cleanedI.includes(cleanedT))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks if a user has permission to view a specific turma.
+ * - Admin: sees all turmas across the academy.
+ * - Professor: sees ONLY turmas where they are the responsible professor.
+ * - Instructor: sees ONLY turmas where they are the responsible instructor.
+ */
+export function canUserViewTurma(
+  turma: ClassUnit | Turma | any,
+  user?: Partial<User> | null
+): boolean {
+  if (!turma || !user) return false;
+  if (isStrictAdmin(user)) return true;
+  if (user.tipo === 'professor') return isTurmaOwnedByProfessor(turma, user);
+  if (user.tipo === 'instrutor') return isTurmaOwnedByInstructor(turma, user);
+  return false;
+}
+
+/**
+ * Checks if a user has permission to edit a specific turma.
+ * - Admin: can edit any turma.
+ * - Professor: can edit ONLY their owned turmas.
+ * - Instructor: can edit ONLY their owned turmas.
+ */
+export function canUserEditTurma(
+  turma: ClassUnit | Turma | any,
+  user?: Partial<User> | null
+): boolean {
+  return canUserViewTurma(turma, user);
+}
+
+/**
+ * Checks if a user has permission to delete a specific turma.
+ * - Admin: can delete any turma.
+ * - Professor: can delete ONLY their owned turmas.
+ * - Instructor: can delete ONLY their owned turmas.
+ */
+export function canUserDeleteTurma(
+  turma: ClassUnit | Turma | any,
+  user?: Partial<User> | null
+): boolean {
+  return canUserViewTurma(turma, user);
+}
+
+/**
+ * Alias for checking pending registration requests assigned to a professor.
+ */
+export const isPendingRequestAssignedToProfessor = isStudentAssignedToProfessor;
+
+/**
+ * System-protected senders that represent master admin or automated system notifications.
+ */
+const SYSTEM_PROTECTED_SENDERS = [
+  'administrador',
+  'admin',
+  'sistema',
+  'yuri cruz',
+  'mestre yuri',
+  'mestre yuri cruz',
+  'professor yuri cruz',
+  'suporte',
+  'arena',
+  'sistema de frequencia',
+];
+
+/**
+ * Checks whether a notification belongs to (was authored by) the given user.
+ * Master Admin (Yuri Cruz / Admin) owns and has global control over all notifications.
+ * Professors/Instructors only own notifications created by themselves.
+ */
+export function isNotificationOwnedByUser(
+  notification: Partial<any> | null,
+  user?: Partial<User> | null
+): boolean {
+  if (!notification || !user) return false;
+  if (isStrictAdmin(user)) return true;
+
+  const userUid = String(user.uid || user.id || '').trim();
+  const userEmail = (user.email || '').trim().toLowerCase();
+  const userNameNorm = normalizeAuthText(user.nome);
+
+  // 1. Direct createdById / autorId check
+  const createdById = String(notification.createdById || '').trim();
+  const autorId = String(notification.autorId || '').trim();
+  if (createdById && (createdById === userUid || createdById === String(user.id))) return true;
+  if (autorId && (autorId === userUid || autorId === String(user.id))) return true;
+
+  // 2. Direct autorEmail check
+  const autorEmail = (notification.autorEmail || '').trim().toLowerCase();
+  if (autorEmail && userEmail && autorEmail === userEmail) return true;
+
+  // 3. Fallback for legacy notifications: check 'de' field
+  const deStr = String(notification.de || '').trim();
+  const deNorm = normalizeAuthText(deStr);
+
+  // If sender is a system-level or admin-level protected title, only strict admin owns it
+  const isSystemSender = SYSTEM_PROTECTED_SENDERS.some(
+    (s) => deNorm === s || deNorm.includes(s)
+  );
+  if (isSystemSender) {
+    return false;
+  }
+
+  // Name match with role prefixes handled
+  if (userNameNorm && deNorm) {
+    if (deNorm === userNameNorm) return true;
+    const cleanedDe = deNorm.replace(/^(prof\.|professor|mestre|instrutor)\s+/i, '').trim();
+    const cleanedUser = userNameNorm.replace(/^(prof\.|professor|mestre|instrutor)\s+/i, '').trim();
+    if (
+      cleanedDe &&
+      cleanedUser &&
+      (cleanedDe === cleanedUser || cleanedDe.includes(cleanedUser) || cleanedUser.includes(cleanedDe))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks if a user has permission to edit a specific notification.
+ */
+export function canEditNotification(
+  notification: Partial<any> | null,
+  user?: Partial<User> | null
+): boolean {
+  if (!user || !notification) return false;
+  if (isStrictAdmin(user)) return true;
+  return isNotificationOwnedByUser(notification, user);
+}
+
+/**
+ * Checks if a user has permission to delete a specific notification.
+ */
+export function canDeleteNotification(
+  notification: Partial<any> | null,
+  user?: Partial<User> | null
+): boolean {
+  if (!user || !notification) return false;
+  if (isStrictAdmin(user)) return true;
+  return isNotificationOwnedByUser(notification, user);
+}
+
+/**
+ * Checks if a user has permission to archive or restore a notification.
+ */
+export function canArchiveNotification(
+  notification: Partial<any> | null,
+  user?: Partial<User> | null
+): boolean {
+  if (!user || !notification) return false;
+  if (isStrictAdmin(user)) return true;
+  return isNotificationOwnedByUser(notification, user);
+}
+
+/**
+ * Checks if a user has global maintenance permissions (batch cleanup by age/category, clearing all).
+ * Strictly reserved for Yuri Cruz / Master Admin.
+ */
+export function canPerformNotificationMaintenance(user?: Partial<User> | null): boolean {
+  return isStrictAdmin(user);
+}
+
+/**
+ * Checks if a user has permission to completely wipe all notifications (zerar tudo).
+ * Strictly reserved for Yuri Cruz / Master Admin.
+ */
+export function canClearAllNotifications(user?: Partial<User> | null): boolean {
+  return isStrictAdmin(user);
+}
+
+/**
+ * Formats a clean display label for notification authorship.
+ */
+export function getNotificationAuthorDisplay(notification: Partial<any> | null): string {
+  if (!notification) return 'Sistema';
+  return (
+    notification.autorNome ||
+    notification.de ||
+    'Sistema'
+  );
+}
+
+/**
+ * Checks if the user is an instructor (not full professor or admin).
+ */
+export function isInstructor(user?: Partial<User> | null): boolean {
+  if (!user) return false;
+  if (isStrictAdmin(user)) return false;
+  return user.tipo === 'instrutor';
+}
+
+/**
+ * Checks if the user can access, view, and manage Theoretical Exams.
+ * Allowed for: Master Admin and Professors.
+ * FORBIDDEN for: Instructors, students, others.
+ */
+export function canAccessProvasTeoricas(user?: Partial<User> | null): boolean {
+  if (!user) return false;
+  if (isStrictAdmin(user)) return true;
+  return user.tipo === 'professor';
+}
+
+/**
+ * Checks if the user can create, edit, or delete Theoretical Exams.
+ * Allowed for: Master Admin and Professors.
+ * FORBIDDEN for: Instructors.
+ */
+export function canCreateOrEditExam(user?: Partial<User> | null): boolean {
+  return canAccessProvasTeoricas(user);
+}
+
+/**
+ * Checks if the user can grade discursive exams.
+ * Allowed for: Master Admin and Professors.
+ * FORBIDDEN for: Instructors.
+ */
+export function canGradeExam(user?: Partial<User> | null): boolean {
+  return canAccessProvasTeoricas(user);
+}
+
+/**
+ * Checks if the user can manage global evaluation settings (criteria, weights, minimum grades).
+ * Strictly reserved for Yuri Cruz / Master Admin.
+ */
+export function canManageEvaluationSettings(user?: Partial<User> | null): boolean {
+  return isStrictAdmin(user);
+}
+
+/**
+ * Checks if the user can manage evaluation cycles (create, close, reopen).
+ * Strictly reserved for Yuri Cruz / Master Admin.
+ */
+export function canManageEvaluationCycles(user?: Partial<User> | null): boolean {
+  return isStrictAdmin(user);
+}
+
+/**
+ * Checks if the user can conclude / finalize an evaluation or homologate final result.
+ * Allowed for: Master Admin and Professors.
+ * Instructors can only register/save partial evaluations.
+ */
+export function canConcludeFinalEvaluation(user?: Partial<User> | null): boolean {
+  if (!user) return false;
+  if (isStrictAdmin(user)) return true;
+  return user.tipo === 'professor';
+}

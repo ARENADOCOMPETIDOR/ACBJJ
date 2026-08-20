@@ -1,0 +1,647 @@
+import React, { useState, useMemo } from 'react';
+import {
+  Printer,
+  Eye,
+  Calendar,
+  CheckSquare,
+  Square,
+  Search,
+  Filter,
+  CheckCircle2,
+  AlertTriangle,
+  Users,
+  ShieldCheck,
+  Clock,
+  Sparkles,
+  FileText,
+  User as UserIcon,
+} from 'lucide-react';
+import { User, Student, CarteirinhaConfig, UserCarteirinhaData } from '../types';
+import {
+  getUserCarteirinhaData,
+  getPerfilCarteirinhaLabel,
+  getCarteirinhaConfig,
+} from '../utils/carteirinhaUtils';
+import {
+  openCarteirinhaInNewTab,
+  printCarteirinhaInNewTab,
+} from '../utils/carteirinhaPrintDocument';
+
+export function parseUserRegistrationDate(user: User): Date | null {
+  const raw = user.dataCadastro || (user as any).createdAt;
+  if (!raw) return null;
+  if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+  if (typeof raw !== 'string') return null;
+
+  const str = raw.trim();
+  if (!str) return null;
+
+  // DD/MM/YYYY or DD/MM/YYYY HH:mm
+  if (/^\d{2}\/\d{2}\/\d{4}/.test(str)) {
+    const parts = str.split(' ')[0].split('/');
+    const day = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10) - 1;
+    const year = parseInt(parts[2], 10);
+    const d = new Date(year, month, day, 12, 0, 0);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  // YYYY-MM-DD or ISO
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    const d = new Date(str);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  const parsed = new Date(str);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function isUserRegisteredInLastNDays(user: User, days: number): boolean {
+  const regDate = parseUserRegistrationDate(user);
+  if (!regDate) return false;
+
+  const now = new Date();
+  const diffMs = now.getTime() - regDate.getTime();
+  const maxDaysMs = days * 24 * 60 * 60 * 1000;
+
+  return diffMs >= -86400000 && diffMs <= maxDaysMs;
+}
+
+export function isUserRegisteredInLast7Days(user: User): boolean {
+  return isUserRegisteredInLastNDays(user, 7);
+}
+
+export function isUserRegisteredInLast15Days(user: User): boolean {
+  return isUserRegisteredInLastNDays(user, 15);
+}
+
+export function isUserRegisteredInLast30Days(user: User): boolean {
+  return isUserRegisteredInLastNDays(user, 30);
+}
+
+export function formatUserRegistrationDate(user: User): string {
+  const regDate = parseUserRegistrationDate(user);
+  if (!regDate) return user.dataCadastro || (user as any).createdAt || '—';
+  const day = String(regDate.getDate()).padStart(2, '0');
+  const month = String(regDate.getMonth() + 1).padStart(2, '0');
+  const year = regDate.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+interface CarteirinhaBatchManagerProps {
+  usuarios: User[];
+  alunos?: Student[];
+  config?: CarteirinhaConfig;
+}
+
+export default function CarteirinhaBatchManager({
+  usuarios,
+  alunos = [],
+  config: propConfig,
+}: CarteirinhaBatchManagerProps) {
+  const config = propConfig || getCarteirinhaConfig();
+
+  // Selection state
+  const [selectedUserIds, setSelectedUserIds] = useState<Set<number | string>>(new Set());
+
+  // Filter states
+  const [activeFilterTab, setActiveFilterTab] = useState<'ativos' | 'ultimos7dias' | 'ultimos15dias' | 'ultimos30dias'>('ativos');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterRole, setFilterRole] = useState('todos');
+
+  // Feedback notifications
+  const [notification, setNotification] = useState<{
+    type: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+
+  const showNotification = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setNotification({ type, message });
+    setTimeout(() => {
+      setNotification((curr) => (curr?.message === message ? null : curr));
+    }, 5000);
+  };
+
+  // Helper to check if a user is approved by the administrator
+  const isUserApproved = (u: User) => {
+    if (u.aprovado !== true) return false;
+    if (u.status === 'pendente' || u.status === 'aguardando_aprovacao' || u.status === 'rejeitado') return false;
+    return true;
+  };
+
+  // Helper to check if a user is canonically active and approved
+  const isUserActiveAndApproved = (u: User) => {
+    if (!isUserApproved(u)) return false;
+    if (u.status === 'inativo' || u.status === 'cancelado' || u.status === 'revogado') return false;
+    const cardData = getUserCarteirinhaData(u.id, u);
+    return cardData.status === 'ativo';
+  };
+
+  // Base list: ONLY APPROVED AND ACTIVE ACCOUNTS
+  const allActiveUsers = useMemo(() => {
+    return usuarios.filter(isUserActiveAndApproved);
+  }, [usuarios]);
+
+  const last7DaysActiveUsers = useMemo(() => {
+    return allActiveUsers.filter((u) => isUserRegisteredInLastNDays(u, 7));
+  }, [allActiveUsers]);
+
+  const last15DaysActiveUsers = useMemo(() => {
+    return allActiveUsers.filter((u) => isUserRegisteredInLastNDays(u, 15));
+  }, [allActiveUsers]);
+
+  const last30DaysActiveUsers = useMemo(() => {
+    return allActiveUsers.filter((u) => isUserRegisteredInLastNDays(u, 30));
+  }, [allActiveUsers]);
+
+  // Filtered users for table
+  const displayUsers = useMemo(() => {
+    return allActiveUsers.filter((u) => {
+      // Tab filter
+      if (activeFilterTab === 'ultimos7dias' && !isUserRegisteredInLastNDays(u, 7)) return false;
+      if (activeFilterTab === 'ultimos15dias' && !isUserRegisteredInLastNDays(u, 15)) return false;
+      if (activeFilterTab === 'ultimos30dias' && !isUserRegisteredInLastNDays(u, 30)) return false;
+
+      // Role filter
+      if (filterRole !== 'todos' && u.tipo !== filterRole) return false;
+
+      // Search term
+      if (searchTerm.trim()) {
+        const term = searchTerm.toLowerCase().trim();
+        const nomeMatch = u.nome?.toLowerCase().includes(term);
+        const emailMatch = u.email?.toLowerCase().includes(term);
+        const cpfMatch = u.cpf?.replace(/\D/g, '').includes(term.replace(/\D/g, ''));
+        if (!nomeMatch && !emailMatch && !cpfMatch) return false;
+      }
+
+      return true;
+    });
+  }, [allActiveUsers, activeFilterTab, filterRole, searchTerm]);
+
+  // Selection handlers
+  const handleToggleSelectUser = (id: number | string) => {
+    setSelectedUserIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllVisible = () => {
+    if (selectedUserIds.size === displayUsers.length && displayUsers.length > 0) {
+      setSelectedUserIds(new Set());
+    } else {
+      const next = new Set<number | string>();
+      displayUsers.forEach((u) => next.add(u.id));
+      setSelectedUserIds(next);
+    }
+  };
+
+  const handleSelectLast7Days = () => {
+    const next = new Set<number | string>();
+    last7DaysActiveUsers.forEach((u) => next.add(u.id));
+    setSelectedUserIds(next);
+    setActiveFilterTab('ultimos7dias');
+    showNotification(`${last7DaysActiveUsers.length} usuários dos últimos 7 dias selecionados.`, 'info');
+  };
+
+  const handleSelectLast15Days = () => {
+    const next = new Set<number | string>();
+    last15DaysActiveUsers.forEach((u) => next.add(u.id));
+    setSelectedUserIds(next);
+    setActiveFilterTab('ultimos15dias');
+    showNotification(`${last15DaysActiveUsers.length} usuários dos últimos 15 dias selecionados.`, 'info');
+  };
+
+  const handleSelectLast30Days = () => {
+    const next = new Set<number | string>();
+    last30DaysActiveUsers.forEach((u) => next.add(u.id));
+    setSelectedUserIds(next);
+    setActiveFilterTab('ultimos30dias');
+    showNotification(`${last30DaysActiveUsers.length} usuários dos últimos 30 dias selecionados.`, 'info');
+  };
+
+  const handleSelectAllActive = () => {
+    const next = new Set<number | string>();
+    allActiveUsers.forEach((u) => next.add(u.id));
+    setSelectedUserIds(next);
+    setActiveFilterTab('ativos');
+    showNotification(`${allActiveUsers.length} usuários com carteirinhas ativas selecionados.`, 'info');
+  };
+
+  const handleClearSelection = () => {
+    setSelectedUserIds(new Set());
+  };
+
+  // Individual Actions
+  const handleVerCarteirinhaIndividual = async (user: User) => {
+    try {
+      const cardData = getUserCarteirinhaData(user.id, user);
+      await openCarteirinhaInNewTab({
+        user,
+        config,
+        userCardData: cardData,
+      });
+    } catch (err) {
+      console.error('Erro ao abrir visualização:', err);
+      showNotification('Não foi possível abrir a visualização da carteirinha.', 'error');
+    }
+  };
+
+  const handlePrintIndividual = async (user: User) => {
+    try {
+      const cardData = getUserCarteirinhaData(user.id, user);
+      await printCarteirinhaInNewTab({
+        user,
+        config,
+        userCardData: cardData,
+      });
+    } catch (err) {
+      console.error('Erro ao abrir impressão:', err);
+      showNotification('Não foi possível abrir a janela de impressão.', 'error');
+    }
+  };
+
+  const handleVerSelecionadas = () => {
+    const selectedUsers = allActiveUsers.filter((u) => selectedUserIds.has(u.id));
+    if (selectedUsers.length === 0) {
+      showNotification('Selecione ao menos uma carteirinha para visualizar.', 'error');
+      return;
+    }
+    selectedUsers.forEach((u) => {
+      handleVerCarteirinhaIndividual(u);
+    });
+    showNotification(`Abrindo ${selectedUsers.length} carteirinha(s) selecionada(s)...`, 'info');
+  };
+
+  const isAllVisibleSelected =
+    displayUsers.length > 0 && displayUsers.every((u) => selectedUserIds.has(u.id));
+
+  return (
+    <div className="bg-[#141414] p-5 sm:p-6 rounded-3xl border border-neutral-800 space-y-6 animate-fade-in shadow-2xl">
+      {/* SECTION HEADER */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-neutral-800/80 pb-5">
+        <div>
+          <div className="flex items-center gap-2 text-orange-500">
+            <Printer className="w-5 h-5" />
+            <h3 className="text-sm font-black text-white uppercase tracking-wider">
+              Emissão e Visualização de Carteirinhas
+            </h3>
+          </div>
+          <p className="text-xs text-neutral-400 mt-1">
+            Visualização rápida em nova aba e impressão oficial de carteirinhas virtuais ativas.
+          </p>
+        </div>
+
+        {/* Dynamic Metric Badges */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-xl flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <span className="text-[11px] font-extrabold text-emerald-400">
+              {allActiveUsers.length} <span className="font-medium text-neutral-400">ATIVAS</span>
+            </span>
+          </div>
+
+          <div className="bg-orange-500/10 border border-orange-500/20 px-3 py-1.5 rounded-xl flex items-center gap-2">
+            <Clock className="w-4 h-4 text-orange-400" />
+            <span className="text-[11px] font-extrabold text-orange-400">
+              {last7DaysActiveUsers.length} <span className="font-medium text-neutral-400">ÚLTIMOS 7 DIAS</span>
+            </span>
+          </div>
+
+          <div className="bg-blue-500/10 border border-blue-500/20 px-3 py-1.5 rounded-xl flex items-center gap-2">
+            <CheckSquare className="w-4 h-4 text-blue-400" />
+            <span className="text-[11px] font-extrabold text-blue-400">
+              {selectedUserIds.size} <span className="font-medium text-neutral-400">SELECIONADAS</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* FEEDBACK NOTIFICATION */}
+      {notification && (
+        <div
+          className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center justify-between gap-3 animate-fade-in ${
+            notification.type === 'error'
+              ? 'bg-red-950/80 border-red-500/40 text-red-300'
+              : notification.type === 'info'
+              ? 'bg-blue-950/80 border-blue-500/40 text-blue-300'
+              : 'bg-emerald-950/80 border-emerald-500/40 text-emerald-300'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {notification.type === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
+            <span>{notification.message}</span>
+          </div>
+          <button
+            onClick={() => setNotification(null)}
+            className="text-neutral-400 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* ACTION COMMAND CENTER */}
+      <div className="bg-neutral-900/80 p-4 rounded-2xl border border-neutral-800 space-y-3">
+        <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
+          {/* Action on selected */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleVerSelecionadas}
+              disabled={selectedUserIds.size === 0}
+              className="bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 disabled:opacity-40 text-white font-extrabold px-4 py-2.5 rounded-xl text-xs transition cursor-pointer shadow-lg shadow-orange-950/50 flex items-center justify-center gap-2 active:scale-95 uppercase tracking-wider"
+              title="Abrir a visualização de todas as carteirinhas selecionadas"
+            >
+              <Eye className="w-4 h-4 text-white" />
+              <span>Ver Carteirinhas Selecionadas ({selectedUserIds.size})</span>
+            </button>
+          </div>
+
+          {/* Quick Selection Shortcuts */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              onClick={handleSelectAllActive}
+              className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg font-bold transition cursor-pointer text-[11px]"
+            >
+              Marcar Todas Ativas
+            </button>
+            <button
+              onClick={handleSelectLast7Days}
+              className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-orange-400 rounded-lg font-bold transition cursor-pointer text-[11px]"
+            >
+              Marcar Últimos 7 Dias
+            </button>
+            <button
+              onClick={handleSelectLast15Days}
+              className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-amber-400 rounded-lg font-bold transition cursor-pointer text-[11px]"
+            >
+              Marcar Últimos 15 Dias
+            </button>
+            <button
+              onClick={handleSelectLast30Days}
+              className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-yellow-400 rounded-lg font-bold transition cursor-pointer text-[11px]"
+            >
+              Marcar Últimos 30 Dias
+            </button>
+            {selectedUserIds.size > 0 && (
+              <button
+                onClick={handleClearSelection}
+                className="px-2.5 py-1.5 bg-neutral-800 hover:bg-red-500/20 text-red-400 rounded-lg font-bold transition cursor-pointer text-[11px]"
+              >
+                Limpar Seleção ({selectedUserIds.size})
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* FILTER TABS & SEARCH */}
+      <div className="flex flex-col lg:flex-row gap-3 justify-between items-stretch lg:items-center">
+        {/* Quick Filter Tabs */}
+        <div className="flex flex-wrap bg-neutral-900 p-1 rounded-2xl border border-neutral-800 gap-1">
+          <button
+            onClick={() => setActiveFilterTab('ativos')}
+            className={`py-1.5 px-3 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
+              activeFilterTab === 'ativos'
+                ? 'bg-orange-500 text-white shadow'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            <span>Somente Ativos</span>
+            <span className="bg-black/30 text-white text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold">
+              {allActiveUsers.length}
+            </span>
+          </button>
+          <button
+            onClick={() => setActiveFilterTab('ultimos7dias')}
+            className={`py-1.5 px-3 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
+              activeFilterTab === 'ultimos7dias'
+                ? 'bg-orange-500 text-white shadow'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            <span>Últimos 7 dias</span>
+            <span className="bg-white/20 text-white text-[9px] px-1.5 py-0.2 rounded-full font-mono font-bold">
+              {last7DaysActiveUsers.length}
+            </span>
+          </button>
+          <button
+            onClick={() => setActiveFilterTab('ultimos15dias')}
+            className={`py-1.5 px-3 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
+              activeFilterTab === 'ultimos15dias'
+                ? 'bg-orange-500 text-white shadow'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            <span>Últimos 15 dias</span>
+            <span className="bg-white/20 text-white text-[9px] px-1.5 py-0.2 rounded-full font-mono font-bold">
+              {last15DaysActiveUsers.length}
+            </span>
+          </button>
+          <button
+            onClick={() => setActiveFilterTab('ultimos30dias')}
+            className={`py-1.5 px-3 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
+              activeFilterTab === 'ultimos30dias'
+                ? 'bg-orange-500 text-white shadow'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            <span>Últimos 30 dias</span>
+            <span className="bg-white/20 text-white text-[9px] px-1.5 py-0.2 rounded-full font-mono font-bold">
+              {last30DaysActiveUsers.length}
+            </span>
+          </button>
+        </div>
+
+        {/* Search & Profile Select */}
+        <div className="flex flex-1 max-w-lg gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Buscar por nome, e-mail ou CPF..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full bg-neutral-900 border border-neutral-800 text-white text-xs pl-10 pr-4 py-2 rounded-xl outline-none focus:border-orange-500 transition"
+            />
+          </div>
+
+          <select
+            value={filterRole}
+            onChange={(e) => setFilterRole(e.target.value)}
+            className="bg-neutral-900 border border-neutral-800 text-white text-xs px-3 py-2 rounded-xl outline-none"
+          >
+            <option value="todos">Todos os Perfis</option>
+            <option value="aluno">Atleta / Aluno</option>
+            <option value="professor">Professor</option>
+            <option value="instrutor">Instrutor</option>
+            <option value="admin">Administrador</option>
+          </select>
+        </div>
+      </div>
+
+      {/* USERS TABLE WITH INDIVIDUAL & BULK EMISSION */}
+      <div className="overflow-x-auto rounded-2xl border border-neutral-800">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="bg-neutral-900/90 border-b border-neutral-800 text-[10px] text-neutral-400 font-extrabold uppercase tracking-wider">
+              <th className="py-3 px-3 w-10 text-center">
+                <button
+                  type="button"
+                  onClick={handleSelectAllVisible}
+                  className="text-neutral-400 hover:text-white cursor-pointer transition flex items-center justify-center mx-auto"
+                  title="Selecionar / Desmarcar todos visíveis"
+                >
+                  {isAllVisibleSelected ? (
+                    <CheckSquare className="w-4 h-4 text-orange-500" />
+                  ) : (
+                    <Square className="w-4 h-4" />
+                  )}
+                </button>
+              </th>
+              <th className="py-3 px-3">Nome / Usuário</th>
+              <th className="py-3 px-3">Perfil</th>
+              <th className="py-3 px-3">Data Cadastro</th>
+              <th className="py-3 px-3">Validade</th>
+              <th className="py-3 px-3">Status</th>
+              <th className="py-3 px-3 text-right">Ações de Emissão</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-neutral-900 text-xs">
+            {displayUsers.length > 0 ? (
+              displayUsers.map((u) => {
+                const cardData = getUserCarteirinhaData(u.id, u);
+                const isAtivo = cardData.status === 'ativo';
+                const isSelected = selectedUserIds.has(u.id);
+                const isLast7Days = isUserRegisteredInLast7Days(u);
+                const formattedDate = formatUserRegistrationDate(u);
+
+                return (
+                  <tr
+                    key={u.id}
+                    className={`transition ${
+                      isSelected
+                        ? 'bg-orange-500/5 hover:bg-orange-500/10'
+                        : 'hover:bg-neutral-900/60'
+                    }`}
+                  >
+                    {/* Checkbox */}
+                    <td className="py-3 px-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSelectUser(u.id)}
+                        className="text-neutral-400 hover:text-white cursor-pointer transition flex items-center justify-center mx-auto"
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="w-4 h-4 text-orange-500" />
+                        ) : (
+                          <Square className="w-4 h-4 text-neutral-600" />
+                        )}
+                      </button>
+                    </td>
+
+                    {/* User Identity */}
+                    <td className="py-3 px-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-full bg-neutral-800 border border-neutral-700 flex items-center justify-center font-bold text-white text-xs overflow-hidden shrink-0">
+                          {u.fotoPerfil ? (
+                            <img src={u.fotoPerfil} alt={u.nome} className="w-full h-full object-cover" />
+                          ) : (
+                            u.nome.charAt(0)
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate max-w-[200px] sm:max-w-xs flex items-center gap-1.5">
+                            <span>{u.nome}</span>
+                            {isLast7Days && (
+                              <span className="text-[8px] bg-orange-500/20 text-orange-400 border border-orange-500/30 px-1.5 py-0.2 rounded font-black tracking-tight shrink-0">
+                                NOVO (7D)
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-neutral-500 truncate max-w-[200px] sm:max-w-xs">
+                            {u.email}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* Profile */}
+                    <td className="py-3 px-3">
+                      <span className="text-[10px] bg-orange-500/10 text-orange-400 border border-orange-500/20 px-2 py-0.5 rounded-full font-bold uppercase whitespace-nowrap">
+                        {getPerfilCarteirinhaLabel(u.tipo, u.perfilLabel)}
+                      </span>
+                    </td>
+
+                    {/* Data Cadastro */}
+                    <td className="py-3 px-3 font-mono text-neutral-300 whitespace-nowrap">
+                      {formattedDate}
+                    </td>
+
+                    {/* Validade */}
+                    <td className="py-3 px-3 font-mono font-bold text-white whitespace-nowrap">
+                      {cardData.validade}
+                    </td>
+
+                    {/* Status */}
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      <span
+                        className={`text-[9px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider border ${
+                          cardData.status === 'ativo'
+                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                            : cardData.status === 'inativo'
+                            ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                            : 'bg-red-500/10 text-red-400 border-red-500/30'
+                        }`}
+                      >
+                        ● {cardData.status.toUpperCase()}
+                      </span>
+                    </td>
+
+                    {/* Actions */}
+                    <td className="py-3 px-3 text-right">
+                      <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                        <button
+                          onClick={() => handleVerCarteirinhaIndividual(u)}
+                          className="px-2.5 py-1 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white rounded-lg text-[10px] font-extrabold transition cursor-pointer flex items-center gap-1 shadow-md shadow-orange-950/40 active:scale-95"
+                          title="Visualizar carteirinha em nova aba"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-white" />
+                          <span>Ver Carteirinha</span>
+                        </button>
+
+                        <button
+                          onClick={() => handlePrintIndividual(u)}
+                          className="px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white rounded-lg text-[10px] font-bold transition cursor-pointer flex items-center gap-1 shadow active:scale-95"
+                          title="Imprimir carteirinha individual em folha única"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-orange-400" />
+                          <span>Imprimir</span>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            ) : (
+              <tr>
+                <td colSpan={7} className="text-center py-10 opacity-60 text-neutral-400">
+                  Nenhum usuário encontrado para os critérios selecionados.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

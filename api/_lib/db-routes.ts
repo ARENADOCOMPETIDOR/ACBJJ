@@ -1,0 +1,9354 @@
+import { Router, Response, Request } from 'express';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { requireAuth, requireAdmin, requireStrictAdmin, requireProfessorOrAdmin, isStrictAdmin, AuthRequest } from './auth.js';
+import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
+import * as schema from './schema.js';
+import { eq, or, and, like, sql, ne, inArray } from 'drizzle-orm';
+import { migrateDataToCloudSQL } from './migration.js';
+import { INITIAL_REWARDS } from './initial-data.js';
+
+const router = Router();
+
+
+// --- 0. DIAGNOSTIC & TEST CONNECTION ENDPOINT (WITHOUT SCHEMA MIDDLEWARE BLOCKING) ---
+router.get('/test-connection', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (!isDatabaseUrlConfigured) {
+    return res.status(503).json({
+      ok: false,
+      error: 'DATABASE_URL is not configured',
+      code: 'MISSING_DATABASE_URL',
+    });
+  }
+
+  try {
+    const q1 = await db.execute(sql`SELECT 1 AS num;`);
+    const q2 = await db.execute(sql`SELECT current_database() AS db;`);
+    const q3 = await db.execute(sql`SELECT inet_server_addr()::text AS addr;`);
+    const q4 = await db.execute(sql`SELECT table_name FROM information_schema.tables WHERE table_schema='public';`);
+
+    const select1 = (q1.rows?.[0] as any)?.num ? Number((q1.rows[0] as any).num) : 1;
+    const currentDb = (q2.rows?.[0] as any)?.db || 'postgres';
+    const serverAddr = (q3.rows?.[0] as any)?.addr || 'cloudsql';
+    const tables = q4.rows?.map((r: any) => r.table_name) || [];
+
+    return res.status(200).json({
+      ok: true,
+      database: currentDb,
+      select_1: select1,
+      inet_server_addr: serverAddr,
+      tables,
+    });
+  } catch (err: any) {
+    const safeError = err?.message || String(err);
+    return res.status(503).json({
+      ok: false,
+      error: safeError,
+      code: 'CONNECTION_FAILED',
+    });
+  }
+});
+
+router.use(async (req: Request, res: Response, next) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      await ensureSchema().catch((err) => {
+        console.warn('[db-routes] ensureSchema non-blocking notice:', err?.message || String(err));
+      });
+    }
+  } catch (err) {
+    console.warn('[db-routes] middleware schema notice:', err);
+  }
+  next();
+});
+
+router.post('/migrate', async (req: Request, res: Response) => {
+  try {
+    const sourceData = req.body || {};
+    const result = await migrateDataToCloudSQL(sourceData);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: 'Migration failed', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- 0.1 AUTHENTICATION ENDPOINTS (PUBLIC) ---
+router.post('/login', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { cpf, loginCpf, identifier, username, senha, password } = req.body || {};
+    const inputCpf = String(cpf || loginCpf || identifier || username || '').trim();
+    const inputSenha = String(senha || password || '').trim();
+
+    if (!inputCpf || !inputSenha) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'CPF e senha são obrigatórios',
+        code: 'MISSING_CREDENTIALS',
+      });
+    }
+
+    // Normalize input
+    const cleanInputDigits = inputCpf.replace(/\D/g, '');
+    const rawInputUpper = inputCpf.toUpperCase().trim();
+    const isInputEmail = inputCpf.includes('@');
+
+    // Query DB users with fallback to initial data if DB unavailable or empty
+    let dbUsers: any[] = [];
+    let dbStudents: any[] = [];
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        dbUsers = await db.select().from(schema.users);
+        dbStudents = await db.select().from(schema.alunos);
+      } catch (dbErr) {
+        console.warn('[CloudSQL Login] Database query notice, using initial data fallback:', dbErr);
+      }
+    }
+
+    if (!dbUsers.length && !dbStudents.length) {
+      const { INITIAL_USERS, INITIAL_STUDENTS } = await import('./initial-data.js').catch(() => ({ INITIAL_USERS: [], INITIAL_STUDENTS: [] }));
+      const allMemUsers = [...(INITIAL_USERS || [])];
+      for (const memU of inMemoryRegisteredUsers) {
+        const idx = allMemUsers.findIndex(x => (x.uid && memU.uid && x.uid === memU.uid) || (x.cpf && memU.cpf && String(x.cpf).replace(/\D/g, '') === String(memU.cpf).replace(/\D/g, '')));
+        if (idx >= 0) {
+          allMemUsers[idx] = memU;
+        } else {
+          allMemUsers.push(memU);
+        }
+      }
+
+      dbUsers = allMemUsers.map((u: any) => ({
+        id: u.id,
+        uid: String(u.uid || u.id || u.cpf || u.email),
+        email: u.email || '',
+        name: u.nome || u.name || 'Usuário',
+        tipo: u.tipo || 'aluno',
+        status: (u.aprovado === true || u.status === 'ativo') ? 'ativo' : 'pendente',
+        rawUser: u,
+      }));
+      dbStudents = (INITIAL_STUDENTS || []).map((s: any) => ({
+        id: String(s.id),
+        userId: String(s.usuarioId || s.id),
+        nome: s.nome,
+        cpf: s.cpf,
+        email: s.email,
+        status: s.ativo ? 'ativo' : 'pendente',
+        rawStudent: s,
+      }));
+    }
+
+    let matchedUserRow: any = null;
+    let matchedRawUser: any = null;
+    let substitutedMatchFound = false;
+
+    // 1. Search in dbUsers
+    for (const uRow of dbUsers) {
+      let rawUser: any = uRow.rawUser;
+      if (typeof rawUser === 'string') {
+        try { rawUser = JSON.parse(rawUser); } catch { rawUser = {}; }
+      }
+      if (!rawUser || typeof rawUser !== 'object') {
+        rawUser = uRow;
+      }
+
+      const userCpf = String(rawUser.cpf || uRow.cpf || uRow.uid || '').trim();
+      const cleanUserDigits = userCpf.replace(/\D/g, '');
+      const rawUserUpper = userCpf.toUpperCase().trim();
+
+      const isProvisorio = Boolean(
+        rawUser.isCpfProvisorio ||
+        uRow.isCpfProvisorio ||
+        rawUserUpper.startsWith('INF-') ||
+        rawUserUpper.startsWith('IIP-')
+      );
+
+      const substituidoEm = rawUser.cpfProvisorioSubstituidoEm || uRow.cpfProvisorioSubstituidoEm;
+      const anteriorIip = String(rawUser.cpfProvisorioAnterior || rawUser.oldCpfProvisorio || uRow.cpfProvisorioAnterior || '').trim();
+      const cleanAnteriorDigits = anteriorIip.replace(/\D/g, '');
+      const rawAnteriorUpper = anteriorIip.toUpperCase().trim();
+
+      // Check if input matches a substituted IIP
+      const matchesSubstitutedAnterior =
+        (cleanInputDigits && cleanAnteriorDigits && cleanInputDigits === cleanAnteriorDigits) ||
+        (rawInputUpper && rawAnteriorUpper && rawInputUpper === rawAnteriorUpper);
+
+      if (matchesSubstitutedAnterior) {
+        substitutedMatchFound = true;
+        continue;
+      }
+
+      // Check match by current identifier / email
+      const isCpfDigitMatch = cleanInputDigits && cleanUserDigits && cleanInputDigits === cleanUserDigits;
+      const isRawStringMatch = rawInputUpper && rawUserUpper && rawInputUpper === rawUserUpper;
+      const isEmailMatch = isInputEmail && String(rawUser.email || uRow.email || '').toLowerCase() === inputCpf.toLowerCase();
+
+      if (isCpfDigitMatch || isRawStringMatch || isEmailMatch) {
+        if (isProvisorio && substituidoEm) {
+          substitutedMatchFound = true;
+          continue;
+        }
+
+        matchedUserRow = uRow;
+        matchedRawUser = rawUser;
+        break;
+      }
+    }
+
+    // 2. Search in dbStudents if not found in dbUsers
+    if (!matchedUserRow) {
+      for (const sRow of dbStudents) {
+        let rawStudent: any = sRow.rawStudent;
+        if (typeof rawStudent === 'string') {
+          try { rawStudent = JSON.parse(rawStudent); } catch { rawStudent = {}; }
+        }
+        if (!rawStudent || typeof rawStudent !== 'object') {
+          rawStudent = sRow;
+        }
+
+        const studentCpf = String(rawStudent.cpf || sRow.cpf || '').trim();
+        const cleanStudentDigits = studentCpf.replace(/\D/g, '');
+        const rawStudentUpper = studentCpf.toUpperCase().trim();
+
+        const isProvisorio = Boolean(
+          rawStudent.isCpfProvisorio ||
+          sRow.isCpfProvisorio ||
+          rawStudentUpper.startsWith('INF-') ||
+          rawStudentUpper.startsWith('IIP-')
+        );
+
+        const substituidoEm = rawStudent.cpfProvisorioSubstituidoEm || sRow.cpfProvisorioSubstituidoEm;
+        const anteriorIip = String(rawStudent.cpfProvisorioAnterior || rawStudent.oldCpfProvisorio || sRow.cpfProvisorioAnterior || '').trim();
+        const cleanAnteriorDigits = anteriorIip.replace(/\D/g, '');
+        const rawAnteriorUpper = anteriorIip.toUpperCase().trim();
+
+        const matchesSubstitutedAnterior =
+          (cleanInputDigits && cleanAnteriorDigits && cleanInputDigits === cleanAnteriorDigits) ||
+          (rawInputUpper && rawAnteriorUpper && rawInputUpper === rawAnteriorUpper);
+
+        if (matchesSubstitutedAnterior) {
+          substitutedMatchFound = true;
+          continue;
+        }
+
+        const isCpfDigitMatch = cleanInputDigits && cleanStudentDigits && cleanInputDigits === cleanStudentDigits;
+        const isRawStringMatch = rawInputUpper && rawStudentUpper && rawInputUpper === rawStudentUpper;
+
+        if (isCpfDigitMatch || isRawStringMatch) {
+          if (isProvisorio && substituidoEm) {
+            substitutedMatchFound = true;
+            continue;
+          }
+
+          matchedUserRow = {
+            id: sRow.id,
+            uid: sRow.userId || sRow.id,
+            email: sRow.email || `${sRow.id}@arena.com`,
+            name: sRow.nome,
+            tipo: 'aluno',
+            status: sRow.status || 'ativo',
+          };
+          matchedRawUser = {
+            ...rawStudent,
+            id: sRow.id,
+            uid: sRow.userId || sRow.id,
+            nome: sRow.nome,
+            cpf: sRow.cpf,
+            email: sRow.email,
+            tipo: 'aluno',
+            status: sRow.status || 'ativo',
+          };
+          break;
+        }
+      }
+    }
+
+    if (!matchedUserRow) {
+      if (substitutedMatchFound) {
+        return res.status(401).json({
+          ok: false,
+          success: false,
+          error: 'Este IIP provisório foi substituído por um CPF válido. Por favor, utilize o seu CPF oficial para realizar o login.',
+          code: 'IIP_SUBSTITUTED',
+        });
+      }
+
+      return res.status(401).json({
+        ok: false,
+        success: false,
+        error: 'CPF ou senha inválidos.',
+        code: 'INVALID_CREDENTIALS',
+      });
+    }
+
+    // Validate password - STRICT: NO admin bypasses, NO empty password access
+    let storedSenha = String(matchedRawUser.senha || matchedRawUser.password || matchedUserRow.senha || '').trim();
+
+    // Initial admin fallback password ('123') ONLY if storedSenha in DB is empty for admin account
+    const isAdminAccount = matchedUserRow.tipo === 'admin' || matchedRawUser.tipo === 'admin' || matchedRawUser.email === 'admin@admin.com';
+    if (!storedSenha && isAdminAccount) {
+      storedSenha = '123';
+    }
+
+    if (!storedSenha || !inputSenha || storedSenha !== inputSenha) {
+      return res.status(401).json({
+        ok: false,
+        success: false,
+        error: 'CPF ou senha inválidos.',
+        code: 'INVALID_CREDENTIALS',
+      });
+    }
+
+    // Check account approval
+    const isApproved =
+      matchedUserRow.tipo === 'admin' ||
+      matchedRawUser.tipo === 'admin' ||
+      matchedRawUser.aprovado === undefined ||
+      matchedRawUser.aprovado === null ||
+      matchedRawUser.aprovado === true ||
+      matchedUserRow.status === 'ativo';
+
+    if (!isApproved) {
+      return res.status(403).json({
+        ok: false,
+        success: false,
+        error: 'Seu cadastro foi realizado com sucesso, porém sua conta ainda está aguardando aprovação do administrador. Aguarde a liberação para acessar o sistema.',
+        code: 'ACCOUNT_PENDING_APPROVAL',
+      });
+    }
+
+    const requiresReset = (storedSenha === '1234567');
+    const token = `token-${matchedUserRow.uid}`;
+
+    // Sanitize user object (STRICTLY REMOVE SENHA/PASSWORD/SECRETS)
+    const { senha: _s, password: _p, secret: _sec, token: _t, hash: _h, credentials: _c, ...safeRawUser } = matchedRawUser;
+    const safeUser = {
+      ...safeRawUser,
+      id: matchedUserRow.id || safeRawUser.id,
+      uid: String(matchedUserRow.uid || safeRawUser.uid || matchedUserRow.id),
+      email: matchedUserRow.email || safeRawUser.email || '',
+      nome: matchedUserRow.name || safeRawUser.nome || safeRawUser.name || 'Usuário',
+      tipo: matchedUserRow.tipo || safeRawUser.tipo || 'aluno',
+      status: matchedUserRow.status || safeRawUser.status || 'ativo',
+      token,
+    };
+
+    // Audit Log
+    try {
+      if (isDatabaseUrlConfigured) {
+        await db.insert(schema.auditLogs).values({
+          id: `audit-login-${matchedUserRow.uid}-${Date.now()}`,
+          userId: String(matchedUserRow.uid),
+          acao: 'LOGIN_REALIZADO',
+          detalhe: `Login realizado com sucesso para ${safeUser.nome} (${safeUser.tipo})`,
+          rawLog: { uid: matchedUserRow.uid, email: safeUser.email, tipo: safeUser.tipo },
+        });
+      }
+    } catch (auditErr) {
+      console.warn('Audit log notice on login:', auditErr);
+    }
+
+    return res.status(200).json({
+      ok: true,
+      success: true,
+      user: safeUser,
+      token,
+      requiresReset,
+    });
+  } catch (err: any) {
+    console.error('[CloudSQL Login Error]:', err?.stack || err?.message || String(err));
+    return res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Erro interno de autenticação. Tente novamente.',
+    });
+  }
+});
+
+export const inMemoryRegisteredUsers: any[] = [];
+
+router.post('/register', async (req: Request, res: Response) => {
+  try {
+    const { user, student } = req.body || {};
+    const newUser = user || req.body;
+    if (!newUser || !newUser.nome) {
+      return res.status(400).json({ success: false, error: 'Dados de usuário inválidos' });
+    }
+
+    // Normalize CPF
+    let cleanCpf = newUser.cpf ? String(newUser.cpf).trim() : null;
+    const isProvisorioDoc = Boolean(
+      newUser.isCpfProvisorio ||
+      (cleanCpf && (cleanCpf.startsWith('INF-') || cleanCpf.startsWith('IIP-') || cleanCpf.startsWith('IIP') || cleanCpf.startsWith('INF')))
+    );
+    if (cleanCpf && !isProvisorioDoc) {
+      const digitsOnly = cleanCpf.replace(/\D/g, '');
+      if (digitsOnly.length === 11) {
+        cleanCpf = digitsOnly;
+      }
+    }
+
+    const cleanEmail = (newUser.email || '').trim().toLowerCase();
+
+    if (isDatabaseUrlConfigured) {
+      // 1. Check duplicate CPF if valid 11 digits (check both alunos and users using normalized digits)
+      if (cleanCpf && cleanCpf.length === 11) {
+        const existingAlunoCpf = await db.select().from(schema.alunos)
+          .where(sql`REGEXP_REPLACE(${schema.alunos.cpf}, '[^0-9]', '', 'g') = ${cleanCpf}`)
+          .limit(1);
+
+        const existingUserCpf = await db.select().from(schema.users)
+          .where(sql`REGEXP_REPLACE(${schema.users.rawUser}->>'cpf', '[^0-9]', '', 'g') = ${cleanCpf}`)
+          .limit(1);
+
+        if (existingAlunoCpf.length > 0 || existingUserCpf.length > 0) {
+          const matchedName = existingAlunoCpf[0]?.nome || existingUserCpf[0]?.name || 'outro usuário';
+          return res.status(409).json({
+            success: false,
+            error: `O CPF ${cleanCpf} já possui um cadastro ou solicitação pendente no sistema (${matchedName}).`,
+            code: 'DUPLICATE_CPF'
+          });
+        }
+      }
+
+      // 2. Check duplicate Email if present and not a dummy domain
+      if (cleanEmail && !cleanEmail.endsWith('@arena.com')) {
+        const existingUserEmail = await db.select().from(schema.users)
+          .where(like(sql`LOWER(${schema.users.email})`, cleanEmail))
+          .limit(1);
+
+        if (existingUserEmail.length > 0) {
+          return res.status(409).json({
+            success: false,
+            error: `O e-mail ${cleanEmail} já está cadastrado no sistema.`,
+            code: 'DUPLICATE_EMAIL'
+          });
+        }
+      }
+    } else {
+      // In-memory fallback check when Cloud SQL URL is not set
+      if (cleanCpf && cleanCpf.length === 11) {
+        const foundInMem = inMemoryRegisteredUsers.some((u) => {
+          const uCpf = u.cpf ? String(u.cpf).replace(/\D/g, '') : '';
+          return uCpf === cleanCpf;
+        });
+        if (foundInMem) {
+          return res.status(409).json({
+            success: false,
+            error: `O CPF ${cleanCpf} já possui um cadastro ou solicitação pendente no sistema.`,
+            code: 'DUPLICATE_CPF'
+          });
+        }
+      }
+    }
+
+    // Force non-admin role and pending approval for public self-registration
+    const role = (newUser.tipo === 'admin') ? 'aluno' : (newUser.tipo || 'aluno');
+    
+    // Generate unique UIDs for new users to avoid primary key collisions with existing IDs
+    const baseUid = (newUser.uid && String(newUser.uid).startsWith('usr-')) ? String(newUser.uid) : `usr-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
+
+    const safeUserToInsert = {
+      ...newUser,
+      uid: baseUid,
+      cpf: cleanCpf || newUser.cpf || null,
+      email: cleanEmail || newUser.email || null,
+      tipo: role,
+      aprovado: false,
+      status: 'pendente',
+    };
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        await db.insert(schema.users)
+          .values({
+            uid: baseUid,
+            email: cleanEmail || `${baseUid}@arena.com`,
+            name: newUser.nome || newUser.name || 'Novo Usuário',
+            tipo: role,
+            status: 'pendente',
+            rawUser: safeUserToInsert,
+          })
+          .onConflictDoUpdate({
+            target: schema.users.uid,
+            set: {
+              email: cleanEmail || `${baseUid}@arena.com`,
+              name: newUser.nome || newUser.name || 'Novo Usuário',
+              tipo: role,
+              status: 'pendente',
+              rawUser: safeUserToInsert,
+              updatedAt: new Date(),
+            },
+          });
+
+        if (student || role === 'aluno') {
+          const studentData = student || {
+            id: String(newUser.id && String(newUser.id).startsWith('aluno-') ? newUser.id : `aluno-${Date.now()}-${Math.floor(Math.random() * 1000000)}`),
+            userId: baseUid,
+            nome: newUser.nome,
+            cpf: cleanCpf,
+            email: cleanEmail,
+            telefone: newUser.whatsapp,
+            status: 'pendente',
+            rawStudent: { ...newUser, status: 'pendente', aprovado: false },
+          };
+
+          const sId = String(studentData.id || baseUid);
+          await db.insert(schema.alunos)
+            .values({
+              id: sId,
+              userId: baseUid,
+              nome: studentData.nome || newUser.nome || 'Novo Aluno',
+              cpf: cleanCpf,
+              email: cleanEmail || studentData.email || null,
+              telefone: studentData.telefone || studentData.whatsapp || newUser.whatsapp || null,
+              faixa: studentData.faixa || newUser.faixa || null,
+              academias: studentData.academia || studentData.academias || null,
+              professorResponsavel: studentData.professorResponsavelNome || studentData.professorResponsavel || null,
+              status: 'pendente',
+              rawStudent: studentData,
+            })
+            .onConflictDoUpdate({
+              target: schema.alunos.id,
+              set: {
+                nome: studentData.nome || newUser.nome || 'Novo Aluno',
+                cpf: cleanCpf,
+                email: cleanEmail || studentData.email || null,
+                telefone: studentData.telefone || studentData.whatsapp || newUser.whatsapp || null,
+                faixa: studentData.faixa || newUser.faixa || null,
+                academias: studentData.academia || studentData.academias || null,
+                professorResponsavel: studentData.professorResponsavelNome || studentData.professorResponsavel || null,
+                status: 'pendente',
+                rawStudent: studentData,
+                updatedAt: new Date(),
+              },
+            });
+        }
+      } catch (dbErr: any) {
+        console.error('[CloudSQL Register DB Error]:', {
+          message: dbErr?.message,
+          code: dbErr?.code,
+          detail: dbErr?.detail,
+          table: dbErr?.table,
+          column: dbErr?.column,
+          constraint: dbErr?.constraint,
+        });
+
+        const errCode = dbErr?.code || dbErr?.cause?.code;
+        const constraint = String(dbErr?.constraint || dbErr?.cause?.constraint || '');
+        const detail = String(dbErr?.detail || dbErr?.cause?.detail || dbErr?.message || '');
+
+        if (errCode === '23505' || constraint.includes('unique') || detail.includes('already exists') || detail.includes('duplicate key')) {
+          if (constraint.includes('cpf') || detail.includes('cpf') || detail.includes('idx_alunos_cpf_unique')) {
+            return res.status(409).json({
+              success: false,
+              error: 'O CPF informado já está cadastrado no sistema.',
+              code: 'DUPLICATE_CPF',
+              detail,
+            });
+          }
+          if (constraint.includes('uid') || detail.includes('uid') || detail.includes('users_uid_unique')) {
+            return res.status(409).json({
+              success: false,
+              error: 'ID/UID de usuário já cadastrado no sistema.',
+              code: 'DUPLICATE_UID',
+              detail,
+            });
+          }
+          return res.status(409).json({
+            success: false,
+            error: 'Já existe um cadastro com estes dados no sistema.',
+            code: 'DUPLICATE_RECORD',
+            detail,
+          });
+        }
+
+        return res.status(500).json({
+          success: false,
+          error: 'Erro no banco de dados ao salvar cadastro.',
+          details: dbErr?.message || String(dbErr),
+          code: dbErr?.code,
+          detail: dbErr?.detail,
+          table: dbErr?.table,
+          column: dbErr?.column,
+          constraint: dbErr?.constraint,
+        });
+      }
+    } else {
+      inMemoryRegisteredUsers.push(safeUserToInsert);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Cadastro realizado com sucesso. Aguardando aprovação.',
+    });
+  } catch (err: any) {
+    console.error('Error in POST /api/cloudsql/register:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao registrar usuário',
+      details: err?.message || String(err),
+      code: err?.code,
+      detail: err?.detail,
+      table: err?.table,
+      column: err?.column,
+      constraint: err?.constraint,
+    });
+  }
+});
+
+// --- 1. USER ENDPOINTS ---
+router.post('/sync-user', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user?.uid;
+  const email = req.user?.email || '';
+  const name = req.user?.name || '';
+
+  if (!uid) {
+    return res.status(400).json({ error: 'User UID missing' });
+  }
+
+  try {
+    const result = await db.insert(schema.users)
+      .values({
+        uid,
+        email,
+        name,
+        tipo: 'aluno',
+        status: 'ativo',
+      })
+      .onConflictDoUpdate({
+        target: schema.users.uid,
+        set: {
+          email,
+          name,
+          updatedAt: new Date(),
+        }
+      })
+      .returning();
+
+    res.json({ success: true, user: result[0] });
+  } catch (error) {
+    console.error('Error syncing user to Cloud SQL:', error);
+    res.status(500).json({ error: 'Failed to sync user', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/users', async (req: Request, res: Response) => {
+  try {
+    const search = (req.query.search || req.query.q || '') as string;
+    const page = parseInt((req.query.page as string) || '1', 10);
+    const limit = parseInt((req.query.limit as string) || '100', 10);
+    const offset = (page - 1) * limit;
+
+    if (search) {
+      const cleanSearch = `%${search.toLowerCase()}%`;
+      const usersList = await db.select().from(schema.users)
+        .where(or(
+          like(sql`LOWER(${schema.users.name})`, cleanSearch),
+          like(sql`LOWER(${schema.users.email})`, cleanSearch),
+          eq(schema.users.uid, search)
+        ))
+        .limit(limit)
+        .offset(offset);
+      return res.json({ success: true, users: usersList });
+    }
+
+    const usersList = await db.select().from(schema.users).limit(limit).offset(offset);
+    res.json({ success: true, users: usersList });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch users', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.body;
+    if (!user || (!user.uid && !user.id)) {
+      return res.status(400).json({ error: 'User uid or id is required' });
+    }
+    const incomingUid = user.uid ? String(user.uid) : '';
+    const incomingId = user.id !== undefined && user.id !== null ? String(user.id) : '';
+    const authenticatedUser = req.user;
+
+    // Privilege escalation check
+    if (user.tipo === 'admin' && !authenticatedUser?.isAdmin) {
+      return res.status(403).json({
+        error: 'Forbidden: Role change to admin requires admin privileges',
+        code: 'FORBIDDEN_ROLE_CHANGE'
+      });
+    }
+
+    // IDOR check: Non-admins can only update their own profile
+    const targetLookupKey = incomingUid || incomingId;
+    if (targetLookupKey !== authenticatedUser?.uid && !authenticatedUser?.isAdmin) {
+      return res.status(403).json({
+        error: 'Forbidden: You can only update your own user profile',
+        code: 'FORBIDDEN'
+      });
+    }
+
+    // 1. Look up existing user in DB (TARGET USER resolution)
+    // Order of resolution:
+    // 1) uid
+    // 2) users.id (numeric / text)
+    // 3) rawUser.id / rawId
+    // 4) CPF (clean digits) in users.cpf or users.rawUser->>'cpf'
+    // 5) Email
+    let existingRawUser: any = {};
+    let existingUserRecord: any = null;
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        const userLookupConds = [];
+        if (incomingUid) {
+          userLookupConds.push(eq(schema.users.uid, incomingUid));
+        }
+        if (incomingId) {
+          const numId = parseInt(incomingId, 10);
+          if (!isNaN(numId)) userLookupConds.push(eq(schema.users.id, numId));
+          userLookupConds.push(eq(schema.users.uid, incomingId));
+        }
+        if (user.rawId !== undefined && user.rawId !== null) {
+          const numRawId = parseInt(String(user.rawId), 10);
+          if (!isNaN(numRawId)) userLookupConds.push(eq(schema.users.id, numRawId));
+          userLookupConds.push(eq(schema.users.uid, String(user.rawId)));
+        }
+        if (user.rawUser?.id !== undefined && user.rawUser?.id !== null) {
+          const numRId = parseInt(String(user.rawUser.id), 10);
+          if (!isNaN(numRId)) userLookupConds.push(eq(schema.users.id, numRId));
+          userLookupConds.push(eq(schema.users.uid, String(user.rawUser.id)));
+        }
+
+        const userCpfRaw = user.cpf || user.rawUser?.cpf || user.loginCpf || '';
+        const cleanCpfDigits = String(userCpfRaw).replace(/\D/g, '');
+        if (cleanCpfDigits && cleanCpfDigits.length === 11) {
+          userLookupConds.push(sql`REGEXP_REPLACE(${schema.users.cpf}, '[^0-9]', '', 'g') = ${cleanCpfDigits}`);
+          userLookupConds.push(sql`REGEXP_REPLACE(${schema.users.rawUser}->>'cpf', '[^0-9]', '', 'g') = ${cleanCpfDigits}`);
+        }
+
+        const userEmail = user.email || user.rawUser?.email;
+        if (userEmail) {
+          const cleanEmailStr = String(userEmail).trim().toLowerCase();
+          if (cleanEmailStr && !cleanEmailStr.endsWith('@arena.com')) {
+            userLookupConds.push(sql`LOWER(${schema.users.email}) = ${cleanEmailStr}`);
+            userLookupConds.push(sql`LOWER(${schema.users.rawUser}->>'email') = ${cleanEmailStr}`);
+          }
+        }
+
+        if (userLookupConds.length > 0) {
+          const existingUsers = await db.select().from(schema.users).where(or(...userLookupConds));
+          if (existingUsers.length > 0) {
+            // Prioritize match by uid, then by db id, then by rawId, then first result
+            const exactUidMatch = incomingUid ? existingUsers.find(u => u.uid === incomingUid) : null;
+            const exactIdMatch = incomingId && !isNaN(parseInt(incomingId, 10)) ? existingUsers.find(u => u.id === parseInt(incomingId, 10)) : null;
+            existingUserRecord = exactUidMatch || exactIdMatch || existingUsers[0];
+
+            if (existingUserRecord.rawUser) {
+              const raw = existingUserRecord.rawUser;
+              existingRawUser = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            }
+          }
+        }
+      } catch (lookupErr) {
+        console.warn('Could not lookup existing user in DB for merge:', lookupErr);
+      }
+    } else {
+      const userCpfRaw = user.cpf || user.rawUser?.cpf || user.loginCpf || '';
+      const cleanCpfDigits = String(userCpfRaw).replace(/\D/g, '');
+      const memIndex = inMemoryRegisteredUsers.findIndex(u =>
+        (u.uid && incomingUid && u.uid === incomingUid) ||
+        (u.id && incomingId && String(u.id) === incomingId) ||
+        (cleanCpfDigits && u.cpf && String(u.cpf).replace(/\D/g, '') === cleanCpfDigits)
+      );
+      if (memIndex >= 0) {
+        existingRawUser = { ...inMemoryRegisteredUsers[memIndex] };
+      }
+    }
+
+    const targetUid = String(existingUserRecord?.uid || incomingUid || incomingId);
+    const targetDbId = existingUserRecord?.id !== undefined ? existingUserRecord.id : (!isNaN(parseInt(incomingId, 10)) ? parseInt(incomingId, 10) : undefined);
+
+    const isApproved = user.aprovado === true || user.status === 'ativo' || user.tipo === 'admin';
+    const userStatus = isApproved ? 'ativo' : (user.status || existingUserRecord?.status || 'pendente');
+
+    // Extract incoming password if present in payload
+    const incomingSenha = user.senha || user.password || user.rawUser?.senha || user.rawUser?.password;
+    const existingSenha = existingRawUser.senha || existingRawUser.password;
+    const finalSenha = (incomingSenha !== undefined && incomingSenha !== null && String(incomingSenha).trim() !== '')
+      ? String(incomingSenha).trim()
+      : (existingSenha ? String(existingSenha).trim() : undefined);
+
+    const updatedRawUser = typeof user === 'object' ? {
+      ...existingRawUser,
+      ...user,
+      uid: targetUid,
+      ...(targetDbId !== undefined ? { id: targetDbId, rawId: targetDbId } : {}),
+      aprovado: isApproved,
+      status: userStatus,
+      ...(finalSenha ? { senha: finalSenha } : {}),
+    } : user;
+
+    // Protection of immutable administrative fields for non-admin users (Meu Cadastro flow)
+    if (!authenticatedUser?.isAdmin && existingRawUser && Object.keys(existingRawUser).length > 0) {
+      if (existingRawUser.nome) updatedRawUser.nome = existingRawUser.nome;
+      if (existingRawUser.cpf) updatedRawUser.cpf = existingRawUser.cpf;
+      if (existingRawUser.dataNascimento) updatedRawUser.dataNascimento = existingRawUser.dataNascimento;
+      if (existingRawUser.faixa) updatedRawUser.faixa = existingRawUser.faixa;
+      if (existingRawUser.professorResponsavelId !== undefined) updatedRawUser.professorResponsavelId = existingRawUser.professorResponsavelId;
+      if (existingRawUser.professorResponsavelNome !== undefined) updatedRawUser.professorResponsavelNome = existingRawUser.professorResponsavelNome;
+      if (existingRawUser.tipo) updatedRawUser.tipo = existingRawUser.tipo;
+    }
+
+    if (!isDatabaseUrlConfigured) {
+      const userCpfRaw = user.cpf || user.rawUser?.cpf || user.loginCpf || '';
+      const cleanCpfDigits = String(userCpfRaw).replace(/\D/g, '');
+      const memIndex = inMemoryRegisteredUsers.findIndex(u =>
+        (u.uid && targetUid && u.uid === targetUid) ||
+        (u.id && incomingId && String(u.id) === incomingId) ||
+        (cleanCpfDigits && u.cpf && String(u.cpf).replace(/\D/g, '') === cleanCpfDigits)
+      );
+      if (memIndex >= 0) {
+        inMemoryRegisteredUsers[memIndex] = updatedRawUser;
+      } else {
+        inMemoryRegisteredUsers.push(updatedRawUser);
+      }
+    }
+
+    // Determine if this is a password reset / password update for an existing user where CPF is not being changed
+    const existingCpfRaw =
+      existingRawUser?.cpf ||
+      (existingUserRecord?.rawUser as any)?.cpf ||
+      existingUserRecord?.cpf ||
+      '';
+    const existingCpf = String(existingCpfRaw).replace(/\D/g, '');
+
+    const incomingCpfRaw =
+      user.cpf ||
+      user.rawUser?.cpf ||
+      user.loginCpf ||
+      '';
+    const incomingCpf = String(incomingCpfRaw).replace(/\D/g, '');
+
+    const hasPasswordChange =
+      (user.senha !== undefined && user.senha !== null && String(user.senha).trim() !== '') ||
+      (user.password !== undefined && user.password !== null && String(user.password).trim() !== '') ||
+      (user.rawUser?.senha !== undefined && user.rawUser?.senha !== null && String(user.rawUser?.senha).trim() !== '') ||
+      (user.rawUser?.password !== undefined && user.rawUser?.password !== null && String(user.rawUser?.password).trim() !== '');
+
+    const cpfChanged = Boolean(
+      incomingCpf &&
+      existingCpf &&
+      incomingCpf !== existingCpf
+    );
+
+    const isPasswordOnlyUpdate = Boolean(
+      hasPasswordChange &&
+      (existingUserRecord || Object.keys(existingRawUser).length > 0) &&
+      (!incomingCpf || !existingCpf || incomingCpf === existingCpf || !cpfChanged)
+    );
+
+    if (isDatabaseUrlConfigured) {
+      // CPF Duplicity check during save/approve (skipped for password-only updates on existing users when CPF is not changed)
+      const userCpfRaw = user.cpf || user.rawUser?.cpf || user.loginCpf || existingUserRecord?.cpf || '';
+      let cleanCpf = String(userCpfRaw).trim();
+      const isProvisorioDoc = Boolean(
+        user.isCpfProvisorio ||
+        (cleanCpf && (cleanCpf.startsWith('INF-') || cleanCpf.startsWith('IIP-') || cleanCpf.startsWith('IIP') || cleanCpf.startsWith('INF')))
+      );
+      if (cleanCpf && !isProvisorioDoc) {
+        const digitsOnly = cleanCpf.replace(/\D/g, '');
+        if (digitsOnly.length === 11) {
+          cleanCpf = digitsOnly;
+        }
+      }
+
+      const isTargetAdmin = Boolean(
+        user.tipo === 'admin' ||
+        user.id === 349 ||
+        String(user.id) === '349' ||
+        user.email === 'admin@admin.com' ||
+        existingUserRecord?.tipo === 'admin' ||
+        existingUserRecord?.id === 349 ||
+        (existingUserRecord?.rawUser as any)?.tipo === 'admin' ||
+        (existingUserRecord?.rawUser as any)?.email === 'admin@admin.com'
+      );
+
+      const isSpecialAdminCpf = cleanCpf === '00000000000';
+
+      if (cleanCpf && cleanCpf.length === 11 && !isPasswordOnlyUpdate && !(isSpecialAdminCpf && isTargetAdmin)) {
+        // Collect all identifiers that represent the TARGET USER being edited/approved
+        const userUidsToExclude = new Set<string>();
+        const userDbIdsToExclude = new Set<number>();
+
+        if (existingUserRecord) {
+          if (existingUserRecord.id != null) {
+            userDbIdsToExclude.add(existingUserRecord.id);
+            userUidsToExclude.add(String(existingUserRecord.id));
+          }
+          if (existingUserRecord.uid) {
+            userUidsToExclude.add(String(existingUserRecord.uid));
+          }
+          const rawId = (existingUserRecord.rawUser as any)?.id || (existingUserRecord.rawUser as any)?.rawId || (existingUserRecord.rawUser as any)?.usuarioId;
+          if (rawId != null) {
+            userUidsToExclude.add(String(rawId));
+            const parsed = parseInt(String(rawId), 10);
+            if (!isNaN(parsed) && parsed > 0) userDbIdsToExclude.add(parsed);
+          }
+        }
+
+        if (targetUid) userUidsToExclude.add(targetUid);
+        if (incomingUid) userUidsToExclude.add(incomingUid);
+        if (incomingId) {
+          userUidsToExclude.add(incomingId);
+          const parsed = parseInt(incomingId, 10);
+          if (!isNaN(parsed) && parsed > 0) userDbIdsToExclude.add(parsed);
+        }
+        if (user.rawId != null) {
+          userUidsToExclude.add(String(user.rawId));
+          const parsed = parseInt(String(user.rawId), 10);
+          if (!isNaN(parsed) && parsed > 0) userDbIdsToExclude.add(parsed);
+        }
+        if (user.rawUser?.id != null) {
+          userUidsToExclude.add(String(user.rawUser.id));
+          const parsed = parseInt(String(user.rawUser.id), 10);
+          if (!isNaN(parsed) && parsed > 0) userDbIdsToExclude.add(parsed);
+        }
+        if (user.rawUser?.rawId != null) {
+          userUidsToExclude.add(String(user.rawUser.rawId));
+          const parsed = parseInt(String(user.rawUser.rawId), 10);
+          if (!isNaN(parsed) && parsed > 0) userDbIdsToExclude.add(parsed);
+        }
+        if (user.rawUser?.usuarioId != null) {
+          userUidsToExclude.add(String(user.rawUser.usuarioId));
+          const parsed = parseInt(String(user.rawUser.usuarioId), 10);
+          if (!isNaN(parsed) && parsed > 0) userDbIdsToExclude.add(parsed);
+        }
+
+        const targetUserEmail = user.email || user.rawUser?.email || existingUserRecord?.email || (existingUserRecord?.rawUser as any)?.email;
+        const targetCleanEmail = targetUserEmail ? String(targetUserEmail).trim().toLowerCase() : '';
+
+        // Query candidate users with this clean CPF in both users.cpf and users.rawUser->>'cpf'
+        const candidateUsers = await db.select().from(schema.users).where(
+          or(
+            sql`REGEXP_REPLACE(${schema.users.cpf}, '[^0-9]', '', 'g') = ${cleanCpf}`,
+            sql`REGEXP_REPLACE(${schema.users.rawUser}->>'cpf', '[^0-9]', '', 'g') = ${cleanCpf}`
+          )
+        );
+
+        // Filter: Keep only candidate users that are ACTUALLY DIFFERENT from the target user
+        const duplicateUsers = candidateUsers.filter(uRecord => {
+          // 1. Same DB integer ID
+          if (uRecord.id != null && userDbIdsToExclude.has(uRecord.id)) return false;
+          if (targetDbId != null && uRecord.id === targetDbId) return false;
+
+          // 2. Same UID
+          if (uRecord.uid && userUidsToExclude.has(String(uRecord.uid))) return false;
+
+          // 3. Same rawUser.id / rawId / usuarioId
+          const rawId = (uRecord.rawUser as any)?.id || (uRecord.rawUser as any)?.rawId || (uRecord.rawUser as any)?.usuarioId;
+          if (rawId != null) {
+            if (userUidsToExclude.has(String(rawId))) return false;
+            const parsed = parseInt(String(rawId), 10);
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+          }
+
+          // 4. Same email (if valid and not generic arena.com)
+          const recordEmail = uRecord.email ? String(uRecord.email).trim().toLowerCase() : ((uRecord.rawUser as any)?.email ? String((uRecord.rawUser as any).email).trim().toLowerCase() : '');
+          if (targetCleanEmail && recordEmail && targetCleanEmail === recordEmail && !targetCleanEmail.endsWith('@arena.com')) {
+            return false;
+          }
+
+          // If none of the identifiers match, it is indeed a duplicate account from someone else
+          return true;
+        });
+
+        // Query candidate alunos with this clean CPF in both alunos.cpf and alunos.rawStudent->>'cpf'
+        const candidateAlunos = await db.select().from(schema.alunos).where(
+          or(
+            sql`REGEXP_REPLACE(${schema.alunos.cpf}, '[^0-9]', '', 'g') = ${cleanCpf}`,
+            sql`REGEXP_REPLACE(${schema.alunos.rawStudent}->>'cpf', '[^0-9]', '', 'g') = ${cleanCpf}`
+          )
+        );
+
+        // Filter: Keep only candidate alunos that are ACTUALLY DIFFERENT from the target user's student record
+        const duplicateAlunos = candidateAlunos.filter(alRecord => {
+          // 1. Aluno's userId matches target user's id/uid
+          if (alRecord.userId != null) {
+            const alUserKey = String(alRecord.userId);
+            if (userUidsToExclude.has(alUserKey)) return false;
+            const parsed = parseInt(alUserKey, 10);
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+          }
+
+          // 2. Aluno's id matches target user's id/uid
+          if (alRecord.id != null) {
+            const alIdStr = String(alRecord.id);
+            if (userUidsToExclude.has(alIdStr)) return false;
+            const parsed = parseInt(alIdStr, 10);
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+          }
+
+          // 3. Aluno's rawStudent fields
+          const rawStUserId = (alRecord.rawStudent as any)?.usuarioId || (alRecord.rawStudent as any)?.userId;
+          if (rawStUserId != null) {
+            const rawStUserKey = String(rawStUserId);
+            if (userUidsToExclude.has(rawStUserKey)) return false;
+            const parsed = parseInt(rawStUserKey, 10);
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+          }
+
+          const rawStId = (alRecord.rawStudent as any)?.id || (alRecord.rawStudent as any)?.rawId;
+          if (rawStId != null) {
+            const rawStIdKey = String(rawStId);
+            if (userUidsToExclude.has(rawStIdKey)) return false;
+            const parsed = parseInt(rawStIdKey, 10);
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+          }
+
+          // 4. Same email (if valid and not generic)
+          const recordEmail = alRecord.email ? String(alRecord.email).trim().toLowerCase() : ((alRecord.rawStudent as any)?.email ? String((alRecord.rawStudent as any).email).trim().toLowerCase() : '');
+          if (targetCleanEmail && recordEmail && targetCleanEmail === recordEmail && !targetCleanEmail.endsWith('@arena.com')) {
+            return false;
+          }
+
+          // 5. If this aluno has no userId or same name as the target user, and candidateUsers matched our target user
+          if (candidateUsers.length > 0 && duplicateUsers.length === 0) {
+            const targetUserName = user.nome || user.name || existingUserRecord?.name || (existingUserRecord?.rawUser as any)?.nome;
+            if (targetUserName && alRecord.nome && String(alRecord.nome).trim().toUpperCase() === String(targetUserName).trim().toUpperCase()) {
+              return false;
+            }
+            if (!alRecord.userId) {
+              return false;
+            }
+          }
+
+          return true;
+        });
+
+        if (duplicateUsers.length > 0 || duplicateAlunos.length > 0) {
+          const matchedName = duplicateUsers[0]?.name || duplicateAlunos[0]?.nome || 'outro usuário';
+          return res.status(409).json({
+            success: false,
+            error: `Não foi possível salvar/aprovar: o CPF ${cleanCpf} já pertence a outro usuário (${matchedName}).`,
+            code: 'DUPLICATE_CPF'
+          });
+        }
+      }
+
+      let resultUser: any = null;
+
+      if (existingUserRecord?.id) {
+        // Update existing user row by ID
+        const updatedRows = await db.update(schema.users)
+          .set({
+            uid: targetUid,
+            cpf: cleanCpf || user.cpf || existingUserRecord.cpf || null,
+            email: user.email || existingUserRecord.email || `${targetUid}@arena.com`,
+            name: user.nome || user.name || existingUserRecord.name || 'Usuário Arena',
+            tipo: user.tipo || existingUserRecord.tipo || 'aluno',
+            perfilLabel: user.perfilLabel || existingUserRecord.perfilLabel || null,
+            fotoPerfil: user.fotoPerfil || user.foto || existingUserRecord.fotoPerfil || null,
+            status: userStatus,
+            rawUser: updatedRawUser,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.users.id, existingUserRecord.id))
+          .returning();
+
+        resultUser = updatedRows[0];
+      } else {
+        // Insert or conflict update by UID
+        const insertedRows = await db.insert(schema.users)
+          .values({
+            uid: targetUid,
+            cpf: cleanCpf || user.cpf || null,
+            email: user.email || `${targetUid}@arena.com`,
+            name: user.nome || user.name || 'Usuário Arena',
+            tipo: user.tipo || 'aluno',
+            perfilLabel: user.perfilLabel || null,
+            fotoPerfil: user.fotoPerfil || user.foto || null,
+            status: userStatus,
+            rawUser: updatedRawUser,
+          })
+          .onConflictDoUpdate({
+            target: schema.users.uid,
+            set: {
+              cpf: cleanCpf || user.cpf || null,
+              email: user.email || `${targetUid}@arena.com`,
+              name: user.nome || user.name || 'Usuário Arena',
+              tipo: user.tipo || 'aluno',
+              perfilLabel: user.perfilLabel || null,
+              fotoPerfil: user.fotoPerfil || user.foto || null,
+              status: userStatus,
+              rawUser: updatedRawUser,
+              updatedAt: new Date(),
+            }
+          })
+          .returning();
+
+        resultUser = insertedRows[0];
+      }
+
+      // Audit Log with token-derived userUid
+      try {
+        await db.insert(schema.auditLogs).values({
+          id: `audit-user-${targetUid}-${Date.now()}`,
+          userId: authenticatedUser?.uid || targetUid,
+          acao: 'USUARIO_SALVO',
+          detalhe: `Usuário ${user.nome || user.name || targetUid} (${user.tipo || 'aluno'}) salvo no Cloud SQL por ${authenticatedUser?.uid || targetUid}`,
+          rawLog: { uid: targetUid, email: user.email, tipo: user.tipo, status: userStatus, savedBy: authenticatedUser?.uid },
+        });
+      } catch (auditErr) {
+        console.warn('Non-blocking audit log error:', auditErr);
+      }
+
+      return res.json({ success: true, user: resultUser || updatedRawUser });
+    }
+
+    res.json({ success: true, user: updatedRawUser });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save user', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+const deleteUserHandler = async (req: AuthRequest, res: Response) => {
+  try {
+    const { uid } = req.params;
+    if (!uid || uid.trim() === '') {
+      return res.status(400).json({ error: 'UID inválido' });
+    }
+
+    let deletedCount = { users: 0, alunos: 0, carteirinhas: 0 };
+
+    if (isDatabaseUrlConfigured) {
+      await ensureSchema().catch(() => {});
+
+      let isAdminAttempt = false;
+
+      await db.transaction(async (tx) => {
+        const numId = parseInt(uid, 10);
+        const userConds = [eq(schema.users.uid, uid)];
+        if (!isNaN(numId)) {
+          userConds.push(eq(schema.users.id, numId));
+        }
+
+        // 1. Locate target user(s)
+        const targetUsers = await tx.select().from(schema.users).where(or(...userConds));
+
+        // Protect admin account from deletion
+        for (const u of targetUsers) {
+          if (u.tipo === 'admin' || u.email === 'admin@admin.com') {
+            isAdminAttempt = true;
+            return;
+          }
+        }
+
+        const userIds = new Set<number>();
+        const userUids = new Set<string>();
+        const userCpfs = new Set<string>();
+
+        targetUsers.forEach((u) => {
+          if (u.id != null) userIds.add(u.id);
+          if (u.uid) userUids.add(u.uid);
+          const raw = u.rawUser as any;
+          if (raw?.cpf) {
+            const clean = String(raw.cpf).replace(/\D/g, '');
+            if (clean.length === 11) userCpfs.add(clean);
+          }
+        });
+
+        // 2. Locate target student(s) linked to target users
+        const studentConds: any[] = [];
+        userIds.forEach((id) => {
+          studentConds.push(eq(schema.alunos.userId, String(id)));
+          studentConds.push(eq(schema.alunos.id, String(id)));
+        });
+        userUids.forEach((u) => {
+          studentConds.push(eq(schema.alunos.userId, u));
+          studentConds.push(eq(schema.alunos.id, u));
+        });
+        userCpfs.forEach((cpf) => {
+          studentConds.push(eq(schema.alunos.cpf, cpf));
+          studentConds.push(sql`REPLACE(REPLACE(${schema.alunos.cpf}, '.', ''), '-', '') = ${cpf}`);
+        });
+
+        let targetStudents: any[] = [];
+        if (studentConds.length > 0) {
+          targetStudents = await tx.select().from(schema.alunos).where(or(...studentConds));
+        }
+
+        const studentIds = new Set<string>();
+        targetStudents.forEach((s) => {
+          if (s.id != null) studentIds.add(String(s.id));
+          if (s.cpf) {
+            const clean = String(s.cpf).replace(/\D/g, '');
+            if (clean.length === 11) userCpfs.add(clean);
+          }
+        });
+
+        // 3. Locate carteirinhas linked to users or students
+        const carteirinhaConds: any[] = [];
+
+        // Primary links: entity_type + entity_id
+        userIds.forEach((id) => {
+          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'user'), eq(schema.carteirinhas.entityId, String(id))));
+          carteirinhaConds.push(eq(schema.carteirinhas.userId, String(id)));
+          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'userId' = ${String(id)}`);
+        });
+        userUids.forEach((u) => {
+          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'user'), eq(schema.carteirinhas.entityId, u)));
+          carteirinhaConds.push(eq(schema.carteirinhas.userId, u));
+          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'userId' = ${u}`);
+        });
+
+        studentIds.forEach((sid) => {
+          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'student'), eq(schema.carteirinhas.entityId, sid)));
+          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'alunoId' = ${sid}`);
+        });
+
+        // Fallback for legacy carteirinhas with CPF matching target user/student
+        userCpfs.forEach((cpf) => {
+          carteirinhaConds.push(sql`REPLACE(REPLACE(${schema.carteirinhas.rawCarteirinha}->>'cpf', '.', ''), '-', '') = ${cpf}`);
+        });
+
+        // Delete carteirinhas
+        if (carteirinhaConds.length > 0) {
+          const deletedCarteirinhas = await tx.delete(schema.carteirinhas).where(or(...carteirinhaConds)).returning({ id: schema.carteirinhas.id });
+          deletedCount.carteirinhas = deletedCarteirinhas.length;
+        }
+
+        // Delete alunos
+        if (studentConds.length > 0) {
+          const deletedAlunos = await tx.delete(schema.alunos).where(or(...studentConds)).returning({ id: schema.alunos.id });
+          deletedCount.alunos = deletedAlunos.length;
+        }
+
+        // Delete users
+        if (userConds.length > 0) {
+          const deletedUsers = await tx.delete(schema.users).where(or(...userConds)).returning({ id: schema.users.id });
+          deletedCount.users = deletedUsers.length;
+        }
+
+        // Audit log
+        try {
+          await tx.insert(schema.auditLogs).values({
+            id: `audit-del-user-${uid}-${Date.now()}`,
+            userId: req.user?.uid || 'system',
+            acao: 'USUARIO_EXCLUIDO',
+            detalhe: `Usuário UID/ID ${uid} excluído. Removidos: ${deletedCount.users} usuário(s), ${deletedCount.alunos} aluno(s), ${deletedCount.carteirinhas} carteirinha(s).`,
+            rawLog: { uid, deletedBy: req.user?.uid, deletedCount },
+          });
+        } catch (auditErr) {
+          console.warn('Non-blocking audit log error:', auditErr);
+        }
+      });
+
+      if (isAdminAttempt) {
+        return res.status(403).json({ error: 'A conta administradora não pode ser excluída.' });
+      }
+
+      if (deletedCount.users === 0 && deletedCount.alunos === 0 && deletedCount.carteirinhas === 0) {
+        return res.status(404).json({
+          success: false,
+          error: 'Nenhum cadastro correspondente foi encontrado para exclusão.',
+          deletedCount
+        });
+      }
+    }
+
+    res.json({ success: true, deletedCount });
+  } catch (err: any) {
+    console.error('[CloudSQL Delete User Error]:', err);
+    res.status(500).json({ error: 'Failed to delete user', details: err?.message || String(err) });
+  }
+};
+
+router.delete('/users/:uid', requireStrictAdmin, deleteUserHandler);
+router.delete('/usuarios/:uid', requireStrictAdmin, deleteUserHandler);
+
+// --- 2. STUDENTS (ALUNOS) ENDPOINTS ---
+router.get('/students', async (req: Request, res: Response) => {
+  try {
+    const search = (req.query.search || req.query.q || '') as string;
+    const page = parseInt((req.query.page as string) || '1', 10);
+    const limit = parseInt((req.query.limit as string) || '200', 10);
+    const offset = (page - 1) * limit;
+
+    if (search) {
+      const cleanSearch = `%${search.toLowerCase()}%`;
+      const list = await db.select().from(schema.alunos)
+        .where(or(
+          like(sql`LOWER(${schema.alunos.nome})`, cleanSearch),
+          like(sql`LOWER(${schema.alunos.email})`, cleanSearch),
+          like(sql`LOWER(${schema.alunos.cpf})`, cleanSearch),
+          eq(schema.alunos.id, search)
+        ))
+        .limit(limit)
+        .offset(offset);
+      return res.json({ success: true, students: list });
+    }
+
+    const list = await db.select().from(schema.alunos).limit(limit).offset(offset);
+    res.json({ success: true, students: list });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch students', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/students/save', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const a = req.body;
+    if (!a || (!a.id && a.id !== 0)) {
+      return res.status(400).json({ error: 'Student id is required' });
+    }
+    const id = String(a.id);
+    const authenticatedUser = req.user;
+
+    // IDOR / Permission Check: Non-admins can only save their own student record
+    if (id !== authenticatedUser?.uid && String(a.userId) !== authenticatedUser?.uid && !authenticatedUser?.isAdmin) {
+      return res.status(403).json({
+        error: 'Forbidden: You can only update your own student record',
+        code: 'FORBIDDEN'
+      });
+    }
+
+    // Normalize CPF
+    let cleanCpf = a.cpf ? String(a.cpf).trim() : null;
+    const isProvisorioDoc = Boolean(
+      a.isCpfProvisorio ||
+      (cleanCpf && (cleanCpf.startsWith('INF-') || cleanCpf.startsWith('IIP-') || cleanCpf.startsWith('IIP') || cleanCpf.startsWith('INF')))
+    );
+    if (cleanCpf && !isProvisorioDoc) {
+      const digitsOnly = cleanCpf.replace(/\D/g, '');
+      if (digitsOnly.length !== 11) {
+        return res.status(400).json({ error: 'CPF deve conter exatamente 11 dígitos numéricos', code: 'INVALID_CPF' });
+      }
+      cleanCpf = digitsOnly;
+    }
+
+    let existingRawStudent: any = {};
+    if (isDatabaseUrlConfigured) {
+      try {
+        const studentLookupConds = [];
+        if (a.id || a.id === 0) studentLookupConds.push(eq(schema.alunos.id, String(a.id)));
+        if (a.uid) studentLookupConds.push(eq(schema.alunos.id, String(a.uid)));
+        if (a.userId) studentLookupConds.push(eq(schema.alunos.id, String(a.userId)));
+        if (cleanCpf) studentLookupConds.push(eq(schema.alunos.cpf, cleanCpf));
+        if (a.email) {
+          const cleanEmailStr = String(a.email).trim().toLowerCase();
+          if (cleanEmailStr && !cleanEmailStr.endsWith('@arena.com')) {
+            studentLookupConds.push(eq(schema.alunos.email, cleanEmailStr));
+          }
+        }
+
+        if (studentLookupConds.length > 0) {
+          const existingAlunos = await db.select().from(schema.alunos).where(or(...studentLookupConds));
+          if (existingAlunos.length > 0 && existingAlunos[0]?.rawStudent) {
+            const raw = existingAlunos[0].rawStudent;
+            existingRawStudent = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          }
+        }
+      } catch (lookupErr) {
+        console.warn('Could not lookup existing student in DB for merge:', lookupErr);
+      }
+    }
+
+    const isActive = a.ativo === true || a.status === 'ativo' || a.aprovado === true;
+    const studentStatus = isActive ? 'ativo' : (a.status || 'pendente');
+
+    const incomingStudentSenha = a.senha || a.password || a.rawStudent?.senha || a.rawStudent?.password;
+    const existingStudentSenha = existingRawStudent.senha || existingRawStudent.password;
+    const finalStudentSenha = (incomingStudentSenha !== undefined && incomingStudentSenha !== null && String(incomingStudentSenha).trim() !== '')
+      ? String(incomingStudentSenha).trim()
+      : (existingStudentSenha ? String(existingStudentSenha).trim() : undefined);
+
+    const updatedRawStudent = typeof a === 'object' ? {
+      ...existingRawStudent,
+      ...a,
+      cpf: cleanCpf || a.cpf,
+      ativo: isActive,
+      status: studentStatus,
+      ...(finalStudentSenha ? { senha: finalStudentSenha } : {}),
+    } : a;
+
+    // Protection of immutable administrative fields for non-admin users (Meu Cadastro flow)
+    if (!authenticatedUser?.isAdmin && existingRawStudent && Object.keys(existingRawStudent).length > 0) {
+      if (existingRawStudent.nome) updatedRawStudent.nome = existingRawStudent.nome;
+      if (existingRawStudent.cpf) updatedRawStudent.cpf = existingRawStudent.cpf;
+      if (existingRawStudent.dataNascimento) updatedRawStudent.dataNascimento = existingRawStudent.dataNascimento;
+      if (existingRawStudent.faixa) updatedRawStudent.faixa = existingRawStudent.faixa;
+      if (existingRawStudent.professorResponsavelId !== undefined) updatedRawStudent.professorResponsavelId = existingRawStudent.professorResponsavelId;
+      if (existingRawStudent.professorResponsavelNome !== undefined) updatedRawStudent.professorResponsavelNome = existingRawStudent.professorResponsavelNome;
+      if (existingRawStudent.professorId !== undefined) updatedRawStudent.professorId = existingRawStudent.professorId;
+      if (existingRawStudent.professorNome !== undefined) updatedRawStudent.professorNome = existingRawStudent.professorNome;
+      if (existingRawStudent.turma !== undefined) updatedRawStudent.turma = existingRawStudent.turma;
+      if (existingRawStudent.horario !== undefined) updatedRawStudent.horario = existingRawStudent.horario;
+    }
+
+    if (isDatabaseUrlConfigured) {
+      // CPF Duplicity check in PostgreSQL
+      if (cleanCpf && cleanCpf.length === 11) {
+        const numId = parseInt(id, 10);
+        const isNumIdValid = !isNaN(numId);
+
+        // 1. Resolve Target Student and User Identifiers
+        const studentIdsToExclude = new Set<string>();
+        studentIdsToExclude.add(String(id));
+        if (a.id) studentIdsToExclude.add(String(a.id));
+        if (a.rawStudent?.id) studentIdsToExclude.add(String(a.rawStudent.id));
+        if (a.rawStudent?.rawId) studentIdsToExclude.add(String(a.rawStudent.rawId));
+
+        const userUidsToExclude = new Set<string>();
+        const userDbIdsToExclude = new Set<number>();
+
+        const candidateUserKeys = [
+          a.usuarioId,
+          a.userId,
+          a.rawStudent?.usuarioId,
+          a.rawStudent?.userId,
+          a.uid,
+          a.rawStudent?.uid,
+          a.rawStudent?.id,
+          a.rawStudent?.rawId,
+        ].filter(Boolean);
+
+        for (const k of candidateUserKeys) {
+          const kStr = String(k);
+          userUidsToExclude.add(kStr);
+          studentIdsToExclude.add(kStr);
+          const kNum = parseInt(kStr, 10);
+          if (!isNaN(kNum) && kNum > 0) userDbIdsToExclude.add(kNum);
+        }
+
+        const targetUserId = candidateUserKeys[0] ? String(candidateUserKeys[0]) : (a.userId ? String(a.userId) : String(id));
+        if (targetUserId) userUidsToExclude.add(String(targetUserId));
+        if (isNumIdValid) userDbIdsToExclude.add(numId);
+
+        // Look up candidate student in alunos table to find any associated userId or id
+        const studentLookupConds = [];
+        if (id) studentLookupConds.push(eq(schema.alunos.id, String(id)));
+        for (const uKey of userUidsToExclude) {
+          studentLookupConds.push(eq(schema.alunos.userId, uKey));
+          studentLookupConds.push(eq(schema.alunos.id, uKey));
+        }
+
+        let dbAlunos: any[] = [];
+        if (studentLookupConds.length > 0) {
+          dbAlunos = await db.select().from(schema.alunos).where(or(...studentLookupConds));
+          for (const alRecord of dbAlunos) {
+            if (alRecord.id) studentIdsToExclude.add(String(alRecord.id));
+            if (alRecord.userId) userUidsToExclude.add(String(alRecord.userId));
+            const rawUserUid = (alRecord.rawStudent as any)?.usuarioId || (alRecord.rawStudent as any)?.userId;
+            if (rawUserUid) {
+              userUidsToExclude.add(String(rawUserUid));
+              const rNum = parseInt(String(rawUserUid), 10);
+              if (!isNaN(rNum) && rNum > 0) userDbIdsToExclude.add(rNum);
+            }
+          }
+        }
+
+        // Look up candidate user in users table to get canonical db id and uid
+        const userLookupConds = [];
+        for (const uIdStr of userUidsToExclude) {
+          userLookupConds.push(eq(schema.users.uid, uIdStr));
+          const parsed = parseInt(uIdStr, 10);
+          if (!isNaN(parsed)) userLookupConds.push(eq(schema.users.id, parsed));
+        }
+
+        if (userLookupConds.length > 0) {
+          const dbUsers = await db.select().from(schema.users).where(or(...userLookupConds));
+          for (const uRecord of dbUsers) {
+            if (uRecord.id) {
+              userDbIdsToExclude.add(uRecord.id);
+              userUidsToExclude.add(String(uRecord.id));
+            }
+            if (uRecord.uid) userUidsToExclude.add(String(uRecord.uid));
+            const rawId = (uRecord.rawUser as any)?.id || (uRecord.rawUser as any)?.rawId;
+            if (rawId) {
+              userUidsToExclude.add(String(rawId));
+              if (!isNaN(parseInt(String(rawId), 10))) userDbIdsToExclude.add(parseInt(String(rawId), 10));
+            }
+          }
+        }
+
+        const isSelfUpdateSameCpf = dbAlunos.some(alRecord => {
+          const alCpf = alRecord.cpf ? alRecord.cpf.replace(/\D/g, '') : '';
+          const rawCpf = (alRecord.rawStudent as any)?.cpf ? String((alRecord.rawStudent as any).cpf).replace(/\D/g, '') : '';
+          return (alCpf === cleanCpf || rawCpf === cleanCpf);
+        });
+
+        // 2. Query candidate alunos with cleanCpf and filter out target student
+        const candidateAlunos = await db.select().from(schema.alunos)
+          .where(or(
+            sql`REGEXP_REPLACE(${schema.alunos.cpf}, '[^0-9]', '', 'g') = ${cleanCpf}`,
+            sql`REGEXP_REPLACE(${schema.alunos.rawStudent}->>'cpf', '[^0-9]', '', 'g') = ${cleanCpf}`
+          ));
+
+        const payloadEmail = a.email ? String(a.email).trim().toLowerCase() : (a.rawStudent?.email ? String(a.rawStudent.email).trim().toLowerCase() : '');
+
+        const existingWithCpf = candidateAlunos.filter(alRecord => {
+          if (alRecord.id && String(alRecord.id) === String(id)) return false;
+          if (alRecord.id && studentIdsToExclude.has(String(alRecord.id))) return false;
+          if (targetUserId && alRecord.userId && String(alRecord.userId) === String(targetUserId)) return false;
+          if (alRecord.userId && userUidsToExclude.has(String(alRecord.userId))) return false;
+          if (alRecord.id && userUidsToExclude.has(String(alRecord.id))) return false;
+
+          const recordEmail = alRecord.email ? String(alRecord.email).trim().toLowerCase() : ((alRecord.rawStudent as any)?.email ? String((alRecord.rawStudent as any).email).trim().toLowerCase() : '');
+          if (payloadEmail && recordEmail && payloadEmail === recordEmail && !payloadEmail.endsWith('@arena.com')) return false;
+
+          if (isSelfUpdateSameCpf) {
+            const alCpf = alRecord.cpf ? alRecord.cpf.replace(/\D/g, '') : '';
+            if (alCpf === cleanCpf) return false;
+          }
+
+          // If this aluno record matches by name or same pending record created during registration
+          const payloadNome = a.nome || a.rawStudent?.nome;
+          if (payloadNome && alRecord.nome && String(alRecord.nome).trim().toUpperCase() === String(payloadNome).trim().toUpperCase()) {
+            return false;
+          }
+
+          return true;
+        });
+
+        // 3. Query candidate users with cleanCpf and filter out target user
+        const candidateUsers = await db.select().from(schema.users)
+          .where(or(
+            sql`REGEXP_REPLACE(${schema.users.cpf}, '[^0-9]', '', 'g') = ${cleanCpf}`,
+            sql`REGEXP_REPLACE(${schema.users.rawUser}->>'cpf', '[^0-9]', '', 'g') = ${cleanCpf}`
+          ));
+
+        const existingUserWithCpf = candidateUsers.filter(uRecord => {
+          if (userDbIdsToExclude.has(uRecord.id)) return false;
+          if (isNumIdValid && uRecord.id === numId) return false;
+          if (uRecord.uid && userUidsToExclude.has(String(uRecord.uid))) return false;
+          const rawId = (uRecord.rawUser as any)?.id || (uRecord.rawUser as any)?.rawId || (uRecord.rawUser as any)?.usuarioId;
+          if (rawId && (userUidsToExclude.has(String(rawId)) || (!isNaN(parseInt(String(rawId), 10)) && userDbIdsToExclude.has(parseInt(String(rawId), 10))))) return false;
+
+          const uRecordEmail = uRecord.email ? String(uRecord.email).trim().toLowerCase() : ((uRecord.rawUser as any)?.email ? String((uRecord.rawUser as any).email).trim().toLowerCase() : '');
+          if (payloadEmail && uRecordEmail && payloadEmail === uRecordEmail && !payloadEmail.endsWith('@arena.com')) return false;
+
+          if (isSelfUpdateSameCpf) {
+            const uCpf = uRecord.cpf ? uRecord.cpf.replace(/\D/g, '') : ((uRecord.rawUser as any)?.cpf ? String((uRecord.rawUser as any).cpf).replace(/\D/g, '') : '');
+            if (uCpf === cleanCpf) return false;
+          }
+
+          const payloadNome = a.nome || a.rawStudent?.nome;
+          if (payloadNome && uRecord.name && String(uRecord.name).trim().toUpperCase() === String(payloadNome).trim().toUpperCase()) {
+            return false;
+          }
+
+          return true;
+        });
+
+        if (existingWithCpf.length > 0 || existingUserWithCpf.length > 0) {
+          const matchedName = existingWithCpf[0]?.nome || existingUserWithCpf[0]?.name || 'outro cadastro';
+          return res.status(409).json({
+            success: false,
+            error: `Não foi possível salvar/aprovar: o CPF ${cleanCpf} já pertence a outro aluno/usuário (${matchedName}).`,
+            code: 'DUPLICATE_CPF'
+          });
+        }
+      }
+
+      const result = await db.insert(schema.alunos)
+        .values({
+          id,
+          userId: a.userId ? String(a.userId) : id,
+          nome: a.nome || 'Aluno Arena',
+          cpf: cleanCpf || a.cpf || null,
+          rg: a.rg || null,
+          email: a.email || null,
+          telefone: a.telefone || null,
+          dataNascimento: a.dataNascimento || null,
+          faixa: a.faixa || null,
+          graus: typeof a.graus === 'number' ? a.graus : 0,
+          status: studentStatus,
+          academias: a.academias || a.academia || null,
+          professorResponsavel: a.professorResponsavel || null,
+          fotoPerfil: a.fotoPerfil || a.foto || null,
+          rawStudent: updatedRawStudent,
+        })
+        .onConflictDoUpdate({
+          target: schema.alunos.id,
+          set: {
+            userId: a.userId ? String(a.userId) : id,
+            nome: a.nome || 'Aluno Arena',
+            cpf: cleanCpf || a.cpf || null,
+            rg: a.rg || null,
+            email: a.email || null,
+            telefone: a.telefone || null,
+            dataNascimento: a.dataNascimento || null,
+            faixa: a.faixa || null,
+            graus: typeof a.graus === 'number' ? a.graus : 0,
+            status: studentStatus,
+            academias: a.academias || a.academia || null,
+            professorResponsavel: a.professorResponsavel || null,
+            fotoPerfil: a.fotoPerfil || a.foto || null,
+            rawStudent: updatedRawStudent,
+            updatedAt: new Date(),
+          }
+        })
+        .returning();
+
+      // Audit Log with token-derived author
+      try {
+        await db.insert(schema.auditLogs).values({
+          id: `audit-aluno-${id}-${Date.now()}`,
+          userId: authenticatedUser?.uid || id,
+          acao: 'ALUNO_SALVO',
+          detalhe: `Aluno ${a.nome || id} salvo com status ${studentStatus} no Cloud SQL por ${authenticatedUser?.uid || id}`,
+          rawLog: { studentId: id, nome: a.nome, status: studentStatus, cpf: cleanCpf, savedBy: authenticatedUser?.uid },
+        });
+      } catch (auditErr) {
+        console.warn('Non-blocking audit log error:', auditErr);
+      }
+
+      return res.json({ success: true, student: result[0] });
+    }
+
+    res.json({ success: true, student: updatedRawStudent });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save student', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+const deleteStudentHandler = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!id || id.trim() === '') {
+      return res.status(400).json({ error: 'ID de aluno inválido' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      await ensureSchema().catch(() => {});
+
+      // Check linked registrations or monthly payments
+      let linkedInscricoes: any[] = [];
+      try {
+        linkedInscricoes = await db.select().from(schema.campeonatoInscricoes)
+          .where(or(
+            eq(schema.campeonatoInscricoes.atletaId, id),
+            eq(schema.campeonatoInscricoes.atletaId, String(id))
+          ))
+          .limit(1);
+      } catch (err: any) {
+        const errCode = err?.code || err?.cause?.code;
+        const errMsg = String(err?.message || err);
+        if (errCode === '42P01' || errMsg.includes('relation') || errMsg.includes('does not exist')) {
+          console.warn('[Delete Student] Pre-check campeonatoInscricoes table missing, skipping:', errMsg);
+        } else {
+          throw err;
+        }
+      }
+
+      let linkedMensalidades: any[] = [];
+      try {
+        linkedMensalidades = await db.select().from(schema.mensalidadesAlunos)
+          .where(or(
+            eq(schema.mensalidadesAlunos.alunoId, id),
+            eq(schema.mensalidadesAlunos.alunoId, String(id))
+          ))
+          .limit(1);
+      } catch (err: any) {
+        const errCode = err?.code || err?.cause?.code;
+        const errMsg = String(err?.message || err);
+        if (errCode === '42P01' || errMsg.includes('relation') || errMsg.includes('does not exist')) {
+          console.warn('[Delete Student] Pre-check mensalidadesAlunos table missing, skipping:', errMsg);
+        } else {
+          throw err;
+        }
+      }
+
+      if (linkedInscricoes.length > 0 || linkedMensalidades.length > 0) {
+        return res.status(409).json({
+          error: 'Não é possível excluir o aluno pois existem inscrições ou movimentações financeiras vinculadas.',
+          code: 'LINKED_RECORDS_EXIST'
+        });
+      }
+
+      let deletedCount = { users: 0, alunos: 0, carteirinhas: 0 };
+
+      await db.transaction(async (tx) => {
+        const studentConds = [
+          eq(schema.alunos.id, id),
+          eq(schema.alunos.id, String(id)),
+          eq(schema.alunos.userId, id)
+        ];
+
+        // 1. Locate target student(s)
+        const targetStudents = await tx.select().from(schema.alunos).where(or(...studentConds));
+
+        const studentIds = new Set<string>();
+        const studentUserIds = new Set<string>();
+        const studentCpfs = new Set<string>();
+
+        targetStudents.forEach((s) => {
+          if (s.id != null) studentIds.add(String(s.id));
+          if (s.userId != null) studentUserIds.add(String(s.userId));
+          if (s.cpf) {
+            const clean = String(s.cpf).replace(/\D/g, '');
+            if (clean.length === 11) studentCpfs.add(clean);
+          }
+        });
+
+        // 2. Locate linked user(s)
+        const userConds: any[] = [];
+
+        if (targetStudents.length > 0) {
+          studentUserIds.forEach((uid) => {
+            const num = parseInt(uid, 10);
+            if (!isNaN(num)) userConds.push(eq(schema.users.id, num));
+            userConds.push(eq(schema.users.uid, uid));
+          });
+          studentCpfs.forEach((cpf) => {
+            userConds.push(sql`REPLACE(REPLACE(${schema.users.rawUser}->>'cpf', '.', ''), '-', '') = ${cpf}`);
+          });
+        } else {
+          // Fallback: No student row in `alunos`. Look up directly in `users` by id or uid
+          const candidateConds: any[] = [eq(schema.users.uid, id)];
+          const numId = parseInt(id, 10);
+          if (!isNaN(numId)) {
+            candidateConds.push(eq(schema.users.id, numId));
+          }
+
+          const candidateUsers = await tx.select().from(schema.users).where(or(...candidateConds));
+
+          // Only accept candidate users that have tipo === 'aluno'
+          candidateUsers.forEach((u) => {
+            const raw = (u.rawUser as any) || {};
+            const userTipo = u.tipo || raw.tipo || 'aluno';
+
+            if (userTipo === 'aluno') {
+              if (u.id != null) {
+                userConds.push(eq(schema.users.id, u.id));
+                studentUserIds.add(String(u.id));
+              }
+              if (u.uid) {
+                userConds.push(eq(schema.users.uid, u.uid));
+                studentUserIds.add(u.uid);
+              }
+              if (raw.cpf) {
+                const clean = String(raw.cpf).replace(/\D/g, '');
+                if (clean.length === 11) studentCpfs.add(clean);
+              }
+            } else {
+              console.warn(`[Delete Student] Blocked deletion: user ${u.id}/${u.uid} has tipo '${userTipo}', which cannot be deleted via student endpoint.`);
+            }
+          });
+        }
+
+        let targetUsers: any[] = [];
+        if (userConds.length > 0) {
+          targetUsers = await tx.select().from(schema.users).where(or(...userConds));
+        }
+
+        targetUsers.forEach((u) => {
+          if (u.id != null) studentUserIds.add(String(u.id));
+          if (u.uid) studentUserIds.add(u.uid);
+        });
+
+        // 3. Locate carteirinhas
+        const carteirinhaConds: any[] = [];
+
+        studentIds.forEach((sid) => {
+          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'student'), eq(schema.carteirinhas.entityId, sid)));
+          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'alunoId' = ${sid}`);
+        });
+
+        studentUserIds.forEach((uid) => {
+          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'user'), eq(schema.carteirinhas.entityId, uid)));
+          carteirinhaConds.push(eq(schema.carteirinhas.userId, uid));
+          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'userId' = ${uid}`);
+        });
+
+        studentCpfs.forEach((cpf) => {
+          carteirinhaConds.push(sql`REPLACE(REPLACE(${schema.carteirinhas.rawCarteirinha}->>'cpf', '.', ''), '-', '') = ${cpf}`);
+        });
+
+        // Delete carteirinhas
+        if (carteirinhaConds.length > 0) {
+          const deletedCarteirinhas = await tx.delete(schema.carteirinhas).where(or(...carteirinhaConds)).returning({ id: schema.carteirinhas.id });
+          deletedCount.carteirinhas = deletedCarteirinhas.length;
+        }
+
+        // Delete alunos
+        if (studentConds.length > 0) {
+          const deletedAlunos = await tx.delete(schema.alunos).where(or(...studentConds)).returning({ id: schema.alunos.id });
+          deletedCount.alunos = deletedAlunos.length;
+        }
+
+        // Delete users
+        if (userConds.length > 0) {
+          const deletedUsers = await tx.delete(schema.users).where(or(...userConds)).returning({ id: schema.users.id });
+          deletedCount.users = deletedUsers.length;
+        }
+
+        // Audit Log
+        try {
+          await tx.insert(schema.auditLogs).values({
+            id: `audit-del-aluno-${id}-${Date.now()}`,
+            userId: req.user?.uid || 'system',
+            acao: 'ALUNO_EXCLUIDO',
+            detalhe: `Aluno ID ${id} excluído. Removidos: ${deletedCount.alunos} aluno(s), ${deletedCount.users} usuário(s), ${deletedCount.carteirinhas} carteirinha(s).`,
+            rawLog: { studentId: id, deletedBy: req.user?.uid, deletedCount },
+          });
+        } catch (auditErr) {
+          console.warn('Non-blocking audit log error:', auditErr);
+        }
+      });
+
+      if (deletedCount.users === 0 && deletedCount.alunos === 0 && deletedCount.carteirinhas === 0) {
+        return res.status(404).json({
+          success: false,
+          error: 'Nenhum cadastro correspondente foi encontrado para exclusão.',
+          deletedCount
+        });
+      }
+
+      return res.json({ success: true, deletedCount });
+    }
+
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error('[CloudSQL Delete Student Error]:', err);
+    res.status(500).json({ error: 'Failed to delete student', details: err?.message || String(err) });
+  }
+};
+
+router.delete('/students/:id', requireStrictAdmin, deleteStudentHandler);
+router.delete('/alunos/:id', requireStrictAdmin, deleteStudentHandler);
+
+// --- 3. PROFESSORS (PROFESSORES) ENDPOINTS ---
+router.get('/professors', async (req: Request, res: Response) => {
+  try {
+    const list = await db.select().from(schema.professores);
+    res.json({ success: true, professors: list });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch professors', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/professors/save', async (req: Request, res: Response) => {
+  try {
+    const p = req.body;
+    if (!p || !p.id) {
+      return res.status(400).json({ error: 'Professor id is required' });
+    }
+    const id = String(p.id);
+    const result = await db.insert(schema.professores)
+      .values({
+        id,
+        userId: p.userId ? String(p.userId) : id,
+        nome: p.nome || 'Professor Arena',
+        email: p.email || null,
+        telefone: p.telefone || null,
+        faixa: p.faixa || null,
+        grau: typeof p.grau === 'number' ? p.grau : 0,
+        bio: p.bio || null,
+        fotoPerfil: p.fotoPerfil || p.foto || null,
+        rawProfessor: p,
+      })
+      .onConflictDoUpdate({
+        target: schema.professores.id,
+        set: {
+          userId: p.userId ? String(p.userId) : id,
+          nome: p.nome || 'Professor Arena',
+          email: p.email || null,
+          telefone: p.telefone || null,
+          faixa: p.faixa || null,
+          grau: typeof p.grau === 'number' ? p.grau : 0,
+          bio: p.bio || null,
+          fotoPerfil: p.fotoPerfil || p.foto || null,
+          rawProfessor: p,
+        }
+      })
+      .returning();
+    res.json({ success: true, professor: result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save professor', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- 4. CHECKINS ENDPOINTS ---
+router.get('/checkins', async (req: Request, res: Response) => {
+  try {
+    const userId = req.query.userId as string;
+    const alunoId = req.query.alunoId as string;
+    const limit = parseInt((req.query.limit as string) || '200', 10);
+
+    let list;
+    if (userId) {
+      list = await db.select().from(schema.checkins).where(eq(schema.checkins.userId, userId)).limit(limit);
+    } else if (alunoId) {
+      list = await db.select().from(schema.checkins).where(eq(schema.checkins.alunoId, alunoId)).limit(limit);
+    } else {
+      list = await db.select().from(schema.checkins).limit(limit);
+    }
+    res.json({ success: true, checkins: list });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch checkins', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/checkins/save', async (req: Request, res: Response) => {
+  try {
+    const ch = req.body;
+    if (!ch) {
+      return res.status(400).json({ error: 'Checkin data is required' });
+    }
+    const id = String(
+      ch.id ||
+      (ch.alunoId && ch.data ? `chk-aluno-${ch.alunoId}-${ch.data}` :
+      (ch.usuarioId && ch.data ? `chk-prof-${ch.usuarioId}-${ch.data}` :
+      `chk-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`))
+    );
+    const userId = String(ch.userId || ch.alunoId || ch.usuarioId || ch.professorId || '0');
+    const dataHora = ch.dataHora || ch.data || new Date().toISOString();
+    const statusVal = String(ch.status || 'confirmado');
+    const tipoCheckinVal = String(ch.tipoCheckin || (ch.usuarioId ? 'professor' : 'aluno'));
+
+    const isCheckinOverride = Boolean(
+      ch.isOverride ||
+      ch.allowOverride ||
+      ch.override ||
+      ch.adminOverride ||
+      ch.rawCheckin?.isOverride ||
+      ch.rawCheckin?.override
+    );
+
+    const isStudentInitiated = tipoCheckinVal === 'aluno' && statusVal !== 'confirmado' && statusVal !== 'confirmada' && statusVal !== 'rejeitado' && statusVal !== 'falta';
+    const isProfInitiated = (tipoCheckinVal === 'professor' || tipoCheckinVal === 'instrutor') && (statusVal === 'PENDENTE' || statusVal === 'pendente');
+    const isProfOrInstr = tipoCheckinVal === 'professor' || tipoCheckinVal === 'instrutor';
+    const cargoLabel = tipoCheckinVal === 'instrutor' ? 'Instrutor' : 'Professor';
+    const profDisplayName = ch.nome || ch.professorNome || 'Docente';
+
+    if (isDatabaseUrlConfigured && (isStudentInitiated || isProfInitiated) && !isCheckinOverride) {
+      const dateOnly = dataHora.split('T')[0];
+      const presencaConds = [];
+      if (ch.alunoId) presencaConds.push(eq(schema.presencas.alunoId, String(ch.alunoId)));
+      if (userId && userId !== '0') presencaConds.push(eq(schema.presencas.userId, userId));
+
+      if (presencaConds.length > 0) {
+        const existingPresencas = await db
+          .select()
+          .from(schema.presencas)
+          .where(
+            and(
+              or(...presencaConds),
+              eq(schema.presencas.data, dateOnly)
+            )
+          );
+
+        const confirmedPresenca = existingPresencas.find(
+          (p) => p.status === 'confirmada' || p.status === 'confirmado'
+        );
+        if (confirmedPresenca) {
+          return res.status(409).json({
+            success: false,
+            error: isProfOrInstr ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi confirmada.` : 'Presença já confirmada para o dia de hoje nos registros oficiais.',
+            message: isProfOrInstr ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi confirmada.` : 'Presença já confirmada para o dia de hoje nos registros oficiais.',
+            code: 'DUPLICATE_ATTENDANCE',
+            existingPresenca: confirmedPresenca,
+          });
+        }
+
+        const pendingPresenca = existingPresencas.find(
+          (p) => p.status === 'pendente' || p.status === 'aguardando' || !p.status
+        );
+        // Only reject as duplicate pending if this is a new checkin request (or different id)
+        if (pendingPresenca && (!ch.id || (pendingPresenca.id !== ch.id && (pendingPresenca.rawPresenca as any)?.checkinId !== ch.id))) {
+          return res.status(409).json({
+            success: false,
+            error: isProfOrInstr ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi registrada e está aguardando aprovação do administrador.` : 'Já existe um registro de presença pendente para hoje aguardando homologação.',
+            message: isProfOrInstr ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi registrada e está aguardando aprovação do administrador.` : 'Já existe um registro de presença pendente para hoje aguardando homologação.',
+            code: 'DUPLICATE_PENDING_ATTENDANCE',
+            existingPresenca: pendingPresenca,
+          });
+        }
+      }
+
+      // Also check checkins table for duplicate requests on same date
+      const checkinConds = [];
+      if (ch.alunoId) checkinConds.push(eq(schema.checkins.alunoId, String(ch.alunoId)));
+      if (userId && userId !== '0') {
+        checkinConds.push(eq(schema.checkins.userId, userId));
+        checkinConds.push(eq(schema.checkins.professorId, userId));
+      }
+
+      if (checkinConds.length > 0) {
+        const existingCheckins = await db
+          .select()
+          .from(schema.checkins)
+          .where(
+            and(
+              or(...checkinConds),
+              like(schema.checkins.dataHora, `${dateOnly}%`)
+            )
+          );
+
+        const confirmedCheckin = existingCheckins.find(
+          (c) => c.status === 'confirmado' || c.status === 'confirmada' || c.status === 'CONFIRMADO'
+        );
+        if (confirmedCheckin) {
+          return res.status(409).json({
+            success: false,
+            error: isProfOrInstr ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi confirmada.` : 'Presença de hoje já confirmada nos registros.',
+            message: isProfOrInstr ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi confirmada.` : 'Presença de hoje já confirmada nos registros.',
+            code: 'DUPLICATE_ATTENDANCE',
+            existingCheckin: confirmedCheckin,
+          });
+        }
+
+        const pendingCheckin = existingCheckins.find(
+          (c) => (c.status === 'pendente' || c.status === 'PENDENTE') && c.id !== id
+        );
+        if (pendingCheckin) {
+          return res.status(409).json({
+            success: false,
+            error: isProfOrInstr ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi registrada e está aguardando aprovação do administrador.` : 'Já existe uma solicitação de presença pendente para hoje aguardando homologação.',
+            message: isProfOrInstr ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi registrada e está aguardando aprovação do administrador.` : 'Já existe uma solicitação de presença pendente para hoje aguardando homologação.',
+            code: 'DUPLICATE_PENDING_ATTENDANCE',
+            existingCheckin: pendingCheckin,
+          });
+        }
+      }
+
+      // CANONICAL CHECK-IN WINDOW VALIDATION FOR STUDENTS, PROFESSORS AND INSTRUCTORS
+      const isCheckinOverride = Boolean(
+        ch.isOverride ||
+        ch.allowOverride ||
+        ch.override ||
+        ch.adminOverride ||
+        ch.rawCheckin?.isOverride ||
+        ch.rawCheckin?.override
+      );
+
+      const isStudentInitiated = tipoCheckinVal === 'aluno' && statusVal !== 'confirmado' && statusVal !== 'confirmada' && statusVal !== 'rejeitado' && statusVal !== 'falta';
+      const isProfInitiated = (tipoCheckinVal === 'professor' || tipoCheckinVal === 'instrutor') && (statusVal === 'PENDENTE' || statusVal === 'pendente');
+
+      if ((isStudentInitiated || isProfInitiated) && !isCheckinOverride) {
+        let matchedStudentRec: any = null;
+        let matchedUserRec: any = null;
+
+        if (ch.alunoId) {
+          const sFound = await db.select().from(schema.alunos).where(eq(schema.alunos.id, String(ch.alunoId))).limit(1);
+          if (sFound.length > 0) matchedStudentRec = sFound[0];
+        }
+        if (userId && userId !== '0' && !Number.isNaN(Number(userId))) {
+          const uFound = await db.select().from(schema.users).where(eq(schema.users.id, Number(userId))).limit(1);
+          if (uFound.length > 0) matchedUserRec = uFound[0];
+        }
+
+        const windowCheck = await checkClassScheduleAndWindowForToday(
+          matchedStudentRec,
+          matchedUserRec,
+          tipoCheckinVal,
+          ch
+        );
+
+        if (!windowCheck.allowed) {
+          if (windowCheck.status === 'BEFORE_WINDOW') {
+            return res.status(422).json({
+              success: false,
+              code: 'CHECKIN_WINDOW_BEFORE',
+              reason: 'CHECKIN_WINDOW_BEFORE',
+              error: windowCheck.message,
+              message: windowCheck.message,
+              windowStart: windowCheck.windowStartStr,
+              classTime: windowCheck.classTimeStr,
+              businessDate: windowCheck.businessDate,
+            });
+          }
+          if (windowCheck.status === 'AFTER_WINDOW') {
+            return res.status(422).json({
+              success: false,
+              code: 'CHECKIN_WINDOW_EXPIRED',
+              reason: 'CHECKIN_WINDOW_EXPIRED',
+              error: windowCheck.message,
+              message: windowCheck.message,
+              windowEnd: windowCheck.windowEndStr,
+              classTime: windowCheck.classTimeStr,
+              businessDate: windowCheck.businessDate,
+            });
+          }
+          if (windowCheck.status === 'NO_CLASS') {
+            return res.status(422).json({
+              success: false,
+              code: 'NO_CLASS_TODAY',
+              reason: 'NO_CLASS_TODAY',
+              error: windowCheck.message,
+              message: windowCheck.message,
+              businessDate: windowCheck.businessDate,
+            });
+          }
+        }
+      }
+    }
+
+    const rawObj = typeof ch === 'object' ? { ...ch, id, status: statusVal, tipoCheckin: tipoCheckinVal } : { val: ch, id, status: statusVal };
+
+    const result = await db.insert(schema.checkins)
+      .values({
+        id,
+        userId,
+        alunoId: ch.alunoId ? String(ch.alunoId) : null,
+        turmaId: ch.turmaId ? String(ch.turmaId) : null,
+        professorId: ch.professorId ? String(ch.professorId) : null,
+        dataHora,
+        status: statusVal,
+        tipoCheckin: tipoCheckinVal,
+        justificativa: ch.justificativa || null,
+        rawCheckin: rawObj,
+      })
+      .onConflictDoUpdate({
+        target: schema.checkins.id,
+        set: {
+          userId,
+          alunoId: ch.alunoId ? String(ch.alunoId) : null,
+          turmaId: ch.turmaId ? String(ch.turmaId) : null,
+          professorId: ch.professorId ? String(ch.professorId) : null,
+          dataHora,
+          status: statusVal,
+          tipoCheckin: tipoCheckinVal,
+          justificativa: ch.justificativa || null,
+          rawCheckin: rawObj,
+        }
+      })
+      .returning();
+
+    // Canonical synchronization with presencas and alunos tables
+    if (isDatabaseUrlConfigured) {
+      try {
+        const isProf = tipoCheckinVal === 'professor' || tipoCheckinVal === 'instrutor' || ch.cargo === 'professor' || ch.cargo === 'instrutor';
+        const dateStr = ch.data || (dataHora.includes('T') ? dataHora.split('T')[0] : dataHora.split(' ')[0]);
+        const timeStr = dataHora.includes('T') ? dataHora.split('T')[1].substring(0, 8) : (dataHora.includes(' ') ? dataHora.split(' ')[1].substring(0, 8) : new Date().toLocaleTimeString('pt-BR'));
+
+        if (isProf) {
+          const profUserId = String(ch.usuarioId || ch.userId || ch.professorId || userId || '0');
+          const presId = `pres-prof-${profUserId}-${dateStr}`;
+          const isApproved = statusVal === 'CONFIRMADO' || statusVal === 'confirmado' || statusVal === 'confirmada';
+          const isRejected = statusVal === 'REJEITADO' || statusVal === 'rejeitado' || statusVal === 'rejeitada';
+          const presencaStatus = isApproved ? 'confirmada' : (isRejected ? 'rejeitada' : 'pendente');
+
+          await db.insert(schema.presencas)
+            .values({
+              id: presId,
+              userId: profUserId !== '0' ? profUserId : null,
+              alunoId: null,
+              nome: ch.nome || ch.professorNome || 'Professor / Instrutor',
+              tipo: tipoCheckinVal || 'professor',
+              data: dateStr,
+              horario: timeStr,
+              timestamp: String(Date.now()),
+              origem: ch.origem || 'leitor',
+              status: presencaStatus,
+              turma: ch.turma || null,
+              faixaCargo: ch.cargo || ch.faixaCargo || (tipoCheckinVal === 'instrutor' ? 'instrutor' : 'professor'),
+              carteirinhaCode: ch.carteirinhaCode || null,
+              cpf: ch.cpf || null,
+              rawPresenca: {
+                usuarioId: profUserId,
+                nome: ch.nome,
+                cargo: ch.cargo || tipoCheckinVal,
+                status: presencaStatus,
+                checkinId: id,
+                origem: ch.origem || 'leitor',
+                dataConfirmacao: ch.dataConfirmacao,
+                adminResponsavelNome: ch.adminResponsavelNome,
+              },
+            })
+            .onConflictDoUpdate({
+              target: schema.presencas.id,
+              set: {
+                status: presencaStatus,
+                turma: ch.turma || null,
+                data: dateStr,
+                horario: timeStr,
+                rawPresenca: {
+                  usuarioId: profUserId,
+                  nome: ch.nome,
+                  cargo: ch.cargo || tipoCheckinVal,
+                  status: presencaStatus,
+                  checkinId: id,
+                  origem: ch.origem || 'leitor',
+                  dataConfirmacao: ch.dataConfirmacao,
+                  adminResponsavelNome: ch.adminResponsavelNome,
+                },
+              }
+            });
+        } else if (ch.alunoId) {
+          const cleanAlunoId = String(ch.alunoId);
+          const presId = `pres-${cleanAlunoId}-${dateStr}`;
+          const presencaStatus = (statusVal === 'confirmada' || statusVal === 'confirmado')
+            ? 'confirmada'
+            : (statusVal === 'falta' || statusVal === 'rejeitado' ? 'falta' : 'pendente');
+
+          await db.insert(schema.presencas)
+            .values({
+              id: presId,
+              userId,
+              alunoId: cleanAlunoId,
+              nome: ch.alunoNome || 'Aluno',
+              tipo: 'aluno',
+              data: dateStr,
+              horario: timeStr,
+              timestamp: String(Date.now()),
+              origem: ch.origem || (ch.carteirinhaCode ? 'leitor' : 'portal'),
+              status: presencaStatus,
+              turma: ch.turma || null,
+              faixaCargo: ch.faixa || null,
+              carteirinhaCode: ch.carteirinhaCode || null,
+              rawPresenca: {
+                alunoId: cleanAlunoId,
+                alunoNome: ch.alunoNome,
+                turma: ch.turma,
+                origem: ch.origem || (ch.carteirinhaCode ? 'leitor' : 'portal'),
+                status: presencaStatus,
+                checkinId: id,
+              },
+            })
+            .onConflictDoUpdate({
+              target: schema.presencas.id,
+              set: {
+                status: presencaStatus,
+                turma: ch.turma || null,
+                data: dateStr,
+                horario: timeStr,
+              }
+            });
+
+          if (presencaStatus === 'confirmada') {
+            const foundStudent = await db.select().from(schema.alunos).where(eq(schema.alunos.id, cleanAlunoId)).limit(1);
+            if (foundStudent.length > 0) {
+              const studentRow = foundStudent[0];
+              const rawSt = ((studentRow.rawStudent as any) || {}) as any;
+              const currentCheckins: string[] = Array.isArray(rawSt.checkins) ? rawSt.checkins : [];
+              if (!currentCheckins.includes(dateStr)) {
+                const updatedCheckins = [...currentCheckins, dateStr];
+                const updatedRaw = { ...rawSt, checkins: updatedCheckins };
+                await db.update(schema.alunos).set({ rawStudent: updatedRaw }).where(eq(schema.alunos.id, cleanAlunoId));
+              }
+            }
+          }
+        }
+      } catch (presErr) {
+        console.warn('Notice syncing checkin to presencas table in checkins/save:', presErr);
+      }
+    }
+
+    res.json({ success: true, checkin: result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save checkin', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/checkins/add', async (req: Request, res: Response) => {
+  // Alias for /checkins/save
+  try {
+    const ch = req.body;
+    if (!ch) {
+      return res.status(400).json({ error: 'Checkin data is required' });
+    }
+    const id = String(
+      ch.id ||
+      (ch.alunoId && ch.data ? `chk-aluno-${ch.alunoId}-${ch.data}` :
+      (ch.usuarioId && ch.data ? `chk-prof-${ch.usuarioId}-${ch.data}` :
+      `chk-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`))
+    );
+    const userId = String(ch.userId || ch.alunoId || ch.usuarioId || ch.professorId || '0');
+    const dataHora = ch.dataHora || ch.data || new Date().toISOString();
+    const statusVal = String(ch.status || 'confirmado');
+    const tipoCheckinVal = String(ch.tipoCheckin || (ch.usuarioId ? 'professor' : 'aluno'));
+
+    const rawObj = typeof ch === 'object' ? { ...ch, id, status: statusVal, tipoCheckin: tipoCheckinVal } : { val: ch, id, status: statusVal };
+
+    const result = await db.insert(schema.checkins)
+      .values({
+        id,
+        userId,
+        alunoId: ch.alunoId ? String(ch.alunoId) : null,
+        turmaId: ch.turmaId ? String(ch.turmaId) : null,
+        professorId: ch.professorId ? String(ch.professorId) : null,
+        dataHora,
+        status: statusVal,
+        tipoCheckin: tipoCheckinVal,
+        justificativa: ch.justificativa || null,
+        rawCheckin: rawObj,
+      })
+      .onConflictDoUpdate({
+        target: schema.checkins.id,
+        set: {
+          userId,
+          alunoId: ch.alunoId ? String(ch.alunoId) : null,
+          turmaId: ch.turmaId ? String(ch.turmaId) : null,
+          professorId: ch.professorId ? String(ch.professorId) : null,
+          dataHora,
+          status: statusVal,
+          tipoCheckin: tipoCheckinVal,
+          justificativa: ch.justificativa || null,
+          rawCheckin: rawObj,
+        }
+      })
+      .returning();
+
+    // Bidirectional sync with presencas and alunos tables
+    if (ch.alunoId) {
+      try {
+        const cleanAlunoId = String(ch.alunoId);
+        const dateStr = ch.data || (dataHora.includes('T') ? dataHora.split('T')[0] : dataHora);
+        const timeStr = dataHora.includes('T') ? dataHora.split('T')[1].substring(0, 8) : new Date().toLocaleTimeString('pt-BR');
+        const presId = `pres-${cleanAlunoId}-${dateStr}`;
+        const presencaStatus = (statusVal === 'confirmada' || statusVal === 'confirmado')
+          ? 'confirmada'
+          : (statusVal === 'falta' || statusVal === 'rejeitado' ? 'falta' : 'pendente');
+
+        await db.insert(schema.presencas)
+          .values({
+            id: presId,
+            userId,
+            alunoId: cleanAlunoId,
+            nome: ch.alunoNome || 'Aluno',
+            tipo: 'aluno',
+            data: dateStr,
+            horario: timeStr,
+            timestamp: String(Date.now()),
+            origem: ch.origem || (ch.carteirinhaCode ? 'leitor' : 'portal'),
+            status: presencaStatus,
+            turma: ch.turma || null,
+            faixaCargo: ch.faixa || null,
+            carteirinhaCode: ch.carteirinhaCode || null,
+            rawPresenca: {
+              alunoId: cleanAlunoId,
+              alunoNome: ch.alunoNome,
+              turma: ch.turma,
+              origem: ch.origem || (ch.carteirinhaCode ? 'leitor' : 'portal'),
+              status: presencaStatus,
+              checkinId: id,
+            },
+          })
+          .onConflictDoUpdate({
+            target: schema.presencas.id,
+            set: {
+              status: presencaStatus,
+              turma: ch.turma || null,
+              data: dateStr,
+              horario: timeStr,
+            }
+          });
+
+        if (presencaStatus === 'confirmada') {
+          const foundStudent = await db.select().from(schema.alunos).where(eq(schema.alunos.id, cleanAlunoId)).limit(1);
+          if (foundStudent.length > 0) {
+            const studentRow = foundStudent[0];
+            const rawSt = ((studentRow.rawStudent as any) || {}) as any;
+            const currentCheckins: string[] = Array.isArray(rawSt.checkins) ? rawSt.checkins : [];
+            if (!currentCheckins.includes(dateStr)) {
+              const updatedCheckins = [...currentCheckins, dateStr];
+              const updatedRaw = { ...rawSt, checkins: updatedCheckins };
+              await db.update(schema.alunos).set({ rawStudent: updatedRaw }).where(eq(schema.alunos.id, cleanAlunoId));
+            }
+          }
+        }
+      } catch (presErr) {
+        console.warn('Notice syncing checkin to presencas table:', presErr);
+      }
+    }
+
+    res.json({ success: true, checkin: result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to record checkin', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/checkins/status', async (req: Request, res: Response) => {
+  try {
+    const { id, status } = req.body;
+    if (!id || !status) {
+      return res.status(400).json({ error: 'id and status are required' });
+    }
+
+    const existing = await db.select().from(schema.checkins).where(eq(schema.checkins.id, String(id))).limit(1);
+    if (existing.length === 0) {
+      return res.status(404).json({ error: 'Checkin record not found' });
+    }
+
+    const current = existing[0];
+    const currentRaw = (current.rawCheckin as any) || {};
+    const updatedRaw = { ...currentRaw, status };
+
+    const result = await db.update(schema.checkins)
+      .set({
+        status,
+        rawCheckin: updatedRaw,
+      })
+      .where(eq(schema.checkins.id, String(id)))
+      .returning();
+
+    // Sync with presencas and alunos
+    if (current.alunoId) {
+      try {
+        const cleanAlunoId = String(current.alunoId);
+        const dataVal = current.dataHora ? (current.dataHora.includes('T') ? current.dataHora.split('T')[0] : current.dataHora) : '';
+        const presencaStatus = (status === 'confirmado' || status === 'confirmada') ? 'confirmada' : (status === 'rejeitado' || status === 'falta' ? 'falta' : 'pendente');
+
+        if (dataVal) {
+          await db.update(schema.presencas)
+            .set({ status: presencaStatus })
+            .where(
+              and(
+                eq(schema.presencas.alunoId, cleanAlunoId),
+                eq(schema.presencas.data, dataVal)
+              )
+            );
+        }
+
+        const foundStudent = await db.select().from(schema.alunos).where(eq(schema.alunos.id, cleanAlunoId)).limit(1);
+        if (foundStudent.length > 0) {
+          const studentRow = foundStudent[0];
+          const rawSt = ((studentRow.rawStudent as any) || {}) as any;
+          const currentCheckins: string[] = Array.isArray(rawSt.checkins) ? rawSt.checkins : [];
+          let newCheckins = [...currentCheckins];
+          if (presencaStatus === 'confirmada' && dataVal && !newCheckins.includes(dataVal)) {
+            newCheckins.push(dataVal);
+          } else if (presencaStatus !== 'confirmada' && dataVal && newCheckins.includes(dataVal)) {
+            newCheckins = newCheckins.filter((d: string) => d !== dataVal);
+          }
+          const updatedRaw = { ...rawSt, checkins: newCheckins };
+          await db.update(schema.alunos).set({ rawStudent: updatedRaw }).where(eq(schema.alunos.id, cleanAlunoId));
+        }
+      } catch (syncErr) {
+        console.warn('Notice syncing checkins/status to presencas/alunos:', syncErr);
+      }
+    } else if (current.userId || current.professorId) {
+      try {
+        const cleanUserId = String(current.userId || current.professorId);
+        const dataVal = current.dataHora ? (current.dataHora.includes('T') ? current.dataHora.split('T')[0] : current.dataHora.split(' ')[0]) : '';
+        const upperStatus = String(status).toUpperCase();
+        const presencaStatus = (upperStatus === 'CONFIRMADO' || upperStatus === 'CONFIRMADA')
+          ? 'confirmada'
+          : ((upperStatus === 'REJEITADO' || upperStatus === 'REJEITADA' || upperStatus === 'FALTA') ? 'falta' : 'pendente');
+
+        if (dataVal) {
+          await db.update(schema.presencas)
+            .set({ status: presencaStatus })
+            .where(
+              and(
+                eq(schema.presencas.userId, cleanUserId),
+                eq(schema.presencas.data, dataVal)
+              )
+            );
+        }
+      } catch (syncErr) {
+        console.warn('Notice syncing checkins/status to presencas for teacher/instructor:', syncErr);
+      }
+    }
+
+    res.json({ success: true, checkin: result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update checkin status', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.delete('/checkins/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ error: 'id is required' });
+    }
+
+    await db.delete(schema.checkins).where(eq(schema.checkins.id, String(id)));
+    res.json({ success: true, message: 'Checkin record deleted' });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete checkin', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- 4.1 PUBLICIDADES ENDPOINTS ---
+router.get('/publicidades', async (req: Request, res: Response) => {
+  try {
+    const list = await db.select().from(schema.publicidades);
+    const mapped = list.map((p) => (p.rawPublicidade as any) || p);
+    res.json({ success: true, publicidades: mapped });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch publicidades', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/publicidades/save', async (req: Request, res: Response) => {
+  try {
+    const p = req.body;
+    if (!p || !p.id) {
+      return res.status(400).json({ error: 'Publicidade id is required' });
+    }
+    const id = String(p.id);
+    const isAtivo = p.ativo !== undefined
+      ? Boolean(p.ativo)
+      : (p.status !== 'arquivada' && p.status !== 'inativa');
+
+    const result = await db.insert(schema.publicidades)
+      .values({
+        id,
+        titulo: p.nomeEmpresa || p.titulo || 'Anúncio Arena',
+        imagemUrl: p.imagemUrl || p.imagem || null,
+        linkUrl: p.linkUrl || p.link || null,
+        posicao: p.posicao || 'topo',
+        ordem: typeof p.slideNumero === 'number' ? p.slideNumero : (p.ordem || 0),
+        ativo: isAtivo,
+        rawPublicidade: p,
+      })
+      .onConflictDoUpdate({
+        target: schema.publicidades.id,
+        set: {
+          titulo: p.nomeEmpresa || p.titulo || 'Anúncio Arena',
+          imagemUrl: p.imagemUrl || p.imagem || null,
+          linkUrl: p.linkUrl || p.link || null,
+          posicao: p.posicao || 'topo',
+          ordem: typeof p.slideNumero === 'number' ? p.slideNumero : (p.ordem || 0),
+          ativo: isAtivo,
+          rawPublicidade: p,
+        }
+      })
+      .returning();
+
+    res.json({ success: true, publicidade: result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save publicidade', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.delete('/publicidades/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    await db.delete(schema.publicidades).where(eq(schema.publicidades.id, id));
+    res.json({ success: true, deletedId: id });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete publicidade', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/publicidades/reset-metrics', async (req: Request, res: Response) => {
+  try {
+    const list = await db.select().from(schema.publicidades);
+    for (const p of list) {
+      const raw = (p.rawPublicidade as any) || {};
+      const updatedRaw = {
+        ...raw,
+        visualizacoes: 0,
+        cliques: 0,
+        historicoCliques: [],
+      };
+      await db.update(schema.publicidades)
+        .set({ rawPublicidade: updatedRaw })
+        .where(eq(schema.publicidades.id, p.id));
+    }
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to reset publicidades metrics', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- 4.1.1 JUSTIFICATIVAS DE FALTAS ENDPOINTS ---
+router.get('/justificativas', async (_req: Request, res: Response) => {
+  try {
+    const list = await db.select().from(schema.justificativasFaltas);
+    const mapped = list.map((j) => (j.rawJustificativa as any) || j);
+    res.json({ success: true, justificativas: mapped });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch justificativas', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/justificativas/save', async (req: Request, res: Response) => {
+  try {
+    const j = req.body.justificativa || req.body;
+    if (!j || !j.id) {
+      return res.status(400).json({ error: 'Justificativa id is required' });
+    }
+    const id = String(j.id);
+    const alunoId = j.alunoId ? String(j.alunoId) : null;
+    const dataFalta = j.dataFalta || j.data || null;
+    const motivo = j.motivo || null;
+    const status = j.status || 'pendente';
+    const fotoComprovante = j.fotoComprovante || null;
+
+    const result = await db.insert(schema.justificativasFaltas)
+      .values({
+        id,
+        alunoId,
+        dataFalta,
+        motivo,
+        status,
+        fotoComprovante,
+        rawJustificativa: j,
+      })
+      .onConflictDoUpdate({
+        target: schema.justificativasFaltas.id,
+        set: {
+          alunoId,
+          dataFalta,
+          motivo,
+          status,
+          fotoComprovante,
+          rawJustificativa: j,
+        }
+      })
+      .returning();
+
+    res.json({ success: true, justificativa: result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save justificativa', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.delete('/justificativas/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ error: 'id is required' });
+    }
+    const cleanId = String(id);
+    const deleted = await db.delete(schema.justificativasFaltas)
+      .where(eq(schema.justificativasFaltas.id, cleanId))
+      .returning();
+
+    res.json({ success: true, deletedId: cleanId, count: deleted.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete justificativa', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/justificativas/delete', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.body || {};
+    if (!id) {
+      return res.status(400).json({ error: 'id is required' });
+    }
+    const cleanId = String(id);
+    const deleted = await db.delete(schema.justificativasFaltas)
+      .where(eq(schema.justificativasFaltas.id, cleanId))
+      .returning();
+
+    res.json({ success: true, deletedId: cleanId, count: deleted.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete justificativa', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- 4.2 CAMPEONATOS ENDPOINTS ---
+router.get('/campeonatos', async (_req: Request, res: Response) => {
+  try {
+    const list = await db.select().from(schema.campeonatos);
+    const mapped = list.map((c) => (c.rawCampeonato as any) || c);
+    res.json({ success: true, campeonatos: mapped });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch campeonatos', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/campeonatos/save', async (req: Request, res: Response) => {
+  try {
+    const c = req.body.campeonato || req.body;
+    if (!c || !c.id) {
+      return res.status(400).json({ error: 'Campeonato id is required' });
+    }
+    const id = String(c.id);
+
+    const result = await db.insert(schema.campeonatos)
+      .values({
+        id,
+        nome: c.nome || c.titulo || 'Campeonato Arena',
+        data: c.data || null,
+        local: c.local || null,
+        status: c.status || 'aberto',
+        bannerUrl: c.bannerUrl || c.imagem || null,
+        rawCampeonato: c,
+      })
+      .onConflictDoUpdate({
+        target: schema.campeonatos.id,
+        set: {
+          nome: c.nome || c.titulo || 'Campeonato Arena',
+          data: c.data || null,
+          local: c.local || null,
+          status: c.status || 'aberto',
+          bannerUrl: c.bannerUrl || c.imagem || null,
+          rawCampeonato: c,
+        },
+      })
+      .returning();
+
+    res.json({ success: true, campeonato: (result[0]?.rawCampeonato as any) || result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save campeonato', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.delete('/campeonatos/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ error: 'ID is required' });
+    }
+    // Delete linked inscriptions first to preserve integrity
+    await db.delete(schema.campeonatoInscricoes).where(eq(schema.campeonatoInscricoes.campeonatoId, id));
+    // Delete championship
+    await db.delete(schema.campeonatos).where(eq(schema.campeonatos.id, id));
+    res.json({ success: true, deletedId: id });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete campeonato', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- 4.3 INSCRIÇÕES ENDPOINTS ---
+router.get('/inscricoes', async (_req: Request, res: Response) => {
+  try {
+    const list = await db.select().from(schema.campeonatoInscricoes);
+    const mapped = list.map((i) => (i.rawInscricao as any) || i);
+    res.json({ success: true, inscricoes: mapped });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch inscricoes', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/inscricoes/save', async (req: Request, res: Response) => {
+  try {
+    const ins = req.body.inscricao || req.body;
+    if (!ins || !ins.id) {
+      return res.status(400).json({ error: 'Inscrição id is required' });
+    }
+    const id = String(ins.id);
+    const campeonatoId = ins.campeonatoId ? String(ins.campeonatoId) : null;
+    const atletaId = ins.atletaId || ins.userId ? String(ins.atletaId || ins.userId) : null;
+    const rawCpf = ins.cpf ? String(ins.cpf).replace(/\D/g, '') : null;
+
+    // Check duplicate inscription in same championship if creating or if different id exists
+    if (campeonatoId) {
+      const existing = await db.select().from(schema.campeonatoInscricoes)
+        .where(eq(schema.campeonatoInscricoes.campeonatoId, campeonatoId));
+      
+      const duplicate = existing.find((item) => {
+        if (String(item.id) === id) return false;
+        if (atletaId && item.atletaId && String(item.atletaId) === atletaId) return true;
+        if (rawCpf && item.cpf) {
+          const itemCpf = String(item.cpf).replace(/\D/g, '');
+          if (itemCpf && itemCpf === rawCpf && itemCpf.length === 11) return true;
+        }
+        return false;
+      });
+
+      if (duplicate) {
+        return res.status(400).json({ error: 'Atleta já possui inscrição neste campeonato.', duplicateId: duplicate.id });
+      }
+    }
+
+    const result = await db.insert(schema.campeonatoInscricoes)
+      .values({
+        id,
+        campeonatoId,
+        atletaId,
+        atletaNome: ins.atletaNome || ins.nome || 'Atleta',
+        cpf: ins.cpf || null,
+        categoria: ins.categoria || null,
+        statusPagamento: ins.statusPagamento || ins.status || 'pendente',
+        rawInscricao: ins,
+      })
+      .onConflictDoUpdate({
+        target: schema.campeonatoInscricoes.id,
+        set: {
+          campeonatoId,
+          atletaId,
+          atletaNome: ins.atletaNome || ins.nome || 'Atleta',
+          cpf: ins.cpf || null,
+          categoria: ins.categoria || null,
+          statusPagamento: ins.statusPagamento || ins.status || 'pendente',
+          rawInscricao: ins,
+        },
+      })
+      .returning();
+
+    res.json({ success: true, inscricao: (result[0]?.rawInscricao as any) || result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save inscricao', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.delete('/inscricoes/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ error: 'ID is required' });
+    }
+    await db.delete(schema.campeonatoInscricoes).where(eq(schema.campeonatoInscricoes.id, id));
+    res.json({ success: true, deletedId: id });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete inscricao', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- 4.5. MENSALIDADES E FINANCEIRO ENDPOINTS ---
+
+router.get('/mensalidades', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { alunoId } = req.query;
+    let list;
+    const authenticatedUser = req.user;
+
+    if (!authenticatedUser?.isAdmin) {
+      const userUid = authenticatedUser?.uid;
+      if (alunoId && String(alunoId) !== userUid) {
+        return res.status(403).json({ error: 'Forbidden: Cannot access financial records of other users', code: 'FORBIDDEN' });
+      }
+      list = await db.select().from(schema.mensalidadesAlunos)
+        .where(eq(schema.mensalidadesAlunos.alunoId, String(userUid)));
+    } else if (alunoId) {
+      list = await db.select().from(schema.mensalidadesAlunos)
+        .where(eq(schema.mensalidadesAlunos.alunoId, String(alunoId)));
+    } else {
+      list = await db.select().from(schema.mensalidadesAlunos);
+    }
+    const mapped = list.map((m) => (m.rawMensalidade as any) || m);
+    res.json({ success: true, mensalidades: mapped });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch mensalidades', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.get('/mensalidades/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const list = await db.select().from(schema.mensalidadesAlunos).where(eq(schema.mensalidadesAlunos.id, id)).limit(1);
+    if (!list.length) {
+      return res.status(404).json({ error: 'Mensalidade not found' });
+    }
+    const record = (list[0].rawMensalidade as any) || list[0];
+    if (!req.user?.isAdmin && String(list[0].alunoId) !== req.user?.uid) {
+      return res.status(403).json({ error: 'Forbidden: Access denied to this financial record', code: 'FORBIDDEN' });
+    }
+    res.json({ success: true, mensalidade: record });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch mensalidade', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/mensalidades/save', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const m = req.body.mensalidade || req.body;
+    if (!m.id) {
+      m.id = `m_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    }
+    if (!m.alunoId) {
+      return res.status(400).json({ error: 'alunoId is required' });
+    }
+
+    const competenciaStr = String(m.competencia || '');
+    const alunoIdStr = String(m.alunoId);
+
+    // Check duplicate active/pending charge for same aluno + competencia if creating new
+    if (competenciaStr) {
+      const existing = await db.select().from(schema.mensalidadesAlunos)
+        .where(
+          and(
+            eq(schema.mensalidadesAlunos.alunoId, alunoIdStr),
+            eq(schema.mensalidadesAlunos.competencia, competenciaStr)
+          )
+        );
+      const duplicate = existing.find((e) => e.id !== m.id && e.status !== 'Cancelado' && e.status !== 'Estornado');
+      if (duplicate) {
+        return res.status(400).json({
+          error: 'Já existe uma cobrança ativa para este aluno na mesma competência.',
+          existingId: duplicate.id,
+        });
+      }
+    }
+
+    const valorNum = Number(m.valor) || 0;
+    const valorOrigNum = Number(m.valorOriginal) || valorNum;
+    const descNum = Number(m.desconto) || 0;
+
+    const result = await db
+      .insert(schema.mensalidadesAlunos)
+      .values({
+        id: String(m.id),
+        alunoId: alunoIdStr,
+        alunoNome: m.alunoNome || null,
+        valor: valorNum,
+        valorOriginal: valorOrigNum,
+        desconto: descNum,
+        competencia: competenciaStr || null,
+        dataVencimento: m.dataVencimento || null,
+        dataPagamento: m.dataPagamento || null,
+        status: m.status || 'Pendente',
+        metodoPagamento: m.metodoPagamento || null,
+        transactionId: m.transactionId || null,
+        pixTxid: m.pixTxid || null,
+        observacao: m.observacao || null,
+        rawMensalidade: m,
+        createdAt: m.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+      .onConflictDoUpdate({
+        target: schema.mensalidadesAlunos.id,
+        set: {
+          alunoId: alunoIdStr,
+          alunoNome: m.alunoNome || null,
+          valor: valorNum,
+          valorOriginal: valorOrigNum,
+          desconto: descNum,
+          competencia: competenciaStr || null,
+          dataVencimento: m.dataVencimento || null,
+          dataPagamento: m.dataPagamento || null,
+          status: m.status || 'Pendente',
+          metodoPagamento: m.metodoPagamento || null,
+          transactionId: m.transactionId || null,
+          pixTxid: m.pixTxid || null,
+          observacao: m.observacao || null,
+          rawMensalidade: m,
+          updatedAt: new Date().toISOString(),
+        },
+      })
+      .returning();
+
+    // Log audit
+    await db.insert(schema.auditLogs).values({
+      id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      acao: 'MENSALIDADE_CRIADA_OU_EDITADA',
+      detalhe: `Mensalidade ${m.id} do aluno ${alunoIdStr} (${m.alunoNome || ''}) salva com status ${m.status || 'Pendente'}`,
+      rawLog: { mensalidadeId: m.id, alunoId: alunoIdStr, status: m.status },
+    }).catch(() => {});
+
+    res.json({ success: true, mensalidade: (result[0]?.rawMensalidade as any) || result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save mensalidade', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.delete('/mensalidades/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ error: 'ID is required' });
+    }
+    await db.delete(schema.mensalidadesAlunos).where(eq(schema.mensalidadesAlunos.id, id));
+
+    await db.insert(schema.auditLogs).values({
+      id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      acao: 'MENSALIDADE_EXCLUIDA',
+      detalhe: `Mensalidade ${id} excluída fisicamente do PostgreSQL`,
+      rawLog: { mensalidadeId: id },
+    }).catch(() => {});
+
+    res.json({ success: true, deletedId: id });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete mensalidade', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.get('/mensalidades/:id/historico', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const logs = await db.select().from(schema.auditLogs);
+    const filtered = logs.filter((l) => l.detalhe?.includes(id) || (l.rawLog as any)?.mensalidadeId === id);
+    res.json({ success: true, historico: filtered });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch historico', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/mensalidades/:id/pagamento', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { metodoPagamento, transactionId, pixTxid, observacao } = req.body;
+
+    const list = await db.select().from(schema.mensalidadesAlunos).where(eq(schema.mensalidadesAlunos.id, id)).limit(1);
+    if (!list.length) {
+      return res.status(404).json({ error: 'Mensalidade não encontrada' });
+    }
+
+    const current = list[0];
+    if (!req.user?.isAdmin && String(current.alunoId) !== req.user?.uid) {
+      return res.status(403).json({ error: 'Forbidden: You can only register payment for your own fees', code: 'FORBIDDEN' });
+    }
+
+    // Check idempotency if transactionId or pixTxid present
+    const checkTx = transactionId || pixTxid;
+    if (checkTx) {
+      const txMatch = await db.select().from(schema.mensalidadesAlunos)
+        .where(
+          or(
+            eq(schema.mensalidadesAlunos.transactionId, String(checkTx)),
+            eq(schema.mensalidadesAlunos.pixTxid, String(checkTx))
+          )
+        );
+      const alreadyPaid = txMatch.find((m) => m.id !== id && m.status === 'Pago');
+      if (alreadyPaid) {
+        return res.status(200).json({
+          success: true,
+          message: 'Pagamento já processado anteriormente (Idempotência).',
+          mensalidade: (alreadyPaid.rawMensalidade as any) || alreadyPaid,
+        });
+      }
+    }
+
+    const now = new Date().toISOString();
+    const updatedRaw = {
+      ...((current.rawMensalidade as any) || {}),
+      id,
+      status: 'Pago',
+      dataPagamento: now,
+      metodoPagamento: metodoPagamento || current.metodoPagamento || 'Pix',
+      transactionId: transactionId || current.transactionId,
+      pixTxid: pixTxid || current.pixTxid,
+      observacao: observacao || current.observacao,
+      updatedAt: now,
+    };
+
+    const result = await db.update(schema.mensalidadesAlunos)
+      .set({
+        status: 'Pago',
+        dataPagamento: now,
+        metodoPagamento: metodoPagamento || current.metodoPagamento || 'Pix',
+        transactionId: transactionId || current.transactionId,
+        pixTxid: pixTxid || current.pixTxid,
+        observacao: observacao || current.observacao,
+        rawMensalidade: updatedRaw,
+        updatedAt: now,
+      })
+      .where(eq(schema.mensalidadesAlunos.id, id))
+      .returning();
+
+    await db.insert(schema.auditLogs).values({
+      id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      acao: 'PAGAMENTO_REGISTRADO',
+      detalhe: `Pagamento registrado para mensalidade ${id} via ${metodoPagamento || 'Pix'}`,
+      rawLog: { mensalidadeId: id, status: 'Pago', transactionId, pixTxid },
+    }).catch(() => {});
+
+    res.json({ success: true, mensalidade: (result[0]?.rawMensalidade as any) || result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to record pagamento', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/mensalidades/:id/cancelar', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { observacao } = req.body;
+
+    const list = await db.select().from(schema.mensalidadesAlunos).where(eq(schema.mensalidadesAlunos.id, id)).limit(1);
+    if (!list.length) {
+      return res.status(404).json({ error: 'Mensalidade não encontrada' });
+    }
+
+    const current = list[0];
+    const now = new Date().toISOString();
+    const updatedRaw = {
+      ...((current.rawMensalidade as any) || {}),
+      id,
+      status: 'Cancelado',
+      observacao: observacao || current.observacao,
+      updatedAt: now,
+    };
+
+    const result = await db.update(schema.mensalidadesAlunos)
+      .set({
+        status: 'Cancelado',
+        observacao: observacao || current.observacao,
+        rawMensalidade: updatedRaw,
+        updatedAt: now,
+      })
+      .where(eq(schema.mensalidadesAlunos.id, id))
+      .returning();
+
+    await db.insert(schema.auditLogs).values({
+      id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      acao: 'MENSALIDADE_CANCELADA',
+      detalhe: `Mensalidade ${id} foi cancelada`,
+      rawLog: { mensalidadeId: id, status: 'Cancelado', observacao },
+    }).catch(() => {});
+
+    res.json({ success: true, mensalidade: (result[0]?.rawMensalidade as any) || result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to cancel mensalidade', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/mensalidades/:id/estornar', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { observacao } = req.body;
+
+    const list = await db.select().from(schema.mensalidadesAlunos).where(eq(schema.mensalidadesAlunos.id, id)).limit(1);
+    if (!list.length) {
+      return res.status(404).json({ error: 'Mensalidade não encontrada' });
+    }
+
+    const current = list[0];
+    const now = new Date().toISOString();
+    const updatedRaw = {
+      ...((current.rawMensalidade as any) || {}),
+      id,
+      status: 'Estornado',
+      observacao: observacao || current.observacao,
+      updatedAt: now,
+    };
+
+    const result = await db.update(schema.mensalidadesAlunos)
+      .set({
+        status: 'Estornado',
+        observacao: observacao || current.observacao,
+        rawMensalidade: updatedRaw,
+        updatedAt: now,
+      })
+      .where(eq(schema.mensalidadesAlunos.id, id))
+      .returning();
+
+    await db.insert(schema.auditLogs).values({
+      id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      acao: 'PAGAMENTO_ESTORNADO',
+      detalhe: `Pagamento da mensalidade ${id} foi estornado`,
+      rawLog: { mensalidadeId: id, status: 'Estornado', observacao },
+    }).catch(() => {});
+
+    res.json({ success: true, mensalidade: (result[0]?.rawMensalidade as any) || result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to estornar mensalidade', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- 5. CARTEIRINHA E CREDENCIAL ENDPOINTS ---
+
+// GET /api/cloudsql/carteirinhas/config
+router.get('/carteirinhas/config', async (_req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const list = await db.select().from(schema.systemConfigs).where(eq(schema.systemConfigs.key, 'carteirinha_config')).limit(1);
+    if (list.length > 0) {
+      return res.json({ success: true, config: list[0].value });
+    }
+    res.json({ success: true, config: null });
+  } catch (err) {
+    res.json({ success: true, config: null, source: 'fallback' });
+  }
+});
+
+// POST /api/cloudsql/carteirinhas/config/save
+router.post('/carteirinhas/config/save', async (req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const configData = req.body.config || req.body;
+    if (!configData || typeof configData !== 'object') {
+      return res.status(400).json({ error: 'Config object required' });
+    }
+
+    const existing = await db.select().from(schema.systemConfigs).where(eq(schema.systemConfigs.key, 'carteirinha_config')).limit(1);
+    if (existing.length > 0) {
+      await db.update(schema.systemConfigs)
+        .set({ value: configData, updatedAt: new Date() })
+        .where(eq(schema.systemConfigs.key, 'carteirinha_config'));
+    } else {
+      await db.insert(schema.systemConfigs).values({
+        key: 'carteirinha_config',
+        value: configData,
+        updatedAt: new Date(),
+      });
+    }
+
+    res.json({ success: true, message: 'Configuração da carteirinha salva com sucesso.' });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save carteirinha config', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// GET /api/cloudsql/carteirinhas/credentials
+router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const list = await db.select().from(schema.carteirinhas);
+    const usersList = await db.select().from(schema.users).catch(() => []);
+    const alunosList = await db.select().from(schema.alunos).catch(() => []);
+
+    const enrichedList = list.map((item) => {
+      const eType = item.entityType || (item.id?.startsWith('student-') ? 'student' : 'user');
+      const eId = String(item.entityId || item.userId || item.id.replace(/^(user-|student-)/, ''));
+      let status = item.status || 'ativo';
+
+      if (status !== 'revogado' && status !== 'cancelado') {
+        if (eType === 'student') {
+          const matchedAl = alunosList.find((a: any) => String(a.id) === eId);
+          if (matchedAl) {
+            const rawS: any = matchedAl.rawStudent ? (typeof matchedAl.rawStudent === 'string' ? JSON.parse(matchedAl.rawStudent) : matchedAl.rawStudent) : {};
+            if (matchedAl.status !== 'inativo' && matchedAl.status !== 'cancelado' && rawS.ativo !== false && rawS.status !== 'inativo') {
+              status = 'ativo';
+            }
+          }
+        } else {
+          const matchedUsr = usersList.find((u: any) => String(u.id) === eId || u.uid === eId);
+          if (matchedUsr) {
+            const rawU: any = matchedUsr.rawUser ? (typeof matchedUsr.rawUser === 'string' ? JSON.parse(matchedUsr.rawUser) : matchedUsr.rawUser) : {};
+            if (matchedUsr.status !== 'inativo' && matchedUsr.status !== 'cancelado' && rawU.aprovado !== false && rawU.status !== 'inativo') {
+              status = 'ativo';
+            }
+          }
+        }
+      }
+      return {
+        ...item,
+        status,
+      };
+    });
+
+    res.json({ success: true, carteirinhas: enrichedList });
+  } catch (err) {
+    res.json({ success: true, carteirinhas: [], source: 'fallback' });
+  }
+});
+
+// POST /api/cloudsql/carteirinhas/credentials/save
+router.post('/carteirinhas/credentials/save', async (req: Request, res: Response) => {
+  try {
+    const cred = req.body.credential || req.body;
+    if (!cred || !cred.credentialId || !cred.authCode) {
+      return res.status(400).json({ error: 'Credential data with credentialId and authCode required' });
+    }
+
+    const id = cred.id || (cred.entityType && cred.entityId ? `${cred.entityType}-${cred.entityId}` : String(cred.userId));
+    const entityType = cred.entityType || (id.startsWith('student-') ? 'student' : 'user');
+    const entityId = String(cred.entityId || cred.userId || id.replace(/^(user-|student-)/, ''));
+
+    const host = req.headers.host || 'arenadocompetidor.com';
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+    const defaultOrigin = `${proto}://${host}`;
+    const dynamicQrToken = (cred.qrToken && !cred.qrToken.includes('arenadocompetidor.ai.studio'))
+      ? cred.qrToken
+      : `${defaultOrigin}/verify/card/${cred.credentialId}`;
+
+    const recordPayload = {
+      id,
+      credentialId: String(cred.credentialId).trim(),
+      authCode: String(cred.authCode).trim(),
+      entityType,
+      entityId,
+      userId: String(cred.userId || entityId),
+      userNome: String(cred.userNome || 'Titular'),
+      userTipo: cred.userTipo || (entityType === 'student' ? 'aluno' : 'usuario'),
+      fotoPerfil: cred.fotoPerfil || '',
+      status: cred.status || 'ativo',
+      validade: cred.validade || 'DEZ/2027',
+      registro: cred.registro || '',
+      qrToken: dynamicQrToken,
+      rawCarteirinha: cred,
+      updatedAt: new Date(),
+    };
+
+    const existing = await db.select().from(schema.carteirinhas).where(eq(schema.carteirinhas.id, id)).limit(1);
+    if (existing.length > 0) {
+      await db.update(schema.carteirinhas).set(recordPayload).where(eq(schema.carteirinhas.id, id));
+    } else {
+      await db.insert(schema.carteirinhas).values(recordPayload);
+    }
+
+    res.json({ success: true, id, credential: recordPayload });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save credential', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// POST /api/cloudsql/carteirinhas/status/update
+router.post('/carteirinhas/status/update', async (req: Request, res: Response) => {
+  try {
+    const { id, entityType, entityId, userId, status, validade, motivo } = req.body;
+    const targetId = id || (entityType && entityId ? `${entityType}-${entityId}` : (userId ? String(userId) : null));
+
+    if (!targetId) {
+      return res.status(400).json({ error: 'Target ID required' });
+    }
+
+    const matchedList = await db.select().from(schema.carteirinhas).where(
+      or(
+        eq(schema.carteirinhas.id, targetId),
+        and(
+          eq(schema.carteirinhas.entityType, entityType || 'user'),
+          eq(schema.carteirinhas.entityId, String(entityId || userId))
+        )
+      )
+    ).limit(1);
+
+    if (matchedList.length > 0) {
+      const current = matchedList[0];
+      const raw = (current.rawCarteirinha as any) || {};
+      const updatedRaw = {
+        ...raw,
+        status: status || current.status,
+        validade: validade || current.validade,
+        motivoAtualizacao: motivo || raw.motivoAtualizacao,
+        updatedAt: new Date().toISOString(),
+      };
+
+      await db.update(schema.carteirinhas)
+        .set({
+          status: status || current.status,
+          validade: validade || current.validade,
+          rawCarteirinha: updatedRaw,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.carteirinhas.id, current.id));
+
+      res.json({ success: true, message: 'Status atualizado no Cloud SQL.', carteirinha: updatedRaw });
+    } else {
+      res.status(404).json({ error: 'Carteirinha não encontrada no Cloud SQL' });
+    }
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update carteirinha status', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// GET /api/cloudsql/carteirinhas/logs
+router.get('/carteirinhas/logs', async (_req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const logs = await db.select().from(schema.carteirinhaLogs).limit(100);
+    res.json({ success: true, logs });
+  } catch (err) {
+    res.json({ success: true, logs: [], source: 'fallback' });
+  }
+});
+
+// POST /api/cloudsql/carteirinhas/logs/add
+router.post('/carteirinhas/logs/add', async (req: Request, res: Response) => {
+  try {
+    const logData = req.body.log || req.body;
+    const logId = logData.id || `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+
+    await db.insert(schema.carteirinhaLogs).values({
+      id: logId,
+      credentialId: logData.credentialId || 'UNKNOWN',
+      userId: String(logData.userId || '0'),
+      userNome: logData.userNome || 'Desconhecido',
+      dataHora: logData.dataHora || new Date().toISOString(),
+      metodo: logData.metodo || 'codigo_manual',
+      resultado: logData.resultado || 'invalido',
+      rawLog: logData,
+    });
+
+    res.json({ success: true, id: logId });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to add log', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+function simpleHash(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash |= 0;
+  }
+  return Math.abs(hash);
+}
+
+// POST & GET /api/cloudsql/credentials/verify and /api/cloudsql/carteirinhas/verify
+const handleVerification = async (req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+
+    const queryVal = req.method === 'GET'
+      ? (req.params?.code || req.params?.id || req.query.code || req.query.credentialId || req.query.id || req.query.authCode)
+      : (req.params?.code || req.params?.id || req.body?.code || req.body?.authCode || req.body?.credentialId);
+    const rawCode = String(queryVal || '').trim();
+    if (!rawCode) {
+      return res.status(400).json({ success: false, message: '✕ CÓDIGO DE AUTENTICAÇÃO NÃO ENCONTRADO' });
+    }
+
+    let targetCode = rawCode;
+    if (rawCode.includes('/verify/card/')) {
+      const parts = rawCode.split('/verify/card/');
+      targetCode = parts[parts.length - 1].trim();
+    } else if (rawCode.includes('/carteirinha/')) {
+      const parts = rawCode.split('/carteirinha/');
+      targetCode = parts[parts.length - 1].trim();
+    } else if (rawCode.includes('verify=')) {
+      const parts = rawCode.split('verify=');
+      targetCode = parts[1].split('&')[0].trim();
+    }
+    // Clean query parameters, hash fragments, and trailing slashes
+    targetCode = targetCode.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '').trim();
+
+    const cleanTarget = targetCode.toUpperCase().replace(/\s+/g, '');
+    const strippedTarget = cleanTarget.replace(/[^A-Z0-9]/g, '');
+
+    if (cleanTarget === 'CARD' || cleanTarget === 'ACBJJ' || strippedTarget === 'CARD' || strippedTarget === 'ACBJJ') {
+      return res.status(404).json({
+        success: false,
+        reason: 'NOT_FOUND',
+        message: '✕ CÓDIGO INCOMPLETO: Digite o código completo da credencial.',
+      });
+    }
+
+    // Extract Hash Part 1 if present (4 alphanumeric chars)
+    const parts = cleanTarget.split(/[-_]/).filter(Boolean);
+    let extractedHash = '';
+    if (cleanTarget.startsWith('CARD') && parts.length >= 3) {
+      extractedHash = parts[parts.length - 1];
+    } else if (cleanTarget.startsWith('ACBJJ') && parts.length >= 3) {
+      extractedHash = parts[1];
+    } else {
+      const matchHash = cleanTarget.match(/([A-Z0-9]{4})$/);
+      if (matchHash) extractedHash = matchHash[1];
+    }
+
+    // Step 1: Exact Direct Match in carteirinhas table
+    let matchedList = await db.select().from(schema.carteirinhas).where(
+      or(
+        eq(schema.carteirinhas.credentialId, targetCode),
+        eq(schema.carteirinhas.credentialId, cleanTarget),
+        eq(schema.carteirinhas.authCode, targetCode),
+        eq(schema.carteirinhas.authCode, cleanTarget),
+        eq(schema.carteirinhas.qrToken, rawCode),
+        eq(schema.carteirinhas.registro, targetCode),
+        eq(schema.carteirinhas.registro, cleanTarget)
+      )
+    );
+
+    // Deduplicate same-person records in Step 1
+    if (matchedList.length > 1) {
+      const dedupedStep1: typeof matchedList = [];
+      for (const item of matchedList) {
+        const dupIdx = dedupedStep1.findIndex((existing) => {
+          if (existing.id === item.id) return true;
+          const isStudentAndUser =
+            (item.entityType === 'student' && existing.entityType === 'user') ||
+            (item.entityType === 'user' && existing.entityType === 'student');
+          if (isStudentAndUser) {
+            if (String(item.entityId) === String(existing.entityId) || String(item.userId) === String(existing.userId)) {
+              return true;
+            }
+          }
+          return false;
+        });
+        if (dupIdx === -1) {
+          dedupedStep1.push(item);
+        } else {
+          if (item.entityType === 'student' && dedupedStep1[dupIdx].entityType === 'user') {
+            dedupedStep1[dupIdx] = item;
+          }
+        }
+      }
+      matchedList = dedupedStep1;
+    }
+
+    // Step 2: Deconstructed Structural Fallback (Recovery for unindexed / historical records)
+    if (matchedList.length === 0) {
+      const isIipQuery = cleanTarget.startsWith('IIP-') || cleanTarget.startsWith('INF-') || cleanTarget.startsWith('IIP') || cleanTarget.startsWith('INF');
+      const entityDigits = cleanTarget.replace(/\D/g, '');
+      const numId = (!isIipQuery && entityDigits) ? parseInt(entityDigits, 10) : NaN;
+
+      const candidatesMap = new Map<string, any>();
+
+      // Check carteirinhas by hash or entity ID
+      if (extractedHash && extractedHash.length === 4) {
+        const hashMatches = await db.select().from(schema.carteirinhas).where(
+          or(
+            like(schema.carteirinhas.credentialId, `%${extractedHash}%`),
+            like(schema.carteirinhas.authCode, `%${extractedHash}%`)
+          )
+        );
+        hashMatches.forEach((c) => candidatesMap.set(c.id, c));
+      }
+
+      const host = req.headers.host || 'arenadocompetidor.com';
+      const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+
+      // If search query is an IIP / INF document string, query users and alunos by cpf column
+      if (isIipQuery || (cleanTarget.length >= 8 && (cleanTarget.includes('IIP') || cleanTarget.includes('INF')))) {
+        const iipUserMatches = await db.select().from(schema.users).where(
+          sql`${schema.users.rawUser}->>'cpf' IN (${targetCode}, ${cleanTarget}, ${'IIP-' + entityDigits}, ${'INF-' + entityDigits})`
+        );
+
+        for (const u of iipUserMatches) {
+          const id = `user-${u.id || u.uid}`;
+          const cleanId = String(u.id || u.uid).replace(/\D/g, '');
+          const hash1 = simpleHash(`seed1-${id}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+          const hash2 = simpleHash(`seed2-${id}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+          const credId = `CARD-${cleanId.padStart(4, '0').slice(-4)}-${hash1}`;
+          const authC = `ACBJJ-${hash1}-${hash2}`;
+          const qrToken = `${proto}://${host}/verify/card/${credId}`;
+
+          const autoRecord = {
+            id,
+            credentialId: credId,
+            authCode: authC,
+            entityType: 'user',
+            entityId: String(u.id || u.uid),
+            userId: String(u.id || u.uid),
+            userNome: u.name || 'Titular',
+            userTipo: u.tipo || 'usuario',
+            fotoPerfil: u.fotoPerfil || '',
+            status: 'ativo',
+            validade: 'DEZ/2027',
+            registro: `ACBJJ2026${String(u.id).padStart(3, '0')}`,
+            qrToken,
+            rawCarteirinha: null,
+            updatedAt: new Date(),
+          };
+
+          await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          candidatesMap.set(id, autoRecord);
+        }
+
+        const iipStudentMatches = await db.select().from(schema.alunos).where(
+          or(
+            eq(schema.alunos.cpf, targetCode),
+            eq(schema.alunos.cpf, cleanTarget),
+            eq(schema.alunos.cpf, `IIP-${entityDigits}`),
+            eq(schema.alunos.cpf, `INF-${entityDigits}`)
+          )
+        );
+
+        for (const a of iipStudentMatches) {
+          const id = `student-${a.id}`;
+          const cleanId = String(a.id).replace(/\D/g, '');
+          const hash1 = simpleHash(`seed1-${id}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+          const hash2 = simpleHash(`seed2-${id}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+          const credId = `CARD-${cleanId.padStart(4, '0').slice(-4)}-${hash1}`;
+          const authC = `ACBJJ-${hash1}-${hash2}`;
+          const qrToken = `${proto}://${host}/verify/card/${credId}`;
+
+          const autoRecord = {
+            id,
+            credentialId: credId,
+            authCode: authC,
+            entityType: 'student',
+            entityId: String(a.id),
+            userId: String(a.id),
+            userNome: a.nome || 'Atleta Arena',
+            userTipo: 'aluno',
+            fotoPerfil: a.fotoPerfil || '',
+            status: 'ativo',
+            validade: 'DEZ/2027',
+            registro: `ACBJJ2026${String(a.id).padStart(3, '0')}`,
+            qrToken,
+            rawCarteirinha: null,
+            updatedAt: new Date(),
+          };
+
+          await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          candidatesMap.set(id, autoRecord);
+        }
+      }
+
+      // Check users & alunos by ID / digits ONLY when NOT an IIP query
+      if (!isIipQuery && !isNaN(numId)) {
+        const userMatches = await db.select().from(schema.users).where(
+          or(
+            eq(schema.users.id, numId),
+            eq(schema.users.uid, String(numId)),
+            eq(schema.users.uid, entityDigits)
+          )
+        );
+
+        for (const u of userMatches) {
+          const id = `user-${u.id || u.uid}`;
+          const cleanId = String(u.id || u.uid).replace(/\D/g, '');
+          const hash1 = simpleHash(`seed1-${id}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+          const hash2 = simpleHash(`seed2-${id}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+          const credId = `CARD-${cleanId.padStart(4, '0').slice(-4)}-${hash1}`;
+          const authC = `ACBJJ-${hash1}-${hash2}`;
+          const qrToken = `${proto}://${host}/verify/card/${credId}`;
+
+          const autoRecord = {
+            id,
+            credentialId: credId,
+            authCode: authC,
+            entityType: 'user',
+            entityId: String(u.id || u.uid),
+            userId: String(u.id || u.uid),
+            userNome: u.name || 'Titular',
+            userTipo: u.tipo || 'usuario',
+            fotoPerfil: u.fotoPerfil || '',
+            status: 'ativo',
+            validade: 'DEZ/2027',
+            registro: `ACBJJ2026${String(u.id).padStart(3, '0')}`,
+            qrToken,
+            rawCarteirinha: null,
+            updatedAt: new Date(),
+          };
+
+          await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          candidatesMap.set(id, autoRecord);
+        }
+
+        const studentMatches = await db.select().from(schema.alunos).where(
+          or(
+            eq(schema.alunos.id, String(numId)),
+            eq(schema.alunos.id, entityDigits)
+          )
+        );
+
+        for (const a of studentMatches) {
+          const id = `student-${a.id}`;
+          const cleanId = String(a.id).replace(/\D/g, '');
+          const hash1 = simpleHash(`seed1-${id}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+          const hash2 = simpleHash(`seed2-${id}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+          const credId = `CARD-${cleanId.padStart(4, '0').slice(-4)}-${hash1}`;
+          const authC = `ACBJJ-${hash1}-${hash2}`;
+          const qrToken = `${proto}://${host}/verify/card/${credId}`;
+
+          const autoRecord = {
+            id,
+            credentialId: credId,
+            authCode: authC,
+            entityType: 'student',
+            entityId: String(a.id),
+            userId: String(a.id),
+            userNome: a.nome || 'Atleta Arena',
+            userTipo: 'aluno',
+            fotoPerfil: a.fotoPerfil || '',
+            status: 'ativo',
+            validade: 'DEZ/2027',
+            registro: `ACBJJ2026${String(a.id).padStart(3, '0')}`,
+            qrToken,
+            rawCarteirinha: null,
+            updatedAt: new Date(),
+          };
+
+          await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          candidatesMap.set(id, autoRecord);
+        }
+      }
+
+      // Check users & alunos by real 11-digit CPF when NOT an IIP query
+      if (!isIipQuery && entityDigits.length === 11) {
+        const cpfUserMatches = await db.select().from(schema.users).where(sql`${schema.users.rawUser}->>'cpf' = ${entityDigits}`);
+        for (const u of cpfUserMatches) {
+          const id = `user-${u.id || u.uid}`;
+          const cleanId = String(u.id || u.uid).replace(/\D/g, '');
+          const hash1 = simpleHash(`seed1-${id}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+          const hash2 = simpleHash(`seed2-${id}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+          const credId = `CARD-${cleanId.padStart(4, '0').slice(-4)}-${hash1}`;
+          const authC = `ACBJJ-${hash1}-${hash2}`;
+          const qrToken = `${proto}://${host}/verify/card/${credId}`;
+
+          const autoRecord = {
+            id,
+            credentialId: credId,
+            authCode: authC,
+            entityType: 'user',
+            entityId: String(u.id || u.uid),
+            userId: String(u.id || u.uid),
+            userNome: u.name || 'Titular',
+            userTipo: u.tipo || 'usuario',
+            fotoPerfil: u.fotoPerfil || '',
+            status: 'ativo',
+            validade: 'DEZ/2027',
+            registro: `ACBJJ2026${String(u.id).padStart(3, '0')}`,
+            qrToken,
+            rawCarteirinha: null,
+            updatedAt: new Date(),
+          };
+
+          await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          candidatesMap.set(id, autoRecord);
+        }
+
+        const cpfStudentMatches = await db.select().from(schema.alunos).where(eq(schema.alunos.cpf, entityDigits));
+        for (const a of cpfStudentMatches) {
+          const id = `student-${a.id}`;
+          const cleanId = String(a.id).replace(/\D/g, '');
+          const hash1 = simpleHash(`seed1-${id}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+          const hash2 = simpleHash(`seed2-${id}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+          const credId = `CARD-${cleanId.padStart(4, '0').slice(-4)}-${hash1}`;
+          const authC = `ACBJJ-${hash1}-${hash2}`;
+          const qrToken = `${proto}://${host}/verify/card/${credId}`;
+
+          const autoRecord = {
+            id,
+            credentialId: credId,
+            authCode: authC,
+            entityType: 'student',
+            entityId: String(a.id),
+            userId: String(a.id),
+            userNome: a.nome || 'Atleta Arena',
+            userTipo: 'aluno',
+            fotoPerfil: a.fotoPerfil || '',
+            status: 'ativo',
+            validade: 'DEZ/2027',
+            registro: `ACBJJ2026${String(a.id).padStart(3, '0')}`,
+            qrToken,
+            rawCarteirinha: null,
+            updatedAt: new Date(),
+          };
+
+          await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          candidatesMap.set(id, autoRecord);
+        }
+      }
+
+      const rawCandidateList = Array.from(candidatesMap.values());
+      const candidateList: any[] = [];
+
+      for (const candidate of rawCandidateList) {
+        const dupIdx = candidateList.findIndex((existing) => {
+          if (existing.id === candidate.id) return true;
+
+          const candStudentId = candidate.entityType === 'student' ? candidate.entityId : (existing.entityType === 'student' ? existing.entityId : null);
+          const candUserId = candidate.entityType === 'user' ? candidate.entityId : (existing.entityType === 'user' ? existing.entityId : null);
+
+          if (candStudentId && candUserId) {
+            // Check if student and user represent the same person
+            if (String(candStudentId) === String(candUserId)) return true;
+          }
+          return false;
+        });
+
+        if (dupIdx === -1) {
+          candidateList.push(candidate);
+        } else {
+          // Prefer student candidate over user candidate
+          if (candidate.entityType === 'student' && candidateList[dupIdx].entityType === 'user') {
+            candidateList[dupIdx] = candidate;
+          }
+        }
+      }
+
+      if (candidateList.length === 1) {
+        matchedList = candidateList;
+      } else if (candidateList.length > 1) {
+        return res.status(400).json({
+          success: false,
+          reason: 'AMBIGUOUS',
+          message: '✕ CREDENCIAL AMBÍGUA: Múltiplas credenciais encontradas para a chave digitada.',
+        });
+      }
+    }
+
+    if (matchedList.length === 0) {
+      // Record invalid log
+      await db.insert(schema.carteirinhaLogs).values({
+        id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        credentialId: targetCode,
+        userId: '0',
+        userNome: 'Desconhecido',
+        dataHora: new Date().toISOString(),
+        metodo: req.body.metodo || 'codigo_manual',
+        resultado: 'invalido',
+        rawLog: { rawCode, targetCode, method: req.body.metodo },
+      }).catch(() => {});
+
+      return res.status(404).json({
+        success: false,
+        reason: 'NOT_FOUND',
+        message: '✕ CARTEIRINHA NÃO ENCONTRADA: Nenhuma credencial registrada para este código.',
+      });
+    }
+
+    const matched = matchedList[0];
+    const entityType = matched.entityType || (matched.id?.startsWith('student-') ? 'student' : 'user');
+    const entityId = matched.entityId || matched.userId;
+
+    let holderNome = matched.userNome;
+    let holderFoto = matched.fotoPerfil || '';
+    let holderTipo = matched.userTipo || (entityType === 'student' ? 'aluno' : 'usuario');
+
+    let isCanonicalActive = false;
+    if (entityType === 'student') {
+      const studentRec = await db.select().from(schema.alunos).where(eq(schema.alunos.id, String(entityId))).limit(1);
+      if (studentRec.length > 0) {
+        holderNome = studentRec[0].nome || holderNome;
+        holderFoto = studentRec[0].fotoPerfil || holderFoto;
+        holderTipo = 'Atleta / Aluno';
+        const rawS: any = studentRec[0].rawStudent ? (typeof studentRec[0].rawStudent === 'string' ? JSON.parse(studentRec[0].rawStudent) : studentRec[0].rawStudent) : {};
+        if (studentRec[0].status !== 'inativo' && studentRec[0].status !== 'cancelado' && rawS.ativo !== false && rawS.status !== 'inativo' && rawS.status !== 'cancelado') {
+          isCanonicalActive = true;
+        }
+      }
+    } else {
+      const userRec = await db.select().from(schema.users).where(
+        or(eq(schema.users.uid, String(entityId)), eq(schema.users.id, Number(entityId) || -1))
+      ).limit(1);
+      if (userRec.length > 0) {
+        holderNome = userRec[0].name || holderNome;
+        holderFoto = userRec[0].fotoPerfil || holderFoto;
+        holderTipo = userRec[0].tipo || holderTipo;
+        const rawU: any = userRec[0].rawUser ? (typeof userRec[0].rawUser === 'string' ? JSON.parse(userRec[0].rawUser) : userRec[0].rawUser) : {};
+        if (userRec[0].status !== 'inativo' && userRec[0].status !== 'cancelado' && rawU.aprovado !== false && rawU.status !== 'inativo' && rawU.status !== 'cancelado') {
+          isCanonicalActive = true;
+        }
+      }
+    }
+
+    if (isCanonicalActive && (matched.status === 'cancelado' || matched.status === 'inativo')) {
+      matched.status = 'ativo';
+    }
+
+    if (matched.status === 'revogado') {
+      await db.insert(schema.carteirinhaLogs).values({
+        id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        credentialId: matched.credentialId,
+        userId: String(entityId),
+        userNome: holderNome,
+        dataHora: new Date().toISOString(),
+        metodo: req.body.metodo || 'codigo_manual',
+        resultado: 'revogado',
+        rawLog: { credentialId: matched.credentialId, holderNome },
+      }).catch(() => {});
+
+      return res.json({
+        success: false,
+        reason: 'REVOKED',
+        credential: matched,
+        holderNome,
+        holderFoto,
+        holderPerfilLabel: holderTipo,
+        message: '✕ CARTEIRINHA NÃO AUTENTICADA: Credencial revogada.',
+      });
+    }
+
+    if (matched.status === 'cancelado') {
+      await db.insert(schema.carteirinhaLogs).values({
+        id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        credentialId: matched.credentialId,
+        userId: String(entityId),
+        userNome: holderNome,
+        dataHora: new Date().toISOString(),
+        metodo: req.body.metodo || 'codigo_manual',
+        resultado: 'cancelado',
+        rawLog: { credentialId: matched.credentialId, holderNome },
+      }).catch(() => {});
+
+      return res.json({
+        success: false,
+        reason: 'CANCELLED',
+        credential: matched,
+        holderNome,
+        holderFoto,
+        holderPerfilLabel: holderTipo,
+        message: '✕ CARTEIRINHA NÃO AUTENTICADA: Carteirinha inativa ou cancelada.',
+      });
+    }
+
+    // Expiry check
+    let isExpired = false;
+    if (matched.validade) {
+      const matchVal = matched.validade.match(/(\d{2})\/(\d{4})/);
+      if (matchVal) {
+        const expMonth = parseInt(matchVal[1], 10);
+        const expYear = parseInt(matchVal[2], 10);
+        const now = new Date();
+        if (now.getFullYear() > expYear || (now.getFullYear() === expYear && (now.getMonth() + 1) > expMonth)) {
+          isExpired = true;
+        }
+      }
+    }
+
+    if (isExpired) {
+      await db.insert(schema.carteirinhaLogs).values({
+        id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        credentialId: matched.credentialId,
+        userId: String(entityId),
+        userNome: holderNome,
+        dataHora: new Date().toISOString(),
+        metodo: req.body.metodo || 'codigo_manual',
+        resultado: 'expirado',
+        rawLog: { credentialId: matched.credentialId, holderNome },
+      }).catch(() => {});
+
+      return res.json({
+        success: false,
+        reason: 'EXPIRED',
+        credential: matched,
+        holderNome,
+        holderFoto,
+        holderPerfilLabel: holderTipo,
+        message: `✕ CARTEIRINHA NÃO AUTENTICADA: Expirou em ${matched.validade}.`,
+      });
+    }
+
+    await db.insert(schema.carteirinhaLogs).values({
+      id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      credentialId: matched.credentialId,
+      userId: String(entityId),
+      userNome: holderNome,
+      dataHora: new Date().toISOString(),
+      metodo: req.body.metodo || 'codigo_manual',
+      resultado: 'valido',
+      rawLog: { credentialId: matched.credentialId, holderNome },
+    }).catch(() => {});
+
+    const finalStatus = isCanonicalActive ? 'ativo' : (matched.status || 'ativo');
+
+    return res.json({
+      success: true,
+      reason: 'VALID',
+      credential: {
+        ...matched,
+        status: finalStatus,
+        userNome: holderNome,
+        fotoPerfil: holderFoto,
+        userTipo: holderTipo,
+      },
+      userCardData: {
+        userId: String(entityId),
+        status: finalStatus,
+        validade: matched.validade || 'DEZ/2027',
+        dataEmissao: matched.updatedAt ? new Date(matched.updatedAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+        viasEmitidas: 1,
+        historicoEmissoes: [],
+      },
+      holderNome,
+      holderFoto,
+      holderPerfilLabel: holderTipo,
+      holderStatus: finalStatus,
+      status: finalStatus,
+      message: '✓ CARTEIRINHA AUTENTICADA',
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Verification failed', details: err instanceof Error ? err.message : String(err) });
+  }
+};
+
+router.post('/credentials/verify', handleVerification);
+router.get('/credentials/verify', handleVerification);
+router.post('/credentials/verify/:code', handleVerification);
+router.get('/credentials/verify/:code', handleVerification);
+router.post('/carteirinhas/verify', handleVerification);
+router.get('/carteirinhas/verify', handleVerification);
+router.post('/carteirinhas/verify/:code', handleVerification);
+router.get('/carteirinhas/verify/:code', handleVerification);
+router.post('/verify/card', handleVerification);
+router.get('/verify/card', handleVerification);
+router.post('/verify/card/:code', handleVerification);
+router.get('/verify/card/:code', handleVerification);
+
+// --- 5.1 REGISTRO DE PRESENÇAS ENDPOINTS (ENTRADA FÍSICA DAF ACADEMIA) ---
+router.get('/presencas', async (req: Request, res: Response) => {
+  try {
+    const userId = req.query.userId as string;
+    const alunoId = req.query.alunoId as string;
+    const uid = req.query.uid as string;
+    const cpf = req.query.cpf as string;
+    const tipo = req.query.tipo as string;
+    const data = req.query.data as string;
+    const limit = parseInt((req.query.limit as string) || '500', 10);
+
+    let list;
+    if (isDatabaseUrlConfigured) {
+      const conditions = [];
+      if (userId) conditions.push(eq(schema.presencas.userId, userId));
+      if (alunoId) conditions.push(eq(schema.presencas.alunoId, alunoId));
+      if (uid) conditions.push(eq(schema.presencas.uid, uid));
+      if (cpf) {
+        const cleanCpf = cpf.replace(/\D/g, '');
+        conditions.push(sql`REGEXP_REPLACE(${schema.presencas.cpf}, '[^0-9]', '', 'g') = ${cleanCpf}`);
+      }
+      if (tipo && tipo !== 'todos') conditions.push(eq(schema.presencas.tipo, tipo));
+      if (data) conditions.push(eq(schema.presencas.data, data));
+
+      if (conditions.length > 0) {
+        list = await db.select().from(schema.presencas).where(and(...conditions)).limit(limit);
+      } else {
+        list = await db.select().from(schema.presencas).limit(limit);
+      }
+    } else {
+      list = [];
+    }
+
+    res.json({ success: true, presencas: list });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch presencas', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+/**
+ * Helper to determine current date/time and day of week in America/Sao_Paulo timezone.
+ */
+function getSaoPauloDayInfo(dateInput?: Date | string | number): { dayName: string; dateStr: string; timeStr: string } {
+  let now: Date;
+  if (!dateInput) {
+    now = new Date();
+  } else if (dateInput instanceof Date) {
+    now = isNaN(dateInput.getTime()) ? new Date() : dateInput;
+  } else {
+    const parsed = new Date(dateInput);
+    now = isNaN(parsed.getTime()) ? new Date() : parsed;
+  }
+  
+  let weekdayPart = '';
+  let day = '';
+  let month = '';
+  let year = '';
+  let hour = '';
+  let minute = '';
+  let second = '';
+
+  try {
+    const formatter = new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      weekday: 'long',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+
+    const parts = formatter.formatToParts(now);
+    for (const p of parts) {
+      if (p.type === 'weekday') weekdayPart = p.value;
+      if (p.type === 'day') day = p.value;
+      if (p.type === 'month') month = p.value;
+      if (p.type === 'year') year = p.value;
+      if (p.type === 'hour') hour = p.value;
+      if (p.type === 'minute') minute = p.value;
+      if (p.type === 'second') second = p.value;
+    }
+  } catch (err) {
+    console.warn('[Timezone SP] Intl DateTimeFormat fallback:', err);
+  }
+
+  let cleanDay = weekdayPart ? weekdayPart.toLowerCase().replace('-feira', '').trim() : '';
+  cleanDay = cleanDay.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  const validDays = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+  if (!validDays.includes(cleanDay)) {
+    const spOffsetMs = -3 * 60 * 60 * 1000;
+    const spDate = new Date(now.getTime() + spOffsetMs + (now.getTimezoneOffset() * 60 * 1000));
+    cleanDay = validDays[spDate.getDay()];
+    year = String(spDate.getFullYear());
+    month = String(spDate.getMonth() + 1).padStart(2, '0');
+    day = String(spDate.getDate()).padStart(2, '0');
+    hour = String(spDate.getHours()).padStart(2, '0');
+    minute = String(spDate.getMinutes()).padStart(2, '0');
+    second = String(spDate.getSeconds()).padStart(2, '0');
+  }
+
+  const dateStr = `${year}-${month}-${day}`;
+  const timeStr = `${hour}:${minute}:${second}`;
+
+  return { dayName: cleanDay, dateStr, timeStr };
+}
+
+/**
+ * Maps a day token string to its 0..6 weekday index (0 = Domingo, 1 = Segunda, ..., 6 = Sábado).
+ */
+function getWeekdayIndexFromToken(token: string): number | null {
+  if (!token) return null;
+  const clean = token
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/-feira/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+
+  if (!clean) return null;
+
+  if (clean === 'dom' || clean === 'domingo' || clean === 'domingo-feira') return 0;
+  if (clean === 'seg' || clean === 'segunda' || clean === 'segunda-feira' || clean === '2a' || clean === '2ª' || clean === '2' || clean === '2o' || clean === '2º') return 1;
+  if (clean === 'ter' || clean === 'terca' || clean === 'terca-feira' || clean === 'terça' || clean === '3a' || clean === '3ª' || clean === '3' || clean === '3o' || clean === '3º') return 2;
+  if (clean === 'qua' || clean === 'quarta' || clean === 'quarta-feira' || clean === '4a' || clean === '4ª' || clean === '4' || clean === '4o' || clean === '4º') return 3;
+  if (clean === 'qui' || clean === 'quinta' || clean === 'quinta-feira' || clean === '5a' || clean === '5ª' || clean === '5' || clean === '5o' || clean === '5º') return 4;
+  if (clean === 'sex' || clean === 'sexta' || clean === 'sexta-feira' || clean === '6a' || clean === '6ª' || clean === '6' || clean === '6o' || clean === '6º') return 5;
+  if (clean === 'sab' || clean === 'sabado' || clean === 'sabado-feira' || clean === 'sábado' || clean === '7a' || clean === '7ª' || clean === '7' || clean === '7o' || clean === '7º' || clean === 'sab.') return 6;
+
+  // Prefix match fallbacks
+  if (clean.startsWith('seg')) return 1;
+  if (clean.startsWith('ter')) return 2;
+  if (clean.startsWith('qua')) return 3;
+  if (clean.startsWith('qui')) return 4;
+  if (clean.startsWith('sex')) return 5;
+  if (clean.startsWith('sab')) return 6;
+  if (clean.startsWith('dom')) return 0;
+
+  return null;
+}
+
+/**
+ * Parses schedule day descriptions and expands weekly recurring intervals.
+ */
+function parseScheduleDayIndices(scheduleDays: any): Set<number> {
+  const result = new Set<number>();
+  if (!scheduleDays) return result;
+
+  const rawStr = Array.isArray(scheduleDays)
+    ? scheduleDays.map((item) => (typeof item === 'object' && item?.diaSemana ? item.diaSemana : String(item))).join(', ')
+    : String(scheduleDays);
+
+  const normalizedOverall = rawStr
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+  if (!normalizedOverall) return result;
+
+  if (
+    normalizedOverall === 'todos' ||
+    normalizedOverall === 'todos os dias' ||
+    normalizedOverall === 'todososdias' ||
+    normalizedOverall === 'diario' ||
+    normalizedOverall === 'diaria' ||
+    normalizedOverall === 'diariamente' ||
+    normalizedOverall === 'integral'
+  ) {
+    return new Set([0, 1, 2, 3, 4, 5, 6]);
+  }
+
+  // Pre-expand explicit Portuguese range idioms on normalized text
+  // e.g. "segunda a sexta", "seg a sex", "2ª a 6ª", "2a a 6a", "segunda à sexta"
+  const rangeSegSex = /(segunda|seg|2[ªaºo]?)\s*(?:[-–—]|\s*(?:a|ao|ate)\s*)\s*(sexta|sex|6[ªaºo]?)/i;
+  if (rangeSegSex.test(normalizedOverall)) {
+    [1, 2, 3, 4, 5].forEach((d) => result.add(d));
+  }
+
+  const rangeSegSab = /(segunda|seg|2[ªaºo]?)\s*(?:[-–—]|\s*(?:a|ao|ate)\s*)\s*(sabado|sab|7[ªaºo]?)/i;
+  if (rangeSegSab.test(normalizedOverall)) {
+    [1, 2, 3, 4, 5, 6].forEach((d) => result.add(d));
+  }
+
+  const rangeTerQui = /(terca|ter|3[ªaºo]?)\s*(?:[-–—]|\s*(?:a|ao|ate)\s*)\s*(quinta|qui|5[ªaºo]?)/i;
+  if (rangeTerQui.test(normalizedOverall)) {
+    [2, 3, 4].forEach((d) => result.add(d));
+  }
+
+  const chunks = normalizedOverall.split(/[,;/+|&]+|\s+e\s+/i);
+
+  for (const chunk of chunks) {
+    const trimmed = chunk.trim();
+    if (!trimmed) continue;
+
+    const subRangeMatch = trimmed.match(/^([^\s\-–—]+(?:-feira)?)\s*(?:[-–—]|(?:\b(?:a|à|ao|ate|até)\b))\s*([^\s\-–—]+(?:-feira)?)$/i);
+    if (subRangeMatch) {
+      const startIdx = getWeekdayIndexFromToken(subRangeMatch[1]);
+      const endIdx = getWeekdayIndexFromToken(subRangeMatch[2]);
+
+      if (startIdx !== null && endIdx !== null) {
+        if (startIdx <= endIdx) {
+          for (let i = startIdx; i <= endIdx; i++) {
+            result.add(i);
+          }
+        } else {
+          for (let i = startIdx; i <= 6; i++) result.add(i);
+          for (let i = 0; i <= endIdx; i++) result.add(i);
+        }
+        continue;
+      }
+    }
+
+    const singleIdx = getWeekdayIndexFromToken(trimmed);
+    if (singleIdx !== null) {
+      result.add(singleIdx);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Checks if a day string or array matches targetDay ('segunda', 'terca', 'sexta', or day index).
+ */
+function isDayMatching(scheduleDayVal: any, targetDay: string | number): boolean {
+  if (!scheduleDayVal) return false;
+
+  let targetDayIndex: number | null = null;
+  if (typeof targetDay === 'number') {
+    targetDayIndex = targetDay >= 0 && targetDay <= 6 ? targetDay : null;
+  } else if (typeof targetDay === 'string') {
+    targetDayIndex = getWeekdayIndexFromToken(targetDay);
+  }
+
+  if (targetDayIndex === null) {
+    const sp = getSaoPauloDayInfo();
+    targetDayIndex = getWeekdayIndexFromToken(sp.dayName);
+  }
+
+  if (targetDayIndex === null) return false;
+
+  const activeDays = parseScheduleDayIndices(scheduleDayVal);
+  return activeDays.has(targetDayIndex);
+}
+
+/**
+ * Server-side helper to parse "HH:mm" from horario strings.
+ */
+function parseStartTimeServer(horario?: string): { hour: number; minute: number } | null {
+  if (!horario) return null;
+  const match = horario.match(/(\d{1,2}):(\d{2})/);
+  if (match) {
+    return {
+      hour: parseInt(match[1], 10),
+      minute: parseInt(match[2], 10),
+    };
+  }
+  return null;
+}
+
+/**
+ * Server-side helper to calculate canonical check-in window in America/Sao_Paulo timezone.
+ * Defaults: 15 min before, 180 min (3 hours) after.
+ * For professors/instructors with class: 45 min before, 180 min after.
+ */
+function calculateClassWindowServer(
+  horario: string | undefined | null,
+  businessDate: string,
+  minutesBefore: number = 15,
+  minutesAfter: number = 180
+) {
+  if (!horario || !businessDate) return null;
+  const timeInfo = parseStartTimeServer(horario);
+  if (!timeInfo) return null;
+
+  const startHour = timeInfo.hour;
+  const startMinute = timeInfo.minute;
+
+  const hourStr = String(startHour).padStart(2, '0');
+  const minStr = String(startMinute).padStart(2, '0');
+  const classTimeStr = `${hourStr}:${minStr}`;
+
+  // Build exact ISO timestamp with America/Sao_Paulo offset (UTC-3)
+  const classIso = `${businessDate}T${hourStr}:${minStr}:00-03:00`;
+  const classDate = new Date(classIso);
+  const classTimeMs = classDate.getTime();
+  if (isNaN(classTimeMs)) return null;
+
+  // Window: -minutesBefore to +minutesAfter
+  const windowStartMs = classTimeMs - minutesBefore * 60 * 1000;
+  const windowEndMs = classTimeMs + minutesAfter * 60 * 1000;
+
+  const startInfo = getSaoPauloDayInfo(new Date(windowStartMs));
+  const endInfo = getSaoPauloDayInfo(new Date(windowEndMs));
+
+  const windowStartStr = `${startInfo.timeStr.substring(0, 5)}`;
+  const windowEndStr = `${endInfo.timeStr.substring(0, 5)}`;
+
+  return {
+    startHour,
+    startMinute,
+    classTimeStr,
+    windowStartMs,
+    windowEndMs,
+    windowStartStr,
+    windowEndStr,
+    businessDate,
+  };
+}
+
+export interface ServerCheckinWindowResult {
+  allowed: boolean;
+  status: 'OPEN' | 'BEFORE_WINDOW' | 'AFTER_WINDOW' | 'NO_CLASS';
+  businessDate: string;
+  classTimeStr?: string;
+  windowStartStr?: string;
+  windowEndStr?: string;
+  turmaInfo?: string;
+  professorNome?: string;
+  message: string;
+}
+
+/**
+ * Validates whether the student, professor, or instructor has an active class scheduled and whether current time is within the canonical window:
+ * - Aluno: H - 15min to H + 3h (Blocked if no class today)
+ * - Professor: H - 45min to H + 3h (Blocked if no class today)
+ * - Instrutor (with class): H - 45min to H + 3h
+ * - Instrutor (without class): Allowed at any time
+ */
+async function checkClassScheduleAndWindowForToday(
+  matchedStudent: any,
+  matchedUser: any,
+  rawTipo: string,
+  item: any,
+  nowDateInput?: Date | string | number
+): Promise<ServerCheckinWindowResult> {
+  const spNow = getSaoPauloDayInfo(nowDateInput || new Date());
+  const nowMs = (nowDateInput instanceof Date ? nowDateInput : (nowDateInput ? new Date(nowDateInput) : new Date())).getTime();
+  const todayDateStr = spNow.dateStr;
+  const todayDayName = spNow.dayName;
+
+  // Calculate yesterday in SP for late classes rolling across midnight (e.g. 23:00 to 02:00 next day)
+  const yesterdayDate = new Date(new Date(`${todayDateStr}T12:00:00-03:00`).getTime() - 24 * 60 * 60 * 1000);
+  const spYesterday = getSaoPauloDayInfo(yesterdayDate);
+  const yesterdayDateStr = spYesterday.dateStr;
+  const yesterdayDayName = spYesterday.dayName;
+
+  if (!isDatabaseUrlConfigured) {
+    return {
+      allowed: true,
+      status: 'OPEN',
+      businessDate: todayDateStr,
+      message: 'Modo offline ou sem banco configurado.',
+    };
+  }
+
+  const tipoStr = String(
+    rawTipo ||
+    matchedUser?.tipo ||
+    matchedUser?.perfilLabel ||
+    matchedUser?.cargo ||
+    (matchedStudent as any)?.tipo ||
+    (matchedStudent as any)?.cargo ||
+    item.tipo ||
+    item.cargo ||
+    ''
+  ).toLowerCase();
+
+  const isInstrutor = tipoStr.includes('instrutor');
+  const isProfessor = !isInstrutor && (tipoStr.includes('professor') || tipoStr === 'prof');
+  const isProfOrInstrutor = isProfessor || isInstrutor;
+
+  if (isProfOrInstrutor) {
+    const profUserIds = new Set<string>();
+    const profNames = new Set<string>();
+
+    if (matchedUser?.id) profUserIds.add(String(matchedUser.id).trim().toLowerCase());
+    if (matchedUser?.uid) profUserIds.add(String(matchedUser.uid).trim().toLowerCase());
+    if (matchedUser?.cpf) profUserIds.add(String(matchedUser.cpf).replace(/\D/g, ''));
+    if (matchedStudent?.id) profUserIds.add(String(matchedStudent.id).trim().toLowerCase());
+    if (matchedStudent?.cpf) profUserIds.add(String(matchedStudent.cpf).replace(/\D/g, ''));
+    if (matchedUser?.name) profNames.add(matchedUser.name.trim().toLowerCase());
+    if (matchedUser?.nome) profNames.add(matchedUser.nome.trim().toLowerCase());
+    if (matchedStudent?.nome) profNames.add(matchedStudent.nome.trim().toLowerCase());
+    if (item.nome) profNames.add(String(item.nome).trim().toLowerCase());
+    if (item.cpf) profUserIds.add(String(item.cpf).replace(/\D/g, ''));
+    if (item.userId) profUserIds.add(String(item.userId).trim().toLowerCase());
+    if (item.usuarioId) profUserIds.add(String(item.usuarioId).trim().toLowerCase());
+
+    let professorRec: any = null;
+    if (profUserIds.size > 0) {
+      const conds = [];
+      for (const pId of profUserIds) {
+        conds.push(eq(schema.professores.id, pId));
+        conds.push(eq(schema.professores.userId, pId));
+      }
+      const pFound = await db.select().from(schema.professores).where(or(...conds)).limit(1);
+      if (pFound.length > 0) professorRec = pFound[0];
+    }
+
+    const turmasResponsaveis = new Set<string>();
+    if (professorRec?.rawProfessor) {
+      const rawP = typeof professorRec.rawProfessor === 'string' ? JSON.parse(professorRec.rawProfessor) : professorRec.rawProfessor;
+      if (Array.isArray(rawP.turmasResponsaveis)) {
+        rawP.turmasResponsaveis.forEach((t: any) => turmasResponsaveis.add(String(t).trim().toLowerCase()));
+      }
+      if (rawP.turma) turmasResponsaveis.add(String(rawP.turma).trim().toLowerCase());
+    }
+
+    const allSchedules = await db.select().from(schema.trainingSchedules);
+    const matchedClasses: any[] = [];
+
+    for (const sched of allSchedules) {
+      const rawSch = typeof sched.rawSchedule === 'string' ? JSON.parse(sched.rawSchedule) : (sched.rawSchedule || {});
+      const schedProf = String(sched.professor || rawSch.professor || rawSch.professorNome || '').trim().toLowerCase();
+      const schedProfId = String(rawSch.professorId || rawSch.professor_id || '').trim().toLowerCase();
+      const schedInstr = String((sched as any).instrutor || (sched as any).instrutorNome || rawSch.instrutor || rawSch.instrutorNome || '').trim().toLowerCase();
+      const schedInstrId = String(rawSch.instrutorId || rawSch.instrutor_id || '').trim().toLowerCase();
+      const schedTurmaId = String(sched.turmaId || rawSch.turmaId || '').trim().toLowerCase();
+
+      const isMatch =
+        (schedProfId && profUserIds.has(schedProfId)) ||
+        (schedInstrId && profUserIds.has(schedInstrId)) ||
+        (schedProf && Array.from(profNames).some((pName) => schedProf.includes(pName) || pName.includes(schedProf))) ||
+        (schedInstr && Array.from(profNames).some((pName) => schedInstr.includes(pName) || pName.includes(schedInstr))) ||
+        (schedTurmaId && turmasResponsaveis.has(schedTurmaId));
+
+      if (isMatch) {
+        const schedDay = sched.diaSemana || rawSch.diaSemana || rawSch.dias;
+        if (isDayMatching(schedDay, todayDayName) && (sched as any).status !== 'cancelado' && (rawSch as any).status !== 'cancelado') {
+          matchedClasses.push({
+            horario: sched.horarioInicio || (sched as any).horario || rawSch.horarioInicio || rawSch.horario || '18:00',
+            turmaInfo: sched.turmaId || rawSch.nomeTurma || 'Turma do Professor / Instrutor',
+            professorNome: sched.professor || rawSch.professorNome || (sched as any).instrutor || (sched as any).instrutorNome || rawSch.instrutorNome || '',
+          });
+        }
+      }
+    }
+
+    const allTurmas = await db.select().from(schema.turmas);
+    for (const t of allTurmas) {
+      const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
+      const tProf = String(t.professor || rawT.professor || rawT.professorNome || '').trim().toLowerCase();
+      const tProfId = String(rawT.professorId || rawT.professor_id || '').trim().toLowerCase();
+      const tInstr = String((t as any).instrutor || (t as any).instrutorNome || rawT.instrutor || rawT.instrutorNome || '').trim().toLowerCase();
+      const tInstrId = String(rawT.instrutorId || rawT.instrutor_id || '').trim().toLowerCase();
+
+      const isMatch =
+        (tProfId && profUserIds.has(tProfId)) ||
+        (tInstrId && profUserIds.has(tInstrId)) ||
+        (tProf && Array.from(profNames).some((pName) => tProf.includes(pName) || pName.includes(tProf))) ||
+        (tInstr && Array.from(profNames).some((pName) => tInstr.includes(pName) || pName.includes(tInstr))) ||
+        turmasResponsaveis.has(String(t.id).trim().toLowerCase()) ||
+        turmasResponsaveis.has(String(t.nome).trim().toLowerCase());
+
+      if (isMatch && t.status !== 'inativa' && t.status !== 'cancelada') {
+        const tDay = t.dias || rawT.dias || rawT.diaSemana;
+        if (isDayMatching(tDay, todayDayName)) {
+          matchedClasses.push({
+            horario: t.horario || rawT.horario || '18:00',
+            turmaInfo: t.nome || t.id,
+            professorNome: t.professor || rawT.professor || (t as any).instrutor || (t as any).instrutorNome || rawT.instrutor || '',
+          });
+        }
+      }
+    }
+
+    // RULE: Instrutor without classes is ALLOWED at any time
+    if (isInstrutor && matchedClasses.length === 0) {
+      return {
+        allowed: true,
+        status: 'OPEN',
+        businessDate: todayDateStr,
+        message: 'Registro de presença de instrutor liberado (sem aula fixa cadastrada).',
+      };
+    }
+
+    // RULE: Professor without classes is BLOCKED today
+    if (isProfessor && matchedClasses.length === 0) {
+      return {
+        allowed: false,
+        status: 'NO_CLASS',
+        businessDate: todayDateStr,
+        message: 'Você não possui aula programada hoje. O registro de presença de professores só é permitido em dias de aula.',
+      };
+    }
+
+    // RULE: Professor or Instrutor with classes: Window is H - 45min to H + 3h
+    let isAnyWindowOpen = false;
+    let openClassInfo: any = null;
+    let earliestWin: any = null;
+    let latestWin: any = null;
+
+    for (const c of matchedClasses) {
+      const win = calculateClassWindowServer(c.horario, todayDateStr, 45, 180);
+      if (!win) continue;
+
+      if (!earliestWin || win.windowStartMs < earliestWin.windowStartMs) {
+        earliestWin = { ...win, classInfo: c };
+      }
+      if (!latestWin || win.windowEndMs > latestWin.windowEndMs) {
+        latestWin = { ...win, classInfo: c };
+      }
+
+      if (nowMs >= win.windowStartMs && nowMs <= win.windowEndMs) {
+        isAnyWindowOpen = true;
+        openClassInfo = { ...win, classInfo: c };
+        break;
+      }
+    }
+
+    if (isAnyWindowOpen && openClassInfo) {
+      return {
+        allowed: true,
+        status: 'OPEN',
+        businessDate: todayDateStr,
+        classTimeStr: openClassInfo.classTimeStr,
+        windowStartStr: openClassInfo.windowStartStr,
+        windowEndStr: openClassInfo.windowEndStr,
+        turmaInfo: openClassInfo.classInfo.turmaInfo,
+        professorNome: openClassInfo.classInfo.professorNome,
+        message: 'Janela de presença docente aberta (45 min antes até 3h após).',
+      };
+    }
+
+    if (earliestWin && nowMs < earliestWin.windowStartMs) {
+      return {
+        allowed: false,
+        status: 'BEFORE_WINDOW',
+        businessDate: todayDateStr,
+        classTimeStr: earliestWin.classTimeStr,
+        windowStartStr: earliestWin.windowStartStr,
+        windowEndStr: earliestWin.windowEndStr,
+        turmaInfo: earliestWin.classInfo.turmaInfo,
+        professorNome: earliestWin.classInfo.professorNome,
+        message: 'O registro ainda não está disponível para esta aula.',
+      };
+    }
+
+    if (latestWin && nowMs > latestWin.windowEndMs) {
+      return {
+        allowed: false,
+        status: 'AFTER_WINDOW',
+        businessDate: todayDateStr,
+        classTimeStr: latestWin.classTimeStr,
+        windowStartStr: latestWin.windowStartStr,
+        windowEndStr: latestWin.windowEndStr,
+        turmaInfo: latestWin.classInfo.turmaInfo,
+        professorNome: latestWin.classInfo.professorNome,
+        message: 'O período de registro para esta aula foi encerrado.',
+      };
+    }
+
+    return {
+      allowed: true,
+      status: 'OPEN',
+      businessDate: todayDateStr,
+      message: 'Presença docente autorizada.',
+    };
+  }
+
+  // ALUNO FLOW
+  const studentTurmaKeys = new Set<string>();
+  const studentIds = new Set<string>();
+
+  if (matchedStudent?.id) studentIds.add(String(matchedStudent.id).trim().toLowerCase());
+  if (matchedStudent?.cpf) studentIds.add(String(matchedStudent.cpf).replace(/\D/g, ''));
+  if (matchedUser?.id) studentIds.add(String(matchedUser.id).trim().toLowerCase());
+  if (matchedUser?.uid) studentIds.add(String(matchedUser.uid).trim().toLowerCase());
+  if (matchedUser?.cpf) studentIds.add(String(matchedUser.cpf).replace(/\D/g, ''));
+  if (item.alunoId) studentIds.add(String(item.alunoId).trim().toLowerCase());
+  if (item.userId) studentIds.add(String(item.userId).trim().toLowerCase());
+  if (item.cpf) studentIds.add(String(item.cpf).replace(/\D/g, ''));
+
+  const extractTurmaKeys = (val: any) => {
+    if (!val) return;
+    if (typeof val === 'string') {
+      const parts = val.split(/[,;/+&|]+/);
+      parts.forEach((p) => {
+        const trimmed = p.trim().toLowerCase();
+        if (trimmed) studentTurmaKeys.add(trimmed);
+      });
+    } else if (Array.isArray(val)) {
+      val.forEach((item) => extractTurmaKeys(item));
+    } else if (typeof val === 'object') {
+      if (val.id) studentTurmaKeys.add(String(val.id).trim().toLowerCase());
+      if (val.nome) studentTurmaKeys.add(String(val.nome).trim().toLowerCase());
+      if (val.turmaId) studentTurmaKeys.add(String(val.turmaId).trim().toLowerCase());
+      if (val.turma) studentTurmaKeys.add(String(val.turma).trim().toLowerCase());
+    }
+  };
+
+  if (matchedStudent) {
+    extractTurmaKeys(matchedStudent.turma);
+    if (matchedStudent.rawStudent) {
+      const rawS = typeof matchedStudent.rawStudent === 'string' ? JSON.parse(matchedStudent.rawStudent) : matchedStudent.rawStudent;
+      extractTurmaKeys(rawS.turma);
+      extractTurmaKeys(rawS.turmaId);
+      extractTurmaKeys(rawS.turmas);
+      extractTurmaKeys(rawS.turma_id);
+    }
+  }
+
+  if (matchedUser) {
+    if (matchedUser.rawUser) {
+      const rawU = typeof matchedUser.rawUser === 'string' ? JSON.parse(matchedUser.rawUser) : matchedUser.rawUser;
+      extractTurmaKeys(rawU.turma);
+      extractTurmaKeys(rawU.turmaId);
+      extractTurmaKeys(rawU.turmas);
+    }
+  }
+
+  if (item.turma) extractTurmaKeys(item.turma);
+  if (item.turmaId) extractTurmaKeys(item.turmaId);
+
+  // Check enrollment in turmas table
+  const allTurmas = await db.select().from(schema.turmas);
+  for (const t of allTurmas) {
+    const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
+    const enrolledAlunos = (t as any).alunos || rawT.alunos || rawT.alunoIds || rawT.studentIds;
+    if (Array.isArray(enrolledAlunos)) {
+      const isEnrolled = enrolledAlunos.some((al: any) => {
+        if (!al) return false;
+        if (typeof al === 'string' || typeof al === 'number') {
+          const s = String(al).trim().toLowerCase();
+          return studentIds.has(s);
+        }
+        if (typeof al === 'object') {
+          const alId = String(al.id || al.alunoId || al.userId || '').trim().toLowerCase();
+          const alCpf = String(al.cpf || '').replace(/\D/g, '');
+          return (alId && studentIds.has(alId)) || (alCpf && studentIds.has(alCpf));
+        }
+        return false;
+      });
+      if (isEnrolled) {
+        if (t.id) studentTurmaKeys.add(String(t.id).trim().toLowerCase());
+        if (t.nome) studentTurmaKeys.add(String(t.nome).trim().toLowerCase());
+      }
+    }
+  }
+
+  // Collect candidate classes for today and yesterday
+  const allSchedules = await db.select().from(schema.trainingSchedules);
+
+  const resolveClassesForDay = (targetDayName: string) => {
+    const matched: { horario: string; turmaInfo: string; professorNome?: string }[] = [];
+
+    for (const sched of allSchedules) {
+      const rawSch = typeof sched.rawSchedule === 'string' ? JSON.parse(sched.rawSchedule) : (sched.rawSchedule || {});
+      const schedTurmaId = String(sched.turmaId || rawSch.turmaId || '').trim().toLowerCase();
+      const schedTurmaName = String(rawSch.nomeTurma || rawSch.disciplina || sched.disciplina || '').trim().toLowerCase();
+
+      const isTurmaMatch =
+        studentTurmaKeys.size === 0 ||
+        (schedTurmaId && studentTurmaKeys.has(schedTurmaId)) ||
+        (schedTurmaName && studentTurmaKeys.has(schedTurmaName)) ||
+        Array.from(studentTurmaKeys).some((k) => schedTurmaName.includes(k) || k.includes(schedTurmaName));
+
+      if (isTurmaMatch) {
+        const schedDay = sched.diaSemana || rawSch.diaSemana || rawSch.dias;
+        if (isDayMatching(schedDay, targetDayName) && (sched as any).status !== 'cancelado' && (rawSch as any).status !== 'cancelado') {
+          matched.push({
+            horario: sched.horarioInicio || (sched as any).horario || rawSch.horarioInicio || rawSch.horario || '18:00',
+            turmaInfo: sched.turmaId || rawSch.nomeTurma || 'Turma do Aluno',
+            professorNome: sched.professor || rawSch.professorNome || '',
+          });
+        }
+      }
+    }
+
+    for (const t of allTurmas) {
+      const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
+      const tId = String(t.id).trim().toLowerCase();
+      const tNome = String(t.nome || rawT.nome || '').trim().toLowerCase();
+
+      const isTurmaMatch =
+        studentTurmaKeys.size === 0 ||
+        (tId && studentTurmaKeys.has(tId)) ||
+        (tNome && studentTurmaKeys.has(tNome)) ||
+        Array.from(studentTurmaKeys).some((k) => tNome.includes(k) || k.includes(tNome));
+
+      if (isTurmaMatch && t.status !== 'inativa' && t.status !== 'cancelada') {
+        const tDay = t.dias || rawT.dias || rawT.diaSemana;
+        if (isDayMatching(tDay, targetDayName)) {
+          matched.push({
+            horario: t.horario || rawT.horario || '18:00',
+            turmaInfo: t.nome || t.id,
+            professorNome: t.professor || '',
+          });
+        }
+      }
+    }
+
+    // Direct student registration fallback
+    if (matched.length === 0 && matchedStudent) {
+      const rawS = typeof matchedStudent.rawStudent === 'string' ? JSON.parse(matchedStudent.rawStudent) : (matchedStudent.rawStudent || {});
+      const sDay = matchedStudent.diasAula || rawS.diasAula || rawS.dias || rawS.diaSemana;
+      if (sDay && isDayMatching(sDay, targetDayName)) {
+        matched.push({
+          horario: matchedStudent.horario || rawS.horario || '18:00',
+          turmaInfo: matchedStudent.turma || rawS.turma || 'Turma Cadastrada',
+          professorNome: matchedStudent.professorResponsavelNome || rawS.professor || '',
+        });
+      }
+    }
+
+    return matched;
+  };
+
+  const todayClasses = resolveClassesForDay(todayDayName);
+  const yesterdayClasses = resolveClassesForDay(yesterdayDayName);
+
+  // 1. Check for an OPEN window first
+  // Check today's classes
+  for (const c of todayClasses) {
+    const win = calculateClassWindowServer(c.horario, todayDateStr);
+    if (!win) continue;
+    if (nowMs >= win.windowStartMs && nowMs <= win.windowEndMs) {
+      return {
+        allowed: true,
+        status: 'OPEN',
+        businessDate: todayDateStr,
+        classTimeStr: win.classTimeStr,
+        windowStartStr: win.windowStartStr,
+        windowEndStr: win.windowEndStr,
+        turmaInfo: c.turmaInfo,
+        professorNome: c.professorNome,
+        message: 'Janela de presença aberta.',
+      };
+    }
+  }
+
+  // Check yesterday's rollover classes (e.g. 23:00 class on Friday open until 02:00 Saturday)
+  for (const c of yesterdayClasses) {
+    const win = calculateClassWindowServer(c.horario, yesterdayDateStr);
+    if (!win) continue;
+    if (nowMs >= win.windowStartMs && nowMs <= win.windowEndMs) {
+      return {
+        allowed: true,
+        status: 'OPEN',
+        businessDate: yesterdayDateStr, // Link presence to the original business date of the class!
+        classTimeStr: win.classTimeStr,
+        windowStartStr: win.windowStartStr,
+        windowEndStr: win.windowEndStr,
+        turmaInfo: c.turmaInfo,
+        professorNome: c.professorNome,
+        message: 'Janela de presença aberta.',
+      };
+    }
+  }
+
+  // 2. If no open window, evaluate future and past classes today
+  if (todayClasses.length > 0) {
+    const windows = todayClasses
+      .map((c) => ({ classItem: c, win: calculateClassWindowServer(c.horario, todayDateStr) }))
+      .filter((item): item is { classItem: any; win: NonNullable<ReturnType<typeof calculateClassWindowServer>> } => item.win !== null);
+
+    const upcoming = windows.filter((item) => nowMs < item.win.windowStartMs);
+    if (upcoming.length > 0) {
+      upcoming.sort((a, b) => a.win.windowStartMs - b.win.windowStartMs);
+      const earliest = upcoming[0];
+      return {
+        allowed: false,
+        status: 'BEFORE_WINDOW',
+        businessDate: todayDateStr,
+        classTimeStr: earliest.win.classTimeStr,
+        windowStartStr: earliest.win.windowStartStr,
+        windowEndStr: earliest.win.windowEndStr,
+        turmaInfo: earliest.classItem.turmaInfo,
+        professorNome: earliest.classItem.professorNome,
+        message: `CHECK-IN AINDA NÃO LIBERADO. O registro inicia às ${earliest.win.windowStartStr} (15 min antes da aula das ${earliest.win.classTimeStr}).`,
+      };
+    }
+
+    const past = windows.filter((item) => nowMs > item.win.windowEndMs);
+    if (past.length > 0) {
+      past.sort((a, b) => b.win.windowEndMs - a.win.windowEndMs);
+      const latest = past[0];
+      return {
+        allowed: false,
+        status: 'AFTER_WINDOW',
+        businessDate: todayDateStr,
+        classTimeStr: latest.win.classTimeStr,
+        windowStartStr: latest.win.windowStartStr,
+        windowEndStr: latest.win.windowEndStr,
+        turmaInfo: latest.classItem.turmaInfo,
+        professorNome: latest.classItem.professorNome,
+        message: `CHECK-IN ENCERRADO PARA ESTA AULA. O período de registro para a aula das ${latest.win.classTimeStr} encerrou às ${latest.win.windowEndStr}.`,
+      };
+    }
+  }
+
+  // 3. No classes today
+  return {
+    allowed: false,
+    status: 'NO_CLASS',
+    businessDate: todayDateStr,
+    message: 'Sem aula cadastrada para você hoje.',
+  };
+}
+
+/**
+ * Validates whether the student, professor, or instructor has an active class scheduled for targetDay.
+ */
+async function checkClassScheduleForToday(
+  targetDay: string,
+  matchedStudent: any,
+  matchedUser: any,
+  rawTipo: string,
+  item: any
+): Promise<{ hasClassToday: boolean; turmaInfo?: string }> {
+  if (!isDatabaseUrlConfigured) {
+    return { hasClassToday: true };
+  }
+
+  const isProfOrInstrutor =
+    rawTipo === 'professor' ||
+    rawTipo === 'instrutor' ||
+    matchedUser?.tipo === 'professor' ||
+    matchedUser?.tipo === 'instrutor' ||
+    (matchedStudent as any)?.tipo === 'professor' ||
+    (matchedStudent as any)?.tipo === 'instrutor' ||
+    (matchedStudent as any)?.cargo === 'professor' ||
+    (matchedStudent as any)?.cargo === 'instrutor';
+
+  if (isProfOrInstrutor) {
+    const profUserIds = new Set<string>();
+    const profNames = new Set<string>();
+
+    if (matchedUser?.id) profUserIds.add(String(matchedUser.id));
+    if (matchedUser?.uid) profUserIds.add(String(matchedUser.uid));
+    if (matchedStudent?.id) profUserIds.add(String(matchedStudent.id));
+    if (matchedUser?.name) profNames.add(matchedUser.name.trim().toLowerCase());
+    if (matchedUser?.nome) profNames.add(matchedUser.nome.trim().toLowerCase());
+    if (matchedStudent?.nome) profNames.add(matchedStudent.nome.trim().toLowerCase());
+    if (item.nome) profNames.add(String(item.nome).trim().toLowerCase());
+
+    let professorRec: any = null;
+    if (profUserIds.size > 0) {
+      const conds = [];
+      for (const pId of profUserIds) {
+        conds.push(eq(schema.professores.id, pId));
+        conds.push(eq(schema.professores.userId, pId));
+      }
+      const pFound = await db.select().from(schema.professores).where(or(...conds)).limit(1);
+      if (pFound.length > 0) professorRec = pFound[0];
+    }
+
+    const turmasResponsaveis = new Set<string>();
+    if (professorRec?.rawProfessor) {
+      const rawP = typeof professorRec.rawProfessor === 'string' ? JSON.parse(professorRec.rawProfessor) : professorRec.rawProfessor;
+      if (Array.isArray(rawP.turmasResponsaveis)) {
+        rawP.turmasResponsaveis.forEach((t: any) => turmasResponsaveis.add(String(t).trim().toLowerCase()));
+      }
+      if (rawP.turma) turmasResponsaveis.add(String(rawP.turma).trim().toLowerCase());
+    }
+
+    // 1. Check training_schedules table
+    const allSchedules = await db.select().from(schema.trainingSchedules);
+    for (const sched of allSchedules) {
+      const rawSch = typeof sched.rawSchedule === 'string' ? JSON.parse(sched.rawSchedule) : (sched.rawSchedule || {});
+      const schedProf = String(sched.professor || rawSch.professor || rawSch.professorNome || '').trim().toLowerCase();
+      const schedProfId = String(rawSch.professorId || rawSch.professor_id || '').trim();
+      const schedTurmaId = String(sched.turmaId || rawSch.turmaId || '').trim().toLowerCase();
+
+      const isProfMatch =
+        (schedProfId && profUserIds.has(schedProfId)) ||
+        (schedProf && Array.from(profNames).some((pName) => schedProf.includes(pName) || pName.includes(schedProf))) ||
+        (schedTurmaId && turmasResponsaveis.has(schedTurmaId));
+
+      if (isProfMatch) {
+        const schedDay = sched.diaSemana || rawSch.diaSemana || rawSch.dias;
+        if (isDayMatching(schedDay, targetDay) && (sched as any).status !== 'cancelado' && (rawSch as any).status !== 'cancelado') {
+          return { hasClassToday: true, turmaInfo: sched.turmaId || rawSch.nomeTurma || 'Turma Professor' };
+        }
+      }
+    }
+
+    // 2. Check turmas table
+    const allTurmas = await db.select().from(schema.turmas);
+    for (const t of allTurmas) {
+      const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
+      const tProf = String(t.professor || rawT.professor || rawT.professorNome || '').trim().toLowerCase();
+      const tProfId = String(rawT.professorId || rawT.professor_id || '').trim();
+
+      const isProfMatch =
+        (tProfId && profUserIds.has(tProfId)) ||
+        (tProf && Array.from(profNames).some((pName) => tProf.includes(pName) || pName.includes(tProf))) ||
+        turmasResponsaveis.has(String(t.id).trim().toLowerCase()) ||
+        turmasResponsaveis.has(String(t.nome).trim().toLowerCase());
+
+      if (isProfMatch && t.status !== 'inativa' && t.status !== 'cancelada') {
+        const tDay = t.dias || rawT.dias || rawT.diaSemana;
+        if (isDayMatching(tDay, targetDay)) {
+          return { hasClassToday: true, turmaInfo: t.nome || t.id };
+        }
+      }
+    }
+
+    return { hasClassToday: false };
+  } else {
+    // ALUNO FLOW
+    const studentTurmaKeys = new Set<string>();
+    const studentIds = new Set<string>();
+
+    if (matchedStudent?.id) studentIds.add(String(matchedStudent.id).trim().toLowerCase());
+    if (matchedStudent?.cpf) studentIds.add(String(matchedStudent.cpf).replace(/\D/g, ''));
+    if (matchedUser?.id) studentIds.add(String(matchedUser.id).trim().toLowerCase());
+    if (matchedUser?.uid) studentIds.add(String(matchedUser.uid).trim().toLowerCase());
+    if (matchedUser?.cpf) studentIds.add(String(matchedUser.cpf).replace(/\D/g, ''));
+    if (item.alunoId) studentIds.add(String(item.alunoId).trim().toLowerCase());
+    if (item.userId) studentIds.add(String(item.userId).trim().toLowerCase());
+    if (item.cpf) studentIds.add(String(item.cpf).replace(/\D/g, ''));
+
+    const extractTurmaKeys = (val: any) => {
+      if (!val) return;
+      if (typeof val === 'string') {
+        const parts = val.split(/[,;/+&|]+/);
+        parts.forEach((p) => {
+          const trimmed = p.trim().toLowerCase();
+          if (trimmed) studentTurmaKeys.add(trimmed);
+        });
+      } else if (Array.isArray(val)) {
+        val.forEach((item) => extractTurmaKeys(item));
+      } else if (typeof val === 'object') {
+        if (val.id) studentTurmaKeys.add(String(val.id).trim().toLowerCase());
+        if (val.nome) studentTurmaKeys.add(String(val.nome).trim().toLowerCase());
+        if (val.turmaId) studentTurmaKeys.add(String(val.turmaId).trim().toLowerCase());
+        if (val.turma) studentTurmaKeys.add(String(val.turma).trim().toLowerCase());
+      }
+    };
+
+    if (matchedStudent) {
+      extractTurmaKeys(matchedStudent.turma);
+      if (matchedStudent.rawStudent) {
+        const rawS = typeof matchedStudent.rawStudent === 'string' ? JSON.parse(matchedStudent.rawStudent) : matchedStudent.rawStudent;
+        extractTurmaKeys(rawS.turma);
+        extractTurmaKeys(rawS.turmaId);
+        extractTurmaKeys(rawS.turmas);
+        extractTurmaKeys(rawS.turma_id);
+
+        if (rawS.dias || rawS.diasAula || rawS.diaSemana) {
+          if (isDayMatching(rawS.dias || rawS.diasAula || rawS.diaSemana, targetDay)) {
+            return { hasClassToday: true, turmaInfo: String(matchedStudent.turma || rawS.turma || 'Turma Cadastrada') };
+          }
+        }
+      }
+      if ((matchedStudent as any).diasAula && isDayMatching((matchedStudent as any).diasAula, targetDay)) {
+        return { hasClassToday: true, turmaInfo: String(matchedStudent.turma || 'Turma Cadastrada') };
+      }
+    }
+
+    if (matchedUser) {
+      if (matchedUser.rawUser) {
+        const rawU = typeof matchedUser.rawUser === 'string' ? JSON.parse(matchedUser.rawUser) : matchedUser.rawUser;
+        extractTurmaKeys(rawU.turma);
+        extractTurmaKeys(rawU.turmaId);
+        extractTurmaKeys(rawU.turmas);
+        if (rawU.dias || rawU.diasAula || rawU.diaSemana) {
+          if (isDayMatching(rawU.dias || rawU.diasAula || rawU.diaSemana, targetDay)) {
+            return { hasClassToday: true, turmaInfo: String(rawU.turma || 'Turma Cadastrada') };
+          }
+        }
+      }
+    }
+
+    if (item.turma) extractTurmaKeys(item.turma);
+    if (item.turmaId) extractTurmaKeys(item.turmaId);
+
+    // Also check if student is enrolled in any Turmas in DB
+    const allTurmas = await db.select().from(schema.turmas);
+    for (const t of allTurmas) {
+      const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
+      const enrolledAlunos = (t as any).alunos || rawT.alunos || rawT.alunoIds || rawT.studentIds;
+      if (Array.isArray(enrolledAlunos)) {
+        const isEnrolled = enrolledAlunos.some((al: any) => {
+          if (!al) return false;
+          if (typeof al === 'string' || typeof al === 'number') {
+            const s = String(al).trim().toLowerCase();
+            return studentIds.has(s);
+          }
+          if (typeof al === 'object') {
+            const alId = String(al.id || al.alunoId || al.userId || '').trim().toLowerCase();
+            const alCpf = String(al.cpf || '').replace(/\D/g, '');
+            return (alId && studentIds.has(alId)) || (alCpf && studentIds.has(alCpf));
+          }
+          return false;
+        });
+        if (isEnrolled) {
+          if (t.id) studentTurmaKeys.add(String(t.id).trim().toLowerCase());
+          if (t.nome) studentTurmaKeys.add(String(t.nome).trim().toLowerCase());
+        }
+      }
+    }
+
+    // 1. Query training_schedules table
+    const allSchedules = await db.select().from(schema.trainingSchedules);
+    for (const sched of allSchedules) {
+      const rawSch = typeof sched.rawSchedule === 'string' ? JSON.parse(sched.rawSchedule) : (sched.rawSchedule || {});
+      const schedTurmaId = String(sched.turmaId || rawSch.turmaId || '').trim().toLowerCase();
+      const schedTurmaName = String(rawSch.nomeTurma || rawSch.disciplina || sched.disciplina || '').trim().toLowerCase();
+
+      const isTurmaMatch =
+        studentTurmaKeys.size === 0 ||
+        (schedTurmaId && studentTurmaKeys.has(schedTurmaId)) ||
+        (schedTurmaName && studentTurmaKeys.has(schedTurmaName)) ||
+        Array.from(studentTurmaKeys).some((k) => schedTurmaName.includes(k) || k.includes(schedTurmaName));
+
+      if (isTurmaMatch) {
+        const schedDay = sched.diaSemana || rawSch.diaSemana || rawSch.dias;
+        if (isDayMatching(schedDay, targetDay) && (sched as any).status !== 'cancelado' && (rawSch as any).status !== 'cancelado') {
+          return { hasClassToday: true, turmaInfo: sched.turmaId || rawSch.nomeTurma || 'Turma do Aluno' };
+        }
+      }
+    }
+
+    // 2. Query turmas table
+    for (const t of allTurmas) {
+      const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
+      const tId = String(t.id).trim().toLowerCase();
+      const tNome = String(t.nome || rawT.nome || '').trim().toLowerCase();
+
+      const isTurmaMatch =
+        studentTurmaKeys.size === 0 ||
+        (tId && studentTurmaKeys.has(tId)) ||
+        (tNome && studentTurmaKeys.has(tNome)) ||
+        Array.from(studentTurmaKeys).some((k) => tNome.includes(k) || k.includes(tNome));
+
+      if (isTurmaMatch && t.status !== 'inativa' && t.status !== 'cancelada') {
+        const tDay = t.dias || rawT.dias || rawT.diaSemana;
+        if (isDayMatching(tDay, targetDay)) {
+          return { hasClassToday: true, turmaInfo: t.nome || t.id };
+        }
+      }
+    }
+
+    return { hasClassToday: false };
+  }
+}
+
+router.post('/presencas/save', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const item = req.body;
+    if (!item || typeof item !== 'object') {
+      return res.status(400).json({ error: 'Dados de presença inválidos', code: 'INVALID_PAYLOAD' });
+    }
+
+    const rawNome = item.nome ? String(item.nome).trim() : '';
+    if (!rawNome) {
+      return res.status(400).json({ error: 'Nome do usuário é obrigatório', code: 'MISSING_NAME' });
+    }
+
+    const rawTipo = String(item.tipo || 'aluno').trim().toLowerCase();
+    const validTipos = ['aluno', 'professor', 'instrutor', 'visitante', 'organizador', 'admin', 'outro'];
+    const tipo = validTipos.includes(rawTipo) ? rawTipo : 'aluno';
+
+    const id = String(item.id || `pres-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`).trim();
+    const nowMs = Date.now();
+    
+    // Timezone America/Sao_Paulo info
+    const spInfo = getSaoPauloDayInfo(item.data ? new Date(item.data + 'T12:00:00') : new Date());
+    let dataVal = String(item.data || spInfo.dateStr).trim();
+    const horarioVal = String(item.horario || spInfo.timeStr).trim();
+    const timestampVal = String(item.timestamp || nowMs).trim();
+
+    const cpfClean = item.cpf ? String(item.cpf).replace(/\D/g, '') : '';
+    const carteirinhaCode = item.carteirinhaCode ? String(item.carteirinhaCode).trim() : '';
+    const alunoId = item.alunoId ? String(item.alunoId).trim() : '';
+    const userId = item.userId ? String(item.userId).trim() : '';
+    const uid = item.uid ? String(item.uid).trim() : '';
+
+    let matchedUser: any = null;
+    let matchedStudent: any = null;
+
+    if (isDatabaseUrlConfigured) {
+      // 1. Identity Verification first to determine canonical ID accurately
+      if (alunoId) {
+        const found = await db.select().from(schema.alunos).where(eq(schema.alunos.id, alunoId)).limit(1);
+        if (found.length > 0) matchedStudent = found[0];
+      }
+      if (!matchedStudent && (carteirinhaCode || cpfClean)) {
+        if (carteirinhaCode) {
+          const found = await db.select().from(schema.alunos).where(sql`${schema.alunos.rawStudent}->>'carteirinhaCode' = ${carteirinhaCode}`).limit(1);
+          if (found.length > 0) matchedStudent = found[0];
+        }
+        if (!matchedStudent && cpfClean) {
+          const found = await db.select().from(schema.alunos).where(sql`REGEXP_REPLACE(${schema.alunos.cpf}, '[^0-9]', '', 'g') = ${cpfClean}`).limit(1);
+          if (found.length > 0) matchedStudent = found[0];
+        }
+      }
+
+      if (userId || uid || cpfClean) {
+        if (userId) {
+          const foundNum = Number(userId);
+          if (!isNaN(foundNum) && foundNum > 0) {
+            const found = await db.select().from(schema.users).where(eq(schema.users.id, foundNum)).limit(1);
+            if (found.length > 0) matchedUser = found[0];
+          }
+        }
+        if (!matchedUser && uid) {
+          const found = await db.select().from(schema.users).where(eq(schema.users.uid, uid)).limit(1);
+          if (found.length > 0) matchedUser = found[0];
+        }
+        if (!matchedUser && cpfClean) {
+          const found = await db.select().from(schema.users).where(sql`REGEXP_REPLACE(${schema.users.cpf}, '[^0-9]', '', 'g') = ${cpfClean}`).limit(1);
+          if (found.length > 0) matchedUser = found[0];
+        }
+      }
+    }
+
+    // Determine canonical ID
+    let canonicalId = String(item.id || '').trim();
+    if (!canonicalId || canonicalId.startsWith('pres-temp-') || canonicalId.includes('Math.random') || !canonicalId.includes(dataVal)) {
+      if (matchedStudent?.id || alunoId) {
+        canonicalId = `pres-${matchedStudent?.id || alunoId}-${dataVal}`;
+      } else if (matchedUser?.id || userId) {
+        canonicalId = `pres-prof-${matchedUser?.id || userId}-${dataVal}`;
+      } else {
+        canonicalId = `pres-${Date.now()}-${dataVal}`;
+      }
+    }
+
+    if (isDatabaseUrlConfigured) {
+      const isProfOrInstr = rawTipo === 'professor' || rawTipo === 'instrutor';
+      const profDisplayName = matchedUser?.name || rawNome || 'Professor / Instrutor';
+      const cargoLabel = rawTipo === 'instrutor' ? 'Instrutor' : 'Professor';
+
+      // 2. Idempotency & Duplicate Check by canonical ID or date
+      const existingPresencaById = await db
+        .select()
+        .from(schema.presencas)
+        .where(eq(schema.presencas.id, canonicalId))
+        .limit(1);
+
+      if (existingPresencaById.length > 0) {
+        const ex = existingPresencaById[0];
+        const isExConfirmed = ex.status === 'confirmado' || ex.status === 'confirmada';
+        if (isExConfirmed) {
+          return res.status(409).json({
+            success: false,
+            code: 'DUPLICATE_ATTENDANCE',
+            existingPresenca: ex,
+            message: isProfOrInstr
+              ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi confirmada.`
+              : 'Presença já confirmada hoje para este usuário.',
+          });
+        } else {
+          return res.status(409).json({
+            success: false,
+            code: 'DUPLICATE_PENDING_ATTENDANCE',
+            existingPresenca: ex,
+            message: isProfOrInstr
+              ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi registrada e está aguardando aprovação do administrador.`
+              : 'Já existe um registro de presença pendente para hoje aguardando homologação.',
+          });
+        }
+      }
+
+      // 3. Duplicate Prevention by Person and Date
+      const samePersonConditions = [];
+      if (cpfClean) {
+        samePersonConditions.push(sql`REGEXP_REPLACE(${schema.presencas.cpf}, '[^0-9]', '', 'g') = ${cpfClean}`);
+      }
+      if (carteirinhaCode) {
+        samePersonConditions.push(eq(schema.presencas.carteirinhaCode, carteirinhaCode));
+      }
+      if (alunoId || matchedStudent?.id) {
+        samePersonConditions.push(eq(schema.presencas.alunoId, String(matchedStudent?.id || alunoId)));
+      }
+      if (userId || matchedUser?.id) {
+        samePersonConditions.push(eq(schema.presencas.userId, String(matchedUser?.id || userId)));
+      }
+      if (uid || matchedUser?.uid) {
+        samePersonConditions.push(eq(schema.presencas.uid, String(matchedUser?.uid || uid)));
+      }
+
+      if (samePersonConditions.length > 0) {
+        // Check if there is already a record for today
+        const existingToday = await db
+          .select()
+          .from(schema.presencas)
+          .where(
+            and(
+              or(...samePersonConditions),
+              eq(schema.presencas.data, dataVal)
+            )
+          )
+          .limit(1);
+
+        if (existingToday.length > 0) {
+          const ex = existingToday[0];
+          const isExConfirmed = ex.status === 'confirmado' || ex.status === 'confirmada';
+          if (isExConfirmed) {
+            return res.status(409).json({
+              success: false,
+              code: 'DUPLICATE_ATTENDANCE',
+              existingPresenca: ex,
+              message: isProfOrInstr
+                ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi confirmada.`
+                : 'Presença já confirmada hoje para este usuário.',
+            });
+          } else {
+            return res.status(409).json({
+              success: false,
+              code: 'DUPLICATE_PENDING_ATTENDANCE',
+              existingPresenca: ex,
+              message: isProfOrInstr
+                ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi registrada e está aguardando aprovação do administrador.`
+                : 'Já existe um registro de presença pendente para hoje aguardando homologação.',
+            });
+          }
+        }
+
+        // 3b. Portal checkin duplicate check for same date
+        const checkinConds = [];
+        if (alunoId || matchedStudent?.id) checkinConds.push(eq(schema.checkins.alunoId, String(matchedStudent?.id || alunoId)));
+        if (userId || matchedUser?.id) {
+          const uIdStr = String(matchedUser?.id || userId);
+          checkinConds.push(eq(schema.checkins.userId, uIdStr));
+          checkinConds.push(eq(schema.checkins.professorId, uIdStr));
+        }
+
+        if (checkinConds.length > 0) {
+          const existingPortalCheckin = await db
+            .select()
+            .from(schema.checkins)
+            .where(
+              and(
+                or(...checkinConds),
+                like(schema.checkins.dataHora, `${dataVal}%`)
+              )
+            )
+            .limit(1);
+
+          if (existingPortalCheckin.length > 0) {
+            const chk = existingPortalCheckin[0];
+            const isConfirmed = chk.status?.toLowerCase() === 'confirmado' || chk.status?.toLowerCase() === 'confirmada';
+            if (isConfirmed) {
+              return res.status(409).json({
+                success: false,
+                code: 'DUPLICATE_ATTENDANCE',
+                existingCheckin: chk,
+                message: isProfOrInstr
+                  ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi confirmada.`
+                  : 'Presença/check-in já confirmado hoje para este usuário.',
+              });
+            } else {
+              return res.status(409).json({
+                success: false,
+                code: 'DUPLICATE_PENDING_ATTENDANCE',
+                existingCheckin: chk,
+                message: isProfOrInstr
+                  ? `${cargoLabel} ${profDisplayName}\n\nSua presença já foi registrada e está aguardando aprovação do administrador.`
+                  : 'Já existe uma solicitação de presença pendente para hoje aguardando homologação.',
+              });
+            }
+          }
+        }
+      }
+
+      // 4. CANONICAL CLASS SCHEDULE & WINDOW VALIDATION (AMERICA/SAO_PAULO)
+      const isAdminOverride = Boolean(
+        item.isOverride ||
+        item.allowOverride ||
+        item.override ||
+        item.adminOverride ||
+        item.rawPresenca?.isOverride ||
+        item.rawPresenca?.override
+      );
+
+      if (!isAdminOverride) {
+        try {
+          const windowCheck = await checkClassScheduleAndWindowForToday(
+            matchedStudent,
+            matchedUser,
+            rawTipo,
+            item
+          );
+
+          if (!windowCheck.allowed) {
+            if (windowCheck.status === 'BEFORE_WINDOW') {
+              return res.status(422).json({
+                success: false,
+                code: 'CHECKIN_WINDOW_BEFORE',
+                reason: 'CHECKIN_WINDOW_BEFORE',
+                error: windowCheck.message,
+                message: windowCheck.message,
+                windowStart: windowCheck.windowStartStr,
+                classTime: windowCheck.classTimeStr,
+                businessDate: windowCheck.businessDate,
+              });
+            }
+            if (windowCheck.status === 'AFTER_WINDOW') {
+              return res.status(422).json({
+                success: false,
+                code: 'CHECKIN_WINDOW_EXPIRED',
+                reason: 'CHECKIN_WINDOW_EXPIRED',
+                error: windowCheck.message,
+                message: windowCheck.message,
+                windowEnd: windowCheck.windowEndStr,
+                classTime: windowCheck.classTimeStr,
+                businessDate: windowCheck.businessDate,
+              });
+            }
+            if (windowCheck.status === 'NO_CLASS') {
+              return res.status(422).json({
+                success: false,
+                code: 'NO_CLASS_TODAY',
+                reason: 'NO_CLASS_TODAY',
+                error: windowCheck.message,
+                message: windowCheck.message,
+                dayChecked: spInfo.dayName,
+                businessDate: windowCheck.businessDate,
+              });
+            }
+          }
+
+          // Use the canonical business date returned by the window check (especially for midnight rollover classes)
+          if (windowCheck.businessDate) {
+            dataVal = windowCheck.businessDate;
+          }
+        } catch (schedErr) {
+          console.error('Error querying class schedule in presencas/save:', schedErr);
+          return res.status(422).json({
+            success: false,
+            code: 'CLASS_SCHEDULE_UNAVAILABLE',
+            reason: 'CLASS_SCHEDULE_UNAVAILABLE',
+            message: '✕ Não foi possível verificar a aula de hoje. Tente novamente.',
+          });
+        }
+      }
+    }
+
+    const isOverrideApplied = Boolean(
+      item.isOverride ||
+      item.allowOverride ||
+      item.override ||
+      item.adminOverride ||
+      item.rawPresenca?.isOverride ||
+      item.rawPresenca?.override
+    );
+
+    const enrichedRawPresenca = typeof item === 'object' ? {
+      ...item,
+      overrideAdministrativo: isOverrideApplied,
+      diaSemanaChecked: spInfo.dayName,
+      dataHoraSP: `${dataVal} ${horarioVal}`,
+    } : { val: item, overrideAdministrativo: isOverrideApplied, diaSemanaChecked: spInfo.dayName };
+
+    // Determine presence status: default to 'pendente' for students, professors, and instructors (homologation required)
+    const explicitStatus = item.status ? String(item.status).trim().toLowerCase() : '';
+    let finalStatus = 'pendente';
+    if (isOverrideApplied || item.origem === 'admin' || item.origem === 'manual' || item.origem === 'homologacao') {
+      finalStatus = explicitStatus || 'confirmada';
+    } else if (tipo === 'admin' || tipo === 'organizador') {
+      finalStatus = explicitStatus || 'confirmada';
+    } else {
+      // Students, Professors, and Instructors must start as 'pendente'
+      finalStatus = 'pendente';
+    }
+
+    const resolvedTurma = item.turma ? String(item.turma).trim() : (matchedStudent?.turma || null);
+
+    const recordPayload = {
+      id: canonicalId,
+      userId: matchedUser ? String(matchedUser.id) : (userId || null),
+      uid: matchedUser ? (matchedUser.uid || null) : (uid || null),
+      alunoId: matchedStudent ? String(matchedStudent.id) : (alunoId || null),
+      nome: matchedStudent ? (matchedStudent.nome || rawNome) : (matchedUser ? (matchedUser.name || rawNome) : rawNome),
+      tipo,
+      cpf: item.cpf ? String(item.cpf).trim() : (matchedStudent?.cpf || matchedUser?.cpf || null),
+      carteirinhaCode: carteirinhaCode || matchedStudent?.carteirinhaCode || null,
+      data: dataVal,
+      horario: horarioVal,
+      timestamp: timestampVal,
+      origem: String(item.origem || 'leitor').trim(),
+      status: finalStatus,
+      faixaCargo: item.faixaCargo ? String(item.faixaCargo).trim() : (matchedStudent?.faixa || matchedUser?.tipo || null),
+      turma: resolvedTurma,
+      rawPresenca: enrichedRawPresenca,
+    };
+
+    let resultRecord = recordPayload;
+
+    if (isDatabaseUrlConfigured) {
+      const inserted = await db
+        .insert(schema.presencas)
+        .values(recordPayload)
+        .onConflictDoUpdate({
+          target: schema.presencas.id,
+          set: { ...recordPayload },
+        })
+        .returning();
+
+      if (inserted && inserted.length > 0) {
+        resultRecord = inserted[0] as any;
+      }
+
+      // Synchronize attendance state into checkins table for full portal & teacher approval unification
+      const targetStudentId = matchedStudent?.id ? String(matchedStudent.id) : (alunoId || null);
+      if (targetStudentId) {
+        const checkinId = `chk-aluno-${targetStudentId}-${dataVal}`;
+        const checkinStatus = (finalStatus === 'confirmada' || finalStatus === 'confirmado')
+          ? 'confirmado'
+          : (finalStatus === 'falta' || finalStatus === 'rejeitado' ? 'rejeitado' : 'pendente');
+
+        try {
+          await db
+            .insert(schema.checkins)
+            .values({
+              id: checkinId,
+              alunoId: targetStudentId,
+              userId: matchedUser?.id ? String(matchedUser.id) : (userId || targetStudentId || 'aluno'),
+              dataHora: `${dataVal}T${horarioVal}`,
+              status: checkinStatus,
+              turmaId: resolvedTurma,
+              rawCheckin: {
+                presencaId: id,
+                origem: recordPayload.origem,
+                timestamp: timestampVal,
+                alunoNome: recordPayload.nome,
+                faixa: recordPayload.faixaCargo,
+                cpf: recordPayload.cpf,
+                carteirinhaCode: recordPayload.carteirinhaCode,
+              },
+            })
+            .onConflictDoUpdate({
+              target: schema.checkins.id,
+              set: {
+                status: checkinStatus,
+                turmaId: resolvedTurma,
+                dataHora: `${dataVal}T${horarioVal}`,
+              },
+            });
+        } catch (chkErr) {
+          console.warn('Checkin synchronization notice in presencas/save:', chkErr);
+        }
+
+        // If attendance was confirmed immediately, append to student checkins array in rawStudent
+        if (checkinStatus === 'confirmado' && matchedStudent) {
+          try {
+            const rawSt = ((matchedStudent as any).rawStudent || {}) as any;
+            const currentCheckins: string[] = Array.isArray(rawSt.checkins)
+              ? rawSt.checkins
+              : (Array.isArray((matchedStudent as any).checkins) ? (matchedStudent as any).checkins : []);
+            if (!currentCheckins.includes(dataVal)) {
+              const updatedCheckins = [...currentCheckins, dataVal];
+              const updatedRaw = { ...rawSt, checkins: updatedCheckins };
+              await db.update(schema.alunos).set({ rawStudent: updatedRaw }).where(eq(schema.alunos.id, String(matchedStudent.id)));
+            }
+          } catch (stErr) {
+            console.warn('Notice updating student checkins array on immediate confirmation:', stErr);
+          }
+        }
+      }
+
+      // Synchronize professor / instructor attendance state into checkins table for Admin Homologation Pane
+      const isProfOrInstr = tipo === 'professor' || tipo === 'instrutor';
+      if (isProfOrInstr) {
+        const profUserId = matchedUser?.id ? String(matchedUser.id) : (userId || 'prof');
+        const checkinId = `chk-prof-${profUserId}-${dataVal}`;
+        const checkinStatus = (finalStatus === 'confirmada' || finalStatus === 'confirmado')
+          ? 'CONFIRMADO'
+          : (finalStatus === 'falta' || finalStatus === 'rejeitado' || finalStatus === 'rejeitada' ? 'REJEITADO' : 'PENDENTE');
+
+        try {
+          await db
+            .insert(schema.checkins)
+            .values({
+              id: checkinId,
+              alunoId: null,
+              userId: profUserId,
+              professorId: profUserId,
+              dataHora: `${dataVal}T${horarioVal}`,
+              status: checkinStatus,
+              tipoCheckin: tipo === 'instrutor' ? 'instrutor' : 'professor',
+              turmaId: resolvedTurma,
+              rawCheckin: {
+                presencaId: id,
+                usuarioId: profUserId,
+                nome: recordPayload.nome,
+                cargo: tipo,
+                data: dataVal,
+                hora: horarioVal,
+                timestamp: timestampVal,
+                status: checkinStatus,
+                origem: recordPayload.origem,
+                turma: resolvedTurma,
+                carteirinhaCode: recordPayload.carteirinhaCode,
+                cpf: recordPayload.cpf,
+                tipoCheckin: tipo === 'instrutor' ? 'instrutor' : 'professor',
+              },
+            })
+            .onConflictDoUpdate({
+              target: schema.checkins.id,
+              set: {
+                status: checkinStatus,
+                turmaId: resolvedTurma,
+                dataHora: `${dataVal}T${horarioVal}`,
+                tipoCheckin: tipo === 'instrutor' ? 'instrutor' : 'professor',
+              },
+            });
+        } catch (chkErr) {
+          console.warn('Teacher checkin synchronization notice in presencas/save:', chkErr);
+        }
+      }
+
+      // Non-blocking Audit Log
+      try {
+        await db.insert(schema.auditLogs).values({
+          id: `audit-presenca-${id}-${nowMs}`,
+          userId: req.user?.uid || recordPayload.userId || 'system',
+          acao: 'PRESENCA_REGISTRADA',
+          detalhe: `Presença de ${recordPayload.nome} (${recordPayload.tipo}) registrada via ${recordPayload.origem} às ${recordPayload.horario} do dia ${recordPayload.data} - Status: ${finalStatus}`,
+          rawLog: recordPayload,
+        });
+      } catch (aErr) {
+        console.warn('Audit log notice on presenca save:', aErr);
+      }
+    }
+
+    return res.json({ success: true, presenca: resultRecord });
+  } catch (err) {
+    console.error('Failed to save presenca:', err);
+    return res.status(500).json({ error: 'Failed to save presenca', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// POST /api/cloudsql/presencas/status — Teacher & Admin Approval / Rejection / Falta Handler
+router.post('/presencas/status', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id, status, alunoId, data, userId } = req.body || {};
+    if (!status) {
+      return res.status(400).json({ success: false, error: 'Status is required' });
+    }
+
+    const rawStatus = String(status).trim().toLowerCase();
+    const isApproved = ['confirmada', 'confirmado', 'aprovada', 'aprovado', 'presente'].includes(rawStatus);
+    const isFalta = ['falta', 'rejeitada', 'rejeitado', 'ausente', 'recusada', 'recusado'].includes(rawStatus);
+    const isPendente = ['pendente', 'aguardando', 'em_analise'].includes(rawStatus);
+
+    const presencaStatus = isApproved ? 'confirmada' : (isFalta ? 'falta' : 'pendente');
+    const checkinStatus = isApproved ? 'confirmado' : (isFalta ? 'rejeitado' : 'pendente');
+
+    let updatedPresencasCount = 0;
+
+    if (isDatabaseUrlConfigured) {
+      // 1. Update by ID if provided
+      if (id) {
+        const cleanId = String(id).trim();
+        const existingRows = await db.select().from(schema.presencas).where(eq(schema.presencas.id, cleanId)).limit(1);
+        if (existingRows.length > 0) {
+          const row = existingRows[0];
+          const raw = (row.rawPresenca as any) || {};
+          const updatedRaw = { ...raw, status: presencaStatus };
+          const updated = await db
+            .update(schema.presencas)
+            .set({ status: presencaStatus, rawPresenca: updatedRaw })
+            .where(eq(schema.presencas.id, cleanId))
+            .returning();
+          updatedPresencasCount += updated.length;
+
+          const rowUserId = row.userId || raw.userId || raw.usuarioId;
+          const rowAlunoId = row.alunoId || raw.alunoId;
+          const rowData = row.data || raw.data;
+
+          if (rowUserId && rowData) {
+            const profCheckinStatus = isApproved ? 'CONFIRMADO' : (isFalta ? 'REJEITADO' : 'PENDENTE');
+            const chkProfId = `chk-prof-${rowUserId}-${rowData}`;
+            await db
+              .update(schema.checkins)
+              .set({ status: profCheckinStatus })
+              .where(
+                or(
+                  eq(schema.checkins.id, chkProfId),
+                  and(
+                    eq(schema.checkins.userId, String(rowUserId)),
+                    like(schema.checkins.dataHora, `${rowData}%`)
+                  ),
+                  and(
+                    eq(schema.checkins.professorId, String(rowUserId)),
+                    like(schema.checkins.dataHora, `${rowData}%`)
+                  )
+                )
+              );
+          }
+
+          if (rowAlunoId && rowData) {
+            const chkId = `chk-aluno-${rowAlunoId}-${rowData}`;
+            await db
+              .update(schema.checkins)
+              .set({ status: checkinStatus })
+              .where(
+                or(
+                  eq(schema.checkins.id, chkId),
+                  and(
+                    eq(schema.checkins.alunoId, String(rowAlunoId)),
+                    like(schema.checkins.dataHora, `${rowData}%`)
+                  )
+                )
+              );
+          }
+        }
+      }
+
+      // 2. Update by alunoId and data if provided
+      if (alunoId && data) {
+        const cleanAlunoId = String(alunoId).trim();
+        const cleanData = String(data).trim();
+        const matchingRows = await db
+          .select()
+          .from(schema.presencas)
+          .where(
+            and(
+              eq(schema.presencas.alunoId, cleanAlunoId),
+              eq(schema.presencas.data, cleanData)
+            )
+          );
+
+        for (const row of matchingRows) {
+          const raw = (row.rawPresenca as any) || {};
+          const updatedRaw = { ...raw, status: presencaStatus };
+          await db
+            .update(schema.presencas)
+            .set({ status: presencaStatus, rawPresenca: updatedRaw })
+            .where(eq(schema.presencas.id, row.id));
+          updatedPresencasCount++;
+        }
+
+        if (matchingRows.length === 0) {
+          const updated = await db
+            .update(schema.presencas)
+            .set({ status: presencaStatus })
+            .where(
+              and(
+                eq(schema.presencas.alunoId, cleanAlunoId),
+                eq(schema.presencas.data, cleanData)
+              )
+            )
+            .returning();
+          updatedPresencasCount += updated.length;
+        }
+
+        // Synchronize in checkins table
+        const chkId = `chk-aluno-${cleanAlunoId}-${cleanData}`;
+        await db
+          .update(schema.checkins)
+          .set({ status: checkinStatus })
+          .where(
+            or(
+              eq(schema.checkins.id, chkId),
+              and(
+                eq(schema.checkins.alunoId, cleanAlunoId),
+                like(schema.checkins.dataHora, `${cleanData}%`)
+              )
+            )
+          );
+
+        // Update student's checkins array in alunos table
+        try {
+          const foundStudent = await db.select().from(schema.alunos).where(eq(schema.alunos.id, cleanAlunoId)).limit(1);
+          if (foundStudent.length > 0) {
+            const studentRow = foundStudent[0];
+            const rawSt = ((studentRow.rawStudent as any) || {}) as any;
+            const currentCheckins: string[] = Array.isArray(rawSt.checkins) ? rawSt.checkins : [];
+            let newCheckins = [...currentCheckins];
+            if (isApproved && !newCheckins.includes(cleanData)) {
+              newCheckins.push(cleanData);
+            } else if (!isApproved && newCheckins.includes(cleanData)) {
+              newCheckins = newCheckins.filter((d: string) => d !== cleanData);
+            }
+            const updatedRaw = { ...rawSt, checkins: newCheckins };
+            await db.update(schema.alunos).set({ rawStudent: updatedRaw }).where(eq(schema.alunos.id, cleanAlunoId));
+          }
+        } catch (stErr) {
+          console.warn('Notice updating student checkins on status change:', stErr);
+        }
+      }
+
+      // 3. Update by userId and data if provided (Professors / Instructors)
+      if (userId && data) {
+        const cleanUserId = String(userId).trim();
+        const cleanData = String(data).trim();
+        const matchingRows = await db
+          .select()
+          .from(schema.presencas)
+          .where(
+            and(
+              eq(schema.presencas.userId, cleanUserId),
+              eq(schema.presencas.data, cleanData)
+            )
+          );
+
+        for (const row of matchingRows) {
+          const raw = (row.rawPresenca as any) || {};
+          const updatedRaw = { ...raw, status: presencaStatus };
+          await db
+            .update(schema.presencas)
+            .set({ status: presencaStatus, rawPresenca: updatedRaw })
+            .where(eq(schema.presencas.id, row.id));
+          updatedPresencasCount++;
+        }
+
+        if (matchingRows.length === 0) {
+          const updated = await db
+            .update(schema.presencas)
+            .set({ status: presencaStatus })
+            .where(
+              and(
+                eq(schema.presencas.userId, cleanUserId),
+                eq(schema.presencas.data, cleanData)
+              )
+            )
+            .returning();
+          updatedPresencasCount += updated.length;
+        }
+
+        // Synchronize in checkins table
+        const profCheckinStatus = isApproved ? 'CONFIRMADO' : (isFalta ? 'REJEITADO' : 'PENDENTE');
+        const chkProfId = `chk-prof-${cleanUserId}-${cleanData}`;
+        await db
+          .update(schema.checkins)
+          .set({ status: profCheckinStatus })
+          .where(
+            or(
+              eq(schema.checkins.id, chkProfId),
+              and(
+                eq(schema.checkins.userId, cleanUserId),
+                like(schema.checkins.dataHora, `${cleanData}%`)
+              ),
+              and(
+                eq(schema.checkins.professorId, cleanUserId),
+                like(schema.checkins.dataHora, `${cleanData}%`)
+              )
+            )
+          );
+      }
+    }
+
+    return res.json({
+      success: true,
+      presencaStatus,
+      checkinStatus,
+      updatedPresencasCount,
+    });
+  } catch (err) {
+    console.error('Failed to update presenca status:', err);
+    return res.status(500).json({ success: false, error: 'Failed to update presenca status', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+const handleDeletePresenca = async (req: AuthRequest, res: Response) => {
+  try {
+    let id = (req.query.id || req.body?.id || req.params?.id) as string;
+    if (id === 'delete' && req.query.id) {
+      id = req.query.id as string;
+    }
+    if (!id || id === 'delete') {
+      return res.status(400).json({ success: false, error: 'ID da presença é obrigatório' });
+    }
+
+    const targetId = String(id).trim();
+    let deletedRowsCount = 0;
+
+    if (isDatabaseUrlConfigured) {
+      // Find existing presence details before deletion to check student ID and date
+      const existingPres = await db.select().from(schema.presencas).where(eq(schema.presencas.id, targetId));
+      let targetAlunoId: string | null = null;
+      let targetDate: string | null = null;
+
+      if (existingPres && existingPres.length > 0) {
+        targetAlunoId = existingPres[0].alunoId;
+        targetDate = existingPres[0].data;
+      }
+
+      if (targetId.startsWith('checkin_')) {
+        const realCheckinId = targetId.replace('checkin_', '');
+        const delCheckins = await db.delete(schema.checkins).where(eq(schema.checkins.id, realCheckinId)).returning();
+        deletedRowsCount += delCheckins.length;
+
+        const delPres = await db.delete(schema.presencas).where(eq(schema.presencas.id, targetId)).returning();
+        deletedRowsCount += delPres.length;
+      } else {
+        const delPres = await db.delete(schema.presencas).where(eq(schema.presencas.id, targetId)).returning();
+        deletedRowsCount += delPres.length;
+      }
+
+      if (deletedRowsCount === 0) {
+        return res.status(404).json({
+          success: false,
+          code: 'PRESENCA_NOT_FOUND',
+          error: 'Registro de presença não encontrado no Cloud SQL.',
+        });
+      }
+
+      // Safe synchronization of rawStudent.checkins:
+      // Only remove the date from student.checkins if NO OTHER confirmed presence exists for that student on that date
+      if (targetAlunoId && targetDate) {
+        try {
+          const strAlunoId = String(targetAlunoId);
+          const strDate = String(targetDate);
+
+          const remainingPres = await db.select().from(schema.presencas).where(
+            and(
+              eq(schema.presencas.alunoId, strAlunoId),
+              eq(schema.presencas.data, strDate)
+            )
+          );
+
+          const remainingCheckins = await db.select().from(schema.checkins).where(
+            eq(schema.checkins.alunoId, strAlunoId)
+          );
+
+          const hasOtherValidRecord =
+            remainingPres.some((p: any) => p.status === 'confirmada' || p.status === 'confirmado' || !p.status) ||
+            remainingCheckins.some((c: any) => {
+              const cDate = c.dataHora ? String(c.dataHora).slice(0, 10) : ((c.rawCheckin as any)?.data || '');
+              return cDate === strDate && (c.status === 'confirmado' || c.status === 'confirmada');
+            });
+
+          if (!hasOtherValidRecord) {
+            const studentRows = await db.select().from(schema.alunos).where(eq(schema.alunos.id, strAlunoId));
+            if (studentRows && studentRows.length > 0) {
+              const sRow = studentRows[0];
+              const rawObj = (sRow.rawStudent as any) || {};
+              const currentCheckins: string[] = Array.isArray(rawObj.checkins) ? rawObj.checkins : [];
+              if (currentCheckins.includes(strDate)) {
+                const updatedCheckins = currentCheckins.filter((d: string) => d !== strDate);
+                const updatedRawStudent = { ...rawObj, checkins: updatedCheckins };
+                await db.update(schema.alunos).set({ rawStudent: updatedRawStudent }).where(eq(schema.alunos.id, strAlunoId));
+              }
+            }
+          }
+        } catch (syncErr) {
+          console.warn('Non-fatal error updating student checkins array after deletion:', syncErr);
+        }
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Presença removida com sucesso',
+      deletedId: targetId,
+    });
+  } catch (err) {
+    console.error('Failed to delete presenca:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to delete presenca',
+      details: err instanceof Error ? err.message : String(err),
+    });
+  }
+};
+
+router.delete('/presencas/delete', requireAdmin, handleDeletePresenca);
+router.post('/presencas/delete', requireAdmin, handleDeletePresenca);
+router.get('/presencas/delete', requireAdmin, handleDeletePresenca);
+router.delete('/presencas/:id', requireAdmin, handleDeletePresenca);
+
+
+// --- 6. GOOGLE CONTACTS & CALENDAR INTEGRATION ENDPOINTS ---
+router.get('/contacts/sync-db', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user?.uid;
+  if (!uid) return res.status(401).json({ error: 'Unauthorized' });
+
+  try {
+    const list = await db.select().from(schema.contacts).where(eq(schema.contacts.userId, uid));
+    res.json({ success: true, contacts: list });
+  } catch (error) {
+    res.status(500).json({ error: 'Database query failed' });
+  }
+});
+
+router.post('/contacts/add', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user?.uid;
+  if (!uid) return res.status(401).json({ error: 'Unauthorized' });
+
+  const googleToken = req.headers['x-google-token'] as string;
+  if (!googleToken) return res.status(400).json({ error: 'Missing x-google-token header' });
+
+  const { fullName, email, phoneNumber, relationship, notes } = req.body;
+  if (!fullName) return res.status(400).json({ error: 'Full name is required' });
+
+  try {
+    const googlePayload = {
+      names: [{ givenName: fullName }],
+      emailAddresses: email ? [{ value: email }] : [],
+      phoneNumbers: phoneNumber ? [{ value: phoneNumber }] : [],
+      biographies: [{ value: `Relacionamento: ${relationship || 'Aluno'}. Observações: ${notes || ''}` }],
+    };
+
+    const googleRes = await fetch('https://people.googleapis.com/v1/people:createContact', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${googleToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(googlePayload),
+    });
+
+    if (!googleRes.ok) {
+      const errText = await googleRes.text();
+      throw new Error(`Google People API error: ${errText}`);
+    }
+
+    const googleContactData = await googleRes.json();
+    const googleContactId = googleContactData.resourceName || null;
+
+    const result = await db.insert(schema.contacts)
+      .values({
+        userId: uid,
+        googleContactId,
+        fullName,
+        email: email || null,
+        phoneNumber: phoneNumber || null,
+        relationship: relationship || null,
+        notes: notes || null,
+      })
+      .returning();
+
+    res.json({ success: true, contact: result[0] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to create contact', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/calendar/sync-db', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user?.uid;
+  if (!uid) return res.status(401).json({ error: 'Unauthorized' });
+
+  try {
+    const events = await db.select().from(schema.calendarEvents).where(eq(schema.calendarEvents.userId, uid));
+    res.json({ success: true, events });
+  } catch (error) {
+    res.status(500).json({ error: 'Database query failed' });
+  }
+});
+
+router.post('/calendar/add', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user?.uid;
+  if (!uid) return res.status(401).json({ error: 'Unauthorized' });
+
+  const googleToken = req.headers['x-google-token'] as string;
+  if (!googleToken) return res.status(400).json({ error: 'Missing x-google-token header' });
+
+  const { title, description, startTime, endTime, location, includeMeet } = req.body;
+  if (!title || !startTime || !endTime) {
+    return res.status(400).json({ error: 'Title, startTime, and endTime are required' });
+  }
+
+  try {
+    const googlePayload: any = {
+      summary: title,
+      description: description || '',
+      location: location || '',
+      start: { dateTime: new Date(startTime).toISOString() },
+      end: { dateTime: new Date(endTime).toISOString() },
+    };
+
+    if (includeMeet) {
+      googlePayload.conferenceData = {
+        createRequest: {
+          requestId: `arena-meet-${Date.now()}`,
+          conferenceSolutionKey: { type: 'hangoutsMeet' },
+        },
+      };
+    }
+
+    const calendarUrl = includeMeet
+      ? 'https://www.googleapis.com/calendar/v3/calendars/primary/events?conferenceDataVersion=1'
+      : 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+
+    const googleRes = await fetch(calendarUrl, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${googleToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(googlePayload),
+    });
+
+    if (!googleRes.ok) {
+      const errText = await googleRes.text();
+      throw new Error(`Google Calendar API error: ${errText}`);
+    }
+
+    const googleEventData = await googleRes.json();
+    const googleEventId = googleEventData.id || null;
+    const hangoutLink = googleEventData.hangoutLink || googleEventData.conferenceData?.entryPoints?.[0]?.uri || null;
+
+    const result = await db.insert(schema.calendarEvents)
+      .values({
+        userId: uid,
+        googleEventId,
+        title,
+        description: description ? (hangoutLink ? `${description}\n\n📹 Link Google Meet: ${hangoutLink}` : description) : (hangoutLink ? `📹 Link Google Meet: ${hangoutLink}` : null),
+        startTime: new Date(startTime),
+        endTime: new Date(endTime),
+        location: location || null,
+      })
+      .returning();
+
+    res.json({ success: true, event: result[0], hangoutLink, googleEventData });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to create calendar event', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/meet/create-space', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user?.uid;
+  if (!uid) return res.status(401).json({ error: 'Unauthorized' });
+
+  const googleToken = req.headers['x-google-token'] as string;
+  if (!googleToken) return res.status(400).json({ error: 'Missing x-google-token header' });
+
+  try {
+    const meetRes = await fetch('https://meet.googleapis.com/v2/spaces', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${googleToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({}),
+    });
+
+    if (!meetRes.ok) {
+      const now = new Date();
+      const end = new Date(now.getTime() + 60 * 60 * 1000);
+      const calendarPayload = {
+        summary: req.body?.title || 'Sala de Aula Virtual — Arena do Competidor',
+        description: 'Reunião de aula / treino virtual no Google Meet',
+        start: { dateTime: now.toISOString() },
+        end: { dateTime: end.toISOString() },
+        conferenceData: {
+          createRequest: {
+            requestId: `arena-meet-${Date.now()}`,
+            conferenceSolutionKey: { type: 'hangoutsMeet' },
+          },
+        },
+      };
+
+      const calRes = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events?conferenceDataVersion=1', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${googleToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(calendarPayload),
+      });
+
+      if (!calRes.ok) throw new Error('Fallback Calendar Meet creation failed');
+
+      const calData = await calRes.json();
+      const hangoutLink = calData.hangoutLink || calData.conferenceData?.entryPoints?.[0]?.uri;
+      return res.json({
+        success: true,
+        meetingUri: hangoutLink,
+        name: calData.id,
+        fallback: true,
+      });
+    }
+
+    const meetData = await meetRes.json();
+    res.json({
+      success: true,
+      meetingUri: meetData.meetingUri || `https://meet.google.com/${meetData.meetingCode || ''}`,
+      name: meetData.name,
+      meetData,
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to create Google Meet space', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// --- 7. GOOGLE DRIVE INTEGRATION ENDPOINTS ---
+router.get('/drive/files', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user?.uid;
+  if (!uid) return res.status(401).json({ error: 'Unauthorized' });
+
+  const googleToken = req.headers['x-google-token'] as string;
+  if (!googleToken) return res.status(400).json({ error: 'Missing x-google-token header' });
+
+  try {
+    const driveRes = await fetch(
+      'https://www.googleapis.com/drive/v3/files?pageSize=40&fields=files(id,name,mimeType,thumbnailLink,webViewLink,webContentLink,createdTime,size,iconLink,shared)&orderBy=createdTime%20desc',
+      {
+        headers: {
+          'Authorization': `Bearer ${googleToken}`,
+        },
+      }
+    );
+
+    if (!driveRes.ok) {
+      const errText = await driveRes.text();
+      throw new Error(`Google Drive API error: ${errText}`);
+    }
+
+    const data = await driveRes.json();
+    res.json({ success: true, files: data.files || [] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch Drive files', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/drive/upload', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user?.uid;
+  if (!uid) return res.status(401).json({ error: 'Unauthorized' });
+
+  const googleToken = req.headers['x-google-token'] as string;
+  if (!googleToken) return res.status(400).json({ error: 'Missing x-google-token header' });
+
+  const { fileName, fileType, fileData } = req.body;
+  if (!fileName || !fileData) {
+    return res.status(400).json({ error: 'fileName and fileData (base64) are required' });
+  }
+
+  try {
+    const mimeType = fileType || 'application/octet-stream';
+    const metadata = {
+      name: fileName,
+      mimeType,
+    };
+
+    const base64Data = fileData.includes(',') ? fileData.split(',')[1] : fileData;
+    const buffer = Buffer.from(base64Data, 'base64');
+
+    const boundary = '-------ACBJJDriveBoundary' + Date.now();
+    const delimiter = `\r\n--${boundary}\r\n`;
+    const closeDelimiter = `\r\n--${boundary}--`;
+
+    const multipartRequestBody = Buffer.concat([
+      Buffer.from(
+        delimiter +
+          'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+          JSON.stringify(metadata) +
+          delimiter +
+          `Content-Type: ${mimeType}\r\n` +
+          'Content-Transfer-Encoding: base64\r\n\r\n'
+      ),
+      Buffer.from(buffer.toString('base64')),
+      Buffer.from(closeDelimiter),
+    ]);
+
+    const uploadRes = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink,webContentLink,createdTime,size',
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${googleToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartRequestBody,
+      }
+    );
+
+    if (!uploadRes.ok) {
+      const errText = await uploadRes.text();
+      throw new Error(`Google Drive Upload API error: ${errText}`);
+    }
+
+    const uploadedFile = await uploadRes.json();
+    res.json({ success: true, file: uploadedFile });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to upload file to Google Drive', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.delete('/drive/files/:fileId', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user?.uid;
+  if (!uid) return res.status(401).json({ error: 'Unauthorized' });
+
+  const googleToken = req.headers['x-google-token'] as string;
+  if (!googleToken) return res.status(400).json({ error: 'Missing x-google-token header' });
+
+  const { fileId } = req.params;
+  if (!fileId) return res.status(400).json({ error: 'File ID is required' });
+
+  try {
+    const deleteRes = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+      method: 'DELETE',
+      headers: {
+        'Authorization': `Bearer ${googleToken}`,
+      },
+    });
+
+    if (!deleteRes.ok && deleteRes.status !== 204) {
+      const errText = await deleteRes.text();
+      throw new Error(`Google Drive Delete error: ${errText}`);
+    }
+
+    res.json({ success: true, deletedFileId: fileId });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete file from Google Drive', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+function generateSecureId(prefix = 'id'): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
+}
+
+function isStudentBelongingToInstructor(studentRaw: any, user: any): boolean {
+  if (!studentRaw || !user) return false;
+  const authUid = String(user.uid || user.id || '').trim();
+  const authNumId = Number(user.id || user.uid);
+  const authName = String(user.name || '').trim().toLowerCase();
+
+  const profRespId = studentRaw.professorResponsavelId !== undefined && studentRaw.professorResponsavelId !== null ? String(studentRaw.professorResponsavelId).trim() : '';
+  const profId = studentRaw.professorId !== undefined && studentRaw.professorId !== null ? String(studentRaw.professorId).trim() : '';
+  const profRespName = String(studentRaw.professorResponsavelNome || studentRaw.professor || '').trim().toLowerCase();
+
+  if (profRespId && (profRespId === authUid || (!isNaN(authNumId) && profRespId === String(authNumId)))) {
+    return true;
+  }
+  if (profId && (profId === authUid || (!isNaN(authNumId) && profId === String(authNumId)))) {
+    return true;
+  }
+  if (authName && profRespName) {
+    const cleanP = profRespName.replace(/^(prof\.|professor|mestre|instrutor)\s+/i, '').trim();
+    const cleanU = authName.replace(/^(prof\.|professor|mestre|instrutor)\s+/i, '').trim();
+    if (cleanP === cleanU || cleanP.includes(cleanU) || cleanU.includes(cleanP)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// --- PROVAS TEÓRICAS (EXAMS) ENDPOINTS ---
+router.get('/exams', async (req: Request, res: Response) => {
+  try {
+    const records = await db.select().from(schema.provasEnviadas);
+    const exams = records.map((r) => (r.rawProva as any) || r);
+    res.json({ success: true, exams });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch exams', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    // Explicit Role Check: Instructors are FORBIDDEN from creating or editing exams
+    if (req.user?.tipo === 'instrutor') {
+      return res.status(403).json({ error: 'Forbidden: Instrutores não podem criar ou editar provas teóricas', code: 'FORBIDDEN' });
+    }
+
+    const examData = req.body;
+    if (!examData || !examData.tituloProva) {
+      return res.status(400).json({ error: 'Exam title (tituloProva) is required' });
+    }
+
+    const id = examData.id && String(examData.id).length > 3
+      ? String(examData.id)
+      : generateSecureId('exam');
+
+    const fullExam = {
+      ...examData,
+      id,
+      respostas: examData.respostas || {},
+      notas: examData.notas || {},
+      enviadoPor: req.user?.name || examData.enviadoPor || 'Professor',
+      professorId: req.user?.uid || examData.professorId,
+    };
+
+    await db.insert(schema.provasEnviadas)
+      .values({
+        id,
+        alunoId: fullExam.alunoId ? String(fullExam.alunoId) : 'todos',
+        userNome: fullExam.enviadoPor || 'Professor',
+        modulo: fullExam.tituloProva || 'Prova',
+        nota: JSON.stringify(fullExam.notas || {}),
+        status: fullExam.tipo || 'objetiva',
+        rawProva: fullExam,
+      })
+      .onConflictDoUpdate({
+        target: schema.provasEnviadas.id,
+        set: {
+          alunoId: fullExam.alunoId ? String(fullExam.alunoId) : 'todos',
+          userNome: fullExam.enviadoPor || 'Professor',
+          modulo: fullExam.tituloProva || 'Prova',
+          nota: JSON.stringify(fullExam.notas || {}),
+          status: fullExam.tipo || 'objetiva',
+          rawProva: fullExam,
+        },
+      });
+
+    res.json({ success: true, exam: fullExam });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save exam', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/exams/submit', async (req: Request, res: Response) => {
+  try {
+    const { examId, alunoId, respostas } = req.body;
+    if (!examId || !alunoId || !respostas) {
+      return res.status(400).json({ error: 'examId, alunoId, and respostas are required' });
+    }
+
+    const idStr = String(examId);
+    const existing = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
+    if (!existing || existing.length === 0) {
+      return res.status(404).json({ error: 'Exam not found' });
+    }
+
+    const record = existing[0];
+    const rawExam: any = (record.rawProva as any) || {};
+    const updatedRespostas = {
+      ...(rawExam.respostas || {}),
+      [alunoId]: respostas,
+    };
+
+    const updatedNotas = { ...(rawExam.notas || {}) };
+    if (rawExam.tipo === 'objetiva' && Array.isArray(rawExam.questoes)) {
+      let totalPts = 0;
+      const numQuestions = rawExam.questoes.length;
+      const ptsPerQuestion = rawExam.pontuacaoTotal ? rawExam.pontuacaoTotal / numQuestions : 10 / numQuestions;
+
+      rawExam.questoes.forEach((q: any, idx: number) => {
+        const studentAns = respostas[idx] || respostas[String(idx)];
+        if (studentAns && q.respostaCorreta && String(studentAns).trim().toUpperCase() === String(q.respostaCorreta).trim().toUpperCase()) {
+          totalPts += ptsPerQuestion;
+        }
+      });
+      updatedNotas[alunoId] = Math.round(totalPts * 100) / 100;
+    }
+
+    const updatedExam = {
+      ...rawExam,
+      respostas: updatedRespostas,
+      notas: updatedNotas,
+    };
+
+    await db.update(schema.provasEnviadas)
+      .set({
+        nota: JSON.stringify(updatedNotas),
+        rawProva: updatedExam,
+      })
+      .where(eq(schema.provasEnviadas.id, idStr));
+
+    res.json({ success: true, exam: updatedExam });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to submit exam answers', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/exams/grade', requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    // Explicit Role Check: Instructors are FORBIDDEN from correcting or grading exams
+    if (req.user?.tipo === 'instrutor') {
+      return res.status(403).json({ error: 'Forbidden: Instrutores não podem corrigir provas ou lançar notas teóricas', code: 'FORBIDDEN' });
+    }
+
+    const { examId, alunoId, nota } = req.body;
+    if (!examId || !alunoId || nota === undefined) {
+      return res.status(400).json({ error: 'examId, alunoId, and nota are required' });
+    }
+
+    const idStr = String(examId);
+    const existing = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
+    if (!existing || existing.length === 0) {
+      return res.status(404).json({ error: 'Exam not found' });
+    }
+
+    const record = existing[0];
+    const rawExam: any = (record.rawProva as any) || {};
+    const updatedNotas = {
+      ...(rawExam.notas || {}),
+      [alunoId]: Number(nota),
+    };
+
+    const updatedExam = {
+      ...rawExam,
+      notas: updatedNotas,
+    };
+
+    await db.update(schema.provasEnviadas)
+      .set({
+        nota: JSON.stringify(updatedNotas),
+        rawProva: updatedExam,
+      })
+      .where(eq(schema.provasEnviadas.id, idStr));
+
+    res.json({ success: true, exam: updatedExam });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to grade exam', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.delete('/exams/:id', requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    // Explicit Role Check: Instructors are FORBIDDEN from deleting exams
+    if (req.user?.tipo === 'instrutor') {
+      return res.status(403).json({ error: 'Forbidden: Instrutores não podem excluir provas', code: 'FORBIDDEN' });
+    }
+
+    const { id } = req.params;
+    await db.delete(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, String(id)));
+    res.json({ success: true, id });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete exam', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// --- AVALIAÇÕES PERIÓDICAS (EVALUATIONS) ENDPOINTS ---
+router.get('/evaluations', async (req: Request, res: Response) => {
+  try {
+    const records = await db.select().from(schema.studentEvaluations);
+    const evaluations = records.map((r) => (r.rawEvaluation as any) || r);
+    res.json({ success: true, evaluations });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch evaluations', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/evaluations/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const records = await db.select().from(schema.studentEvaluations).where(eq(schema.studentEvaluations.id, String(id)));
+    if (!records || records.length === 0) {
+      return res.status(404).json({ error: 'Evaluation not found' });
+    }
+    const evalData = (records[0].rawEvaluation as any) || records[0];
+    res.json({ success: true, evaluation: evalData });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch evaluation', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/evaluations/save', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const evalData = req.body;
+    if (!evalData || (!evalData.alunoId && !evalData.alunoNome)) {
+      return res.status(400).json({ error: 'Evaluation student data is required' });
+    }
+
+    const authUser = req.user;
+    if (!authUser) {
+      return res.status(401).json({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
+    }
+
+    const authUid = String(authUser.uid || authUser.id || '').trim();
+    const authName = String(authUser.name || '').trim();
+    const authTipo = String(authUser.tipo || '').trim();
+    const isInstructorUser = authTipo === 'instrutor';
+    const isAdminUser = isStrictAdmin(authUser);
+    const isAllowedRole = isAdminUser || ['admin', 'professor', 'instrutor'].includes(authTipo);
+
+    if (!isAllowedRole) {
+      return res.status(403).json({ error: 'Forbidden: Perfil não autorizado para registrar avaliações', code: 'FORBIDDEN' });
+    }
+
+    // Validation: Instructor can ONLY evaluate their own assigned students
+    if (isInstructorUser) {
+      const alunoId = evalData.alunoId ? String(evalData.alunoId) : null;
+      let matchedStudent: any = null;
+
+      if (alunoId) {
+        const found = await db.select().from(schema.alunos).where(eq(schema.alunos.id, alunoId)).limit(1);
+        if (found.length > 0) {
+          matchedStudent = (found[0].rawStudent as any) || found[0];
+        }
+      }
+
+      if (matchedStudent) {
+        const belongs = isStudentBelongingToInstructor(matchedStudent, authUser);
+        if (!belongs) {
+          return res.status(403).json({
+            error: 'Forbidden: O instrutor só possui permissão para avaliar seus próprios alunos vinculados',
+            code: 'FORBIDDEN_STUDENT_NOT_ASSIGNED',
+          });
+        }
+      }
+    }
+
+    // Check if evaluation already exists for this (alunoId, cicloId) to prevent duplicate records
+    const alunoIdStr = evalData.alunoId ? String(evalData.alunoId) : null;
+    const cicloIdStr = evalData.cicloId ? String(evalData.cicloId) : null;
+
+    let existingRecord: any = null;
+    if (alunoIdStr && cicloIdStr) {
+      const foundExisting = await db
+        .select()
+        .from(schema.studentEvaluations)
+        .where(
+          and(
+            eq(schema.studentEvaluations.alunoId, alunoIdStr),
+            eq(schema.studentEvaluations.cicloId, cicloIdStr)
+          )
+        )
+        .limit(1);
+
+      if (foundExisting.length > 0) {
+        existingRecord = (foundExisting[0].rawEvaluation as any) || foundExisting[0];
+      }
+    }
+
+    // Determine ID to use (preserve existing ID if already exists for this student+cycle)
+    const id = existingRecord?.id || (evalData.id && String(evalData.id).length > 3 ? String(evalData.id) : generateSecureId('eval'));
+
+    // Check if the cycle is archived / encerrado
+    if (cicloIdStr) {
+      const cycleRow = await db.select().from(schema.evaluationCycles).where(eq(schema.evaluationCycles.id, cicloIdStr)).limit(1);
+      if (cycleRow.length > 0) {
+        const rawCycle: any = (cycleRow[0].rawCycle as any) || cycleRow[0];
+        if (rawCycle.status === 'encerrado' || rawCycle.encerrado === true) {
+          if (!isAdminUser) {
+            return res.status(403).json({
+              error: 'Forbidden: Ciclo encerrado/arquivado. Avaliações não podem ser modificadas por instrutores ou professores.',
+              code: 'CYCLE_ARCHIVED_READ_ONLY',
+            });
+          }
+        }
+      }
+    }
+
+    // Real backend authorship enforcement
+    const professorId = isInstructorUser
+      ? authUid
+      : (evalData.professorId ? String(evalData.professorId) : authUid);
+
+    const professorNome = isInstructorUser
+      ? authName
+      : (evalData.professorNome || authName || 'Professor');
+
+    // Merge existing criteria grades with incoming
+    const existingNotas = existingRecord?.notas || {};
+    const mergedNotas = { ...existingNotas, ...(evalData.notas || {}) };
+
+    // Automatic Teoria & Conceitos: Instructor CANNOT forge or manually invent it
+    const teoriaConceitosNota = isInstructorUser
+      ? (existingRecord?.teoriaConceitosNota ?? (evalData.teoriaConceitosNota !== undefined ? evalData.teoriaConceitosNota : undefined))
+      : (evalData.teoriaConceitosNota !== undefined ? evalData.teoriaConceitosNota : existingRecord?.teoriaConceitosNota);
+
+    const isPartial = isInstructorUser ? true : Boolean(evalData.avaliacaoParcial ?? false);
+
+    const fullEval = {
+      ...(existingRecord || {}),
+      ...evalData,
+      id,
+      alunoId: evalData.alunoId,
+      cicloId: evalData.cicloId,
+      professorId,
+      professorNome,
+      createdById: existingRecord?.createdById || authUid,
+      createdByName: existingRecord?.createdByName || authName,
+      createdByType: existingRecord?.createdByType || authTipo,
+      updatedById: authUid,
+      updatedByName: authName,
+      updatedByType: authTipo,
+      avaliacaoParcial: isPartial,
+      tipoAvaliacao: isPartial ? 'parcial' : 'final',
+      notas: mergedNotas,
+      teoriaConceitosNota,
+      createdAt: existingRecord?.createdAt || evalData.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await db.insert(schema.studentEvaluations)
+      .values({
+        id,
+        alunoId: fullEval.alunoId ? String(fullEval.alunoId) : null,
+        cicloId: fullEval.cicloId ? String(fullEval.cicloId) : null,
+        professorId: fullEval.professorId ? String(fullEval.professorId) : null,
+        professorNome: fullEval.professorNome || null,
+        notas: fullEval.notas || {},
+        mediaFinal: fullEval.mediaFinal !== undefined ? String(fullEval.mediaFinal) : '0',
+        frequenciaPercent: fullEval.frequenciaPercent !== undefined ? String(fullEval.frequenciaPercent) : '0',
+        notaTeorica: fullEval.teoriaConceitosNota !== undefined && fullEval.teoriaConceitosNota !== null ? String(fullEval.teoriaConceitosNota) : null,
+        status: fullEval.aprovado ? 'aprovado' : 'reprovado',
+        aprovado: Boolean(fullEval.aprovado),
+        observacoes: fullEval.observacoes || null,
+        dataAvaliacao: fullEval.dataAvaliacao || new Date().toISOString(),
+        rawEvaluation: fullEval,
+        createdAt: fullEval.createdAt,
+        updatedAt: fullEval.updatedAt,
+      })
+      .onConflictDoUpdate({
+        target: schema.studentEvaluations.id,
+        set: {
+          alunoId: fullEval.alunoId ? String(fullEval.alunoId) : null,
+          cicloId: fullEval.cicloId ? String(fullEval.cicloId) : null,
+          professorId: fullEval.professorId ? String(fullEval.professorId) : null,
+          professorNome: fullEval.professorNome || null,
+          notas: fullEval.notas || {},
+          mediaFinal: fullEval.mediaFinal !== undefined ? String(fullEval.mediaFinal) : '0',
+          frequenciaPercent: fullEval.frequenciaPercent !== undefined ? String(fullEval.frequenciaPercent) : '0',
+          notaTeorica: fullEval.teoriaConceitosNota !== undefined && fullEval.teoriaConceitosNota !== null ? String(fullEval.teoriaConceitosNota) : null,
+          status: fullEval.aprovado ? 'aprovado' : 'reprovado',
+          aprovado: Boolean(fullEval.aprovado),
+          observacoes: fullEval.observacoes || null,
+          dataAvaliacao: fullEval.dataAvaliacao || new Date().toISOString(),
+          rawEvaluation: fullEval,
+          updatedAt: fullEval.updatedAt,
+        },
+      });
+
+    res.json({ success: true, evaluation: fullEval });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save evaluation', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/evaluations/status', requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    // Explicit Role Check: Instructors CANNOT approve or homologate final evaluation status
+    if (req.user?.tipo === 'instrutor') {
+      return res.status(403).json({
+        error: 'Forbidden: Instrutores não possuem permissão para alterar o status final de aprovação da avaliação',
+        code: 'FORBIDDEN',
+      });
+    }
+
+    const { id, aprovado, status, observacoes } = req.body;
+    if (!id) {
+      return res.status(400).json({ error: 'Evaluation ID is required' });
+    }
+
+    const idStr = String(id);
+    const existing = await db.select().from(schema.studentEvaluations).where(eq(schema.studentEvaluations.id, idStr));
+    if (!existing || existing.length === 0) {
+      return res.status(404).json({ error: 'Evaluation not found' });
+    }
+
+    const raw: any = (existing[0].rawEvaluation as any) || {};
+    const updatedEval = {
+      ...raw,
+      aprovado: aprovado !== undefined ? Boolean(aprovado) : raw.aprovado,
+      status: status || (aprovado ? 'aprovado' : 'reprovado'),
+      observacoes: observacoes !== undefined ? observacoes : raw.observacoes,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await db.update(schema.studentEvaluations)
+      .set({
+        aprovado: updatedEval.aprovado,
+        status: updatedEval.status,
+        observacoes: updatedEval.observacoes,
+        rawEvaluation: updatedEval,
+        updatedAt: updatedEval.updatedAt,
+      })
+      .where(eq(schema.studentEvaluations.id, idStr));
+
+    res.json({ success: true, evaluation: updatedEval });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to update evaluation status', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.delete('/evaluations/:id', requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    // Explicit Role Check: Instructors CANNOT delete evaluations
+    if (req.user?.tipo === 'instrutor') {
+      return res.status(403).json({
+        error: 'Forbidden: Instrutores não possuem permissão para excluir avaliações',
+        code: 'FORBIDDEN',
+      });
+    }
+
+    const { id } = req.params;
+    await db.delete(schema.studentEvaluations).where(eq(schema.studentEvaluations.id, String(id)));
+    res.json({ success: true, id });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete evaluation', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// --- CICLOS DE AVALIAÇÃO (EVALUATION CYCLES) ENDPOINTS ---
+router.get('/evaluation-cycles', async (req: Request, res: Response) => {
+  try {
+    const records = await db.select().from(schema.evaluationCycles);
+    const cycles = records.map((r) => (r.rawCycle as any) || r);
+    res.json({ success: true, cycles });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch evaluation cycles', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/evaluation-cycles/save', requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const cycleData = req.body;
+    if (!cycleData || !cycleData.nome) {
+      return res.status(400).json({ error: 'Cycle name (nome) is required' });
+    }
+
+    const id = cycleData.id && String(cycleData.id).length > 2
+      ? String(cycleData.id)
+      : generateSecureId('cycle');
+
+    const fullCycle = {
+      ...cycleData,
+      id,
+      createdAt: cycleData.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await db.insert(schema.evaluationCycles)
+      .values({
+        id,
+        nome: fullCycle.nome,
+        descricao: fullCycle.descricao || null,
+        semestre: fullCycle.semestre || null,
+        dataInicio: fullCycle.dataInicio || fullCycle.data_inicio || null,
+        dataFim: fullCycle.dataFim || fullCycle.data_fim || null,
+        status: fullCycle.status || 'ativo',
+        encerrado: fullCycle.status === 'encerrado' || fullCycle.encerrado === true,
+        criadoPor: fullCycle.criadoPor || null,
+        rawCycle: fullCycle,
+        createdAt: fullCycle.createdAt,
+        updatedAt: fullCycle.updatedAt,
+      })
+      .onConflictDoUpdate({
+        target: schema.evaluationCycles.id,
+        set: {
+          nome: fullCycle.nome,
+          descricao: fullCycle.descricao || null,
+          semestre: fullCycle.semestre || null,
+          dataInicio: fullCycle.dataInicio || fullCycle.data_inicio || null,
+          dataFim: fullCycle.dataFim || fullCycle.data_fim || null,
+          status: fullCycle.status || 'ativo',
+          encerrado: fullCycle.status === 'encerrado' || fullCycle.encerrado === true,
+          criadoPor: fullCycle.criadoPor || null,
+          rawCycle: fullCycle,
+          updatedAt: fullCycle.updatedAt,
+        },
+      });
+
+    res.json({ success: true, cycle: fullCycle });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save evaluation cycle', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/evaluation-cycles/status', requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id, status, encerradoPor } = req.body;
+    if (!id) {
+      return res.status(400).json({ error: 'Cycle ID is required' });
+    }
+
+    const idStr = String(id);
+    const existing = await db.select().from(schema.evaluationCycles).where(eq(schema.evaluationCycles.id, idStr));
+    if (!existing || existing.length === 0) {
+      return res.status(404).json({ error: 'Cycle not found' });
+    }
+
+    const raw: any = (existing[0].rawCycle as any) || {};
+    const isEncerrado = status === 'encerrado';
+    const updatedCycle = {
+      ...raw,
+      status: status || raw.status,
+      encerrado: isEncerrado,
+      dataEncerramento: isEncerrado ? new Date().toISOString() : raw.dataEncerramento,
+      encerradoPor: encerradoPor || raw.encerradoPor,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await db.update(schema.evaluationCycles)
+      .set({
+        status: updatedCycle.status,
+        encerrado: isEncerrado,
+        rawCycle: updatedCycle,
+        updatedAt: updatedCycle.updatedAt,
+      })
+      .where(eq(schema.evaluationCycles.id, idStr));
+
+    res.json({ success: true, cycle: updatedCycle });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to update evaluation cycle status', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.delete('/evaluation-cycles/:id', requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    await db.delete(schema.evaluationCycles).where(eq(schema.evaluationCycles.id, String(id)));
+    res.json({ success: true, id });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete evaluation cycle', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// --- CONFIGURAÇÕES DE AVALIAÇÃO (EVALUATION SETTINGS) ENDPOINTS ---
+router.get('/evaluation-settings', async (req: Request, res: Response) => {
+  try {
+    const records = await db.select().from(schema.evaluationSettings);
+    if (!records || records.length === 0) {
+      return res.json({
+        success: true,
+        settings: {
+          notaMinima: 7.0,
+          frequenciaMinima: 75,
+          criterios: [
+            { id: 'tecnica', nome: 'Média Técnica & Posições', peso: 1, descricao: 'Avaliação de domínio técnico e execução das posições' },
+            { id: 'defesa', nome: 'Defesa Pessoal & Tática', peso: 1, descricao: 'Conhecimento de saídas e contra-ataques fundamentais' },
+            { id: 'desenvolvimento', nome: 'Desenvolvimento & Postura', peso: 1, descricao: 'Evolução constante e atitude no tatame' },
+            { id: 'disciplina', nome: 'Disciplina & Assiduidade', peso: 1, descricao: 'Respeito aos colegas, pontualidade e freqüência' },
+            { id: 'pratica', nome: 'Prática & Sparring / Luta', peso: 1, descricao: 'Desempenho em lutas de treino e aplicação prática' },
+          ],
+        },
+      });
+    }
+    const settings = (records[0].rawSettings as any) || records[0];
+    res.json({ success: true, settings });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch evaluation settings', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/evaluation-settings/save', requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const settingsData = req.body;
+    if (!settingsData) {
+      return res.status(400).json({ error: 'Settings data is required' });
+    }
+
+    const fullSettings = {
+      ...settingsData,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await db.insert(schema.evaluationSettings)
+      .values({
+        id: 'global',
+        notaMinima: String(fullSettings.notaMinima ?? 7.0),
+        frequenciaMinima: String(fullSettings.frequenciaMinima ?? 75),
+        criterios: fullSettings.criterios || [],
+        rawSettings: fullSettings,
+        updatedAt: fullSettings.updatedAt,
+      })
+      .onConflictDoUpdate({
+        target: schema.evaluationSettings.id,
+        set: {
+          notaMinima: String(fullSettings.notaMinima ?? 7.0),
+          frequenciaMinima: String(fullSettings.frequenciaMinima ?? 75),
+          criterios: fullSettings.criterios || [],
+          rawSettings: fullSettings,
+          updatedAt: fullSettings.updatedAt,
+        },
+      });
+
+    res.json({ success: true, settings: fullSettings });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save evaluation settings', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+
+// --- NOTÍCIAS ENDPOINTS ---
+router.get('/noticias', async (req: Request, res: Response) => {
+  try {
+    const records = await db.select().from(schema.noticias);
+    const list = records.map(r => (r.rawNoticia as any) || r);
+    res.json({ success: true, noticias: list });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch noticias', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/noticias/save', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const noticia = req.body.noticia || req.body;
+    if (!noticia || noticia.id === undefined) {
+      return res.status(400).json({ error: 'Noticia data with id is required' });
+    }
+    const idStr = String(noticia.id);
+    const fullObj = { ...noticia, id: noticia.id };
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.noticias)
+        .values({
+          id: idStr,
+          titulo: fullObj.titulo || '',
+          resumo: fullObj.subtitulo || fullObj.resumo || '',
+          conteudo: fullObj.conteudo || '',
+          imagemUrl: fullObj.imagemUrl || fullObj.imagem || '',
+          data: fullObj.data || new Date().toLocaleString('pt-BR'),
+          rawNoticia: fullObj,
+        })
+        .onConflictDoUpdate({
+          target: schema.noticias.id,
+          set: {
+            titulo: fullObj.titulo || '',
+            resumo: fullObj.subtitulo || fullObj.resumo || '',
+            conteudo: fullObj.conteudo || '',
+            imagemUrl: fullObj.imagemUrl || fullObj.imagem || '',
+            data: fullObj.data || new Date().toLocaleString('pt-BR'),
+            rawNoticia: fullObj,
+          }
+        });
+    }
+    res.json({ success: true, noticia: fullObj });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save noticia', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.delete('/noticias/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (isDatabaseUrlConfigured) {
+      await db.delete(schema.noticias).where(eq(schema.noticias.id, String(id)));
+    }
+    res.json({ success: true, id });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete noticia', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// --- VÍDEOS ENDPOINTS ---
+router.get('/videos', async (req: Request, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      const records = await db.select().from(schema.videos);
+      const list = records.map(r => (r.rawVideo as any) || r);
+      return res.json({ success: true, videos: list });
+    }
+    res.json({ success: true, videos: [] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch videos', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/videos/save', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const video = req.body.video || req.body;
+    if (!video || video.id === undefined) {
+      return res.status(400).json({ error: 'Video data with id is required' });
+    }
+    const idStr = String(video.id);
+    const fullObj = { ...video, id: video.id };
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.videos)
+        .values({
+          id: idStr,
+          titulo: fullObj.titulo || '',
+          descricao: fullObj.descricao || '',
+          videoUrl: fullObj.url || fullObj.videoUrl || '',
+          thumbUrl: fullObj.thumbUrl || fullObj.thumbnailUrl || '',
+          categoria: fullObj.categoria || '',
+          rawVideo: fullObj,
+        })
+        .onConflictDoUpdate({
+          target: schema.videos.id,
+          set: {
+            titulo: fullObj.titulo || '',
+            descricao: fullObj.descricao || '',
+            videoUrl: fullObj.url || fullObj.videoUrl || '',
+            thumbUrl: fullObj.thumbUrl || fullObj.thumbnailUrl || '',
+            categoria: fullObj.categoria || '',
+            rawVideo: fullObj,
+          }
+        });
+    }
+    res.json({ success: true, video: fullObj });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save video', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.delete('/videos/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (isDatabaseUrlConfigured) {
+      await db.delete(schema.videos).where(eq(schema.videos.id, String(id)));
+    }
+    res.json({ success: true, id });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete video', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// --- LIVE STREAMS ENDPOINTS ---
+router.get('/live-streams', async (req: Request, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      const records = await db.select().from(schema.liveStreams);
+      const list = records.map(r => (r.rawLive as any) || r);
+      return res.json({ success: true, liveStreams: list });
+    }
+    res.json({ success: true, liveStreams: [] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch live streams', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/live-streams/save', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const liveStream = req.body.liveStream || req.body;
+    if (!liveStream || !liveStream.id) {
+      return res.status(400).json({ error: 'LiveStream data with id is required' });
+    }
+    const idStr = String(liveStream.id);
+    const fullObj = { ...liveStream, id: liveStream.id };
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.liveStreams)
+        .values({
+          id: idStr,
+          titulo: fullObj.titulo || '',
+          descricao: fullObj.descricao || '',
+          streamUrl: fullObj.embedUrl || fullObj.streamUrl || fullObj.url || '',
+          status: fullObj.status || 'agendado',
+          rawLive: fullObj,
+        })
+        .onConflictDoUpdate({
+          target: schema.liveStreams.id,
+          set: {
+            titulo: fullObj.titulo || '',
+            descricao: fullObj.descricao || '',
+            streamUrl: fullObj.embedUrl || fullObj.streamUrl || fullObj.url || '',
+            status: fullObj.status || 'agendado',
+            rawLive: fullObj,
+          }
+        });
+    }
+    res.json({ success: true, liveStream: fullObj });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save live stream', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.delete(['/live-streams/:id', '/live_streams/:id', '/live-streams/delete', '/live_streams/delete'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = req.params.id || req.query.id || req.body?.id;
+    const id = rawId ? String(rawId).trim() : '';
+    if (!id) {
+      return res.status(400).json({ error: 'ID da transmissão ao vivo é obrigatório para exclusão' });
+    }
+    if (isDatabaseUrlConfigured) {
+      await db.delete(schema.liveStreams).where(eq(schema.liveStreams.id, id));
+    }
+    res.json({ success: true, id, message: 'Transmissão excluída permanentemente' });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete live stream', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post(['/live-streams/delete', '/live_streams/delete'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = req.body?.id || req.query?.id;
+    const id = rawId ? String(rawId).trim() : '';
+    if (!id) {
+      return res.status(400).json({ error: 'ID da transmissão ao vivo é obrigatório para exclusão' });
+    }
+    if (isDatabaseUrlConfigured) {
+      await db.delete(schema.liveStreams).where(eq(schema.liveStreams.id, id));
+    }
+    res.json({ success: true, id, message: 'Transmissão excluída permanentemente' });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete live stream', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// --- TERMINAL PRESENÇA LAYOUT CONFIG ENDPOINTS ---
+router.get('/terminal-layout', async (req: Request, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      const records = await db.select().from(schema.systemConfigs).where(eq(schema.systemConfigs.key, 'terminal_presenca_layout'));
+      if (records.length > 0 && records[0].value) {
+        return res.json({ success: true, config: records[0].value });
+      }
+    }
+    res.json({ success: true, config: null });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch terminal layout config', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/terminal-layout/save', async (req: Request, res: Response) => {
+  try {
+    const { config } = req.body || {};
+    if (!config) {
+      return res.status(400).json({ error: 'Config object is required' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.systemConfigs)
+        .values({
+          key: 'terminal_presenca_layout',
+          value: config,
+        })
+        .onConflictDoUpdate({
+          target: schema.systemConfigs.key,
+          set: {
+            value: config,
+            updatedAt: new Date(),
+          },
+        });
+    }
+
+    res.json({ success: true, config });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save terminal layout config', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// --- TURMAS & TRAINING SCHEDULES CRUD ENDPOINTS ---
+router.get(['/training-schedules', '/training_schedules'], async (req: Request, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      const records = await db.select().from(schema.trainingSchedules);
+      const list = records.map(r => (r.rawSchedule as any) || r);
+      return res.json({ success: true, schedules: list, trainingSchedules: list });
+    }
+    res.json({ success: true, schedules: [], trainingSchedules: [] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch training schedules', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+export function isTurmaOwnedByProfessorServer(turmaRecord: any, user: any): boolean {
+  if (!turmaRecord || !user) return false;
+  if (isStrictAdmin(user)) return true;
+  if (user.tipo !== 'professor') return false;
+
+  const raw = (turmaRecord.rawTurma as any) || (turmaRecord.rawSchedule as any) || turmaRecord;
+  const userUid = String(user.uid || user.id || '').trim();
+  const userNameNorm = String(user.name || (user as any)?.nome || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  // 1. Check professorId
+  const profId = turmaRecord.professorId || raw.professorId || turmaRecord.professorResponsavelId || raw.professorResponsavelId;
+  if (profId !== undefined && profId !== null) {
+    const profIdStr = String(profId).trim();
+    if (profIdStr && (profIdStr === userUid || profIdStr === String(user.id))) {
+      return true;
+    }
+  }
+
+  // 2. Fallback name check for legacy records
+  const profName = turmaRecord.professor || raw.professor || raw.professorNome || raw.professorResponsavelNome;
+  const profNameNorm = String(profName || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (userNameNorm && profNameNorm) {
+    if (profNameNorm === userNameNorm) return true;
+    const cleanedT = profNameNorm.replace(/^(prof\.|professor|mestre)\s+/i, '').trim();
+    const cleanedU = userNameNorm.replace(/^(prof\.|professor|mestre)\s+/i, '').trim();
+    if (cleanedT && cleanedU && (cleanedT === cleanedU || cleanedT.includes(cleanedU) || cleanedU.includes(cleanedT))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isTurmaOwnedByInstructorServer(turmaRecord: any, user: any): boolean {
+  if (!turmaRecord || !user) return false;
+  if (isStrictAdmin(user)) return true;
+  if (user.tipo !== 'instrutor') return false;
+
+  const raw = (turmaRecord.rawTurma as any) || (turmaRecord.rawSchedule as any) || turmaRecord;
+  const userUid = String(user.uid || user.id || '').trim();
+  const userNameNorm = String(user.name || (user as any)?.nome || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  // 1. Check instrutorId
+  const instId = turmaRecord.instrutorId || raw.instrutorId || turmaRecord.instrutorResponsavelId || raw.instrutorResponsavelId;
+  if (instId !== undefined && instId !== null) {
+    const instIdStr = String(instId).trim();
+    if (instIdStr && (instIdStr === userUid || instIdStr === String(user.id))) {
+      return true;
+    }
+  }
+
+  // 2. Fallback name check for legacy records
+  const instName = turmaRecord.instrutorNome || raw.instrutorNome || raw.instrutorResponsavelNome || raw.instrutor;
+  const instNameNorm = String(instName || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (userNameNorm && instNameNorm) {
+    if (instNameNorm === userNameNorm) return true;
+    const cleanedT = instNameNorm.replace(/^(instr\.|instrutor)\s+/i, '').trim();
+    const cleanedU = userNameNorm.replace(/^(instr\.|instrutor)\s+/i, '').trim();
+    if (cleanedT && cleanedU && (cleanedT === cleanedU || cleanedT.includes(cleanedU) || cleanedU.includes(cleanedT))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function canUserManageTurmaServer(turmaRecord: any, user: any): boolean {
+  if (!turmaRecord || !user) return false;
+  if (isStrictAdmin(user)) return true;
+  if (user.tipo === 'professor') return isTurmaOwnedByProfessorServer(turmaRecord, user);
+  if (user.tipo === 'instrutor') return isTurmaOwnedByInstructorServer(turmaRecord, user);
+  return false;
+}
+
+router.post(['/training-schedules/save', '/training_schedules/save'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const schedule = req.body.schedule || req.body;
+    if (!schedule || schedule.id === undefined) {
+      return res.status(400).json({ error: 'Schedule data with id is required' });
+    }
+    const idStr = String(schedule.id);
+    const user = req.user;
+    const isMasterAdmin = isStrictAdmin(user);
+
+    let existingSchedule: any = null;
+    if (isDatabaseUrlConfigured) {
+      const existingList = await db.select().from(schema.trainingSchedules).where(eq(schema.trainingSchedules.id, idStr)).limit(1);
+      if (existingList.length > 0) {
+        existingSchedule = (existingList[0].rawSchedule as any) || existingList[0];
+      }
+    }
+
+    if (!isMasterAdmin && existingSchedule) {
+      if (!canUserManageTurmaServer(existingSchedule, user)) {
+        return res.status(403).json({
+          error: 'Forbidden: Você não tem permissão para editar horários de outros professores ou instrutores',
+          code: 'FORBIDDEN'
+        });
+      }
+    }
+
+    const fullObj = { ...schedule, id: schedule.id };
+
+    if (!isMasterAdmin && user) {
+      if (user.tipo === 'instrutor') {
+        const forcedInstId = user.id !== undefined && user.id !== null ? user.id : (user.uid || user.id);
+        const forcedInstName = String(user.name || (user as any)?.nome || '').trim();
+        fullObj.instrutorId = forcedInstId;
+        fullObj.instrutorNome = forcedInstName;
+        if (!existingSchedule) {
+          fullObj.professorId = null;
+          fullObj.professorNome = null;
+          fullObj.professor = null;
+        } else {
+          fullObj.professorId = existingSchedule.professorId || null;
+          fullObj.professorNome = existingSchedule.professorNome || null;
+          fullObj.professor = existingSchedule.professor || null;
+        }
+      } else if (user.tipo === 'professor') {
+        const forcedProfId = user.id !== undefined && user.id !== null ? user.id : (user.uid || user.id);
+        const forcedProfName = String(user.name || (user as any)?.nome || '').trim();
+        fullObj.professorId = forcedProfId;
+        fullObj.professorNome = forcedProfName;
+        fullObj.professor = forcedProfName;
+        if (!existingSchedule) {
+          fullObj.instrutorId = null;
+          fullObj.instrutorNome = null;
+        } else {
+          fullObj.instrutorId = existingSchedule.instrutorId || null;
+          fullObj.instrutorNome = existingSchedule.instrutorNome || null;
+        }
+      }
+    }
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.trainingSchedules)
+        .values({
+          id: idStr,
+          turmaId: fullObj.turmaId ? String(fullObj.turmaId) : null,
+          diaSemana: fullObj.diaSemana || null,
+          horarioInicio: fullObj.horarioInicio || (fullObj.horario ? fullObj.horario.split(' - ')[0] : null),
+          horarioFim: fullObj.horarioFim || (fullObj.horario ? fullObj.horario.split(' - ')[1] : null),
+          disciplina: fullObj.disciplina || fullObj.nomeTurma || fullObj.nome || null,
+          professor: fullObj.professor || fullObj.professorNome || null,
+          professorId: fullObj.professorId ? String(fullObj.professorId) : null,
+          instrutorId: fullObj.instrutorId ? String(fullObj.instrutorId) : null,
+          instrutorNome: fullObj.instrutorNome || null,
+          rawSchedule: fullObj,
+        })
+        .onConflictDoUpdate({
+          target: schema.trainingSchedules.id,
+          set: {
+            turmaId: fullObj.turmaId ? String(fullObj.turmaId) : null,
+            diaSemana: fullObj.diaSemana || null,
+            horarioInicio: fullObj.horarioInicio || (fullObj.horario ? fullObj.horario.split(' - ')[0] : null),
+            horarioFim: fullObj.horarioFim || (fullObj.horario ? fullObj.horario.split(' - ')[1] : null),
+            disciplina: fullObj.disciplina || fullObj.nomeTurma || fullObj.nome || null,
+            professor: fullObj.professor || fullObj.professorNome || null,
+            professorId: fullObj.professorId ? String(fullObj.professorId) : null,
+            instrutorId: fullObj.instrutorId ? String(fullObj.instrutorId) : null,
+            instrutorNome: fullObj.instrutorNome || null,
+            rawSchedule: fullObj,
+          }
+        });
+    }
+    res.json({ success: true, schedule: fullObj, trainingSchedule: fullObj });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save training schedule', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+const handleDeleteSchedule = async (req: AuthRequest, res: Response) => {
+  try {
+    const id = (req.params.id || req.query.id || req.body?.id) as string;
+    if (!id) {
+      return res.status(400).json({ error: 'Schedule id is required' });
+    }
+    const idStr = String(id).trim();
+    const user = req.user;
+    const isMasterAdmin = isStrictAdmin(user);
+
+    if (isDatabaseUrlConfigured) {
+      const existingList = await db.select().from(schema.trainingSchedules).where(eq(schema.trainingSchedules.id, idStr)).limit(1);
+      if (existingList.length > 0 && !isMasterAdmin) {
+        const existingSchedule = (existingList[0].rawSchedule as any) || existingList[0];
+        if (!canUserManageTurmaServer(existingSchedule, user)) {
+          return res.status(403).json({
+            error: 'Forbidden: Você não tem permissão para excluir horários de outros professores ou instrutores',
+            code: 'FORBIDDEN'
+          });
+        }
+      }
+
+      await db.delete(schema.trainingSchedules).where(eq(schema.trainingSchedules.id, idStr));
+      await db.delete(schema.turmas).where(eq(schema.turmas.id, idStr));
+    }
+    res.json({ success: true, id: idStr });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete training schedule', details: error instanceof Error ? error.message : String(error) });
+  }
+};
+
+router.delete(['/training-schedules/delete', '/training_schedules/delete', '/training-schedules/:id', '/training_schedules/:id'], requireAdmin, handleDeleteSchedule);
+
+router.get('/turmas', async (req: Request, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      const records = await db.select().from(schema.turmas);
+      const list = records.map(r => (r.rawTurma as any) || r);
+      return res.json({ success: true, turmas: list });
+    }
+    res.json({ success: true, turmas: [] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch turmas', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const turma = req.body.turma || req.body;
+    if (!turma || turma.id === undefined) {
+      return res.status(400).json({ error: 'Turma data with id is required' });
+    }
+    const idStr = String(turma.id);
+    const user = req.user;
+    const isMasterAdmin = isStrictAdmin(user);
+
+    // If existing turma exists, verify ownership for non-admin
+    let existingTurma: any = null;
+    if (isDatabaseUrlConfigured) {
+      const existingList = await db.select().from(schema.turmas).where(eq(schema.turmas.id, idStr)).limit(1);
+      if (existingList.length > 0) {
+        existingTurma = (existingList[0].rawTurma as any) || existingList[0];
+      }
+    }
+
+    if (!isMasterAdmin && existingTurma) {
+      if (!canUserManageTurmaServer(existingTurma, user)) {
+        return res.status(403).json({
+          error: 'Forbidden: Você não tem permissão para editar turmas de outros professores ou instrutores',
+          code: 'FORBIDDEN'
+        });
+      }
+    }
+
+    const fullObj = { ...turma, id: turma.id };
+
+    // For non-admin, force teacher/instructor ownership to the authenticated user
+    if (!isMasterAdmin && user) {
+      if (user.tipo === 'instrutor') {
+        const forcedInstId = user.id !== undefined && user.id !== null ? user.id : (user.uid || user.id);
+        const forcedInstName = String(user.name || (user as any)?.nome || '').trim();
+        fullObj.instrutorId = forcedInstId;
+        fullObj.instrutorNome = forcedInstName;
+        if (!existingTurma) {
+          fullObj.professorId = null;
+          fullObj.professorNome = null;
+          fullObj.professor = null;
+        } else {
+          fullObj.professorId = existingTurma.professorId || null;
+          fullObj.professorNome = existingTurma.professorNome || null;
+          fullObj.professor = existingTurma.professor || null;
+        }
+      } else if (user.tipo === 'professor') {
+        const forcedProfId = user.id !== undefined && user.id !== null ? user.id : (user.uid || user.id);
+        const forcedProfName = String(user.name || (user as any)?.nome || '').trim();
+        fullObj.professorId = forcedProfId;
+        fullObj.professorNome = forcedProfName;
+        fullObj.professor = forcedProfName;
+        if (!existingTurma) {
+          fullObj.instrutorId = null;
+          fullObj.instrutorNome = null;
+        } else {
+          fullObj.instrutorId = existingTurma.instrutorId || null;
+          fullObj.instrutorNome = existingTurma.instrutorNome || null;
+        }
+      }
+    }
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.turmas)
+        .values({
+          id: idStr,
+          nome: fullObj.nome || fullObj.disciplina || 'Turma Arena',
+          modulo: fullObj.modulo || null,
+          horario: fullObj.horario || null,
+          dias: fullObj.dias || fullObj.diaSemana || null,
+          professor: fullObj.professor || fullObj.professorNome || null,
+          professorId: fullObj.professorId ? String(fullObj.professorId) : null,
+          instrutorId: fullObj.instrutorId ? String(fullObj.instrutorId) : null,
+          instrutorNome: fullObj.instrutorNome || null,
+          status: fullObj.status || 'ativa',
+          rawTurma: fullObj,
+        })
+        .onConflictDoUpdate({
+          target: schema.turmas.id,
+          set: {
+            nome: fullObj.nome || fullObj.disciplina || 'Turma Arena',
+            modulo: fullObj.modulo || null,
+            horario: fullObj.horario || null,
+            dias: fullObj.dias || fullObj.diaSemana || null,
+            professor: fullObj.professor || fullObj.professorNome || null,
+            professorId: fullObj.professorId ? String(fullObj.professorId) : null,
+            instrutorId: fullObj.instrutorId ? String(fullObj.instrutorId) : null,
+            instrutorNome: fullObj.instrutorNome || null,
+            status: fullObj.status || 'ativa',
+            rawTurma: fullObj,
+          }
+        });
+    }
+    res.json({ success: true, turma: fullObj });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save turma', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+const handleDeleteTurma = async (req: AuthRequest, res: Response) => {
+  try {
+    const id = (req.params.id || req.query.id || req.body?.id) as string;
+    if (!id) {
+      return res.status(400).json({ error: 'Turma id is required' });
+    }
+    const idStr = String(id).trim();
+    const user = req.user;
+    const isMasterAdmin = isStrictAdmin(user);
+
+    if (isDatabaseUrlConfigured) {
+      const existingList = await db.select().from(schema.turmas).where(eq(schema.turmas.id, idStr)).limit(1);
+      if (existingList.length === 0) {
+        return res.status(404).json({ error: 'Turma não encontrada para exclusão', code: 'NOT_FOUND' });
+      }
+
+      const existingTurma = (existingList[0].rawTurma as any) || existingList[0];
+
+      if (!isMasterAdmin) {
+        if (!canUserManageTurmaServer(existingTurma, user)) {
+          return res.status(403).json({
+            error: 'Forbidden: Você não tem permissão para excluir turmas de outros professores ou instrutores',
+            code: 'FORBIDDEN'
+          });
+        }
+      }
+
+      await db.delete(schema.turmas).where(eq(schema.turmas.id, idStr));
+      await db.delete(schema.trainingSchedules).where(eq(schema.trainingSchedules.id, idStr));
+    }
+    res.json({ success: true, id: idStr });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete turma', details: error instanceof Error ? error.message : String(error) });
+  }
+};
+
+router.delete(['/turmas/delete', '/turmas/:id'], requireAdmin, handleDeleteTurma);
+
+// --- NOTIFICAÇÕES (NOTIFICATIONS) ENDPOINTS WITH STRICT AUTHORIZATION ---
+
+export function isNotificationOwnedByUser(notifRecord: any, user: any): boolean {
+  if (!notifRecord || !user) return false;
+  if (isStrictAdmin(user)) return true;
+
+  const raw = (notifRecord.rawNotificacao as any) || notifRecord;
+  const userUid = String(user.uid || user.id || '').trim();
+  const userEmail = String(user.email || '').trim().toLowerCase();
+  const userNameNorm = String(user.name || user.nome || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  // 1. Check createdById / autorId
+  const createdById = String(notifRecord.createdById || raw.createdById || '').trim();
+  const autorId = String(notifRecord.autorId || raw.autorId || '').trim();
+  if (createdById && (createdById === userUid || createdById === String(user.id))) return true;
+  if (autorId && (autorId === userUid || autorId === String(user.id))) return true;
+
+  // 2. Check autorEmail
+  const autorEmail = String(notifRecord.autorEmail || raw.autorEmail || '').trim().toLowerCase();
+  if (autorEmail && userEmail && autorEmail === userEmail) return true;
+
+  // 3. Fallback for legacy notifications: check 'de'
+  const deStr = String(notifRecord.de || raw.de || '').trim();
+  const deNorm = deStr.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  const systemProtectedSenders = [
+    'administrador',
+    'admin',
+    'sistema',
+    'yuri cruz',
+    'mestre yuri',
+    'mestre yuri cruz',
+    'professor yuri cruz',
+    'suporte',
+    'arena',
+    'sistema de frequencia',
+  ];
+  const isSystemSender = systemProtectedSenders.some((s) => deNorm === s || deNorm.includes(s));
+  if (isSystemSender) {
+    return false;
+  }
+
+  if (userNameNorm && deNorm) {
+    const cleanedDe = deNorm.replace(/^(prof\.|professor|mestre|instrutor)\s+/i, '').trim();
+    const cleanedUser = userNameNorm.replace(/^(prof\.|professor|mestre|instrutor)\s+/i, '').trim();
+    if (cleanedDe && cleanedUser && (cleanedDe === cleanedUser || cleanedDe.includes(cleanedUser) || cleanedUser.includes(cleanedDe))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+router.get(['/notificacoes', '/notifications'], async (req: Request, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      const records = await db.select().from(schema.notificacoes);
+      const list = records.map((r) => {
+        const raw = (r.rawNotificacao as any) || {};
+        return {
+          ...raw,
+          id: r.id,
+          texto: r.texto || raw.texto || '',
+          data: r.data || raw.data || '',
+          para: r.para || raw.para || 'Todos',
+          de: r.de || raw.de || 'Sistema',
+          createdById: r.createdById || raw.createdById || null,
+          autorId: r.autorId || raw.autorId || null,
+          autorNome: r.autorNome || raw.autorNome || null,
+          autorEmail: r.autorEmail || raw.autorEmail || null,
+          autorTipo: r.autorTipo || raw.autorTipo || null,
+          lida: r.lida !== undefined ? r.lida : raw.lida,
+          arquivada: r.arquivada !== undefined ? r.arquivada : raw.arquivada,
+          categoria: r.categoria || raw.categoria || 'Aviso',
+          prioridade: r.prioridade || raw.prioridade || 'Normal',
+          status: r.status || raw.status || (r.arquivada ? 'Arquivada' : 'Enviada'),
+          agendadaPara: r.agendadaPara || raw.agendadaPara || null,
+        };
+      });
+      return res.json({ success: true, notificacoes: list, notifications: list });
+    }
+    res.json({ success: true, notificacoes: [], notifications: [] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch notificacoes', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post(['/notificacoes/save', '/notifications/save'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const notif = req.body.notificacao || req.body.notification || req.body;
+    if (!notif || (!notif.texto && !notif.titulo)) {
+      return res.status(400).json({ error: 'Notification text or title is required' });
+    }
+
+    const user = req.user;
+    const isMasterAdmin = isStrictAdmin(user);
+    const idStr = notif.id && String(notif.id).trim().length > 0
+      ? String(notif.id).trim()
+      : generateSecureId('notif');
+
+    let existingRecord: any = null;
+    if (isDatabaseUrlConfigured) {
+      const existingList = await db.select().from(schema.notificacoes).where(eq(schema.notificacoes.id, idStr)).limit(1);
+      if (existingList.length > 0) {
+        existingRecord = existingList[0];
+      }
+    }
+
+    // Authorization check for existing notification
+    if (existingRecord && !isMasterAdmin) {
+      const isOwner = isNotificationOwnedByUser(existingRecord, user);
+      if (!isOwner) {
+        return res.status(403).json({
+          error: 'Forbidden: Você só tem permissão para editar notificações criadas por você',
+          code: 'FORBIDDEN',
+        });
+      }
+    }
+
+    // Determine author fields
+    let createdById = existingRecord?.createdById || notif.createdById || null;
+    let autorId = existingRecord?.autorId || notif.autorId || null;
+    let autorNome = existingRecord?.autorNome || notif.autorNome || null;
+    let autorEmail = existingRecord?.autorEmail || notif.autorEmail || null;
+    let autorTipo = existingRecord?.autorTipo || notif.autorTipo || null;
+    let de = notif.de || existingRecord?.de || 'Sistema';
+
+    if (!isMasterAdmin) {
+      // For non-admin, strictly enforce author to the authenticated session
+      const authUid = String(user?.uid || user?.id || '').trim();
+      const authName = String(user?.name || (user as any)?.nome || 'Professor').trim();
+      const authEmail = String(user?.email || '').trim().toLowerCase();
+      const authTipo = String(user?.tipo || 'professor').trim();
+
+      createdById = authUid;
+      autorId = authUid;
+      autorNome = authName;
+      autorEmail = authEmail || null;
+      autorTipo = authTipo;
+      de = authName;
+    } else {
+      // For master admin, default if empty
+      if (!createdById) createdById = String(user?.uid || user?.id || 'admin');
+      if (!autorId) autorId = String(user?.uid || user?.id || 'admin');
+      if (!autorNome) autorNome = String(user?.name || (user as any)?.nome || 'Administrador').trim();
+      if (!autorEmail && user?.email) autorEmail = String(user.email).trim().toLowerCase();
+      if (!autorTipo) autorTipo = 'admin';
+    }
+
+    const fullNotif = {
+      ...notif,
+      id: idStr,
+      data: notif.data || new Date().toISOString(),
+      para: notif.para || 'Todos',
+      de,
+      createdById,
+      autorId,
+      autorNome,
+      autorEmail,
+      autorTipo,
+      lida: notif.lida !== undefined ? Boolean(notif.lida) : false,
+      arquivada: notif.arquivada !== undefined ? Boolean(notif.arquivada) : false,
+      categoria: notif.categoria || 'Aviso',
+      prioridade: notif.prioridade || 'Normal',
+      status: notif.status || (notif.arquivada ? 'Arquivada' : 'Enviada'),
+      agendadaPara: notif.agendadaPara || null,
+    };
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.notificacoes)
+        .values({
+          id: idStr,
+          texto: fullNotif.texto || fullNotif.titulo || '',
+          data: fullNotif.data,
+          para: fullNotif.para,
+          de: fullNotif.de,
+          createdById: fullNotif.createdById,
+          autorId: fullNotif.autorId,
+          autorNome: fullNotif.autorNome,
+          autorEmail: fullNotif.autorEmail,
+          autorTipo: fullNotif.autorTipo,
+          lida: fullNotif.lida,
+          arquivada: fullNotif.arquivada,
+          categoria: fullNotif.categoria,
+          prioridade: fullNotif.prioridade,
+          status: fullNotif.status,
+          agendadaPara: fullNotif.agendadaPara,
+          rawNotificacao: fullNotif,
+        })
+        .onConflictDoUpdate({
+          target: schema.notificacoes.id,
+          set: {
+            texto: fullNotif.texto || fullNotif.titulo || '',
+            data: fullNotif.data,
+            para: fullNotif.para,
+            de: fullNotif.de,
+            createdById: fullNotif.createdById,
+            autorId: fullNotif.autorId,
+            autorNome: fullNotif.autorNome,
+            autorEmail: fullNotif.autorEmail,
+            autorTipo: fullNotif.autorTipo,
+            lida: fullNotif.lida,
+            arquivada: fullNotif.arquivada,
+            categoria: fullNotif.categoria,
+            prioridade: fullNotif.prioridade,
+            status: fullNotif.status,
+            agendadaPara: fullNotif.agendadaPara,
+            rawNotificacao: fullNotif,
+          },
+        });
+    }
+
+    res.json({ success: true, notificacao: fullNotif, notification: fullNotif });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to save notificacao', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+const handleDeleteNotificacao = async (req: AuthRequest, res: Response) => {
+  try {
+    const id = (req.params.id || req.query.id || req.body?.id) as string;
+    if (!id) {
+      return res.status(400).json({ error: 'Notification id is required' });
+    }
+    const idStr = String(id).trim();
+    const user = req.user;
+    const isMasterAdmin = isStrictAdmin(user);
+
+    if (isDatabaseUrlConfigured) {
+      const existingList = await db.select().from(schema.notificacoes).where(eq(schema.notificacoes.id, idStr)).limit(1);
+      if (existingList.length === 0) {
+        return res.status(404).json({ error: 'Notificação não encontrada para exclusão', code: 'NOT_FOUND' });
+      }
+
+      const existingNotif = existingList[0];
+      if (!isMasterAdmin) {
+        const isOwner = isNotificationOwnedByUser(existingNotif, user);
+        if (!isOwner) {
+          return res.status(403).json({
+            error: 'Forbidden: Você não tem permissão para excluir notificações de outros autores',
+            code: 'FORBIDDEN',
+          });
+        }
+      }
+
+      await db.delete(schema.notificacoes).where(eq(schema.notificacoes.id, idStr));
+    }
+
+    res.json({ success: true, id: idStr });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete notificacao', details: error instanceof Error ? error.message : String(error) });
+  }
+};
+
+router.delete(['/notificacoes/delete', '/notifications/delete', '/notificacoes/:id', '/notifications/:id'], requireAdmin, handleDeleteNotificacao);
+
+router.post(['/notificacoes/delete-batch', '/notifications/delete-batch'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { ids } = req.body || {};
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ error: 'Array of notification ids is required' });
+    }
+
+    const user = req.user;
+    const isMasterAdmin = isStrictAdmin(user);
+    const idStrings = ids.map((id) => String(id).trim()).filter(Boolean);
+
+    if (isDatabaseUrlConfigured) {
+      const existingRecords = await db.select().from(schema.notificacoes);
+      const toDelete = existingRecords.filter((r) => idStrings.includes(r.id));
+
+      if (!isMasterAdmin) {
+        const unauthorized = toDelete.some((r) => !isNotificationOwnedByUser(r, user));
+        if (unauthorized) {
+          return res.status(403).json({
+            error: 'Forbidden: Um ou mais itens selecionados pertencem a outros autores',
+            code: 'FORBIDDEN',
+          });
+        }
+      }
+
+      for (const record of toDelete) {
+        await db.delete(schema.notificacoes).where(eq(schema.notificacoes.id, record.id));
+      }
+    }
+
+    res.json({ success: true, deletedCount: idStrings.length, ids: idStrings });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to batch delete notificacoes', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post(['/notificacoes/archive', '/notifications/archive', '/notificacoes/restore', '/notifications/restore'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id, arquivada } = req.body || {};
+    if (!id) {
+      return res.status(400).json({ error: 'Notification id is required' });
+    }
+    const idStr = String(id).trim();
+    const user = req.user;
+    const isMasterAdmin = isStrictAdmin(user);
+
+    if (isDatabaseUrlConfigured) {
+      const existingList = await db.select().from(schema.notificacoes).where(eq(schema.notificacoes.id, idStr)).limit(1);
+      if (existingList.length === 0) {
+        return res.status(404).json({ error: 'Notificação não encontrada', code: 'NOT_FOUND' });
+      }
+
+      const existingNotif = existingList[0];
+      if (!isMasterAdmin) {
+        const isOwner = isNotificationOwnedByUser(existingNotif, user);
+        if (!isOwner) {
+          return res.status(403).json({
+            error: 'Forbidden: Você não tem permissão para arquivar/restaurar notificações de outros autores',
+            code: 'FORBIDDEN',
+          });
+        }
+      }
+
+      const isRestoreRoute = req.path.includes('restore');
+      const isArchived = isRestoreRoute ? false : (arquivada !== undefined ? Boolean(arquivada) : !existingNotif.arquivada);
+      const raw = (existingNotif.rawNotificacao as any) || {};
+      const updatedRaw = {
+        ...raw,
+        arquivada: isArchived,
+        status: isArchived ? 'Arquivada' : 'Enviada',
+      };
+
+      await db.update(schema.notificacoes)
+        .set({
+          arquivada: isArchived,
+          status: isArchived ? 'Arquivada' : 'Enviada',
+          rawNotificacao: updatedRaw,
+        })
+        .where(eq(schema.notificacoes.id, idStr));
+
+      return res.json({ success: true, notificacao: updatedRaw, notification: updatedRaw });
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to toggle archive status', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post(['/notificacoes/cleanup', '/notifications/cleanup'], requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { mode, categoria, days } = req.body || {};
+    let deletedCount = 0;
+
+    if (isDatabaseUrlConfigured) {
+      const records = await db.select().from(schema.notificacoes);
+
+      if (mode === 'category' && categoria) {
+        const catNorm = String(categoria).trim().toLowerCase();
+        const toDelete = records.filter((r) => {
+          const cat = String(r.categoria || (r.rawNotificacao as any)?.categoria || 'Aviso').trim().toLowerCase();
+          return cat === catNorm;
+        });
+        for (const item of toDelete) {
+          await db.delete(schema.notificacoes).where(eq(schema.notificacoes.id, item.id));
+          deletedCount++;
+        }
+      } else if (mode === 'days' && days && Number(days) > 0) {
+        const cutoff = Date.now() - Number(days) * 24 * 60 * 60 * 1000;
+        const toDelete = records.filter((r) => {
+          const dateStr = r.data || (r.rawNotificacao as any)?.data;
+          const parsed = dateStr ? Date.parse(dateStr) : NaN;
+          return !isNaN(parsed) && parsed < cutoff;
+        });
+        for (const item of toDelete) {
+          await db.delete(schema.notificacoes).where(eq(schema.notificacoes.id, item.id));
+          deletedCount++;
+        }
+      } else if (mode === 'read') {
+        const toDelete = records.filter((r) => r.lida === true || (r.rawNotificacao as any)?.status === 'Lida');
+        for (const item of toDelete) {
+          await db.delete(schema.notificacoes).where(eq(schema.notificacoes.id, item.id));
+          deletedCount++;
+        }
+      }
+    }
+
+    res.json({ success: true, deletedCount });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to cleanup notificacoes', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post(['/notificacoes/clear-all', '/notifications/clear-all'], requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      await db.delete(schema.notificacoes);
+    }
+    res.json({ success: true, message: 'Todas as notificações foram zeradas com sucesso' });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to clear all notificacoes', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// --- GLOBAL SEARCH ENDPOINT (BLOCO 2: OPERAÇÃO + PRODUTIVIDADE) ---
+router.all(['/search', '/global-search'], async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const qRaw = String(req.query.q || req.body?.q || req.query.query || req.body?.query || '').trim();
+    const typeFilter = String(req.query.type || req.body?.type || 'todos').toLowerCase();
+    const limit = Math.min(Math.max(Number(req.query.limit || req.body?.limit || 30), 1), 60);
+
+    if (!qRaw || qRaw.length < 1) {
+      return res.json({
+        success: true,
+        query: '',
+        total: 0,
+        results: [],
+        categories: {
+          alunos: [],
+          professores: [],
+          turmas: [],
+          documentos: [],
+          tarefas: [],
+          agenda: [],
+        },
+      });
+    }
+
+    const queryTerms = qRaw.toLowerCase().split(/\s+/).filter(Boolean);
+    const cleanDigits = qRaw.replace(/\D/g, '');
+
+    const matchesTerms = (textToTest: string) => {
+      if (!textToTest) return false;
+      const lower = textToTest.toLowerCase();
+      return queryTerms.every((t) => lower.includes(t));
+    };
+
+    const results: any[] = [];
+    const categories: Record<string, any[]> = {
+      alunos: [],
+      professores: [],
+      turmas: [],
+      documentos: [],
+      tarefas: [],
+      agenda: [],
+    };
+
+    if (isDatabaseUrlConfigured) {
+      // 1. Alunos
+      if (typeFilter === 'todos' || typeFilter === 'alunos') {
+        try {
+          const alunosRows = await db.select().from(schema.alunos).limit(300);
+          for (const a of alunosRows) {
+            const raw = (a.rawStudent as any) || {};
+            const searchField = `${a.nome || ''} ${a.cpf || ''} ${a.email || ''} ${a.telefone || ''} ${a.faixa || ''} ${a.academias || ''} ${raw.turma || ''}`;
+            const cpfDigits = (a.cpf || raw.cpf || '').replace(/\D/g, '');
+            if (matchesTerms(searchField) || (cleanDigits.length >= 3 && cpfDigits.includes(cleanDigits))) {
+              const item = {
+                id: `aluno-${a.id}`,
+                tipo: 'aluno',
+                titulo: a.nome,
+                subtitulo: `Faixa: ${a.faixa || raw.faixa || 'Branca'} • CPF: ${a.cpf || raw.cpf || '—'}`,
+                descricao: `Turma: ${raw.turma || a.academias || 'Geral'} • Status: ${a.status || 'ativo'}`,
+                targetTab: 'alunos',
+                targetEntityId: a.id,
+                badge: a.faixa || raw.faixa || 'Faixa Branca',
+                badgeColor: 'orange',
+                dados: { ...raw, id: a.id, nome: a.nome, cpf: a.cpf, faixa: a.faixa, status: a.status },
+              };
+              categories.alunos.push(item);
+              results.push(item);
+            }
+          }
+        } catch (e) {
+          console.warn('[Search] Alunos search warning:', e);
+        }
+      }
+
+      // 2. Professores
+      if (typeFilter === 'todos' || typeFilter === 'professores') {
+        try {
+          const profRows = await db.select().from(schema.professores).limit(100);
+          for (const p of profRows) {
+            const raw = (p.rawProfessor as any) || {};
+            const searchField = `${p.nome || ''} ${p.email || ''} ${p.telefone || ''} ${p.faixa || ''} ${raw.especialidade || ''}`;
+            if (matchesTerms(searchField)) {
+              const item = {
+                id: `prof-${p.id}`,
+                tipo: 'professor',
+                titulo: p.nome,
+                subtitulo: `Professor / Instrutor • Faixa: ${p.faixa || raw.faixa || 'Preta'}`,
+                descricao: `Contato: ${p.email || p.telefone || '—'}`,
+                targetTab: 'professores',
+                targetEntityId: p.id,
+                badge: 'Corpo Docente',
+                badgeColor: 'blue',
+                dados: { ...raw, id: p.id, nome: p.nome, email: p.email, faixa: p.faixa },
+              };
+              categories.professores.push(item);
+              results.push(item);
+            }
+          }
+        } catch (e) {
+          console.warn('[Search] Professores search warning:', e);
+        }
+      }
+
+      // 3. Turmas & Grade
+      if (typeFilter === 'todos' || typeFilter === 'turmas') {
+        try {
+          const turmasRows = await db.select().from(schema.turmas).limit(100);
+          for (const t of turmasRows) {
+            const raw = (t.rawTurma as any) || {};
+            const searchField = `${t.nome || ''} ${t.horario || ''} ${t.dias || ''} ${t.professor || ''} ${t.modulo || ''}`;
+            if (matchesTerms(searchField)) {
+              const item = {
+                id: `turma-${t.id}`,
+                tipo: 'turma',
+                titulo: t.nome,
+                subtitulo: `Horário: ${t.horario || raw.horario || '—'} • Dias: ${t.dias || raw.dias || '—'}`,
+                descricao: `Professor: ${t.professor || raw.professor || '—'}`,
+                targetTab: 'turmas',
+                targetEntityId: t.id,
+                badge: 'Turma',
+                badgeColor: 'emerald',
+                dados: { ...raw, id: t.id, nome: t.nome, horario: t.horario, dias: t.dias },
+              };
+              categories.turmas.push(item);
+              results.push(item);
+            }
+          }
+        } catch (e) {
+          console.warn('[Search] Turmas search warning:', e);
+        }
+      }
+
+      // 4. Documentos & Contratos
+      if (typeFilter === 'todos' || typeFilter === 'documentos') {
+        try {
+          const contratosRows = await db.select().from(schema.contratosOficiais).limit(50);
+          for (const c of contratosRows) {
+            const raw = (c.rawContrato as any) || {};
+            const searchField = `${c.titulo || ''} ${raw.descricao || ''} ${c.versao || ''} ${raw.categoria || ''}`;
+            if (matchesTerms(searchField)) {
+              const item = {
+                id: `contrato-${c.id}`,
+                tipo: 'documento',
+                titulo: c.titulo || 'Contrato Oficial',
+                subtitulo: `Versão ${c.versao || '1.0'} • Categoria: ${raw.categoria || 'Geral'}`,
+                descricao: raw.descricao || 'Documento Oficial do Sistema ACBJJ',
+                targetTab: 'certificados',
+                targetSubTab: 'contratos',
+                targetEntityId: c.id,
+                badge: 'Documento / Contrato',
+                badgeColor: 'purple',
+                dados: { ...raw, id: c.id, titulo: c.titulo, versao: c.versao },
+              };
+              categories.documentos.push(item);
+              results.push(item);
+            }
+          }
+        } catch (e) {
+          console.warn('[Search] Documentos search warning:', e);
+        }
+      }
+
+      // 5. Aulas Experimentais & Agenda
+      if (typeFilter === 'todos' || typeFilter === 'agenda') {
+        try {
+          const expRows = await db.select().from(schema.aulasExperimentais).limit(100);
+          for (const exp of expRows) {
+            const raw = (exp.rawAula as any) || {};
+            const searchField = `${exp.nome || ''} ${exp.email || ''} ${exp.telefone || ''} ${exp.data || ''} ${exp.status || ''} ${raw.turma || ''}`;
+            if (matchesTerms(searchField)) {
+              const item = {
+                id: `exp-${exp.id}`,
+                tipo: 'evento',
+                titulo: `Aula Experimental: ${exp.nome}`,
+                subtitulo: `Data: ${exp.data || raw.dataAula || '—'} • Turma: ${raw.turma || '—'}`,
+                descricao: `Telefone: ${exp.telefone || '—'} • Status: ${exp.status || 'Pendente'}`,
+                targetTab: 'agenda',
+                targetEntityId: exp.id,
+                badge: 'Aula Experimental',
+                badgeColor: 'amber',
+                dados: { ...raw, id: exp.id, nome: exp.nome, data: exp.data, status: exp.status },
+              };
+              categories.agenda.push(item);
+              results.push(item);
+            }
+          }
+        } catch (e) {
+          console.warn('[Search] Agenda search warning:', e);
+        }
+      }
+
+      // 6. System Configs (Tarefas, Documentos dos Alunos e Eventos Customizados)
+      try {
+        const sysTasksRow = await db.select().from(schema.systemConfigs).where(eq(schema.systemConfigs.key, 'operationalTasks')).limit(1);
+        if (sysTasksRow.length > 0 && Array.isArray(sysTasksRow[0].value)) {
+          for (const t of sysTasksRow[0].value as any[]) {
+            const searchField = `${t.titulo || ''} ${t.descricao || ''} ${t.categoria || ''} ${t.alunoNome || ''} ${t.responsavelNome || ''}`;
+            if (matchesTerms(searchField)) {
+              const item = {
+                id: `tarefa-${t.id}`,
+                tipo: 'tarefa',
+                titulo: t.titulo || 'Tarefa Operacional',
+                subtitulo: `Prioridade: ${t.prioridade || 'Média'} • Status: ${t.status || 'Pendente'}`,
+                descricao: t.alunoNome ? `Aluno: ${t.alunoNome}` : (t.descricao || 'Sem descrição'),
+                targetTab: 'tarefas',
+                targetEntityId: t.id,
+                badge: 'Tarefa',
+                badgeColor: t.prioridade === 'urgente' ? 'red' : 'indigo',
+                dados: t,
+              };
+              categories.tarefas.push(item);
+              results.push(item);
+            }
+          }
+        }
+
+        const sysDocsRow = await db.select().from(schema.systemConfigs).where(eq(schema.systemConfigs.key, 'studentDocuments')).limit(1);
+        if (sysDocsRow.length > 0 && Array.isArray(sysDocsRow[0].value)) {
+          for (const d of sysDocsRow[0].value as any[]) {
+            const searchField = `${d.titulo || ''} ${d.tipoDocumento || ''} ${d.alunoNome || ''} ${d.alunoCpf || ''} ${d.status || ''}`;
+            if (matchesTerms(searchField)) {
+              const item = {
+                id: `doc-${d.id}`,
+                tipo: 'documento',
+                titulo: d.titulo || d.tipoDocumento || 'Documento do Aluno',
+                subtitulo: `Aluno: ${d.alunoNome || '—'} • Status: ${d.status || 'Pendente'}`,
+                descricao: `Categoria: ${d.categoria || 'Geral'} • Validade: ${d.dataValidade || 'Vitalício'}`,
+                targetTab: 'documentos',
+                targetEntityId: d.id,
+                badge: 'Doc Aluno',
+                badgeColor: 'blue',
+                dados: d,
+              };
+              categories.documentos.push(item);
+              results.push(item);
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[Search] SystemConfigs search warning:', e);
+      }
+    }
+
+    const cappedResults = results.slice(0, limit);
+
+    return res.json({
+      success: true,
+      query: qRaw,
+      total: results.length,
+      limit,
+      results: cappedResults,
+      categories: {
+        alunos: categories.alunos.slice(0, 10),
+        professores: categories.professores.slice(0, 10),
+        turmas: categories.turmas.slice(0, 10),
+        documentos: categories.documentos.slice(0, 10),
+        tarefas: categories.tarefas.slice(0, 10),
+        agenda: categories.agenda.slice(0, 10),
+      },
+    });
+  } catch (err: any) {
+    console.error('[Search] Error in /search endpoint:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao executar busca global',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// ==========================================
+// BLOCO 3: GAMIFICAÇÃO & ENGAJAMENTO API
+// ==========================================
+
+// 1. Obter Perfil de Gamificação do Aluno
+router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const alunoIdStr = String(req.params.id);
+    if (!alunoIdStr) {
+      return res.status(400).json({ success: false, error: 'ID do aluno é obrigatório' });
+    }
+
+    let alunoData: any = null;
+    let goalsData: any[] = [];
+    let achievementsData: any[] = [];
+    let checkinDates: string[] = [];
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        const alunoRows = await db.select().from(schema.alunos).where(eq(schema.alunos.id, alunoIdStr)).limit(1);
+        if (alunoRows.length > 0) {
+          const raw = (alunoRows[0].rawStudent as any) || {};
+          alunoData = { ...raw, id: alunoRows[0].id, nome: alunoRows[0].nome, faixa: alunoRows[0].faixa, graus: alunoRows[0].graus };
+        }
+
+        const goalsRows = await db.select().from(schema.studentGoals).where(eq(schema.studentGoals.alunoId, alunoIdStr));
+        goalsData = goalsRows.map((g) => (g.rawGoal as any) || g);
+
+        const achRows = await db.select().from(schema.studentAchievements).where(eq(schema.studentAchievements.alunoId, alunoIdStr));
+        achievementsData = achRows.map((a) => (a.rawAchievement as any) || a);
+
+        const checkinRows = await db.select().from(schema.checkins).where(
+          and(
+            eq(schema.checkins.alunoId, alunoIdStr),
+            eq(schema.checkins.status, 'confirmado')
+          )
+        );
+        checkinDates = checkinRows
+          .map((c) => {
+            const raw = (c.rawCheckin as any) || {};
+            return c.dataHora || raw.data || raw.dataHora || '';
+          })
+          .filter((d): d is string => Boolean(d));
+      } catch (dbErr) {
+        console.warn('[Gamification] Cloud SQL read notice:', dbErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      alunoId: alunoIdStr,
+      aluno: alunoData,
+      goals: goalsData,
+      achievements: achievementsData,
+      checkins: checkinDates,
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/aluno/:id:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao buscar gamificação do aluno',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 2. Salvar ou Atualizar Metas do Aluno
+router.post('/gamificacao/goals/save', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const goal = req.body || {};
+    if (!goal.id || !goal.alunoId || !goal.titulo) {
+      return res.status(400).json({ success: false, error: 'Campos obrigatórios ausentes (id, alunoId, titulo)' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        await db.insert(schema.studentGoals)
+          .values({
+            id: String(goal.id),
+            alunoId: String(goal.alunoId),
+            rawGoal: goal,
+          })
+          .onConflictDoUpdate({
+            target: schema.studentGoals.id,
+            set: {
+              alunoId: String(goal.alunoId),
+              rawGoal: goal,
+            },
+          });
+      } catch (dbErr) {
+        console.warn('[Gamification] Cloud SQL goals save notice:', dbErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      goal,
+      message: 'Meta salva com sucesso!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/goals/save:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao salvar meta',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 3. Completar Meta do Aluno
+router.post('/gamificacao/goals/complete', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { goalId, alunoId } = req.body || {};
+    if (!goalId) {
+      return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
+    }
+
+    let updatedGoal: any = null;
+    if (isDatabaseUrlConfigured) {
+      try {
+        const existing = await db.select().from(schema.studentGoals).where(eq(schema.studentGoals.id, String(goalId))).limit(1);
+        if (existing.length > 0) {
+          const raw = (existing[0].rawGoal as any) || {};
+          updatedGoal = {
+            ...raw,
+            status: 'concluida',
+            dataConclusao: new Date().toISOString().split('T')[0],
+          };
+          await db.update(schema.studentGoals)
+            .set({ rawGoal: updatedGoal })
+            .where(eq(schema.studentGoals.id, String(goalId)));
+        }
+      } catch (dbErr) {
+        console.warn('[Gamification] Cloud SQL goals complete notice:', dbErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      goal: updatedGoal,
+      message: 'Meta concluída com sucesso!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/goals/complete:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao completar meta',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4. Registrar Desbloqueio de Conquista
+router.post('/gamificacao/achievements/unlock', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const achievement = req.body || {};
+    if (!achievement.id || !achievement.alunoId) {
+      return res.status(400).json({ success: false, error: 'id e alunoId são obrigatórios' });
+    }
+
+    const recId = `${achievement.alunoId}_${achievement.id}`;
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        await db.insert(schema.studentAchievements)
+          .values({
+            id: recId,
+            alunoId: String(achievement.alunoId),
+            rawAchievement: achievement,
+          })
+          .onConflictDoUpdate({
+            target: schema.studentAchievements.id,
+            set: {
+              alunoId: String(achievement.alunoId),
+              rawAchievement: achievement,
+            },
+          });
+      } catch (dbErr) {
+        console.warn('[Gamification] Cloud SQL achievement unlock notice:', dbErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      achievement,
+      message: 'Conquista desbloqueada registrada!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/achievements/unlock:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao registrar conquista',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// --- 5. CENTRAL DE DOCUMENTOS: UPLOAD & PERSISTENT FILE STORAGE ENDPOINTS ---
+const UPLOAD_DOCS_DIR = path.join(process.cwd(), 'uploads', 'documents');
+try {
+  if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
+    fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+  }
+} catch (e) {
+  console.warn('[Doc Storage] Notice creating documents directory:', e);
+}
+
+// 5a. Upload Document File (accepts Base64, saves to persistent Cloud SQL student_document_files + local disk cache)
+router.post('/documents/upload', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { base64, fileName, mimeType, alunoId, documentId } = req.body || {};
+
+    if (!base64 || typeof base64 !== 'string') {
+      return res.status(400).json({ success: false, error: 'Arquivo base64 é obrigatório' });
+    }
+
+    let cleanBase64 = base64;
+    let detectedMime = mimeType || 'application/octet-stream';
+
+    if (base64.startsWith('data:')) {
+      const parts = base64.split(';base64,');
+      if (parts.length === 2) {
+        detectedMime = parts[0].replace('data:', '') || detectedMime;
+        cleanBase64 = parts[1];
+      }
+    }
+
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length === 0) {
+      return res.status(400).json({ success: false, error: 'O arquivo enviado está vazio' });
+    }
+
+    if (buffer.length > 15 * 1024 * 1024) {
+      return res.status(413).json({ success: false, error: 'Arquivo excede o limite máximo permitido de 15MB' });
+    }
+
+    // Determine extension
+    let ext = '';
+    if (fileName && fileName.includes('.')) {
+      ext = path.extname(fileName).toLowerCase();
+    } else if (detectedMime.includes('pdf')) {
+      ext = '.pdf';
+    } else if (detectedMime.includes('jpeg') || detectedMime.includes('jpg')) {
+      ext = '.jpg';
+    } else if (detectedMime.includes('png')) {
+      ext = '.png';
+    } else if (detectedMime.includes('webp')) {
+      ext = '.webp';
+    } else {
+      ext = '.bin';
+    }
+
+    const uniqueId = `doc_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
+    const fileKey = `${uniqueId}${ext}`;
+    const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+
+    // 1. Write to local disk cache if available
+    try {
+      if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
+        fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+      }
+      const filePath = path.join(UPLOAD_DOCS_DIR, fileKey);
+      await fs.promises.writeFile(filePath, buffer);
+    } catch (fsErr) {
+      console.warn('[Doc Storage] Disk write warning (continuing to Cloud SQL):', fsErr);
+    }
+
+    // 2. Persist in Cloud SQL (Durable across all instances, restarts, cold starts, and deploys)
+    if (isDatabaseUrlConfigured) {
+      try {
+        await db.insert(schema.studentDocumentFiles)
+          .values({
+            fileKey,
+            fileName: fileName || fileKey,
+            mimeType: detectedMime,
+            fileSize: buffer.length,
+            hashSHA256: hash,
+            dataBase64: cleanBase64,
+            createdAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: schema.studentDocumentFiles.fileKey,
+            set: {
+              fileName: fileName || fileKey,
+              mimeType: detectedMime,
+              fileSize: buffer.length,
+              hashSHA256: hash,
+              dataBase64: cleanBase64,
+            },
+          });
+      } catch (dbErr: any) {
+        console.error('[Doc Storage] Error persisting file in Cloud SQL:', dbErr);
+      }
+    }
+
+    const storageUrl = `/api/cloudsql/documents/file/${fileKey}`;
+
+    return res.status(200).json({
+      success: true,
+      storageUrl,
+      fileKey,
+      fileName: fileName || fileKey,
+      mimeType: detectedMime,
+      fileSize: buffer.length,
+      hashSHA256: hash,
+      persistent: isDatabaseUrlConfigured,
+    });
+  } catch (err: any) {
+    console.error('[Doc Storage] Upload error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao salvar arquivo no servidor de armazenamento',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 5b. Serve Document File with proper MIME type and inline header (from cache or Cloud SQL)
+router.get('/documents/file/:fileKey', async (req: Request, res: Response) => {
+  try {
+    const rawFileKey = req.params.fileKey;
+    if (!rawFileKey) {
+      return res.status(400).json({ success: false, error: 'Nome do arquivo não fornecido' });
+    }
+
+    // Prevent path traversal
+    const safeKey = path.basename(rawFileKey);
+    const filePath = path.join(UPLOAD_DOCS_DIR, safeKey);
+
+    const ext = path.extname(safeKey).toLowerCase();
+    let defaultContentType = 'application/octet-stream';
+    if (ext === '.pdf') defaultContentType = 'application/pdf';
+    else if (ext === '.jpg' || ext === '.jpeg') defaultContentType = 'image/jpeg';
+    else if (ext === '.png') defaultContentType = 'image/png';
+    else if (ext === '.webp') defaultContentType = 'image/webp';
+    else if (ext === '.svg') defaultContentType = 'image/svg+xml';
+
+    // Priority 1: Serve from local disk cache if present
+    if (fs.existsSync(filePath)) {
+      res.setHeader('Content-Type', defaultContentType);
+      res.setHeader('Content-Disposition', `inline; filename="${safeKey}"`);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      return res.sendFile(filePath);
+    }
+
+    // Priority 2: Retrieve from Cloud SQL persistent storage
+    if (isDatabaseUrlConfigured) {
+      const records = await db
+        .select()
+        .from(schema.studentDocumentFiles)
+        .where(eq(schema.studentDocumentFiles.fileKey, safeKey))
+        .limit(1);
+
+      if (records.length > 0 && records[0].dataBase64) {
+        const fileRec = records[0];
+        const buffer = Buffer.from(fileRec.dataBase64, 'base64');
+
+        // Warm local cache for subsequent fast reads
+        try {
+          if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
+            fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+          }
+          await fs.promises.writeFile(filePath, buffer);
+        } catch (wErr) {
+          console.warn('[Doc Storage] Cache write warning:', wErr);
+        }
+
+        const mime = fileRec.mimeType || defaultContentType;
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Content-Disposition', `inline; filename="${fileRec.fileName || safeKey}"`);
+        res.setHeader('Content-Length', buffer.length);
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        return res.end(buffer);
+      }
+    }
+
+    return res.status(404).json({ success: false, error: 'Arquivo de documento não encontrado' });
+  } catch (err: any) {
+    console.error('[Doc Storage] Serve error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao recuperar arquivo' });
+  }
+});
+
+// 5c. Migrate legacy documents containing Base64 data URLs to persistent Cloud SQL storage
+router.post('/documents/migrate-base64', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const rawDocs = req.body?.documents || req.body || [];
+    const docsList = Array.isArray(rawDocs) ? rawDocs : [rawDocs];
+
+    if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
+      fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+    }
+
+    let migratedCount = 0;
+    const cleanedDocs = [];
+
+    for (const doc of docsList) {
+      if (!doc || typeof doc !== 'object') continue;
+      const copy = { ...doc };
+
+      // Check main arquivoUrl
+      if (typeof copy.arquivoUrl === 'string' && copy.arquivoUrl.startsWith('data:')) {
+        try {
+          const parts = copy.arquivoUrl.split(';base64,');
+          if (parts.length === 2) {
+            const mime = parts[0].replace('data:', '') || 'application/pdf';
+            const b64 = parts[1];
+            const buffer = Buffer.from(b64, 'base64');
+            const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+
+            let ext = '.pdf';
+            if (copy.nomeArquivo && copy.nomeArquivo.includes('.')) {
+              ext = path.extname(copy.nomeArquivo).toLowerCase();
+            } else if (mime.includes('png')) ext = '.png';
+            else if (mime.includes('jpg') || mime.includes('jpeg')) ext = '.jpg';
+            else if (mime.includes('webp')) ext = '.webp';
+
+            const fileKey = `doc_migrated_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
+            const filePath = path.join(UPLOAD_DOCS_DIR, fileKey);
+
+            // Write local cache
+            await fs.promises.writeFile(filePath, buffer);
+
+            // Persist to Cloud SQL
+            if (isDatabaseUrlConfigured) {
+              await db.insert(schema.studentDocumentFiles)
+                .values({
+                  fileKey,
+                  fileName: copy.nomeArquivo || fileKey,
+                  mimeType: mime,
+                  fileSize: buffer.length,
+                  hashSHA256: hash,
+                  dataBase64: b64,
+                  createdAt: new Date(),
+                })
+                .onConflictDoUpdate({
+                  target: schema.studentDocumentFiles.fileKey,
+                  set: {
+                    fileName: copy.nomeArquivo || fileKey,
+                    mimeType: mime,
+                    fileSize: buffer.length,
+                    hashSHA256: hash,
+                    dataBase64: b64,
+                  },
+                });
+            }
+
+            copy.arquivoUrl = `/api/cloudsql/documents/file/${fileKey}`;
+            copy.hashSHA256 = hash;
+            copy.tamanhoBytes = buffer.length;
+            migratedCount++;
+          }
+        } catch (mErr) {
+          console.warn('[Doc Migration] Error migrating document file:', mErr);
+        }
+      }
+
+      // Check historico array
+      if (Array.isArray(copy.historico)) {
+        copy.historico = await Promise.all(
+          copy.historico.map(async (hist: any) => {
+            if (hist && typeof hist.arquivoUrl === 'string' && hist.arquivoUrl.startsWith('data:')) {
+              try {
+                const parts = hist.arquivoUrl.split(';base64,');
+                if (parts.length === 2) {
+                  const mime = parts[0].replace('data:', '') || 'application/pdf';
+                  const b64 = parts[1];
+                  const buffer = Buffer.from(b64, 'base64');
+                  const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+
+                  let ext = '.pdf';
+                  if (hist.nomeArquivo && hist.nomeArquivo.includes('.')) {
+                    ext = path.extname(hist.nomeArquivo).toLowerCase();
+                  } else if (mime.includes('png')) ext = '.png';
+                  else if (mime.includes('jpg') || mime.includes('jpeg')) ext = '.jpg';
+                  else if (mime.includes('webp')) ext = '.webp';
+
+                  const fileKey = `doc_hist_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
+                  const filePath = path.join(UPLOAD_DOCS_DIR, fileKey);
+
+                  // Write local cache
+                  await fs.promises.writeFile(filePath, buffer);
+
+                  // Persist to Cloud SQL
+                  if (isDatabaseUrlConfigured) {
+                    await db.insert(schema.studentDocumentFiles)
+                      .values({
+                        fileKey,
+                        fileName: hist.nomeArquivo || fileKey,
+                        mimeType: mime,
+                        fileSize: buffer.length,
+                        hashSHA256: hash,
+                        dataBase64: b64,
+                        createdAt: new Date(),
+                      })
+                      .onConflictDoUpdate({
+                        target: schema.studentDocumentFiles.fileKey,
+                        set: {
+                          fileName: hist.nomeArquivo || fileKey,
+                          mimeType: mime,
+                          fileSize: buffer.length,
+                          hashSHA256: hash,
+                          dataBase64: b64,
+                        },
+                      });
+                  }
+
+                  return {
+                    ...hist,
+                    arquivoUrl: `/api/cloudsql/documents/file/${fileKey}`,
+                    tamanhoBytes: buffer.length,
+                  };
+                }
+              } catch (hErr) {
+                console.warn('[Doc Migration] Error migrating history file:', hErr);
+              }
+            }
+            return hist;
+          })
+        );
+      }
+
+      cleanedDocs.push(copy);
+    }
+
+    // Persist cleaned documents metadata to Cloud SQL
+    if (cleanedDocs.length > 0) {
+      await migrateDataToCloudSQL({ studentDocuments: cleanedDocs });
+    }
+
+    return res.status(200).json({
+      success: true,
+      migratedCount,
+      documents: cleanedDocs,
+      persistent: isDatabaseUrlConfigured,
+    });
+  } catch (err: any) {
+    console.error('[Doc Migration] Error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao migrar documentos',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 5d. Permanent Document Deletion Endpoint (deletes row from student_documents and cleans storage)
+const handleDeleteDocRoute = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const rawId = req.params.id || req.body?.id || req.body?.docId || req.query?.id;
+    if (!rawId) {
+      return res.status(400).json({ success: false, error: 'ID do documento não informado para exclusão' });
+    }
+
+    const docId = String(rawId).trim();
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        // Query to check if there is an associated fileKey
+        const existingDocs = await db
+          .select()
+          .from(schema.studentDocuments)
+          .where(eq(schema.studentDocuments.id, docId))
+          .limit(1);
+
+        if (existingDocs.length > 0) {
+          const docRow = existingDocs[0];
+          // Delete from database
+          await db.delete(schema.studentDocuments).where(eq(schema.studentDocuments.id, docId));
+
+          // If document had a fileKey in storage, clean it up if no other document references it
+          if (docRow.arquivoUrl && docRow.arquivoUrl.includes('/documents/file/')) {
+            const parts = docRow.arquivoUrl.split('/documents/file/');
+            const fileKey = parts[1];
+            if (fileKey) {
+              const safeKey = path.basename(fileKey);
+              const otherDocs = await db
+                .select({ id: schema.studentDocuments.id })
+                .from(schema.studentDocuments)
+                .where(eq(schema.studentDocuments.arquivoUrl, docRow.arquivoUrl))
+                .limit(1);
+              if (otherDocs.length === 0) {
+                await db.delete(schema.studentDocumentFiles).where(eq(schema.studentDocumentFiles.fileKey, safeKey)).catch(() => {});
+                const filePath = path.join(UPLOAD_DOCS_DIR, safeKey);
+                if (fs.existsSync(filePath)) {
+                  fs.promises.unlink(filePath).catch(() => {});
+                }
+              }
+            }
+          }
+        } else {
+          // Direct delete attempt
+          await db.delete(schema.studentDocuments).where(eq(schema.studentDocuments.id, docId));
+        }
+
+        // Purge any stale legacy system_configs entries so they never resurrect deleted documents
+        await db.delete(schema.systemConfigs).where(inArray(schema.systemConfigs.key, ['studentDocuments', 'arena_student_documents'])).catch(() => {});
+      } catch (dbErr: any) {
+        console.error('[Doc Deletion] Error deleting document from Cloud SQL:', dbErr);
+        return res.status(500).json({
+          success: false,
+          error: 'Erro ao remover documento do banco de dados Cloud SQL',
+          details: dbErr?.message || String(dbErr),
+        });
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      deletedId: docId,
+      message: 'Documento excluído permanentemente com sucesso',
+    });
+  } catch (err: any) {
+    console.error('[Doc Deletion] Error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao processar exclusão de documento',
+      details: err?.message || String(err),
+    });
+  }
+};
+
+// 5e. Save / Upsert Document Metadata Endpoint
+const handleSaveDocRoute = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const doc = req.body?.document || req.body;
+    if (!doc || !doc.id) {
+      return res.status(400).json({ success: false, error: 'Documento inválido ou sem ID' });
+    }
+
+    const id = String(doc.id).trim();
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.studentDocuments)
+        .values({
+          id,
+          alunoId: doc.alunoId !== undefined && doc.alunoId !== null ? String(doc.alunoId) : null,
+          alunoNome: doc.alunoNome || null,
+          alunoCpf: doc.alunoCpf || null,
+          titulo: doc.titulo || 'Documento do Aluno',
+          tipoDocumento: doc.tipoDocumento || doc.tipo || null,
+          categoria: doc.categoria || 'outro',
+          status: doc.status || 'pendente',
+          arquivoUrl: doc.arquivoUrl || null,
+          nomeArquivo: doc.nomeArquivo || null,
+          tamanhoBytes: typeof doc.tamanhoBytes === 'number' ? doc.tamanhoBytes : null,
+          dataUpload: doc.dataUpload || null,
+          dataValidade: doc.dataValidade || null,
+          observacoes: doc.observacoes || null,
+          obrigatorio: Boolean(doc.obrigatorio),
+          criadoPor: doc.criadoPor || null,
+          aprovadoPor: doc.aprovadoPor || null,
+          dataAprovacao: doc.dataAprovacao || null,
+          motivoRejeicao: doc.motivoRejeicao || null,
+          versao: typeof doc.versao === 'number' ? doc.versao : 1,
+          hashSHA256: doc.hashSHA256 || null,
+          historico: doc.historico || [],
+          rawDocument: doc,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: schema.studentDocuments.id,
+          set: {
+            alunoId: doc.alunoId !== undefined && doc.alunoId !== null ? String(doc.alunoId) : null,
+            alunoNome: doc.alunoNome || null,
+            alunoCpf: doc.alunoCpf || null,
+            titulo: doc.titulo || 'Documento do Aluno',
+            tipoDocumento: doc.tipoDocumento || doc.tipo || null,
+            categoria: doc.categoria || 'outro',
+            status: doc.status || 'pendente',
+            arquivoUrl: doc.arquivoUrl || null,
+            nomeArquivo: doc.nomeArquivo || null,
+            tamanhoBytes: typeof doc.tamanhoBytes === 'number' ? doc.tamanhoBytes : null,
+            dataUpload: doc.dataUpload || null,
+            dataValidade: doc.dataValidade || null,
+            observacoes: doc.observacoes || null,
+            obrigatorio: Boolean(doc.obrigatorio),
+            criadoPor: doc.criadoPor || null,
+            aprovadoPor: doc.aprovadoPor || null,
+            dataAprovacao: doc.dataAprovacao || null,
+            motivoRejeicao: doc.motivoRejeicao || null,
+            versao: typeof doc.versao === 'number' ? doc.versao : 1,
+            hashSHA256: doc.hashSHA256 || null,
+            historico: doc.historico || [],
+            rawDocument: doc,
+            updatedAt: new Date(),
+          },
+        });
+
+      // Also clean up any legacy configs
+      await db.delete(schema.systemConfigs).where(inArray(schema.systemConfigs.key, ['studentDocuments', 'arena_student_documents'])).catch(() => {});
+    }
+
+    return res.status(200).json({ success: true, document: doc });
+  } catch (err: any) {
+    console.error('[Doc Save] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao salvar documento', details: err?.message || String(err) });
+  }
+};
+
+// 5f. Get Documents List Endpoint
+const handleGetDocsRoute = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    if (!isDatabaseUrlConfigured) {
+      return res.status(200).json({ success: true, documents: [] });
+    }
+
+    const rows = await db.select().from(schema.studentDocuments);
+    const documents = rows.map((s) => {
+      const raw = (s.rawDocument as any) || {};
+      return {
+        ...raw,
+        id: s.id,
+        alunoId: s.alunoId !== null && s.alunoId !== undefined ? (isNaN(Number(s.alunoId)) ? s.alunoId : Number(s.alunoId)) : raw.alunoId,
+        alunoNome: s.alunoNome || raw.alunoNome,
+        alunoCpf: s.alunoCpf || raw.alunoCpf,
+        titulo: s.titulo || raw.titulo,
+        tipoDocumento: s.tipoDocumento || raw.tipoDocumento,
+        categoria: s.categoria || raw.categoria,
+        status: s.status || raw.status || 'pendente',
+        arquivoUrl: s.arquivoUrl || raw.arquivoUrl,
+        nomeArquivo: s.nomeArquivo || raw.nomeArquivo,
+        tamanhoBytes: s.tamanhoBytes !== null && s.tamanhoBytes !== undefined ? s.tamanhoBytes : raw.tamanhoBytes,
+        dataUpload: s.dataUpload || raw.dataUpload,
+        dataValidade: s.dataValidade || raw.dataValidade,
+        observacoes: s.observacoes || raw.observacoes,
+        obrigatorio: s.obrigatorio !== null && s.obrigatorio !== undefined ? s.obrigatorio : Boolean(raw.obrigatorio),
+        criadoPor: s.criadoPor || raw.criadoPor,
+        aprovadoPor: s.aprovadoPor || raw.aprovadoPor,
+        dataAprovacao: s.dataAprovacao || raw.dataAprovacao,
+        motivoRejeicao: s.motivoRejeicao || raw.motivoRejeicao,
+        versao: s.versao || raw.versao || 1,
+        hashSHA256: s.hashSHA256 || raw.hashSHA256,
+        historico: s.historico || raw.historico || [],
+      };
+    });
+
+    return res.status(200).json({ success: true, documents });
+  } catch (err: any) {
+    console.error('[Doc Get] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao buscar documentos', details: err?.message || String(err) });
+  }
+};
+
+router.delete('/documents/:id', handleDeleteDocRoute);
+router.post('/documents/delete', handleDeleteDocRoute);
+router.delete('/student-documents/:id', handleDeleteDocRoute);
+router.post('/student-documents/delete', handleDeleteDocRoute);
+router.post('/documents/save', handleSaveDocRoute);
+router.post('/student-documents/save', handleSaveDocRoute);
+router.get('/documents', handleGetDocsRoute);
+router.get('/student-documents', handleGetDocsRoute);
+
+// =========================================================================
+// 6. GAMIFICAÇÃO: GRATIFICAÇÕES, RECOMPENSAS, RESGATES & METAS
+// =========================================================================
+
+// 6a. Listar Recompensas
+const handleGetRecompensas = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    if (!isDatabaseUrlConfigured) {
+      return res.status(200).json({ success: true, recompensas: INITIAL_REWARDS });
+    }
+
+    let rows = await db.select().from(schema.gratificacoesRecompensas);
+
+    // Se a tabela estiver vazia, popular automaticamente com o catálogo inicial
+    if (!rows || rows.length === 0) {
+      for (const item of INITIAL_REWARDS) {
+        try {
+          await db.insert(schema.gratificacoesRecompensas).values({
+            id: item.id,
+            titulo: item.titulo,
+            descricao: item.descricao,
+            nivelRequerido: item.nivelRequerido,
+            xpRequerido: item.xpRequerido,
+            categoria: item.categoria,
+            icone: item.icone,
+            badge: item.badge || '',
+            valorEstimado: item.valorEstimado || null,
+            regrasResgate: item.regrasResgate || null,
+            limiteEstoque: item.limiteEstoque || null,
+            ativo: item.ativo !== undefined ? item.ativo : true,
+            ordem: item.ordem || 0,
+            rawReward: item,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }).onConflictDoNothing();
+        } catch (seedErr) {
+          console.warn('[Gamification Seed Notice]:', seedErr);
+        }
+      }
+      rows = await db.select().from(schema.gratificacoesRecompensas);
+    }
+
+    const recompensas = rows.map((r: any) => {
+      const raw = (r.rawReward as any) || {};
+      return {
+        ...raw,
+        id: r.id,
+        titulo: r.titulo || raw.titulo,
+        descricao: r.descricao || raw.descricao,
+        nivelRequerido: r.nivelRequerido !== null && r.nivelRequerido !== undefined ? r.nivelRequerido : (raw.nivelRequerido || 1),
+        xpRequerido: r.xpRequerido !== null && r.xpRequerido !== undefined ? r.xpRequerido : (raw.xpRequerido || 0),
+        categoria: r.categoria || raw.categoria || 'reconhecimento',
+        icone: r.icone || raw.icone || '🎁',
+        badge: r.badge || raw.badge || '',
+        valorEstimado: r.valorEstimado || raw.valorEstimado,
+        regrasResgate: r.regrasResgate || raw.regrasResgate,
+        limiteEstoque: r.limiteEstoque !== null && r.limiteEstoque !== undefined ? r.limiteEstoque : raw.limiteEstoque,
+        ativo: r.ativo !== null && r.ativo !== undefined ? r.ativo : (raw.ativo !== undefined ? raw.ativo : true),
+        ordem: r.ordem !== null && r.ordem !== undefined ? r.ordem : (raw.ordem || 0),
+        criadoEm: r.createdAt ? new Date(r.createdAt).toISOString() : raw.criadoEm,
+        atualizadoEm: r.updatedAt ? new Date(r.updatedAt).toISOString() : raw.atualizadoEm,
+      };
+    }).sort((a: any, b: any) => (a.ordem || 0) - (b.ordem || 0));
+
+    return res.status(200).json({ success: true, recompensas });
+  } catch (err: any) {
+    console.error('[Gamificacao Recompensas Get] Error:', err);
+    return res.status(200).json({ success: true, recompensas: INITIAL_REWARDS, fallback: true });
+  }
+};
+
+// 6b. Criar ou Salvar Recompensa
+const handleSaveRecompensa = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const data = req.body || {};
+    if (!data.titulo || !data.descricao) {
+      return res.status(400).json({ success: false, error: 'Título e descrição são obrigatórios' });
+    }
+
+    const id = data.id || `rew-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+    const rewardPayload = {
+      ...data,
+      id,
+      titulo: String(data.titulo).trim(),
+      descricao: String(data.descricao).trim(),
+      nivelRequerido: Number(data.nivelRequerido) || 1,
+      xpRequerido: Number(data.xpRequerido) || 0,
+      categoria: String(data.categoria || 'reconhecimento'),
+      icone: String(data.icone || '🎁'),
+      badge: String(data.badge || ''),
+      valorEstimado: data.valorEstimado ? String(data.valorEstimado).trim() : null,
+      regrasResgate: data.regrasResgate ? String(data.regrasResgate).trim() : null,
+      limiteEstoque: data.limiteEstoque !== undefined && data.limiteEstoque !== null && data.limiteEstoque !== '' ? Number(data.limiteEstoque) : null,
+      ativo: data.ativo !== undefined ? Boolean(data.ativo) : true,
+      ordem: data.ordem !== undefined && data.ordem !== null ? Number(data.ordem) : 0,
+      atualizadoEm: new Date().toISOString(),
+    };
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.gratificacoesRecompensas).values({
+        id,
+        titulo: rewardPayload.titulo,
+        descricao: rewardPayload.descricao,
+        nivelRequerido: rewardPayload.nivelRequerido,
+        xpRequerido: rewardPayload.xpRequerido,
+        categoria: rewardPayload.categoria,
+        icone: rewardPayload.icone,
+        badge: rewardPayload.badge,
+        valorEstimado: rewardPayload.valorEstimado,
+        regrasResgate: rewardPayload.regrasResgate,
+        limiteEstoque: rewardPayload.limiteEstoque,
+        ativo: rewardPayload.ativo,
+        ordem: rewardPayload.ordem,
+        rawReward: rewardPayload,
+        updatedAt: new Date(),
+      }).onConflictDoUpdate({
+        target: schema.gratificacoesRecompensas.id,
+        set: {
+          titulo: rewardPayload.titulo,
+          descricao: rewardPayload.descricao,
+          nivelRequerido: rewardPayload.nivelRequerido,
+          xpRequerido: rewardPayload.xpRequerido,
+          categoria: rewardPayload.categoria,
+          icone: rewardPayload.icone,
+          badge: rewardPayload.badge,
+          valorEstimado: rewardPayload.valorEstimado,
+          regrasResgate: rewardPayload.regrasResgate,
+          limiteEstoque: rewardPayload.limiteEstoque,
+          ativo: rewardPayload.ativo,
+          ordem: rewardPayload.ordem,
+          rawReward: rewardPayload,
+          updatedAt: new Date(),
+        },
+      });
+    }
+
+    return res.status(200).json({ success: true, recompensa: rewardPayload });
+  } catch (err: any) {
+    console.error('[Gamificacao Recompensa Save] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao salvar gratificação', details: err?.message || String(err) });
+  }
+};
+
+// 6c. Alternar Ativo/Inativo de Recompensa
+const handleToggleRecompensaAtivo = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const id = req.params.id || req.body?.id;
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'ID da recompensa é obrigatório' });
+    }
+
+    let novoStatus = true;
+    if (isDatabaseUrlConfigured) {
+      const existing = await db.select().from(schema.gratificacoesRecompensas).where(eq(schema.gratificacoesRecompensas.id, id));
+      if (existing && existing.length > 0) {
+        novoStatus = !existing[0].ativo;
+        const raw = (existing[0].rawReward as any) || {};
+        const updatedRaw = { ...raw, ativo: novoStatus, atualizadoEm: new Date().toISOString() };
+        await db.update(schema.gratificacoesRecompensas).set({
+          ativo: novoStatus,
+          rawReward: updatedRaw,
+          updatedAt: new Date(),
+        }).where(eq(schema.gratificacoesRecompensas.id, id));
+      }
+    }
+
+    return res.status(200).json({ success: true, id, ativo: novoStatus });
+  } catch (err: any) {
+    console.error('[Gamificacao Recompensa Toggle] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao alternar status da gratificação', details: err?.message || String(err) });
+  }
+};
+
+// 6d. Reordenar Recompensas
+const handleReorderRecompensas = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { orderedIds, items } = req.body || {};
+    
+    if (isDatabaseUrlConfigured) {
+      if (Array.isArray(orderedIds)) {
+        for (let i = 0; i < orderedIds.length; i++) {
+          const id = orderedIds[i];
+          await db.update(schema.gratificacoesRecompensas).set({
+            ordem: i + 1,
+            updatedAt: new Date(),
+          }).where(eq(schema.gratificacoesRecompensas.id, id));
+        }
+      } else if (Array.isArray(items)) {
+        for (const item of items) {
+          if (item.id) {
+            await db.update(schema.gratificacoesRecompensas).set({
+              ordem: Number(item.ordem) || 0,
+              updatedAt: new Date(),
+            }).where(eq(schema.gratificacoesRecompensas.id, item.id));
+          }
+        }
+      }
+    }
+
+    return res.status(200).json({ success: true, message: 'Ordem atualizada com sucesso' });
+  } catch (err: any) {
+    console.error('[Gamificacao Recompensa Reorder] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao reordenar gratificações', details: err?.message || String(err) });
+  }
+};
+
+// 6e. Excluir Recompensa (com proteção de soft delete)
+const handleDeleteRecompensa = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const id = req.params.id || req.body?.id;
+    const force = req.query?.force === 'true' || req.body?.force === true;
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'ID da recompensa é obrigatório' });
+    }
+
+    let softDeleted = false;
+    if (isDatabaseUrlConfigured) {
+      // Verificar se existem resgates associados
+      const resgates = await db.select().from(schema.resgatesRecompensas).where(eq(schema.resgatesRecompensas.recompensaId, id));
+      if (resgates && resgates.length > 0 && !force) {
+        // Desativar em vez de excluir para preservar integridade histórica
+        await db.update(schema.gratificacoesRecompensas).set({
+          ativo: false,
+          updatedAt: new Date(),
+        }).where(eq(schema.gratificacoesRecompensas.id, id));
+        softDeleted = true;
+      } else {
+        await db.delete(schema.gratificacoesRecompensas).where(eq(schema.gratificacoesRecompensas.id, id));
+      }
+    }
+
+    return res.status(200).json({ success: true, id, deleted: true, softDeleted });
+  } catch (err: any) {
+    console.error('[Gamificacao Recompensa Delete] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao excluir gratificação', details: err?.message || String(err) });
+  }
+};
+
+// 6f. Solicitar Resgate / Reconhecimento de Recompensa
+const handleResgatarRecompensa = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { recompensaId, alunoId, alunoNome, alunoCpf, observacoes } = req.body || {};
+    if (!recompensaId || !alunoId) {
+      return res.status(400).json({ success: false, error: 'recompensaId e alunoId são obrigatórios' });
+    }
+
+    const resgateId = `resg-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+    let recompensaTitulo = '';
+
+    if (isDatabaseUrlConfigured) {
+      const rewRow = await db.select().from(schema.gratificacoesRecompensas).where(eq(schema.gratificacoesRecompensas.id, recompensaId));
+      if (rewRow && rewRow.length > 0) {
+        recompensaTitulo = rewRow[0].titulo;
+      }
+    }
+
+    const resgatePayload = {
+      id: resgateId,
+      recompensaId,
+      recompensaTitulo: recompensaTitulo || 'Gratificação ACBJJ',
+      alunoId: isNaN(Number(alunoId)) ? alunoId : Number(alunoId),
+      alunoNome: alunoNome || 'Atleta',
+      alunoCpf: alunoCpf || null,
+      dataSolicitacao: new Date().toISOString(),
+      status: 'solicitado' as const,
+      observacoes: observacoes || null,
+    };
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.resgatesRecompensas).values({
+        id: resgateId,
+        recompensaId,
+        recompensaTitulo: resgatePayload.recompensaTitulo,
+        alunoId: String(alunoId),
+        alunoNome: resgatePayload.alunoNome,
+        alunoCpf: resgatePayload.alunoCpf,
+        dataSolicitacao: resgatePayload.dataSolicitacao,
+        status: resgatePayload.status,
+        observacoes: resgatePayload.observacoes,
+        rawResgate: resgatePayload,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      // Gerar notificação no sistema para administradores
+      try {
+        await db.insert(schema.notificacoes).values({
+          id: `notif-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+          texto: `🎁 Solicitação de Recompensa: O atleta ${resgatePayload.alunoNome} solicitou o resgate da gratificação "${resgatePayload.recompensaTitulo}".`,
+          data: new Date().toISOString().split('T')[0],
+          para: 'admin',
+          de: resgatePayload.alunoNome,
+          lida: false,
+          categoria: 'sistema',
+          prioridade: 'alta',
+          status: 'ativa',
+        });
+      } catch (notifErr) {
+        console.warn('[Notification Error Notice]:', notifErr);
+      }
+
+    }
+
+    return res.status(200).json({ success: true, resgate: resgatePayload });
+  } catch (err: any) {
+    console.error('[Gamificacao Resgate] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao solicitar resgate', details: err?.message || String(err) });
+  }
+};
+
+// 6g. Listar Resgates
+const handleGetResgates = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    if (!isDatabaseUrlConfigured) {
+      return res.status(200).json({ success: true, resgates: [] });
+    }
+
+    const alunoId = req.query?.alunoId;
+    let query = db.select().from(schema.resgatesRecompensas);
+    const rows = alunoId
+      ? await db.select().from(schema.resgatesRecompensas).where(eq(schema.resgatesRecompensas.alunoId, String(alunoId)))
+      : await query;
+
+    const resgates = rows.map((r: any) => {
+      const raw = (r.rawResgate as any) || {};
+      return {
+        ...raw,
+        id: r.id,
+        recompensaId: r.recompensaId || raw.recompensaId,
+        recompensaTitulo: r.recompensaTitulo || raw.recompensaTitulo,
+        alunoId: r.alunoId !== null && r.alunoId !== undefined ? (isNaN(Number(r.alunoId)) ? r.alunoId : Number(r.alunoId)) : raw.alunoId,
+        alunoNome: r.alunoNome || raw.alunoNome,
+        alunoCpf: r.alunoCpf || raw.alunoCpf,
+        dataSolicitacao: r.dataSolicitacao || raw.dataSolicitacao,
+        dataAtendimento: r.dataAtendimento || raw.dataAtendimento,
+        status: r.status || raw.status || 'solicitado',
+        observacoes: r.observacoes || raw.observacoes,
+        atendidoPor: r.atendidoPor || raw.atendidoPor,
+        createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : raw.createdAt,
+        updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : raw.updatedAt,
+      };
+    });
+
+    return res.status(200).json({ success: true, resgates });
+  } catch (err: any) {
+    console.error('[Gamificacao Resgates Get] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao buscar resgates', details: err?.message || String(err) });
+  }
+};
+
+// 6h. Atualizar Status do Resgate (Admin / Professor)
+const handleUpdateResgateStatus = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const id = req.params.id || req.body?.id;
+    const { status, observacoes, atendidoPor } = req.body || {};
+    if (!id || !status) {
+      return res.status(400).json({ success: false, error: 'ID e status são obrigatórios' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      const existing = await db.select().from(schema.resgatesRecompensas).where(eq(schema.resgatesRecompensas.id, id));
+      if (existing && existing.length > 0) {
+        const raw = (existing[0].rawResgate as any) || {};
+        const updatedRaw = {
+          ...raw,
+          status,
+          observacoes: observacoes !== undefined ? observacoes : raw.observacoes,
+          atendidoPor: atendidoPor !== undefined ? atendidoPor : raw.atendidoPor,
+          dataAtendimento: status === 'entregue' ? new Date().toISOString() : raw.dataAtendimento,
+          updatedAt: new Date().toISOString(),
+        };
+        await db.update(schema.resgatesRecompensas).set({
+          status,
+          observacoes: updatedRaw.observacoes,
+          atendidoPor: updatedRaw.atendidoPor,
+          dataAtendimento: updatedRaw.dataAtendimento,
+          rawResgate: updatedRaw,
+          updatedAt: new Date(),
+        }).where(eq(schema.resgatesRecompensas.id, id));
+      }
+    }
+
+    return res.status(200).json({ success: true, id, status });
+  } catch (err: any) {
+    console.error('[Gamificacao Resgate Status Update] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao atualizar status do resgate', details: err?.message || String(err) });
+  }
+};
+
+// 6i. Salvar Meta
+const handleSaveGoal = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const data = req.body || {};
+    if (!data.titulo || !data.alunoId) {
+      return res.status(400).json({ success: false, error: 'Título e alunoId são obrigatórios' });
+    }
+
+    const id = data.id || `goal-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+    const goalPayload = {
+      ...data,
+      id,
+      alunoId: Number(data.alunoId) || 0,
+      titulo: String(data.titulo).trim(),
+      tipo: data.tipo || 'semanal',
+      metaAlvo: Number(data.metaAlvo) || 1,
+      progressoAtual: Number(data.progressoAtual) || 0,
+      unidade: data.unidade || 'treinos',
+      recompensaXP: Number(data.recompensaXP) || 100,
+      status: data.status || 'em_andamento',
+      automatica: Boolean(data.automatica),
+      criadoPor: data.criadoPor || 'sistema',
+    };
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.metasAlunos).values({
+        id,
+        alunoId: String(goalPayload.alunoId),
+        alunoNome: goalPayload.alunoNome || null,
+        titulo: goalPayload.titulo,
+        descricao: goalPayload.descricao || null,
+        tipo: goalPayload.tipo,
+        metaAlvo: goalPayload.metaAlvo,
+        progressoAtual: goalPayload.progressoAtual,
+        unidade: goalPayload.unidade,
+        dataInicio: goalPayload.dataInicio || new Date().toISOString().split('T')[0],
+        dataLimite: goalPayload.dataLimite || 'A Combinar',
+        dataConclusao: goalPayload.dataConclusao || null,
+        status: goalPayload.status,
+        recompensaXp: goalPayload.recompensaXP,
+        automatica: goalPayload.automatica,
+        criadoPor: goalPayload.criadoPor,
+        rawGoal: goalPayload,
+        updatedAt: new Date(),
+      }).onConflictDoUpdate({
+        target: schema.metasAlunos.id,
+        set: {
+          titulo: goalPayload.titulo,
+          descricao: goalPayload.descricao || null,
+          tipo: goalPayload.tipo,
+          metaAlvo: goalPayload.metaAlvo,
+          progressoAtual: goalPayload.progressoAtual,
+          unidade: goalPayload.unidade,
+          dataLimite: goalPayload.dataLimite || 'A Combinar',
+          dataConclusao: goalPayload.dataConclusao || null,
+          status: goalPayload.status,
+          recompensaXp: goalPayload.recompensaXP,
+          rawGoal: goalPayload,
+          updatedAt: new Date(),
+        },
+      });
+    }
+
+    return res.status(200).json({ success: true, goal: goalPayload });
+  } catch (err: any) {
+    console.error('[Gamificacao Goal Save] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao salvar meta', details: err?.message || String(err) });
+  }
+};
+
+// 6j. Concluir Meta
+const handleCompleteGoal = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { goalId } = req.body || {};
+    const id = goalId || req.params?.id;
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      const existing = await db.select().from(schema.metasAlunos).where(eq(schema.metasAlunos.id, id));
+      if (existing && existing.length > 0) {
+        const raw = (existing[0].rawGoal as any) || {};
+        const now = new Date().toISOString().split('T')[0];
+        const updatedRaw = { ...raw, status: 'concluida', dataConclusao: now };
+        await db.update(schema.metasAlunos).set({
+          status: 'concluida',
+          dataConclusao: now,
+          rawGoal: updatedRaw,
+          updatedAt: new Date(),
+        }).where(eq(schema.metasAlunos.id, id));
+      }
+    }
+
+    return res.status(200).json({ success: true, goalId: id, status: 'concluida' });
+  } catch (err: any) {
+    console.error('[Gamificacao Goal Complete] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao concluir meta', details: err?.message || String(err) });
+  }
+};
+
+// Gamification Endpoints Registration
+router.get('/gamificacao/recompensas', handleGetRecompensas);
+router.get('/recompensas', handleGetRecompensas);
+router.post('/gamificacao/recompensas', handleSaveRecompensa);
+router.post('/recompensas', handleSaveRecompensa);
+router.post('/gamificacao/recompensas/save', handleSaveRecompensa);
+router.put('/gamificacao/recompensas/:id', handleSaveRecompensa);
+router.post('/gamificacao/recompensas/:id/update', handleSaveRecompensa);
+router.patch('/gamificacao/recompensas/:id/toggle-ativo', handleToggleRecompensaAtivo);
+router.post('/gamificacao/recompensas/:id/toggle-ativo', handleToggleRecompensaAtivo);
+router.post('/gamificacao/recompensas/reorder', handleReorderRecompensas);
+router.delete('/gamificacao/recompensas/:id', handleDeleteRecompensa);
+router.post('/gamificacao/recompensas/:id/delete', handleDeleteRecompensa);
+router.post('/gamificacao/recompensas/delete', handleDeleteRecompensa);
+
+router.post('/gamificacao/recompensas/resgatar', handleResgatarRecompensa);
+router.post('/recompensas/resgatar', handleResgatarRecompensa);
+router.get('/gamificacao/resgates', handleGetResgates);
+router.get('/resgates-recompensas', handleGetResgates);
+router.patch('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
+router.post('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
+
+router.post('/gamificacao/goals/save', handleSaveGoal);
+router.post('/gamificacao/goals/complete', handleCompleteGoal);
+
+export default router;
+export { router as dbRoutesRouter };
+
+
+

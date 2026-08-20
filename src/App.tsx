@@ -1,0 +1,7538 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Zap } from 'lucide-react';
+import {
+  User,
+  Student,
+  Professor,
+  ClassUnit,
+  NewsItem,
+  VideoItem,
+  CertificateItem,
+  Notification,
+  CheckinRequest,
+  SentExam,
+  TrainingSchedule,
+  PublicidadeItem,
+  JustificativaFalta,
+  RecuperacaoSenha,
+  AulaExperimental,
+  LiveStreamItem,
+  AuditLog,
+  HealthRecord,
+  AntiEvasionAlert,
+  TimelineEvent,
+  TeacherAiAnalysis,
+  StudentGoal,
+  StudentAchievement,
+  CrmInteraction,
+  DigitalContract,
+  UserDigitalDocument,
+  BackupRecord,
+  OfficialContract,
+  ContractAcceptanceRecord,
+  ProfessorCheckinRecord,
+  MensalidadeAluno,
+  isAdultPerson,
+  calculatePersonAge,
+  UserRole,
+  Campaign,
+  MessageTemplate,
+  RenewalRecord,
+  RetentionRecord,
+  StudentDocumentItem,
+  OperationalTask,
+  CalendarEventItem,
+} from './types';
+import { sanitizeDocumentsForStorage, migrateLegacyDocuments, deleteDocumentFromServer, saveDocumentToServer } from './services/documentService';
+import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
+import { stableStringify, getStableNumericId } from './utils/stableStringify';
+import { getAuthHeaders, getFreshAuthHeaders } from './utils/authHeaders';
+import {
+  INITIAL_USERS,
+  INITIAL_STUDENTS,
+  INITIAL_PROFESSORS,
+  INITIAL_TURMAS,
+  INITIAL_NEWS,
+  INITIAL_VIDEOS,
+  INITIAL_CAROUSEL_FOTOS,
+  INITIAL_GRADE,
+  INITIAL_LIVE_STREAMS,
+} from './data';
+import LoginScreen from './components/LoginScreen';
+import DashboardPane from './components/DashboardPane';
+import AlunosPane from './components/AlunosPane';
+import AvaliacoesPane from './components/AvaliacoesPane';
+import ProvasPane from './components/ProvasPane';
+import ProvasEAvaliacoesModule from './components/avaliacoes/ProvasEAvaliacoesModule';
+import TurmasPane from './components/TurmasPane';
+import NoticiasPane from './components/NoticiasPane';
+import VideosPane from './components/VideosPane';
+import CertificadosPane from './components/CertificadosPane';
+import ChatPane from './components/ChatPane';
+import NotificacoesCentralPane from './components/NotificacoesCentralPane';
+import AlunoArea from './components/AlunoArea';
+import ProfessoresPane from './components/ProfessoresPane';
+import SolicitacoesPendentesPane from './components/SolicitacoesPendentesPane';
+import ProfessoresCheckinPane from './components/ProfessoresCheckinPane';
+import CompetitoresCheckinDashboard from './components/CompetitoresCheckinDashboard';
+import ResetRequestsPane from './components/ResetRequestsPane';
+import OConfrontoModule from './components/OConfrontoModule';
+import AiCentralModal from './components/AiCentralModal';
+import AdminSupportPane from './components/AdminSupportPane';
+import BirthdayConfetti from './components/BirthdayConfetti';
+import CarteirinhaAdminPane from './components/CarteirinhaAdminPane';
+import CarteirinhaCard from './components/CarteirinhaCard';
+import AgendaAulasExperimentaisPane from './components/AgendaAulasExperimentaisPane';
+import EvolucaoEmpresarialPane from './components/EvolucaoEmpresarialPane';
+import PlacarModuleGuard from './components/PlacarModuleGuard';
+import ProfessorUriCruzPane from './components/ProfessorUriCruzPane';
+import CentralPublicidadePane from './components/CentralPublicidadePane';
+import PublicCardVerificationModal from './components/PublicCardVerificationModal';
+import RegistroPresencaPane from './components/RegistroPresencaPane';
+import TerminalPresencaStandalone from './components/TerminalPresencaStandalone';
+import GlobalSearchModal from './components/GlobalSearchModal';
+import CentralDocumentosPane from './components/CentralDocumentosPane';
+import FilaTarefasPane from './components/FilaTarefasPane';
+import CalendarioCompletoPane from './components/CalendarioCompletoPane';
+import GamificacaoPane from './components/GamificacaoPane';
+import { getCarteirinhaConfig, getUserCarteirinhaData, removeCarteirinhaFromLocalCache, updateUserCarteirinhaStatus, getOrCreateUserCredential, saveSingleCredentialCloudSQL } from './utils/carteirinhaUtils';
+import { isAlunoOperacional } from './utils/operationalEligibility';
+import { getSaoPauloDateInfo } from './utils/scheduleUtils';
+import { isStrictAdmin, isPendingRequestAssignedToProfessor } from './utils/authorizationUtils';
+
+import { fetchSystemState, subscribeToSystemState, updateSystemStateKey } from './lib/systemState';
+import {
+  getUserScopedNotifications,
+  getUserUnreadCount,
+  markUserNotifsAsRead,
+  deleteUserNotification,
+  deleteAllUserNotifications,
+  getUserKey,
+} from './utils/notificationUtils';
+
+// --- SESSION STORAGE TYPES & HELPERS (LIGHTWEIGHT - ZERO BASE64) ---
+export interface SessionUser {
+  id: number | string;
+  uid: string;
+  nome: string;
+  email: string;
+  tipo: UserRole;
+  cpf: string;
+  token?: string;
+  aprovado: boolean;
+  turma?: string;
+  faixa?: string;
+}
+
+export function sanitizeSessionUser(u: any): SessionUser | null {
+  if (!u || typeof u !== 'object') return null;
+  const uid = String(u.uid || u.id || '');
+  if (!uid && !u.email) return null;
+
+  const isMasterAdmin =
+    u.tipo === 'admin' ||
+    u.id === 349 ||
+    String(u.id) === '349' ||
+    u.email === 'admin@admin.com' ||
+    u.email === 'acbjj@acbjj.com.br' ||
+    u.email === 'uricruz@gmail.com' ||
+    u.email === 'yuricruz@gmail.com' ||
+    (u.nome && (u.nome.toUpperCase().includes('ADMINISTRADOR') || u.nome.toUpperCase().includes('URI CRUZ') || u.nome.toUpperCase().includes('YURI CRUZ')));
+
+  const tipo: UserRole = isMasterAdmin ? 'admin' : (u.tipo || 'aluno');
+  const cleanUid = uid || (isMasterAdmin ? '349' : String(u.id || '1'));
+
+  return {
+    id: isMasterAdmin ? 349 : (u.id || cleanUid),
+    uid: cleanUid,
+    nome: isMasterAdmin ? (u.nome || 'YURI CRUZ') : (u.nome || 'Usuário'),
+    email: u.email || (isMasterAdmin ? 'admin@admin.com' : ''),
+    tipo,
+    cpf: u.cpf ? String(u.cpf).trim() : (isMasterAdmin ? '00000000000' : ''),
+    token: u.token || `token-${cleanUid}`,
+    aprovado: isMasterAdmin ? true : (u.aprovado !== undefined && u.aprovado !== null ? Boolean(u.aprovado) : true),
+    turma: u.turma || u.turmaId || '',
+    faixa: u.faixa || u.graduacao || (isMasterAdmin ? 'Faixa Preta' : ''),
+  };
+}
+
+export function persistSessionUser(user: any): void {
+  try {
+    if (!user) {
+      try { localStorage.removeItem('arena_session'); } catch (e) {}
+      try { sessionStorage.removeItem('arena_session'); } catch (e) {}
+      return;
+    }
+
+    const sanitized = sanitizeSessionUser(user);
+    if (!sanitized) {
+      try { localStorage.removeItem('arena_session'); } catch (e) {}
+      try { sessionStorage.removeItem('arena_session'); } catch (e) {}
+      return;
+    }
+
+    const sessionStr = JSON.stringify(sanitized);
+
+    // Try localStorage first
+    try {
+      localStorage.setItem('arena_session', sessionStr);
+    } catch (e) {
+      console.warn('[Session Storage] localStorage full or restricted, fallback to sessionStorage:', e);
+    }
+
+    // Always maintain in sessionStorage as guaranteed fallback
+    try {
+      sessionStorage.setItem('arena_session', sessionStr);
+    } catch (e) {
+      console.warn('[Session Storage] sessionStorage warning:', e);
+    }
+  } catch (err) {
+    console.warn('[Session Storage] Non-blocking notice persisting session:', err);
+  }
+}
+
+export function getStoredSessionUser(): SessionUser | null {
+  try {
+    const raw = (typeof localStorage !== 'undefined' ? localStorage.getItem('arena_session') : null) ||
+                (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('arena_session') : null);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return sanitizeSessionUser(parsed);
+  } catch (e) {
+    console.warn('[Session Storage] Notice reading session:', e);
+    return null;
+  }
+}
+
+// Automatically prune legacy multi-megabyte cache keys from localStorage
+export function cleanupLegacyStorageCache(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const HEAVY_KEYS = [
+      'arena_carteirinha_credentials',
+      'arena_carteirinha_usuarios',
+      'arena_carteirinha_auth_logs',
+      'arena_usuarios',
+      'arena_alunos',
+      'arena_professores',
+      'arena_carousel',
+      'arena_publicidades',
+      'arena_noticias',
+      'arena_videos',
+      'arena_live_streams',
+      'arena_provas',
+      'arena_certificados',
+      'arena_student_documents',
+      'arena_contratos_oficiais',
+      'arena_contrato_aceites',
+      'arena_audit_logs',
+      'arena_health_records',
+      'arena_anti_evasion_alerts',
+      'arena_timeline_events',
+      'arena_teacher_ai_analyses',
+      'arena_student_goals',
+      'arena_student_achievements',
+      'arena_crm_interactions',
+      'arena_digital_contracts',
+      'arena_user_digital_documents',
+      'arena_backup_records',
+      'arena_mensalidades',
+      'arena_campanhas',
+      'arena_message_templates',
+      'arena_registros_renovacao',
+      'arena_registros_retencao',
+      'arena_aulas_experimentais',
+      'arena_confronto_inscricoes',
+      'arena_confronto_campeonatos',
+      'arena_checkinsPendentes',
+      'arena_checkinsConfirmados',
+      'arena_professorCheckins',
+      'usuarios',
+      'alunos',
+      'professores',
+      'contratosOficiais',
+      'contratoAceites',
+      'publicidades',
+      'carouselFotos',
+      'studentDocuments',
+    ];
+
+    for (const key of HEAVY_KEYS) {
+      try {
+        localStorage.removeItem(key);
+      } catch (e) {}
+    }
+
+    // Sanitize arena_session if it already contains legacy base64 or bloated fields
+    try {
+      const currentRaw = localStorage.getItem('arena_session') || sessionStorage.getItem('arena_session');
+      if (currentRaw) {
+        const parsed = JSON.parse(currentRaw);
+        if (parsed && (parsed.fotoPerfil || parsed.historicoGraduacoes || parsed.senha)) {
+          persistSessionUser(parsed);
+        }
+      }
+    } catch (e) {}
+  } catch (err) {
+    console.warn('[Storage Cleanup] Non-blocking notice during cleanup:', err);
+  }
+}
+
+// Run cleanup immediately on module evaluation
+cleanupLegacyStorageCache();
+
+// --- AUTOMATIC SCHEMA MIGRATION & BACKWARD COMPATIBILITY HELPERS ---
+export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUnit[] = []): User {
+  if (!u || typeof u !== 'object') {
+    return {
+      id: Date.now(),
+      nome: 'Usuário',
+      email: '',
+      senha: '123',
+      tipo: 'aluno',
+      aprovado: true,
+      cpf: '',
+      fotoPerfil: '',
+      whatsapp: '',
+      endereco: '',
+      tipoSangue: '',
+      alergico: 'Nenhum',
+      dataNascimento: '',
+      turma: '',
+    };
+  }
+
+  const isMasterAdmin =
+    u.tipo === 'admin' ||
+    u.id === 349 ||
+    String(u.id) === '349' ||
+    u.email === 'admin@admin.com' ||
+    u.email === 'acbjj@acbjj.com.br' ||
+    u.email === 'uricruz@gmail.com' ||
+    u.email === 'yuricruz@gmail.com' ||
+    (u.nome && (u.nome.toUpperCase().includes('ADMINISTRADOR') || u.nome.toUpperCase().includes('URI CRUZ') || u.nome.toUpperCase().includes('YURI CRUZ')));
+
+  const tipo: UserRole = isMasterAdmin
+    ? 'admin'
+    : (u.tipo || 'aluno');
+
+  // If approved is undefined or null, default to true for existing accounts so they are never locked out!
+  const aprovado = isMasterAdmin ? true : (u.aprovado !== undefined && u.aprovado !== null ? Boolean(u.aprovado) : true);
+
+  let userTurma = u.turma || u.turmaId || '';
+  let userFaixa = u.faixa || u.graduacao || (isMasterAdmin || tipo === 'professor' ? 'Faixa Preta' : '');
+  let userCpf = u.cpf ? String(u.cpf).trim() : '';
+  let userWhatsapp = u.whatsapp || '';
+
+  // Cross-reference with alunos array if user is an aluno and missing turma/faixa/cpf
+  if (tipo === 'aluno' && Array.isArray(alunos) && alunos.length > 0) {
+    const matchingStudent = alunos.find((a) => {
+      if (!a) return false;
+      if (u.id && a.usuarioId && Number(a.usuarioId) === Number(u.id)) return true;
+      if (userCpf && a.cpf && userCpf.replace(/\D/g, '') === a.cpf.replace(/\D/g, '')) return true;
+      if (u.email && a.email && u.email.toLowerCase().trim() === a.email.toLowerCase().trim()) return true;
+      if (u.nome && a.nome && u.nome.toUpperCase().trim() === a.nome.toUpperCase().trim()) return true;
+      return false;
+    });
+
+    if (matchingStudent) {
+      if (!userTurma) userTurma = matchingStudent.turma || matchingStudent.turmaId || '';
+      if (!userFaixa) userFaixa = matchingStudent.faixa || matchingStudent.graduacao || '';
+      if (!userCpf) userCpf = matchingStudent.cpf || '';
+      if (!userWhatsapp) userWhatsapp = matchingStudent.whatsapp || '';
+    }
+  }
+
+  const finalCpf = userCpf || (isMasterAdmin ? '00000000000' : '');
+
+  const resUser = {
+    ...u,
+    id: isMasterAdmin && (u.id === 349 || String(u.id) === '349') ? 349 : getStableNumericId(u, 1000),
+    nome: isMasterAdmin ? (u.nome || 'YURI CRUZ') : (u.nome || 'Usuário'),
+    email: u.email || (isMasterAdmin ? 'admin@admin.com' : ''),
+    senha: u.senha || '123456',
+    tipo,
+    aprovado,
+    fotoPerfil: u.fotoPerfil || '',
+    whatsapp: userWhatsapp,
+    endereco: u.endereco || '',
+    tipoSangue: u.tipoSangue || '',
+    alergico: u.alergico || 'Nenhum',
+    dataNascimento: u.dataNascimento || '',
+    cpf: finalCpf,
+    rg: u.rg || '',
+    turma: userTurma,
+    turmaId: u.turmaId || userTurma,
+    graduacao: userFaixa || (isMasterAdmin || tipo === 'professor' ? 'Faixa Preta' : 'Faixa Branca'),
+    faixa: userFaixa || (isMasterAdmin || tipo === 'professor' ? 'Faixa Preta' : 'Faixa Branca'),
+    tratamento: u.tratamento || (isMasterAdmin ? 'Professor' : (tipo === 'instrutor' ? 'Instrutor' : (tipo === 'professor' ? 'Professor' : undefined))),
+    perfilLabel: u.perfilLabel || '',
+    statusAnuidade: u.statusAnuidade || 'Em Dia',
+    statusMensalidade: u.statusMensalidade || 'Em Dia',
+    exameSaudeData: u.exameSaudeData || '',
+    peso: u.peso || '',
+    altura: u.altura || '',
+    observacoesMedicas: u.observacoesMedicas || '',
+    dataInscricao: u.dataInscricao || u.createdAt || '2025-01-01T00:00:00.000Z',
+  };
+  return JSON.parse(JSON.stringify(resUser));
+}
+
+export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
+  if (!a || typeof a !== 'object') {
+    return {
+      id: Date.now(),
+      usuarioId: null,
+      nome: 'Aluno Sem Nome',
+      email: '',
+      cpf: '',
+      whatsapp: '',
+      faixa: 'Branca',
+      graduacao: 'Branca',
+      turma: '',
+      turmaId: '',
+      dataNascimento: '',
+      idade: 18,
+      endereco: '',
+      tipoSangue: '',
+      alergico: 'Nenhum',
+      fotoPerfil: '',
+      ativo: true,
+      checkins: [],
+      pontosCompeticao: 0,
+      notaAvaliacao: null,
+      mediaGeral: 0,
+      medalhasOuro: 0,
+      medalhasPrata: 0,
+      medalhasBronze: 0,
+      presencas: 0,
+      historicoGraduacoes: [],
+      createdAt: '2025-01-01T00:00:00.000Z',
+    };
+  }
+
+  let usuarioId = a.usuarioId;
+  let studentTurma = a.turma || a.turmaId || '';
+  let studentCpf = a.cpf || '';
+  let studentFaixa = a.faixa || a.graduacao || 'Branca';
+  let studentWhatsapp = a.whatsapp || '';
+
+  if (Array.isArray(usuarios) && usuarios.length > 0) {
+    const matchingUser = usuarios.find((u) => {
+      if (!u) return false;
+      if (a.usuarioId && Number(u.id) === Number(a.usuarioId)) return true;
+      if (studentCpf && u.cpf && studentCpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, '')) return true;
+      if (a.email && u.email && a.email.toLowerCase().trim() === u.email.toLowerCase().trim()) return true;
+      if (a.nome && u.nome && a.nome.toUpperCase().trim() === u.nome.toUpperCase().trim()) return true;
+      return false;
+    });
+
+    if (matchingUser) {
+      if (!usuarioId) usuarioId = matchingUser.id;
+      if (!studentTurma) studentTurma = matchingUser.turma || matchingUser.turmaId || '';
+      if (!studentFaixa) studentFaixa = matchingUser.faixa || matchingUser.graduacao || 'Branca';
+      if (!studentCpf) studentCpf = matchingUser.cpf || '';
+      if (!studentWhatsapp) studentWhatsapp = matchingUser.whatsapp || '';
+    }
+  }
+
+  const resStudent = {
+    ...a,
+    id: getStableNumericId(a, 2000),
+    usuarioId: usuarioId ? Number(usuarioId) : (a.usuarioId ?? null),
+    nome: a.nome || 'Aluno Sem Nome',
+    email: a.email || '',
+    cpf: studentCpf,
+    whatsapp: studentWhatsapp,
+    faixa: studentFaixa,
+    graduacao: studentFaixa,
+    turma: studentTurma,
+    turmaId: a.turmaId || studentTurma,
+    dataNascimento: a.dataNascimento || '',
+    idade: typeof a.idade === 'number' ? a.idade : 18,
+    endereco: a.endereco || '',
+    tipoSangue: a.tipoSangue || '',
+    alergico: a.alergico || 'Nenhum',
+    fotoPerfil: a.fotoPerfil || '',
+    ativo: a.ativo !== undefined ? Boolean(a.ativo) : true,
+    checkins: Array.isArray(a.checkins) ? a.checkins : [],
+    pontosCompeticao: typeof a.pontosCompeticao === 'number' ? a.pontosCompeticao : 0,
+    notaAvaliacao: a.notaAvaliacao !== undefined ? a.notaAvaliacao : null,
+    mediaGeral: typeof a.mediaGeral === 'number' ? a.mediaGeral : 0,
+    medalhasOuro: typeof a.medalhasOuro === 'number' ? a.medalhasOuro : 0,
+    medalhasPrata: typeof a.medalhasPrata === 'number' ? a.medalhasPrata : 0,
+    medalhasBronze: typeof a.medalhasBronze === 'number' ? a.medalhasBronze : 0,
+    presencas: typeof a.presencas === 'number' ? a.presencas : 0,
+    historicoGraduacoes: Array.isArray(a.historicoGraduacoes) ? a.historicoGraduacoes : [],
+    createdAt: a.createdAt || '2025-01-01T00:00:00.000Z',
+  };
+  return JSON.parse(JSON.stringify(resStudent));
+}
+
+export function ensureProfessorSchema(p: any, usuarios: User[] = []): Professor {
+  if (!p || typeof p !== 'object') {
+    return {
+      id: Date.now(),
+      nome: 'Professor Sem Nome',
+      email: '',
+      aprovado: true,
+      cpf: '',
+      whatsapp: '',
+      faixa: 'Preta',
+      grau: '1º Grau',
+      turmasResponsaveis: [],
+    };
+  }
+
+  let usuarioId = p.usuarioId;
+  let profCpf = p.cpf || '';
+  let profWhatsapp = p.whatsapp || '';
+
+  let profTratamento = p.tratamento;
+
+  if (Array.isArray(usuarios) && usuarios.length > 0) {
+    const matchingUser = usuarios.find((u) => {
+      if (!u) return false;
+      if (p.usuarioId && Number(u.id) === Number(p.usuarioId)) return true;
+      if (profCpf && u.cpf && profCpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, '')) return true;
+      if (p.email && u.email && p.email.toLowerCase().trim() === u.email.toLowerCase().trim()) return true;
+      if (p.nome && u.nome && p.nome.toUpperCase().trim() === u.nome.toUpperCase().trim()) return true;
+      return false;
+    });
+
+    if (matchingUser) {
+      if (!usuarioId) usuarioId = matchingUser.id;
+      if (!profCpf) profCpf = matchingUser.cpf || '';
+      if (!profWhatsapp) profWhatsapp = matchingUser.whatsapp || '';
+      if (!profTratamento) profTratamento = matchingUser.tratamento || 'Professor';
+    }
+  }
+
+  const result = {
+    ...p,
+    id: getStableNumericId(p, 3000),
+    nome: p.nome || 'Professor Sem Nome',
+    email: p.email || '',
+    cpf: profCpf,
+    whatsapp: profWhatsapp,
+    faixa: p.faixa || 'Preta',
+    grau: p.grau || '1º Grau',
+    tratamento: profTratamento || 'Professor',
+    usuarioId: usuarioId ? Number(usuarioId) : null,
+    turmasResponsaveis: Array.isArray(p.turmasResponsaveis) ? p.turmasResponsaveis : [],
+  };
+  return JSON.parse(JSON.stringify(result));
+}
+
+import {
+  LogOut,
+  User as UserIcon,
+  Shield,
+  Clock,
+  Award,
+  BookOpen,
+  Calendar,
+  Grid,
+  Heart,
+  AlertCircle,
+  X,
+  Plus,
+  Trophy,
+  Users,
+  Bell,
+  Trash2,
+  Phone,
+  Cake,
+  MessageCircle,
+  Newspaper,
+  PlayCircle,
+  FileText,
+  Menu,
+  CheckCircle,
+  XCircle,
+  KeyRound,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
+  Sparkles,
+  Bot,
+  Ticket,
+  CreditCard,
+  ShieldAlert,
+  Wallet,
+  ShieldCheck,
+  Edit2,
+  Timer,
+  GraduationCap,
+  UserCheck,
+  Megaphone,
+  RefreshCw,
+  ScanLine,
+  Search,
+  FolderOpen,
+  CheckSquare,
+  ListTodo,
+} from 'lucide-react';
+
+export const maskPhone = (val: string) => {
+  if (!val) return '';
+  const clean = val.replace(/\D/g, '').slice(0, 11);
+  if (clean.length <= 10) {
+    return clean.replace(/(\d{2})(\d{4})(\d{0,4})/, '($1) $2-$3').trim().replace(/-$/, '');
+  }
+  return clean.replace(/(\d{2})(\d{5})(\d{0,4})/, '($1) $2-$3').trim().replace(/-$/, '');
+};
+
+export const maskCPF = (val: string) => {
+  if (!val) return '';
+  const clean = val.replace(/\D/g, '').slice(0, 11);
+  if (clean === '00000000000') return '00000000000';
+  return clean
+    .replace(/(\d{3})(\d)/, '$1.$2')
+    .replace(/(\d{3})(\d)/, '$1.$2')
+    .replace(/(\d{3})(\d{1,2})$/, '$1-$2');
+};
+
+export function formatDiasSemana(diasStr: string): string {
+  if (!diasStr) return '';
+  const dias = diasStr.split(', ');
+  const formattedDays = dias.map(d => d.replace('-feira', ''));
+  if (formattedDays.length === 1) return diasStr; // Keep full name if only 1 day, e.g. "Segunda-feira"
+  const lastDay = formattedDays[formattedDays.length - 1];
+  const otherDays = formattedDays.slice(0, -1);
+  return `${otherDays.join(', ')} e ${lastDay}`;
+}
+
+export function sanitizeProfName(pName?: string): string {
+  if (!pName) return 'PROFESSOR YURI CRUZ';
+  let clean = pName.replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI');
+  if (clean.toUpperCase().includes('ADMINISTRADOR') || clean.toUpperCase() === 'ADMIN') {
+    return 'PROFESSOR YURI CRUZ';
+  }
+  return clean;
+}
+
+export default function App() {
+  const [publicVerificationCode, setPublicVerificationCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const path = window.location.pathname;
+    if (path.startsWith('/verify/card/')) {
+      const raw = decodeURIComponent(path.replace('/verify/card/', ''));
+      return raw.split('?')[0].split('#')[0].replace(/\/+$/, '').trim();
+    }
+    if (path.startsWith('/carteirinha/')) {
+      const raw = decodeURIComponent(path.replace('/carteirinha/', ''));
+      return raw.split('?')[0].split('#')[0].replace(/\/+$/, '').trim();
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('verify')) {
+      return params.get('verify')!.trim();
+    }
+    if (params.get('code')) {
+      return params.get('code')!.trim();
+    }
+    return null;
+  });
+
+  // --- REAL-TIME SYNC ENGINE ---
+  const initialMountRef = useRef<{ [key: string]: boolean }>({});
+  const hasInitialFetchedRef = useRef(false);
+  const [isHydrated, setIsHydrated] = useState(false);
+  const isHydratedRef = useRef(false);
+  
+  useEffect(() => {
+    isHydratedRef.current = isHydrated;
+  }, [isHydrated]);
+
+  const syncIgnoreKeysRef = useRef<{ [key: string]: string }>({});
+  const lastSyncedValueRef = useRef<{ [key: string]: string }>({});
+  const lastLocalUpdateRef = useRef<{ [key: string]: number }>({});
+
+  const syncState = async (key: string, value: any) => {
+    if (!key || value === undefined) return;
+    
+    // CRITICAL: Prevent initial mount default state from overwriting Cloud SQL before cloud hydration completes
+    if (!isHydratedRef.current) {
+      return;
+    }
+
+    const PROTECTED_KEYS = [
+      'usuarios', 'alunos', 'professores', 'contratosOficiais', 'contratoAceites',
+      'auditLogs', 'healthRecords', 'backupRecords', 'mensalidadesAlunos',
+      'mensalidadesPlanos', 'graduacoes'
+    ];
+
+    // Do not attempt to save protected keys to Cloud SQL when unauthenticated
+    if (PROTECTED_KEYS.includes(key) && !usuarioLogado) {
+      return;
+    }
+
+    const cleanVal = JSON.parse(JSON.stringify(value));
+    const valueStr = stableStringify(cleanVal);
+    
+    // Ignore server echo if this exact payload was just received from a remote sync
+    if (syncIgnoreKeysRef.current[key] === valueStr) {
+      return;
+    }
+
+    if (lastSyncedValueRef.current[key] === valueStr) {
+      return;
+    }
+    
+    lastSyncedValueRef.current[key] = valueStr;
+    lastLocalUpdateRef.current[key] = Date.now();
+
+    // Always update Cloud SQL directly via HTTP API
+    try {
+      const res = await fetch('/api/update-state', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ key, data: cleanVal }),
+      });
+      if (!res.ok) {
+        console.warn('HTTP api/update-state warning status:', res.status, key);
+      }
+    } catch (apiErr) {
+      console.warn('HTTP api/update-state notice:', key, apiErr);
+    }
+
+    // Persist to Cloud SQL / PostgreSQL via updateSystemStateKey
+    try {
+      await updateSystemStateKey(key, cleanVal, true);
+    } catch (e) {
+      console.warn('Direct Cloud SQL state sync notice:', key, e);
+    }
+  };
+
+  const processDataUpdate = (data: any, isInitialHydration = false) => {
+    try {
+      if (!data || typeof data !== 'object') return;
+
+      // 1. UNIVERSAL EVENT DISPATCH FOR STATE KEYS: In-memory propagation without saturating localStorage
+      Object.keys(data).forEach((key) => {
+        const val = data[key];
+        if (val !== undefined && val !== null) {
+          if (key === 'themeKey' || key === 'arena_theme_key') {
+            try {
+              const valStr = typeof val === 'string' ? val : JSON.stringify(val);
+              localStorage.setItem('arena_theme_key', valStr);
+              localStorage.setItem('themeKey', valStr);
+            } catch (e) {}
+          }
+          window.dispatchEvent(new CustomEvent('arena_system_sync', { detail: { key, value: val } }));
+          window.dispatchEvent(new CustomEvent('arena_firestore_sync', { detail: { key, value: val } }));
+        }
+      });
+
+      const safeSync = (key: string, value: any, setter: (val: any) => void) => {
+        if (value === undefined || value === null) return;
+        // CRITICAL: Do not overwrite local user state if a local update was performed in the last 5 seconds (except during initial hydration)
+        if (!isInitialHydration && isHydratedRef.current && lastLocalUpdateRef.current[key] && Date.now() - lastLocalUpdateRef.current[key] < 5000) {
+          return;
+        }
+        const cleanVal = JSON.parse(JSON.stringify(value));
+        const valueStr = stableStringify(cleanVal);
+        syncIgnoreKeysRef.current[key] = valueStr;
+        lastSyncedValueRef.current[key] = valueStr;
+        setter((prev: any) => {
+          const prevStr = stableStringify(prev);
+          if (prevStr !== valueStr) {
+            return cleanVal;
+          }
+          return prev;
+        });
+      };
+
+      if (data.usuarios) safeSync('usuarios', data.usuarios, setUsuarios);
+      if (data.alunos) safeSync('alunos', data.alunos, setAlunos);
+      if (data.professores) safeSync('professores', data.professores, setProfessores);
+      if (data.checkinsPendentes) safeSync('checkinsPendentes', data.checkinsPendentes, setCheckinsPendentes);
+      if (data.checkinsConfirmados) safeSync('checkinsConfirmados', data.checkinsConfirmados, setCheckinsConfirmados);
+      if (data.professorCheckins) safeSync('professorCheckins', data.professorCheckins, setProfessorCheckins);
+      if (data.notificacoes) safeSync('notificacoes', data.notificacoes, setNotificacoes);
+      if (data.turmas) safeSync('turmas', data.turmas, setTurmas);
+      if (data.carouselFotos) safeSync('carouselFotos', data.carouselFotos, setCarouselFotos);
+      if (data.provasEnviadas) safeSync('provasEnviadas', data.provasEnviadas, setProvasEnviadas);
+      if (data.noticias) safeSync('noticias', data.noticias, setNoticias);
+      if (data.videos) safeSync('videos', data.videos, setVideos);
+      if (data.liveStreams !== undefined) safeSync('liveStreams', data.liveStreams, setLiveStreams);
+      if (data.certificados) safeSync('certificados', data.certificados, setCertificados);
+      if (data.logoApp !== undefined) safeSync('logoApp', data.logoApp, setLogoApp);
+      if (data.trainingSchedules) safeSync('trainingSchedules', data.trainingSchedules, setTrainingSchedules);
+      if (data.themeKey) safeSync('themeKey', data.themeKey, setThemeKey);
+      if (data.publicidades) safeSync('publicidades', data.publicidades, setPublicidades);
+      if (data.exibirPublicidadeAdmin !== undefined) safeSync('exibirPublicidadeAdmin', data.exibirPublicidadeAdmin, setExibirPublicidadeAdmin);
+      if (data.justificativasFaltas) safeSync('justificativasFaltas', data.justificativasFaltas, setJustificativasFaltas);
+      if (data.recuperacoesSenha) safeSync('recuperacoesSenha', data.recuperacoesSenha, setRecuperacoesSenha);
+      if (data.publicidadePosicao !== undefined) safeSync('publicidadePosicao', data.publicidadePosicao, setPublicidadePosicao);
+      if (data.confrontoInscricoes) safeSync('confrontoInscricoes', data.confrontoInscricoes, setConfrontoInscricoes);
+      if (data.confrontoManutencao !== undefined) safeSync('confrontoManutencao', data.confrontoManutencao, setConfrontoManutencao);
+      if (data.confrontoCampeonatos) safeSync('confrontoCampeonatos', data.confrontoCampeonatos, setConfrontoCampeonatos);
+      if (data.auditLogs) safeSync('auditLogs', data.auditLogs, setAuditLogs);
+      if (data.healthRecords) safeSync('healthRecords', data.healthRecords, setHealthRecords);
+      if (data.antiEvasionAlerts) safeSync('antiEvasionAlerts', data.antiEvasionAlerts, setAntiEvasionAlerts);
+      if (data.timelineEvents) safeSync('timelineEvents', data.timelineEvents, setTimelineEvents);
+      if (data.teacherAiAnalyses) safeSync('teacherAiAnalyses', data.teacherAiAnalyses, setTeacherAiAnalyses);
+      if (data.studentGoals) safeSync('studentGoals', data.studentGoals, setStudentGoals);
+      if (data.studentAchievements) safeSync('studentAchievements', data.studentAchievements, setStudentAchievements);
+      if (data.crmInteractions) safeSync('crmInteractions', data.crmInteractions, setCrmInteractions);
+      if (data.digitalContracts) safeSync('digitalContracts', data.digitalContracts, setDigitalContracts);
+      if (data.userDigitalDocuments) safeSync('userDigitalDocuments', data.userDigitalDocuments, setUserDigitalDocuments);
+      if (data.backupRecords) safeSync('backupRecords', data.backupRecords, setBackupRecords);
+      if (data.aulasExperimentais) safeSync('aulasExperimentais', data.aulasExperimentais, setAulasExperimentais);
+      if (data.contratosOficiais) {
+        if (Array.isArray(data.contratosOficiais) && data.contratosOficiais.length > 0) {
+          safeSync('contratosOficiais', data.contratosOficiais, setContratosOficiais);
+        } else {
+          setContratosOficiais((prev) => (Array.isArray(prev) && prev.length > 0 ? prev : CONTRATOS_INICIAIS));
+        }
+      } else {
+        setContratosOficiais((prev) => (Array.isArray(prev) && prev.length > 0 ? prev : CONTRATOS_INICIAIS));
+      }
+      if (data.contratoAceites) {
+        if (Array.isArray(data.contratoAceites) && data.contratoAceites.length > 0) {
+          safeSync('contratoAceites', data.contratoAceites, setContratoAceites);
+        }
+      }
+      if (data.mensalidades) safeSync('mensalidades', data.mensalidades, setMensalidades);
+      if (data.campanhas) safeSync('campanhas', data.campanhas, setCampanhas);
+      if (data.messageTemplates) safeSync('messageTemplates', data.messageTemplates, setMessageTemplates);
+      if (data.registrosRenovacao) safeSync('registrosRenovacao', data.registrosRenovacao, setRegistrosRenovacao);
+      if (data.registrosRetencao) safeSync('registrosRetencao', data.registrosRetencao, setRegistrosRetencao);
+      if (data.studentDocuments) safeSync('studentDocuments', data.studentDocuments, setStudentDocuments);
+      if (data.operationalTasks) safeSync('operationalTasks', data.operationalTasks, setOperationalTasks);
+      if (data.customCalendarEvents) safeSync('customCalendarEvents', data.customCalendarEvents, setCustomCalendarEvents);
+    } catch (err) {
+      console.warn('Error processing data update:', err);
+    } finally {
+      isHydratedRef.current = true;
+      hasInitialFetchedRef.current = true;
+      setIsHydrated(true);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+
+    const fetchLatestData = async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => {
+        if (active && !isHydratedRef.current) {
+          console.warn('Hydration timeout reached (3s), unblocking UI');
+          isHydratedRef.current = true;
+          setIsHydrated(true);
+        }
+      }, 3000);
+
+      try {
+        const response = await fetch('/api/data', {
+          signal: controller.signal,
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache',
+            'Expires': '0',
+          },
+        });
+        clearTimeout(timeoutId);
+        if (response.ok) {
+          const data = await response.json();
+          if (active) {
+            processDataUpdate(data, true);
+          }
+        } else {
+          console.warn('HTTP fetch /api/data non-200 status:', response.status);
+          if (active) {
+            isHydratedRef.current = true;
+            setIsHydrated(true);
+          }
+        }
+      } catch (err) {
+        clearTimeout(timeoutId);
+        console.warn('HTTP fetch /api/data notice:', err);
+        if (active) {
+          isHydratedRef.current = true;
+          setIsHydrated(true);
+        }
+      }
+    };
+
+    fetchLatestData();
+
+    // Real-time listener specifically for modules requiring instant updates (Central de Atendimento & Campeonatos)
+    const realtimeKeys = [
+      'notificacoes',
+      'arena_support_protocols',
+      'arena_admin_incidents',
+      'arena_admin_audit_logs',
+      'arena_ai_suggestions',
+      'confrontoInscricoes',
+      'confrontoManutencao',
+      'confrontoCampeonatos',
+      'confrontoPixKey',
+      'confrontoModalidades',
+      'confrontoCupons',
+    ];
+
+    const unsubscribeSystemState = subscribeToSystemState((data) => {
+      if (active) {
+        processDataUpdate(data, false);
+      }
+    }, realtimeKeys);
+
+    return () => {
+      active = false;
+      unsubscribeSystemState();
+    };
+  }, []);
+
+  const [isRefreshingData, setIsRefreshingData] = useState(false);
+
+  const handleManualRefresh = async () => {
+    setIsRefreshingData(true);
+    try {
+      const data = await fetchSystemState();
+      if (data) {
+        processDataUpdate(data);
+      }
+    } catch (e) {
+      console.warn('Manual refresh notice:', e);
+    } finally {
+      setTimeout(() => setIsRefreshingData(false), 600);
+    }
+  };
+
+  // --- SAFE STORAGE HELPER ---
+  function safeStorageParse<T>(key: string, fallback: T): T {
+    try {
+      const saved = localStorage.getItem(key);
+      if (!saved) return fallback;
+      const parsed = JSON.parse(saved);
+      return parsed ?? fallback;
+    } catch (e) {
+      console.warn(`Notice parsing localStorage key "${key}":`, e);
+      return fallback;
+    }
+  }
+
+  // --- CORE STORAGE LOADING ---
+  const [usuarios, setUsuarios] = useState<User[]>(() => {
+    let list: User[] = safeStorageParse('arena_usuarios', INITIAL_USERS);
+    if (!Array.isArray(list) || list.length === 0) list = INITIAL_USERS;
+
+    const isUriOrAdmin = (u: User) => {
+      if (!u) return false;
+      return (
+        u.tipo === 'admin' ||
+        u.email === 'admin@admin.com' ||
+        u.email === 'uricruz@gmail.com' ||
+        u.email === 'yuricruz@gmail.com' ||
+        u.email === 'acbjj@acbjj.com.br' ||
+        (u.nome && (u.nome.toUpperCase().includes('ADMINISTRADOR') || u.nome.toUpperCase().includes('URI CRUZ') || u.nome.toUpperCase().includes('YURI CRUZ')))
+      );
+    };
+
+    // Remove any user claiming to be 'aluno' if they are the admin/YURI CRUZ
+    list = list.filter((u) => {
+      if (u.tipo === 'aluno' && isUriOrAdmin(u)) return false;
+      return true;
+    });
+
+    // Deduplicate admin accounts so there is only 1 master Admin account in list
+    let seenAdmin = false;
+    const cleanList: User[] = [];
+    for (const u of list) {
+      if (isUriOrAdmin(u)) {
+        if (seenAdmin) continue; // Skip duplicate admin user
+        seenAdmin = true;
+      }
+      cleanList.push(u);
+    }
+
+    const hasAdmin = cleanList.some((u) => u && isUriOrAdmin(u));
+    if (!hasAdmin) {
+      cleanList.push({
+        id: 349,
+        email: 'admin@admin.com',
+        senha: '123',
+        nome: 'YURI CRUZ',
+        tipo: 'admin',
+        aprovado: true,
+        fotoPerfil: '',
+        whatsapp: '(11) 98888-7777',
+        endereco: 'Rua das Lutas, 450 - São Paulo',
+        tipoSangue: 'A+',
+        alergico: 'Nenhum',
+        dataNascimento: '1980-01-01',
+        cpf: '00000000000',
+      });
+    }
+
+    const rawAlunos = safeStorageParse<Student[]>('arena_alunos', INITIAL_STUDENTS);
+    return cleanList.map((u) => ensureUserSchema(u, rawAlunos, []));
+  });
+
+  const [alunos, setAlunos] = useState<Student[]>(() => {
+    const raw = safeStorageParse('arena_alunos', INITIAL_STUDENTS);
+    if (!Array.isArray(raw)) return INITIAL_STUDENTS;
+    const rawUsers = safeStorageParse<User[]>('arena_usuarios', INITIAL_USERS);
+    return raw
+      .filter((a) => {
+        const isUriOrAdmin =
+          (a.nome && (a.nome.toUpperCase().includes('URI CRUZ') || a.nome.toUpperCase().includes('YURI CRUZ') || a.nome.toUpperCase().includes('ADMINISTRADOR'))) ||
+          (a.email && (a.email.includes('admin') || a.email.includes('uricruz') || a.email.includes('yuricruz') || a.email.includes('acbjj')));
+        return !isUriOrAdmin;
+      })
+      .map((a) => ensureStudentSchema(a, rawUsers));
+  });
+
+  const [professores, setProfessores] = useState<Professor[]>(() => {
+    const raw = safeStorageParse('arena_professores', INITIAL_PROFESSORS);
+    if (!Array.isArray(raw)) return INITIAL_PROFESSORS;
+    const rawUsers = safeStorageParse<User[]>('arena_usuarios', INITIAL_USERS);
+    return raw.map((p) => ensureProfessorSchema(p, rawUsers));
+  });
+
+  const usuariosRef = useRef(usuarios);
+  const alunosRef = useRef(alunos);
+
+  useEffect(() => { usuariosRef.current = usuarios; }, [usuarios]);
+  useEffect(() => { alunosRef.current = alunos; }, [alunos]);
+
+  const [checkinsPendentes, setCheckinsPendentes] = useState<CheckinRequest[]>(() => safeStorageParse('arena_checkinsPendentes', []));
+
+  const [checkinsConfirmados, setCheckinsConfirmados] = useState<CheckinRequest[]>(() => safeStorageParse('arena_checkinsConfirmados', []));
+
+  const [professorCheckins, setProfessorCheckins] = useState<ProfessorCheckinRecord[]>(() => safeStorageParse('arena_professorCheckins', []));
+
+  const [checkinSubTab, setCheckinSubTab] = useState<'competidores' | 'professores' | 'professorUriCruz'>('competidores');
+
+  const [alertQueue, setAlertQueue] = useState<{ id: string; message: string }[]>([]);
+
+  useEffect(() => {
+    const customAlert = (msg: string) => {
+      if (!msg) return;
+      setAlertQueue((prev) => [...prev, { id: Math.random().toString(), message: String(msg) }]);
+    };
+    window.alert = customAlert;
+  }, []);
+
+  const [notificacoes, setNotificacoes] = useState<Notification[]>(() => safeStorageParse('arena_notificacoes', [
+    {
+      id: 'init-1',
+      texto: 'Seja bem-vindo à Arena do Competidor! Aqui você acompanha seus treinos, graduações e notas das provas teóricas.',
+      data: new Date().toLocaleString('pt-BR'),
+      para: 'Enviar para todos',
+      de: 'PROFESSOR YURI CRUZ',
+    },
+  ]));
+
+  const [turmas, setTurmas] = useState<ClassUnit[]>(() => {
+    const list = safeStorageParse<ClassUnit[]>('arena_turmas', INITIAL_TURMAS);
+    return list.map((t) => ({ ...t, professorNome: sanitizeProfName(t.professorNome) }));
+  });
+
+  const turmasRef = useRef(turmas);
+  useEffect(() => { turmasRef.current = turmas; }, [turmas]);
+
+  const [carouselFotos, setCarouselFotos] = useState<string[]>(() => safeStorageParse('arena_carousel', INITIAL_CAROUSEL_FOTOS));
+
+  const [carouselPaginas, setCarouselPaginas] = useState<string[]>(() => safeStorageParse('arena_carousel_paginas', ['inicio']));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_carousel_paginas', JSON.stringify(carouselPaginas));
+    } catch (e) {
+      console.warn(e);
+    }
+  }, [carouselPaginas]);
+
+  const [provasEnviadas, setProvasEnviadas] = useState<SentExam[]>(() => safeStorageParse('arena_provas', []));
+
+  const [noticias, setNoticias] = useState<NewsItem[]>(() => safeStorageParse('arena_noticias', INITIAL_NEWS));
+
+  const [videos, setVideos] = useState<VideoItem[]>(() => safeStorageParse('arena_videos', INITIAL_VIDEOS));
+
+  const [liveStreams, setLiveStreams] = useState<LiveStreamItem[]>(() => safeStorageParse('arena_live_streams', []));
+
+  const [certificados, setCertificados] = useState<CertificateItem[]>(() => safeStorageParse('arena_certificados', []));
+
+  const [logoApp, setLogoApp] = useState<string>(() => {
+    const saved = localStorage.getItem('arena_logo');
+    if (!saved || (!saved.startsWith('data:image/') && !saved.startsWith('http://') && !saved.startsWith('https://') && !saved.startsWith('blob:'))) {
+      return '';
+    }
+    return saved;
+  });
+
+  const [aulasExperimentais, setAulasExperimentais] = useState<AulaExperimental[]>(() => {
+    const saved = localStorage.getItem('arena_aulas_experimentais');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {
+        console.warn(e);
+      }
+    }
+    return [
+      {
+        id: 'exp_1',
+        nome: 'CARLOS EDUARDO SILVA',
+        whatsapp: '(11) 98765-4321',
+        email: 'carlos.eduardo@gmail.com',
+        turma: 'Jiu-Jitsu Adulto',
+        horario: '19:00 - 20:30',
+        dataAula: getSaoPauloDateInfo().dateStr,
+        status: 'Pendente',
+        professorNome: 'Mestre Carlos Gracie',
+        observacoes: 'Deseja conhecer a estrutura da academia.',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'exp_2',
+        nome: 'FERNANDA LIMA',
+        whatsapp: '(11) 97654-3210',
+        email: 'fernanda.lima@outlook.com',
+        turma: 'Feminino',
+        horario: '18:00 - 19:00',
+        dataAula: getSaoPauloDateInfo(new Date(Date.now() + 86400000)).dateStr,
+        status: 'Confirmado',
+        professorNome: 'Mestre Carlos Gracie',
+        observacoes: 'Iniciante, indicação de aluna.',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'exp_3',
+        nome: 'LUCAS GABRIEL SANTOS',
+        whatsapp: '(11) 96543-2109',
+        email: 'lucas.santos@hotmail.com',
+        turma: 'Jiu-Jitsu Infantil',
+        horario: '17:00 - 18:00',
+        dataAula: getSaoPauloDateInfo(new Date(Date.now() - 86400000)).dateStr,
+        status: 'Concluído',
+        professorNome: 'Instrutor Rodrigo',
+        observacoes: 'Participante da aula experimental infantil.',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_aulas_experimentais', JSON.stringify(aulasExperimentais));
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('aulasExperimentais', aulasExperimentais);
+  }, [aulasExperimentais]);
+
+  // Auto-expire unconfirmed experimental class registrations & presence deadlines past 23:59 to "Justificado"
+  useEffect(() => {
+    const checkExpiredDeadlines = () => {
+      const hojeStr = getSaoPauloDateInfo().dateStr;
+
+      // Convert past unconfirmed 'Pendente' registrations to 'Justificado'
+      setAulasExperimentais((prev) => {
+        let changed = false;
+        const updated = prev.map((aula) => {
+          if (aula.status === 'Pendente' && aula.dataAula && aula.dataAula < hojeStr) {
+            changed = true;
+            return { ...aula, status: 'Justificado' as const };
+          }
+          return aula;
+        });
+        return changed ? updated : prev;
+      });
+    };
+
+    checkExpiredDeadlines();
+    const interval = setInterval(checkExpiredDeadlines, 60000); // Check every minute
+    return () => clearInterval(interval);
+  }, []);
+
+  const [trainingSchedules, setTrainingSchedules] = useState<TrainingSchedule[]>(() => {
+    const saved = localStorage.getItem('arena_training_schedules');
+    const parsed: TrainingSchedule[] = saved ? JSON.parse(saved) : [];
+    return parsed.map((s) => ({
+      ...s,
+      professorNome: sanitizeProfName(s.professorNome),
+    }));
+  });
+
+  // Keep turmas in sync with trainingSchedules so that Gestão de Horários & Turmas and Cronograma are always synchronized!
+  useEffect(() => {
+    if (!Array.isArray(trainingSchedules) || trainingSchedules.length === 0) return;
+    const mapped = trainingSchedules.map((s) => ({
+      id: s.id,
+      nome: s.nomeTurma || (s as any).nome || 'Treino Geral',
+      horario: s.horario,
+      diaSemana: s.diaSemana,
+      status: s.status,
+      professorId: s.professorId,
+      professorNome: sanitizeProfName(s.professorNome),
+      instrutorId: s.instrutorId,
+      instrutorNome: s.instrutorNome,
+      locked: s.locked,
+    }));
+    const mappedStr = stableStringify(mapped);
+    if (stableStringify(turmas) !== mappedStr) {
+      setTurmas(mapped);
+    }
+  }, [trainingSchedules]);
+
+  const [themeKey, setThemeKey] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('arena_theme_key') || localStorage.getItem('themeKey') || '';
+    }
+    return '';
+  });
+
+  const [headerLogoError, setHeaderLogoError] = useState(false);
+  const [hydrationLogoError, setHydrationLogoError] = useState(false);
+
+  useEffect(() => {
+    setHeaderLogoError(false);
+    setHydrationLogoError(false);
+  }, [logoApp, themeKey]);
+
+  const getHeaderLogoSrc = (theme: string) => {
+    if (logoApp && (logoApp.startsWith('data:image/') || logoApp.startsWith('http://') || logoApp.startsWith('https://') || logoApp.startsWith('blob:'))) {
+      return logoApp;
+    }
+    return theme === 'white' ? '/ARENADOCOMPETIDOR.png' : '/Logo%20branca.png';
+  };
+
+  const getHeaderLogoContainerStyle = (theme: string) => {
+    switch (theme) {
+      case 'blue':
+        return 'bg-gradient-to-br from-blue-500 to-indigo-600 border-blue-400/20 shadow-blue-500/10';
+      case 'emerald':
+        return 'bg-gradient-to-br from-emerald-500 to-teal-600 border-emerald-400/20 shadow-emerald-500/10';
+      case 'purple':
+        return 'bg-gradient-to-br from-purple-500 to-fuchsia-600 border-purple-400/20 shadow-purple-500/10';
+      case 'red':
+        return 'bg-gradient-to-br from-red-500 to-rose-600 border-red-400/20 shadow-red-500/10';
+      case 'yellow':
+        return 'bg-gradient-to-br from-yellow-500 to-amber-600 border-yellow-400/20 shadow-yellow-500/10';
+      case 'cyan':
+        return 'bg-gradient-to-br from-cyan-500 to-blue-600 border-cyan-400/20 shadow-cyan-500/10';
+      case 'rose':
+        return 'bg-gradient-to-br from-rose-500 to-pink-600 border-rose-400/20 shadow-rose-500/10';
+      case 'fuchsia':
+        return 'bg-gradient-to-br from-fuchsia-500 to-purple-600 border-fuchsia-400/20 shadow-fuchsia-500/10';
+      case 'lime':
+        return 'bg-gradient-to-br from-lime-500 to-emerald-600 border-lime-400/20 shadow-lime-500/10';
+      case 'white':
+        return 'bg-white border-neutral-200 shadow-neutral-200/10';
+      case 'orange':
+      default:
+        return 'bg-gradient-to-br from-orange-500 to-red-600 border-orange-400/20 shadow-orange-500/10';
+    }
+  };
+
+  const [currentModule, setCurrentModule] = useState<'arena' | 'confronto'>('arena');
+
+  const [confrontoInscricoes, setConfrontoInscricoes] = useState<any[]>(() => safeStorageParse('arena_confronto_inscricoes', []));
+
+  const [confrontoManutencao, setConfrontoManutencao] = useState<boolean>(() => {
+    const saved = localStorage.getItem('arena_confronto_manutencao');
+    return saved === 'true';
+  });
+
+  const [confrontoCampeonatos, setConfrontoCampeonatos] = useState<any[]>(() => {
+    const defaults = [
+      {
+        id: 'ch-1',
+        title: 'Copa Sul-Americana ACBJJ Pro 2026',
+        subtitle: 'Edição Especial de Primavera',
+        date: '15/11/2026',
+        horario: '09:00',
+        location: 'Arena Carioca 1',
+        city: 'Rio de Janeiro - RJ',
+        modalidades: ['Gi (Kimono)', 'No-Gi', 'Kids', 'Juvenil', 'Adulto', 'Master'],
+        disputa: 'Absoluto Opcional',
+        price: 150.00,
+        status: 'Publicado', // Publicado, Oculto, Em preparação, Encerrado
+        limitDate: '10/11/2026',
+        maxInscritos: 200,
+        whatsapp: '(98) 97014-9967',
+        banner: 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'
+      },
+      {
+        id: 'ch-2',
+        title: 'Grand Slam Nacional ACBJJ Pro 2026',
+        subtitle: 'O maior torneio nacional',
+        date: '20/12/2026',
+        horario: '10:00',
+        location: 'Ginásio do Ibirapuera',
+        city: 'São Paulo - SP',
+        modalidades: ['Gi (Kimono)', 'No-Gi', 'Open Class'],
+        disputa: 'Absoluto',
+        price: 180.00,
+        status: 'Publicado',
+        limitDate: '15/12/2026',
+        maxInscritos: 300,
+        whatsapp: '(98) 97014-9967',
+        banner: 'https://images.unsplash.com/photo-1549576490-b0b4831ef60a?q=80&w=600&auto=format&fit=crop'
+      }
+    ];
+    return safeStorageParse('arena_confronto_campeonatos', defaults);
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_confronto_inscricoes', JSON.stringify(confrontoInscricoes));
+    } catch (e) {
+      console.warn(e);
+    }
+  }, [confrontoInscricoes]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_confronto_manutencao', String(confrontoManutencao));
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('confrontoManutencao', confrontoManutencao);
+  }, [confrontoManutencao]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_confronto_campeonatos', JSON.stringify(confrontoCampeonatos));
+    } catch (e) {
+      console.warn(e);
+    }
+  }, [confrontoCampeonatos]);
+
+  const [publicidadePosicao, setPublicidadePosicao] = useState<'topo' | 'meio' | 'fim'>(() => {
+    return (localStorage.getItem('arena_publicidade_posicao') as 'topo' | 'meio' | 'fim') || 'topo';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_publicidade_posicao', publicidadePosicao);
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('publicidadePosicao', publicidadePosicao);
+  }, [publicidadePosicao]);
+
+  const [publicidades, setPublicidades] = useState<PublicidadeItem[]>(() => safeStorageParse('arena_publicidades', []));
+  const [exibirPublicidadeAdmin, setExibirPublicidadeAdmin] = useState<boolean>(() => safeStorageParse('arena_exibirPublicidadeAdmin', true));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_exibirPublicidadeAdmin', JSON.stringify(exibirPublicidadeAdmin));
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('exibirPublicidadeAdmin', exibirPublicidadeAdmin);
+  }, [exibirPublicidadeAdmin]);
+
+  const handleToggleExibirPublicidadeAdmin = async (newVal: boolean) => {
+    const prevVal = exibirPublicidadeAdmin;
+    setExibirPublicidadeAdmin(newVal);
+    try {
+      localStorage.setItem('arena_exibirPublicidadeAdmin', JSON.stringify(newVal));
+    } catch (e) {
+      console.warn(e);
+    }
+
+    try {
+      const res = await fetch('/api/update-state', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ key: 'exibirPublicidadeAdmin', data: newVal }),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+    } catch (err) {
+      console.error('Failed to update exibirPublicidadeAdmin in Cloud SQL:', err);
+      setExibirPublicidadeAdmin(prevVal);
+      try {
+        localStorage.setItem('arena_exibirPublicidadeAdmin', JSON.stringify(prevVal));
+      } catch (e) {}
+      alert('⚠️ Falha ao salvar a configuração de visualização no servidor. O estado foi revertido.');
+    }
+  };
+
+  const [justificativasFaltas, setJustificativasFaltas] = useState<JustificativaFalta[]>(() => safeStorageParse('arena_justificativasFaltas', []));
+
+  const [recuperacoesSenha, setRecuperacoesSenha] = useState<RecuperacaoSenha[]>(() => safeStorageParse('arena_recuperacoes_senha', []));
+
+  // Master Plan Structural States
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => safeStorageParse('arena_audit_logs', []));
+
+  const [healthRecords, setHealthRecords] = useState<HealthRecord[]>(() => safeStorageParse('arena_health_records', []));
+
+  const [antiEvasionAlerts, setAntiEvasionAlerts] = useState<AntiEvasionAlert[]>(() => safeStorageParse('arena_anti_evasion_alerts', []));
+
+  const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>(() => safeStorageParse('arena_timeline_events', []));
+
+  const [teacherAiAnalyses, setTeacherAiAnalyses] = useState<TeacherAiAnalysis[]>(() => safeStorageParse('arena_teacher_ai_analyses', []));
+
+  const [studentGoals, setStudentGoals] = useState<StudentGoal[]>(() => safeStorageParse('arena_student_goals', []));
+
+  const [studentAchievements, setStudentAchievements] = useState<StudentAchievement[]>(() => safeStorageParse('arena_student_achievements', []));
+
+  const [crmInteractions, setCrmInteractions] = useState<CrmInteraction[]>(() => safeStorageParse('arena_crm_interactions', []));
+
+  const [digitalContracts, setDigitalContracts] = useState<DigitalContract[]>(() => safeStorageParse('arena_digital_contracts', []));
+
+  const [userDigitalDocuments, setUserDigitalDocuments] = useState<UserDigitalDocument[]>(() => safeStorageParse('arena_user_digital_documents', []));
+
+  const [backupRecords, setBackupRecords] = useState<BackupRecord[]>(() => safeStorageParse('arena_backup_records', []));
+
+  const [contratosOficiais, setContratosOficiais] = useState<OfficialContract[]>(() => {
+    const parsed = safeStorageParse<OfficialContract[]>('arena_contratos_oficiais', CONTRATOS_INICIAIS);
+    return (Array.isArray(parsed) && parsed.length > 0) ? parsed : CONTRATOS_INICIAIS;
+  });
+
+  const [contratoAceites, setContratoAceites] = useState<ContractAcceptanceRecord[]>(() => {
+    const saved = localStorage.getItem('arena_contrato_aceites') || localStorage.getItem('contratoAceites');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) {}
+    }
+    return [];
+  });
+
+  const [mensalidades, setMensalidades] = useState<MensalidadeAluno[]>(() => safeStorageParse('arena_mensalidades', []));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_mensalidades', JSON.stringify(mensalidades));
+    } catch (e) {
+      console.warn(e);
+    }
+  }, [mensalidades]);
+
+  // --- BLOCO 1: COMUNICAÇÃO, CAMPANHAS, RENOVAÇÃO & RETENÇÃO STATES ---
+  const [campanhas, setCampanhas] = useState<Campaign[]>(() => safeStorageParse('arena_campanhas', []));
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_campanhas', JSON.stringify(campanhas));
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('campanhas', campanhas);
+  }, [campanhas]);
+
+  const [messageTemplates, setMessageTemplates] = useState<MessageTemplate[]>(() => safeStorageParse('arena_message_templates', []));
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_message_templates', JSON.stringify(messageTemplates));
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('messageTemplates', messageTemplates);
+  }, [messageTemplates]);
+
+  const [registrosRenovacao, setRegistrosRenovacao] = useState<RenewalRecord[]>(() => safeStorageParse('arena_registros_renovacao', []));
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_registros_renovacao', JSON.stringify(registrosRenovacao));
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('registrosRenovacao', registrosRenovacao);
+  }, [registrosRenovacao]);
+
+  const [registrosRetencao, setRegistrosRetencao] = useState<RetentionRecord[]>(() => safeStorageParse('arena_registros_retencao', []));
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_registros_retencao', JSON.stringify(registrosRetencao));
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('registrosRetencao', registrosRetencao);
+  }, [registrosRetencao]);
+
+  const handleSaveCampanha = (campanha: Campaign) => {
+    setCampanhas((prev) => {
+      const idx = prev.findIndex((c) => c.id === campanha.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = campanha;
+        return copy;
+      }
+      return [campanha, ...prev];
+    });
+  };
+
+  const handleSaveTemplate = (template: MessageTemplate) => {
+    setMessageTemplates((prev) => {
+      const idx = prev.findIndex((t) => t.id === template.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = template;
+        return copy;
+      }
+      return [template, ...prev];
+    });
+  };
+
+  const handleSaveRegistroRenovacao = (registro: RenewalRecord) => {
+    setRegistrosRenovacao((prev) => {
+      const idx = prev.findIndex((r) => r.id === registro.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = registro;
+        return copy;
+      }
+      return [registro, ...prev];
+    });
+  };
+
+  const handleSaveRegistroRetencao = (registro: RetentionRecord) => {
+    setRegistrosRetencao((prev) => {
+      const idx = prev.findIndex((r) => r.id === registro.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = registro;
+        return copy;
+      }
+      return [registro, ...prev];
+    });
+  };
+
+  // --- BLOCO 2: OPERAÇÃO + PRODUTIVIDADE STATES & PERSISTENCE ---
+  const [showGlobalSearchModal, setShowGlobalSearchModal] = useState<boolean>(false);
+
+  const [studentDocuments, setStudentDocuments] = useState<StudentDocumentItem[]>(() => {
+    const raw = safeStorageParse('arena_student_documents', []);
+    return sanitizeDocumentsForStorage(raw);
+  });
+
+  // Automatically migrate any legacy Base64 files to server storage in background
+  useEffect(() => {
+    if (studentDocuments.length > 0) {
+      const hasBase64 = studentDocuments.some(
+        (d) =>
+          (typeof d.arquivoUrl === 'string' && d.arquivoUrl.startsWith('data:')) ||
+          (Array.isArray(d.historico) && d.historico.some((h) => typeof h.arquivoUrl === 'string' && h.arquivoUrl.startsWith('data:')))
+      );
+      if (hasBase64) {
+        migrateLegacyDocuments(studentDocuments).then((migrated) => {
+          const hasChanged = migrated.some((m, idx) => m.arquivoUrl !== studentDocuments[idx]?.arquivoUrl);
+          if (hasChanged) {
+            setStudentDocuments(migrated);
+          }
+        });
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      // Strips large Base64 so localStorage NEVER throws QuotaExceededError
+      const safeLocalDocs = sanitizeDocumentsForStorage(studentDocuments);
+      localStorage.setItem('arena_student_documents', JSON.stringify(safeLocalDocs));
+    } catch (e) {
+      console.warn('[Storage Quota Safety] Notice persisting arena_student_documents:', e);
+    }
+    syncState('studentDocuments', studentDocuments);
+  }, [studentDocuments]);
+
+  const [operationalTasks, setOperationalTasks] = useState<OperationalTask[]>(() =>
+    safeStorageParse('arena_operational_tasks', [])
+  );
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_operational_tasks', JSON.stringify(operationalTasks));
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('operationalTasks', operationalTasks);
+  }, [operationalTasks]);
+
+  const [customCalendarEvents, setCustomCalendarEvents] = useState<CalendarEventItem[]>(() =>
+    safeStorageParse('arena_calendar_events', [])
+  );
+  useEffect(() => {
+    try {
+      localStorage.setItem('arena_calendar_events', JSON.stringify(customCalendarEvents));
+    } catch (e) {
+      console.warn(e);
+    }
+    syncState('customCalendarEvents', customCalendarEvents);
+  }, [customCalendarEvents]);
+
+  // Global Keyboard Shortcut: Ctrl+K or Cmd+K to open Global Search
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        setShowGlobalSearchModal((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const handleSaveDocument = (doc: StudentDocumentItem) => {
+    if (!doc || !doc.id) return;
+    saveDocumentToServer(doc).catch((err) => {
+      console.warn('[Doc Save] Server save notice:', err);
+    });
+    setStudentDocuments((prev) => {
+      const idx = prev.findIndex((d) => d.id === doc.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = doc;
+        return copy;
+      }
+      return [doc, ...prev];
+    });
+  };
+
+  const handleDeleteDocument = async (docId: string) => {
+    if (!docId) return;
+
+    // 1. Immediately delete from backend Cloud SQL database and file storage
+    try {
+      await deleteDocumentFromServer(docId);
+    } catch (err) {
+      console.warn('[Doc Delete] Server deletion notice:', err);
+    }
+
+    // 2. Update local state and storage
+    setStudentDocuments((prev) => {
+      const updated = prev.filter((d) => d.id !== docId);
+      try {
+        const safeLocalDocs = sanitizeDocumentsForStorage(updated);
+        localStorage.setItem('arena_student_documents', JSON.stringify(safeLocalDocs));
+      } catch (e) {
+        console.warn(e);
+      }
+      syncState('studentDocuments', updated);
+      return updated;
+    });
+  };
+
+  const handleApproveDocument = (docId: string, aprovadoPor: string) => {
+    setStudentDocuments((prev) => {
+      const updated = prev.map((d) => {
+        if (d.id === docId) {
+          const item: StudentDocumentItem = {
+            ...d,
+            status: 'aprovado' as const,
+            aprovadoPor,
+            dataAprovacao: new Date().toLocaleDateString('pt-BR'),
+          };
+          saveDocumentToServer(item).catch(() => {});
+          return item;
+        }
+        return d;
+      });
+      return updated;
+    });
+  };
+
+  const handleRejectDocument = (docId: string, motivo: string) => {
+    setStudentDocuments((prev) => {
+      const updated = prev.map((d) => {
+        if (d.id === docId) {
+          const item: StudentDocumentItem = {
+            ...d,
+            status: 'rejeitado' as const,
+            motivoRejeicao: motivo,
+          };
+          saveDocumentToServer(item).catch(() => {});
+          return item;
+        }
+        return d;
+      });
+      return updated;
+    });
+  };
+
+  const handleRequestDocument = (alunoId: number, tipoDoc: string, categoria: any, obrigatorio: boolean) => {
+    const student = alunos.find((a) => a.id === alunoId);
+    const newDoc: StudentDocumentItem = {
+      id: `doc_req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      alunoId,
+      alunoNome: student?.nome || 'Aluno',
+      titulo: tipoDoc,
+      tipoDocumento: tipoDoc,
+      tipo: tipoDoc,
+      categoria,
+      status: 'pendente',
+      obrigatorio,
+      dataUpload: new Date().toLocaleDateString('pt-BR'),
+      observacoes: 'Solicitado pela coordenação da academia',
+    };
+    saveDocumentToServer(newDoc).catch(() => {});
+    setStudentDocuments((prev) => [newDoc, ...prev]);
+
+    if (student) {
+      const newNotif: Notification = {
+        id: `notif-doc-${Date.now()}`,
+        texto: `📄 Documento solicitado pela administração: ${tipoDoc}. Favor providenciar o envio na secretaria/app.`,
+        data: getSaoPauloDateInfo().dateStr,
+        para: student.nome,
+        de: usuarioLogado?.nome || 'Administrador',
+      };
+      setNotificacoes((prev) => [newNotif, ...prev]);
+    }
+  };
+
+  const handleSaveTask = (task: OperationalTask) => {
+    setOperationalTasks((prev) => {
+      const idx = prev.findIndex((t) => t.id === task.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = task;
+        return copy;
+      }
+      return [task, ...prev];
+    });
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    setOperationalTasks((prev) => prev.filter((t) => t.id !== taskId));
+  };
+
+  const handleToggleTaskStatus = (taskId: string) => {
+    setOperationalTasks((prev) =>
+      prev.map((t) => {
+        if (t.id === taskId) {
+          const nextStatus = t.status === 'concluida' ? 'pendente' : 'concluida';
+          return {
+            ...t,
+            status: nextStatus,
+            dataConclusao: nextStatus === 'concluida' ? new Date().toLocaleDateString('pt-BR') : undefined,
+          };
+        }
+        return t;
+      })
+    );
+  };
+
+  const handleSaveCustomCalendarEvent = (event: CalendarEventItem) => {
+    setCustomCalendarEvents((prev) => {
+      const idx = prev.findIndex((e) => e.id === event.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = event;
+        return copy;
+      }
+      return [event, ...prev];
+    });
+  };
+
+  const handleDeleteCustomCalendarEvent = (eventId: string) => {
+    setCustomCalendarEvents((prev) => prev.filter((e) => e.id !== eventId));
+  };
+
+  // Financial REST handlers
+  const handleSaveMensalidade = async (m: Partial<MensalidadeAluno>): Promise<MensalidadeAluno | null> => {
+    try {
+      const res = await fetch('/api/cloudsql/mensalidades/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ mensalidade: m }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao salvar mensalidade');
+      }
+      const saved: MensalidadeAluno = data.mensalidade;
+      setMensalidades((prev) => {
+        const idx = prev.findIndex((item) => item.id === saved.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = saved;
+          return copy;
+        }
+        return [saved, ...prev];
+      });
+      return saved;
+    } catch (err: any) {
+      console.error('Error saving mensalidade:', err);
+      alert(`⚠️ ${err.message || 'Falha ao salvar mensalidade no Cloud SQL'}`);
+      return null;
+    }
+  };
+
+  const handleExcluirMensalidade = async (id: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/cloudsql/mensalidades/${id}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || 'Erro ao excluir mensalidade');
+      }
+      setMensalidades((prev) => prev.filter((m) => m.id !== id));
+      return true;
+    } catch (err: any) {
+      console.error('Error deleting mensalidade:', err);
+      alert(`⚠️ ${err.message || 'Falha ao excluir mensalidade no Cloud SQL'}`);
+      return false;
+    }
+  };
+
+  const handlePagarMensalidade = async (id: string, details: { metodoPagamento?: string; transactionId?: string; pixTxid?: string; observacao?: string }) => {
+    try {
+      const res = await fetch(`/api/cloudsql/mensalidades/${id}/pagamento`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(details),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao registrar pagamento');
+      }
+      const updated: MensalidadeAluno = data.mensalidade;
+      setMensalidades((prev) => prev.map((m) => (m.id === id ? updated : m)));
+      return updated;
+    } catch (err: any) {
+      console.error('Error recording payment:', err);
+      alert(`⚠️ ${err.message || 'Falha ao registrar pagamento no Cloud SQL'}`);
+      return null;
+    }
+  };
+
+  const handleCancelarMensalidade = async (id: string, observacao?: string) => {
+    try {
+      const res = await fetch(`/api/cloudsql/mensalidades/${id}/cancelar`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ observacao }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao cancelar mensalidade');
+      }
+      const updated: MensalidadeAluno = data.mensalidade;
+      setMensalidades((prev) => prev.map((m) => (m.id === id ? updated : m)));
+      return updated;
+    } catch (err: any) {
+      console.error('Error canceling mensalidade:', err);
+      alert(`⚠️ ${err.message || 'Falha ao cancelar mensalidade no Cloud SQL'}`);
+      return null;
+    }
+  };
+
+  const handleEstornarMensalidade = async (id: string, observacao?: string) => {
+    try {
+      const res = await fetch(`/api/cloudsql/mensalidades/${id}/estornar`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ observacao }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao estornar mensalidade');
+      }
+      const updated: MensalidadeAluno = data.mensalidade;
+      setMensalidades((prev) => prev.map((m) => (m.id === id ? updated : m)));
+      return updated;
+    } catch (err: any) {
+      console.error('Error refunding mensalidade:', err);
+      alert(`⚠️ ${err.message || 'Falha ao estornar mensalidade no Cloud SQL'}`);
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    syncState('contratosOficiais', contratosOficiais);
+  }, [contratosOficiais]);
+
+  useEffect(() => {
+    syncState('contratoAceites', contratoAceites);
+  }, [contratoAceites]);
+
+  const handleSaveContract = (updated: OfficialContract) => {
+    setContratosOficiais(prev => prev.map(c => c.id === updated.id ? updated : c));
+  };
+
+  const handlePublishContractVersion = (contractId: string, novaVersao: string, descricaoAlteracoes: string) => {
+    setContratosOficiais(prev => prev.map(c => {
+      if (c.id === contractId) {
+        const hist = c.historicoVersoes || [];
+        const newHist = [
+          {
+            versao: novaVersao,
+            data: new Date().toLocaleDateString('pt-BR'),
+            responsavel: usuarioLogado?.nome || 'Administrador',
+            hash: c.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+            descricaoAlteracoes: descricaoAlteracoes || 'Atualização contratual de rotina.',
+          },
+          ...hist
+        ];
+        return {
+          ...c,
+          versao: novaVersao,
+          status: 'publicado' as const,
+          dataAtualizacao: new Date().toLocaleDateString('pt-BR'),
+          historicoVersoes: newHist
+        };
+      }
+      return c;
+    }));
+  };
+
+  const handleRegisterContractAcceptance = (record: Omit<ContractAcceptanceRecord, 'id'>) => {
+    const newRecord: ContractAcceptanceRecord = {
+      ...record,
+      id: `aceite-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
+    };
+    setContratoAceites(prev => [newRecord, ...prev]);
+  };
+
+  // --- STATE PERSISTENCE TRIGGER (CLOUD SQL) ---
+  useEffect(() => {
+    syncState('recuperacoesSenha', recuperacoesSenha);
+  }, [recuperacoesSenha]);
+
+  useEffect(() => {
+    syncState('auditLogs', auditLogs);
+  }, [auditLogs]);
+
+  useEffect(() => {
+    syncState('healthRecords', healthRecords);
+  }, [healthRecords]);
+
+  useEffect(() => {
+    syncState('antiEvasionAlerts', antiEvasionAlerts);
+  }, [antiEvasionAlerts]);
+
+  useEffect(() => {
+    syncState('timelineEvents', timelineEvents);
+  }, [timelineEvents]);
+
+  useEffect(() => {
+    syncState('teacherAiAnalyses', teacherAiAnalyses);
+  }, [teacherAiAnalyses]);
+
+  useEffect(() => {
+    syncState('studentGoals', studentGoals);
+  }, [studentGoals]);
+
+  useEffect(() => {
+    syncState('studentAchievements', studentAchievements);
+  }, [studentAchievements]);
+
+  useEffect(() => {
+    syncState('crmInteractions', crmInteractions);
+  }, [crmInteractions]);
+
+  useEffect(() => {
+    syncState('digitalContracts', digitalContracts);
+  }, [digitalContracts]);
+
+  useEffect(() => {
+    syncState('userDigitalDocuments', userDigitalDocuments);
+  }, [userDigitalDocuments]);
+
+  useEffect(() => {
+    syncState('backupRecords', backupRecords);
+  }, [backupRecords]);
+
+  useEffect(() => {
+    syncState('publicidades', publicidades);
+  }, [publicidades]);
+
+  useEffect(() => {
+    syncState('justificativasFaltas', justificativasFaltas);
+  }, [justificativasFaltas]);
+
+  useEffect(() => {
+    syncState('logoApp', logoApp);
+  }, [logoApp]);
+
+  useEffect(() => {
+    syncState('trainingSchedules', trainingSchedules);
+  }, [trainingSchedules]);
+
+  useEffect(() => {
+    if (!themeKey) return;
+    try {
+      localStorage.setItem('arena_theme_key', themeKey);
+      localStorage.setItem('themeKey', themeKey);
+    } catch (e) {
+      console.warn(e);
+    }
+  }, [themeKey]);
+
+  useEffect(() => {
+    syncState('usuarios', usuarios);
+  }, [usuarios]);
+
+  useEffect(() => {
+    syncState('alunos', alunos);
+  }, [alunos]);
+
+  useEffect(() => {
+    syncState('professores', professores);
+  }, [professores]);
+
+  useEffect(() => {
+    syncState('checkinsPendentes', checkinsPendentes);
+  }, [checkinsPendentes]);
+
+  useEffect(() => {
+    syncState('checkinsConfirmados', checkinsConfirmados);
+  }, [checkinsConfirmados]);
+
+  useEffect(() => {
+    syncState('professorCheckins', professorCheckins);
+  }, [professorCheckins]);
+
+  useEffect(() => {
+    syncState('notificacoes', notificacoes);
+  }, [notificacoes]);
+
+  useEffect(() => {
+    syncState('turmas', turmas);
+  }, [turmas]);
+
+  useEffect(() => {
+    syncState('carouselFotos', carouselFotos);
+  }, [carouselFotos]);
+
+  useEffect(() => {
+    syncState('provasEnviadas', provasEnviadas);
+  }, [provasEnviadas]);
+
+  useEffect(() => {
+    syncState('noticias', noticias);
+  }, [noticias]);
+
+  useEffect(() => {
+    syncState('videos', videos);
+  }, [videos]);
+
+  useEffect(() => {
+    syncState('liveStreams', liveStreams);
+  }, [liveStreams]);
+
+  useEffect(() => {
+    syncState('certificados', certificados);
+  }, [certificados]);
+
+  // --- ACTIVE SESSION (LIGHTWEIGHT & RESILIENT) ---
+  const [usuarioLogado, setUsuarioLogado] = useState<User | null>(() => {
+    try {
+      const stored = getStoredSessionUser();
+      if (stored) {
+        return ensureUserSchema(stored, [], []);
+      }
+    } catch (e) {
+      console.warn('[Session Storage] Notice parsing session string:', e);
+    }
+
+    // Auto-login as Admin if opening a direct placar profile / display URL or cronômetro URL
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (
+        params.get('placarProfile') ||
+        params.get('placarTab') ||
+        params.get('profile') ||
+        params.get('cronoProfile') ||
+        params.get('cronoTab') ||
+        params.get('module') ||
+        params.get('arena')
+      ) {
+        return {
+          id: 349,
+          nome: 'YURI CRUZ',
+          email: 'admin@admin.com',
+          tipo: 'admin',
+          cpf: '00000000000',
+        };
+      }
+    } catch (e) {
+      console.warn('Notice reading URL params:', e);
+    }
+
+    return null;
+  });
+
+  // Track the last persisted session token/identity to prevent duplicate writes and loops
+  const lastPersistedSessionKeyRef = useRef<string | null>(null);
+
+  // Persist session only on real identity/token/role changes (never on raw re-renders or photo/blobs)
+  useEffect(() => {
+    if (usuarioLogado) {
+      const sanitized = sanitizeSessionUser(usuarioLogado);
+      const sessionKey = sanitized ? `${sanitized.uid}:${sanitized.token}:${sanitized.tipo}:${sanitized.nome}:${sanitized.email}:${sanitized.aprovado}:${sanitized.cpf}` : '';
+      if (lastPersistedSessionKeyRef.current !== sessionKey) {
+        lastPersistedSessionKeyRef.current = sessionKey;
+        persistSessionUser(usuarioLogado);
+      }
+    } else {
+      if (lastPersistedSessionKeyRef.current !== null) {
+        lastPersistedSessionKeyRef.current = null;
+        persistSessionUser(null);
+      }
+    }
+  }, [
+    usuarioLogado?.id,
+    usuarioLogado?.uid,
+    usuarioLogado?.nome,
+    usuarioLogado?.email,
+    usuarioLogado?.tipo,
+    usuarioLogado?.cpf,
+    usuarioLogado?.aprovado,
+    usuarioLogado?.token,
+  ]);
+
+  // Restore session when user returns from background / switches back to tab
+  useEffect(() => {
+    const restoreSessionIfNeeded = () => {
+      try {
+        const storedSession = localStorage.getItem('arena_session') || sessionStorage.getItem('arena_session');
+        if (storedSession) {
+          const parsed: User = JSON.parse(storedSession);
+          if (parsed && parsed.id) {
+            setUsuarioLogado((prev) => {
+              if (!prev || Number(prev.id) !== Number(parsed.id)) {
+                if (parsed.tipo === 'admin' || (parsed.email === 'admin@admin.com' && (parsed.nome === 'Mestre Uri Cruz' || parsed.nome === 'YURI CRUZ' || parsed.nome === 'URI CRUZ'))) {
+                  if (!parsed.cpf) parsed.cpf = '00000000000';
+                }
+                return parsed;
+              }
+              return prev;
+            });
+          }
+        }
+      } catch (e) {
+        console.warn('Error restoring session on focus:', e);
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (!document.hidden) {
+        restoreSessionIfNeeded();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, []);
+
+  // Keep active session user data seamlessly updated if usuarios data changes from sync
+  useEffect(() => {
+    if (!usuarioLogado) return;
+    const matchingUser = usuarios.find((u) => Number(u.id) === Number(usuarioLogado.id));
+    if (matchingUser) {
+      const hasMeaningfulChange =
+        matchingUser.nome !== usuarioLogado.nome ||
+        matchingUser.email !== usuarioLogado.email ||
+        matchingUser.tipo !== usuarioLogado.tipo ||
+        matchingUser.aprovado !== usuarioLogado.aprovado ||
+        matchingUser.cpf !== usuarioLogado.cpf ||
+        matchingUser.faixa !== usuarioLogado.faixa ||
+        matchingUser.turma !== usuarioLogado.turma ||
+        matchingUser.status !== usuarioLogado.status;
+
+      if (hasMeaningfulChange) {
+        setUsuarioLogado((prev) => (prev ? { ...prev, ...matchingUser, token: prev.token || matchingUser.token } : matchingUser));
+      }
+    }
+  }, [usuarios]);
+
+  // --- UI CONTROLS ---
+  const [activeAdminTab, setActiveAdminTab] = useState<string>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (
+        params.get('placarProfile') ||
+        params.get('placarTab') ||
+        params.get('profile') ||
+        params.get('cronoProfile') ||
+        params.get('cronoTab') ||
+        params.get('module') ||
+        params.get('arena')
+      ) {
+        return 'placar';
+      }
+    } catch (e) {
+      console.warn('Notice checking URL params for admin tab:', e);
+    }
+    return 'dashboard';
+  });
+
+  const [isAppFullscreen, setIsAppFullscreen] = useState<boolean>(() => !!document.fullscreenElement);
+
+  // Quick Action Shortcuts Panel toggle on Dashboard (starts hidden on each login)
+  const [showAdminShortcuts, setShowAdminShortcuts] = useState<boolean>(false);
+
+  useEffect(() => {
+    setShowAdminShortcuts(false);
+  }, [usuarioLogado?.id]);
+
+  useEffect(() => {
+    const handleFsChange = () => {
+      setIsAppFullscreen(!!document.fullscreenElement);
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange);
+    };
+  }, []);
+
+  const isTerminalRoute = React.useMemo(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return (
+        params.get('mode') === 'terminal' ||
+        params.get('terminal') === 'true' ||
+        window.location.pathname === '/terminal-presenca'
+      );
+    } catch (e) {
+      return false;
+    }
+  }, []);
+
+  const isTelaoRoute = React.useMemo(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return (
+        params.get('mod') === 'telao' ||
+        params.get('route') === 'telao' ||
+        window.location.pathname === '/placar/telao'
+      );
+    } catch (e) {
+      return false;
+    }
+  }, []);
+
+  const isStandaloneTelao = React.useMemo(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return (
+        params.get('placarTab') === 'exibicao' ||
+        params.get('cronoTab') === 'exibicao' ||
+        params.get('standalone') === 'true'
+      );
+    } catch (e) {
+      return false;
+    }
+  }, []);
+
+  // Auto-redirect restricted tabs for Instrutor role
+  useEffect(() => {
+    if (usuarioLogado?.tipo === 'instrutor') {
+      if (activeAdminTab === 'chat') {
+        setActiveAdminTab('dashboard');
+      }
+    }
+  }, [usuarioLogado, activeAdminTab]);
+  const [provasSubTab, setProvasSubTab] = useState<'provas' | 'avaliacoes'>('provas');
+  const [professoresSubTab, setProfessoresSubTab] = useState<'solicitacoes' | 'professores' | 'turmas' | 'cadastrados' | 'reset-requests'>('solicitacoes');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showAdminBellNotificationsModal, setShowAdminBellNotificationsModal] = useState(false);
+  const [showInternalAiCentral, setShowInternalAiCentral] = useState(false);
+  const [notifStateVersion, setNotifStateVersion] = useState(0);
+  const [confirmDeleteNotifId, setConfirmDeleteNotifId] = useState<string | null>(null);
+  const [showConfirmDeleteAllNotifs, setShowConfirmDeleteAllNotifs] = useState(false);
+
+  const adminUserKey = getUserKey(usuarioLogado);
+  const scopedAdminNotifs = getUserScopedNotifications(notificacoes, usuarioLogado);
+  const unreadAdminNotifCount = getUserUnreadCount(notificacoes, usuarioLogado);
+
+  const isConfrontoAdmin = usuarioLogado && (
+    usuarioLogado.email === 'admin@admin.com' ||
+    usuarioLogado.tipo === 'admin' ||
+    usuarioLogado.cpf?.replace(/\D/g, '') === '00000000000' ||
+    usuarioLogado.cpf?.replace(/\D/g, '') === '12345678912'
+  );
+
+  // --- SEGURANÇA E VÍNCULO DE USUÁRIOS/ALUNOS ---
+  useEffect(() => {
+    if (!hasInitialFetchedRef.current || !usuarios || usuarios.length === 0) return;
+    
+    setAlunos((prevAlunos) => {
+      let modified = false;
+      const nextAlunos = prevAlunos.map((a) => {
+        if (a.usuarioId != null) {
+          const linkedUser = usuarios.find((u) => Number(u.id) === Number(a.usuarioId));
+          if (!linkedUser) {
+            const match = usuarios.find((u) =>
+              (u.email && a.email && u.email.toLowerCase().trim() === a.email.toLowerCase().trim()) ||
+              (u.cpf && a.cpf && u.cpf.replace(/\D/g, '') === a.cpf.replace(/\D/g, '')) ||
+              (u.nome && a.nome && u.nome.toUpperCase().trim() === a.nome.toUpperCase().trim())
+            );
+            if (match && Number(a.usuarioId) !== Number(match.id)) {
+              modified = true;
+              return { ...a, usuarioId: Number(match.id) };
+            }
+          }
+        }
+        return a;
+      });
+
+      if (modified) {
+        return nextAlunos;
+      }
+      return prevAlunos;
+    });
+  }, [usuarios]);
+
+  const getThemeClasses = () => {
+    switch (themeKey) {
+      case 'blue':
+        return {
+          bg: 'from-blue-600 to-indigo-700',
+          text: 'text-blue-500',
+          shadow: 'shadow-blue-500/10',
+          bgBtn: 'bg-blue-500',
+          border: 'border-blue-500/20'
+        };
+      case 'emerald':
+        return {
+          bg: 'from-emerald-500 to-teal-600',
+          text: 'text-emerald-500',
+          shadow: 'shadow-emerald-500/10',
+          bgBtn: 'bg-emerald-500',
+          border: 'border-emerald-500/20'
+        };
+      case 'purple':
+        return {
+          bg: 'from-purple-600 to-fuchsia-700',
+          text: 'text-purple-500',
+          shadow: 'shadow-purple-500/10',
+          bgBtn: 'bg-purple-500',
+          border: 'border-purple-500/20'
+        };
+      case 'red':
+        return {
+          bg: 'from-red-600 to-rose-700',
+          text: 'text-red-500',
+          shadow: 'shadow-red-500/10',
+          bgBtn: 'bg-red-500',
+          border: 'border-red-500/20'
+        };
+      case 'yellow':
+        return {
+          bg: 'from-yellow-500 to-amber-600',
+          text: 'text-yellow-500',
+          shadow: 'shadow-yellow-500/10',
+          bgBtn: 'bg-yellow-500',
+          border: 'border-yellow-500/20'
+        };
+      case 'cyan':
+        return {
+          bg: 'from-cyan-500 to-blue-600',
+          text: 'text-cyan-500',
+          shadow: 'shadow-cyan-500/10',
+          bgBtn: 'bg-cyan-500',
+          border: 'border-cyan-500/20'
+        };
+      case 'rose':
+        return {
+          bg: 'from-rose-500 to-pink-600',
+          text: 'text-rose-500',
+          shadow: 'shadow-rose-500/10',
+          bgBtn: 'bg-rose-500',
+          border: 'border-rose-500/20'
+        };
+      case 'lime':
+        return {
+          bg: 'from-lime-500 to-emerald-600',
+          text: 'text-lime-500',
+          shadow: 'shadow-lime-500/10',
+          bgBtn: 'bg-lime-500',
+          border: 'border-lime-500/20'
+        };
+      case 'fuchsia':
+        return {
+          bg: 'from-fuchsia-500 to-purple-600',
+          text: 'text-fuchsia-500',
+          shadow: 'shadow-fuchsia-500/10',
+          bgBtn: 'bg-fuchsia-500',
+          border: 'border-fuchsia-500/20'
+        };
+      case 'white':
+        return {
+          bg: 'from-white to-neutral-200',
+          text: 'text-white',
+          shadow: 'shadow-white/10',
+          bgBtn: 'bg-white',
+          border: 'border-white/20'
+        };
+      case 'orange':
+      default:
+        return {
+          bg: 'from-orange-500 to-red-600',
+          text: 'text-orange-500',
+          shadow: 'shadow-orange-500/10',
+          bgBtn: 'bg-orange-500',
+          border: 'border-orange-500/20'
+        };
+    }
+  };
+
+  const themeClasses = getThemeClasses();
+
+  // Parabens Modal Control
+  const [showParabensModal, setShowParabensModal] = useState(false);
+  const [selectedParabensAlunoId, setSelectedParabensAlunoId] = useState<number | null>(null);
+  const [parabensMensagem, setParabensMensagem] = useState('');
+
+  // User's own birthday congrats modal
+  const [showUserBirthdayCongrats, setShowUserBirthdayCongrats] = useState(false);
+
+  useEffect(() => {
+    if (usuarioLogado && usuarioLogado.dataNascimento) {
+      const checkedSessionKey = `arena_bday_shown_${usuarioLogado.id}`;
+      const alreadyShown = sessionStorage.getItem(checkedSessionKey);
+      if (!alreadyShown) {
+        const spInfo = getSaoPauloDateInfo();
+        const [spYear, spMonth, spDay] = spInfo.dateStr.split('-').map(Number);
+        const partes = usuarioLogado.dataNascimento.split('-');
+        if (partes.length >= 3) {
+          const bdayDay = parseInt(partes[2], 10);
+          const bdayMonth = parseInt(partes[1], 10);
+          if (bdayDay === spDay && bdayMonth === spMonth) {
+            setShowUserBirthdayCongrats(true);
+            sessionStorage.setItem(checkedSessionKey, 'true');
+          }
+        }
+      }
+    }
+  }, [usuarioLogado]);
+
+  // Profile Edit Modal Control
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [editNome, setEditNome] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editWhatsapp, setEditWhatsapp] = useState('');
+  const [editSenha, setEditSenha] = useState('');
+  const [editEndereco, setEditEndereco] = useState('');
+  const [editTipoSangue, setEditTipoSangue] = useState('');
+  const [editAlergico, setEditAlergico] = useState('');
+  const [editFotoBase64, setEditFotoBase64] = useState('');
+  const [editCpf, setEditCpf] = useState('');
+  const [editDataNascimento, setEditDataNascimento] = useState('');
+  const [editFaixa, setEditFaixa] = useState('');
+  const [editCargo, setEditCargo] = useState('');
+  const [editContatoEmergenciaNome, setEditContatoEmergenciaNome] = useState('');
+  const [editContatoEmergenciaTelefone, setEditContatoEmergenciaTelefone] = useState('');
+
+  const handleOpenProfileModal = () => {
+    if (!usuarioLogado) return;
+    setEditNome(usuarioLogado.nome || '');
+    setEditEmail(usuarioLogado.email || '');
+    setEditWhatsapp(usuarioLogado.whatsapp || '');
+    setEditSenha(usuarioLogado.senha || '');
+    setEditEndereco(usuarioLogado.endereco || '');
+    setEditTipoSangue(usuarioLogado.tipoSangue || '');
+    setEditAlergico(usuarioLogado.alergico || '');
+    setEditFotoBase64(usuarioLogado.fotoPerfil || '');
+    setEditCpf(usuarioLogado.cpf || '');
+    setEditDataNascimento(usuarioLogado.dataNascimento || '');
+    setEditFaixa(usuarioLogado.faixa || '');
+    setEditCargo(usuarioLogado.cargo || '');
+    setEditContatoEmergenciaNome(usuarioLogado.contatoEmergenciaNome || '');
+    setEditContatoEmergenciaTelefone(usuarioLogado.contatoEmergenciaTelefone || '');
+    setShowProfileModal(true);
+  };
+
+  const handleSaveUserProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!usuarioLogado) return;
+
+    const userBirth = editDataNascimento || usuarioLogado.dataNascimento || '';
+    const profileUserAge = calculatePersonAge(userBirth);
+    const isProfileUserMinor = profileUserAge < 18 && profileUserAge >= 0;
+    const userCpfValue = editCpf || usuarioLogado.cpf || '';
+    const isProfileUserEditingWithProvisorio = userCpfValue.trim().toUpperCase().startsWith('INF-') || Boolean(usuarioLogado.isCpfProvisorio);
+    const isProfileUserMinorProvisorio = isProfileUserMinor && isProfileUserEditingWithProvisorio;
+
+    const cleanWa = editWhatsapp.replace(/\D/g, '');
+    const cleanEmerg = editContatoEmergenciaTelefone.replace(/\D/g, '');
+
+    if (!isProfileUserMinorProvisorio && cleanWa.length > 0 && cleanEmerg.length > 0 && cleanWa === cleanEmerg) {
+      alert('Atenção! O número de emergência não pode ser igual ao número do WhatsApp. Informe um contato de emergência diferente.');
+      return;
+    }
+
+    if (isProfileUserMinor && !isProfileUserEditingWithProvisorio) {
+      if (!editContatoEmergenciaNome.trim() || !editContatoEmergenciaTelefone.trim()) {
+        alert('Para menores de idade com CPF oficial, o Contato de Emergência (Nome e Telefone) é obrigatório!');
+        return;
+      }
+    }
+
+    const isAdmin = usuarioLogado.tipo === 'admin' || usuarioLogado.id === 349 || String(usuarioLogado.id) === '349' || usuarioLogado.email === 'admin@admin.com';
+    const finalSavedCpf = isAdmin ? (editCpf.trim() || '00000000000') : usuarioLogado.cpf;
+
+    const updatedUser: User = {
+      ...usuarioLogado,
+      nome: isAdmin ? (editNome.trim() || usuarioLogado.nome) : usuarioLogado.nome,
+      email: editEmail.trim() || usuarioLogado.email,
+      whatsapp: editWhatsapp,
+      senha: editSenha.trim() || usuarioLogado.senha,
+      endereco: editEndereco,
+      tipoSangue: editTipoSangue,
+      alergico: editAlergico,
+      fotoPerfil: editFotoBase64 || usuarioLogado.fotoPerfil,
+      cpf: finalSavedCpf,
+      dataNascimento: isAdmin ? editDataNascimento : usuarioLogado.dataNascimento,
+      faixa: isAdmin ? editFaixa : usuarioLogado.faixa,
+      cargo: isAdmin ? editCargo : usuarioLogado.cargo,
+      contatoEmergenciaNome: editContatoEmergenciaNome,
+      contatoEmergenciaTelefone: editContatoEmergenciaTelefone,
+    };
+
+    setUsuarioLogado(updatedUser);
+    persistSessionUser(updatedUser);
+
+    setUsuarios((prev) => prev.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
+
+    // Persist to Cloud SQL backend
+    fetch('/api/cloudsql/users/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(updatedUser),
+    }).catch((err) => {
+      console.warn('Notice persisting user profile to CloudSQL:', err);
+    });
+
+    const userCpfClean = updatedUser.cpf ? updatedUser.cpf.replace(/\D/g, '') : '';
+    const userEmailClean = updatedUser.email ? updatedUser.email.trim().toLowerCase() : '';
+
+    setAlunos((prev) =>
+      prev.map((a) => {
+        const matches = a.usuarioId === updatedUser.id;
+
+        if (matches) {
+          return {
+            ...a,
+            usuarioId: updatedUser.id,
+            nome: updatedUser.nome,
+            email: updatedUser.email,
+            whatsapp: updatedUser.whatsapp,
+            fotoPerfil: updatedUser.fotoPerfil || a.fotoPerfil,
+            faixa: updatedUser.faixa || a.faixa,
+            cpf: updatedUser.cpf || a.cpf,
+            dataNascimento: updatedUser.dataNascimento || a.dataNascimento,
+            contatoEmergenciaNome: updatedUser.contatoEmergenciaNome || a.contatoEmergenciaNome,
+            contatoEmergenciaTelefone: updatedUser.contatoEmergenciaTelefone || a.contatoEmergenciaTelefone,
+          };
+        }
+        return a;
+      })
+    );
+
+    setProfessores((prev) =>
+      prev.map((p) =>
+        p.id === updatedUser.id
+          ? {
+              ...p,
+              nome: updatedUser.nome,
+              email: updatedUser.email,
+            }
+          : p
+      )
+    );
+
+    setShowProfileModal(false);
+    alert('✓ Cadastro pessoal atualizado com sucesso!');
+  };
+
+  const handleLoginSuccess = (user: User) => {
+    const u = ensureUserSchema(user, alunos, turmas);
+    setUsuarioLogado(u);
+    persistSessionUser(u);
+  };
+
+  const handleLogout = () => {
+    setUsuarioLogado(null);
+    persistSessionUser(null);
+  };
+
+  const handleRegister = (newUser: User, newStudent?: Student) => {
+    setUsuarios((prev) => [...prev, newUser]);
+    if (newStudent) {
+      setAlunos((prev) => [...prev, newStudent]);
+    }
+    if (newUser.tipo === 'professor' || newUser.tipo === 'instrutor') {
+      setProfessores((prev) => [...prev, { id: newUser.id, nome: newUser.nome, email: newUser.email, aprovado: false }]);
+    }
+  };
+
+  const handleAgendarExperimental = (aula: any, notif: any) => {
+    setAulasExperimentais((prev) => [aula, ...prev]);
+    setNotificacoes((prev) => [notif, ...prev]);
+  };
+
+  // Aniversarios congratulator
+  const handleOpenParabensModal = (alunoId: number) => {
+    setSelectedParabensAlunoId(alunoId);
+    setParabensMensagem('');
+    setShowParabensModal(true);
+  };
+
+  const handleEnviarParabens = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedParabensAlunoId || !usuarioLogado) return;
+    const target = alunos.find((a) => a.id === selectedParabensAlunoId);
+    if (!target) return;
+
+    const customMsg =
+      parabensMensagem.trim() ||
+      `🎂 Parabéns, guerreiro! Desejo saúde, felicidade e muita evolução técnica nos tatames da Arena! Oss.`;
+
+    const newNotification: Notification = {
+      id: Date.now().toString(),
+      texto: `🎂 ${usuarioLogado.nome} te enviou parabéns: "${customMsg}"`,
+      data: new Date().toLocaleString('pt-BR'),
+      para: target.nome,
+      de: usuarioLogado.nome,
+    };
+
+    setNotificacoes((prev) => [newNotification, ...prev]);
+    setShowParabensModal(false);
+    alert(`Mensagem enviada com carinho para ${target.nome}!`);
+  };
+
+  // Admin / Professor: Checkin management
+  const handleAprovarCheckin = (alunoId: number, dataStr?: string) => {
+    const matchIdx = checkinsPendentes.findIndex((c) => {
+      if (dataStr) {
+        return Number(c.alunoId) === Number(alunoId) && c.data === dataStr;
+      }
+      return Number(c.alunoId) === Number(alunoId);
+    });
+    if (matchIdx !== -1) {
+      const matched = checkinsPendentes[matchIdx];
+      const checkinId = matched.id || `chk-aluno-${alunoId}-${matched.data}`;
+      const confirmedCheckin: CheckinRequest = {
+        ...matched,
+        id: checkinId,
+        status: 'confirmado',
+        dataHora: matched.dataHora || new Date().toISOString(),
+      };
+
+      setCheckinsConfirmados((prev) => [...prev.filter(c => c.id !== checkinId), confirmedCheckin]);
+      setCheckinsPendentes((prev) => prev.filter((_, i) => i !== matchIdx));
+
+      let approvedStudent: Student | null = null;
+      // Append checkin date to student record
+      setAlunos((prev) =>
+        prev.map((a) => {
+          if (Number(a.id) === Number(alunoId)) {
+            const updated = { ...a, checkins: Array.from(new Set([...(a.checkins || []), matched.data])) };
+            approvedStudent = updated;
+            return updated;
+          }
+          return a;
+        })
+      );
+
+      lastLocalUpdateRef.current['alunos'] = Date.now();
+
+      if (approvedStudent) {
+        fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(approvedStudent),
+        }).catch((err) => console.warn('Cloud SQL student checkin save notice:', err));
+      }
+
+      // Direct Cloud SQL persistence
+      fetch('/api/cloudsql/checkins/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(confirmedCheckin),
+      }).catch((err) => console.error('Error persisting checkin approval:', err));
+
+      // Sincronizar status da presença na tabela de presencas
+      fetch('/api/cloudsql/presencas/status', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ alunoId: String(alunoId), data: matched.data, status: 'confirmada' }),
+      }).catch((err) => console.warn('Cloud SQL presencas status update notice:', err));
+
+      alert('Presença aprovada com sucesso!');
+    }
+  };
+
+  const handleRejeitarCheckinSingle = (alunoId: number, dataStr?: string) => {
+    const matchIdx = checkinsPendentes.findIndex((c) => {
+      if (dataStr) {
+        return Number(c.alunoId) === Number(alunoId) && c.data === dataStr;
+      }
+      return Number(c.alunoId) === Number(alunoId);
+    });
+    if (matchIdx !== -1) {
+      const matched = checkinsPendentes[matchIdx];
+      const checkinId = matched.id || `chk-aluno-${alunoId}-${matched.data}`;
+
+      setCheckinsPendentes((prev) => prev.filter((_, i) => i !== matchIdx));
+
+      // Persist status as 'rejeitado' in Cloud SQL
+      fetch('/api/cloudsql/checkins/status', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ id: checkinId, status: 'rejeitado' }),
+      }).catch((err) => console.error('Error persisting checkin rejection:', err));
+
+      // Sincronizar status da presença como falta/rejeitada
+      fetch('/api/cloudsql/presencas/status', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ alunoId: String(alunoId), data: matched.data, status: 'falta' }),
+      }).catch((err) => console.warn('Cloud SQL presencas status update notice:', err));
+
+      alert('Solicitação de presença rejeitada.');
+    }
+  };
+
+  const handleAprovarTodosCheckins = () => {
+    if (!usuarioLogado) return;
+    
+    // Determine which students are visible to the current user
+    const visibleAlunos = usuarioLogado.tipo === 'admin'
+      ? alunos
+      : alunos.filter((a) => a.professorResponsavelId === usuarioLogado.id);
+      
+    const visibleStudentIds = new Set(visibleAlunos.map(a => a.id));
+    
+    // Filter checkins to be approved (only those belonging to visible students)
+    const toApprove = checkinsPendentes.filter(req => visibleStudentIds.has(req.alunoId));
+    const toKeep = checkinsPendentes.filter(req => !visibleStudentIds.has(req.alunoId));
+    
+    if (toApprove.length === 0) return;
+
+    const approvedList: CheckinRequest[] = toApprove.map(req => {
+      const checkinId = req.id || `chk-aluno-${req.alunoId}-${req.data}`;
+      return {
+        ...req,
+        id: checkinId,
+        status: 'confirmado',
+        dataHora: req.dataHora || new Date().toISOString(),
+      };
+    });
+    
+    setCheckinsConfirmados((prev) => [...prev, ...approvedList]);
+    
+    const updatedStudentsList: Student[] = [];
+    setAlunos((prevAlunos) => {
+      return prevAlunos.map((student) => {
+        const approvalsForStudent = approvedList.filter(req => req.alunoId === student.id);
+        if (approvalsForStudent.length > 0) {
+          const datesToAdd = approvalsForStudent.map(req => req.data);
+          const updated = {
+            ...student,
+            checkins: Array.from(new Set([...(student.checkins || []), ...datesToAdd]))
+          };
+          updatedStudentsList.push(updated);
+          return updated;
+        }
+        return student;
+      });
+    });
+    
+    lastLocalUpdateRef.current['alunos'] = Date.now();
+
+    for (const stu of updatedStudentsList) {
+      fetch('/api/cloudsql/students/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(stu),
+      }).catch((err) => console.error('Error persisting updated student in batch approval:', err));
+    }
+
+    setCheckinsPendentes(toKeep);
+
+    // Save all approved checkins to Cloud SQL
+    for (const chk of approvedList) {
+      fetch('/api/cloudsql/checkins/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(chk),
+      }).catch((err) => console.error('Error persisting batch checkin approval:', err));
+    }
+
+    alert(`${toApprove.length} presença(s) aprovada(s) com sucesso!`);
+  };
+
+  // Justificativas de Falta / Ausência
+  const handleJustificarFalta = (
+    alunoId: number,
+    alunoNome: string,
+    data: string,
+    motivo: string,
+    turma?: string,
+    horario?: string,
+    professorNome?: string,
+    status: 'pendente' | 'aprovada' | 'rejeitada' = 'pendente'
+  ) => {
+    // Check if there is already a justification for this date
+    if (justificativasFaltas.some(j => j.alunoId === alunoId && j.data === data)) {
+      return;
+    }
+    const newJust: JustificativaFalta = {
+      id: `just_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      alunoId,
+      alunoNome,
+      turma: turma || '',
+      horario: horario || '',
+      professorNome: professorNome || '',
+      data,
+      dataEnvio: new Date().toLocaleString('pt-BR'),
+      motivo,
+      status,
+    };
+    setJustificativasFaltas(prev => [newJust, ...prev]);
+
+    if (status === 'pendente') {
+      const notificationText = `⚠️ ALUNO(A) ${alunoNome.toUpperCase()} JUSTIFICOU AUSÊNCIA NO DIA ${data}: "${motivo}"`;
+      const newNotif = {
+        id: Date.now().toString(),
+        de: 'Sistema de Frequência',
+        texto: notificationText,
+        data: new Date().toLocaleDateString('pt-BR'),
+        para: professorNome || 'Enviar para todos',
+        visualizada: false
+      };
+      setNotificacoes(prev => [newNotif, ...prev]);
+    }
+  };
+
+  const handleAprovarJustificativa = (id: string, resposta?: string, analisadoPor?: string) => {
+    const targetJust = justificativasFaltas.find(j => j.id === id);
+    if (!targetJust) return;
+
+    const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
+
+    setJustificativasFaltas(prev => prev.map(j => {
+      if (j.id === id) {
+        return {
+          ...j,
+          status: 'aprovada',
+          resposta: resposta !== undefined ? resposta : j.resposta,
+          analisadoPor: nomeAnalista,
+          dataAnalise: new Date().toLocaleString('pt-BR')
+        };
+      }
+      return j;
+    }));
+
+    // Auto-add presence to student checkins upon approval (Presença Justificada / Abono)
+    setAlunos(prev => prev.map(a => {
+      if (a.id === targetJust.alunoId && !a.checkins.includes(targetJust.data)) {
+        return { ...a, checkins: [...a.checkins, targetJust.data] };
+      }
+      return a;
+    }));
+
+    // Notify student
+    setNotificacoes(prev => [
+      {
+        id: Date.now().toString(),
+        de: nomeAnalista,
+        texto: `✅ Sua justificativa para a aula do dia ${targetJust.data} foi APROVADA por ${nomeAnalista}! Sua presença foi abonada.`,
+        data: new Date().toLocaleString('pt-BR'),
+        para: targetJust.alunoNome,
+        visualizada: false
+      },
+      ...prev
+    ]);
+  };
+
+  const handleRejeitarJustificativa = (id: string, resposta?: string, analisadoPor?: string) => {
+    const targetJust = justificativasFaltas.find(j => j.id === id);
+    if (!targetJust) return;
+
+    const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
+
+    setJustificativasFaltas(prev => prev.map(j => {
+      if (j.id === id) {
+        return {
+          ...j,
+          status: 'rejeitada',
+          resposta: resposta !== undefined ? resposta : j.resposta,
+          analisadoPor: nomeAnalista,
+          dataAnalise: new Date().toLocaleString('pt-BR')
+        };
+      }
+      return j;
+    }));
+
+    // Notify student
+    setNotificacoes(prev => [
+      {
+        id: Date.now().toString(),
+        de: nomeAnalista,
+        texto: `❌ Sua justificativa para a aula do dia ${targetJust.data} foi REJEITADA. A falta foi mantida nos registros.`,
+        data: new Date().toLocaleString('pt-BR'),
+        para: targetJust.alunoNome,
+        visualizada: false
+      },
+      ...prev
+    ]);
+  };
+
+  const handleExcluirJustificativa = async (id: string) => {
+    if (!id) return;
+    const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
+
+    // 1. Atualizar state e localStorage imediatamente
+    setJustificativasFaltas(prev => {
+      const updated = prev.filter(j => String(j.id) !== String(id));
+      try {
+        localStorage.setItem('arena_justificativasFaltas', JSON.stringify(updated));
+      } catch (e) {
+        console.warn(e);
+      }
+      return updated;
+    });
+
+    // 2. Chamar endpoint DELETE no backend Cloud SQL
+    try {
+      await fetch(`/api/cloudsql/justificativas/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+    } catch (err) {
+      console.warn('DELETE /api/cloudsql/justificativas error:', err);
+    }
+
+    // 3. Sincronizar exclusão com o estado global do servidor
+    try {
+      const currentJusts = justificativasFaltas.filter(j => String(j.id) !== String(id));
+      await syncState('justificativasFaltas', currentJusts);
+    } catch (syncErr) {
+      console.warn('Sync justificativasFaltas deletion error:', syncErr);
+    }
+
+    if (targetJust) {
+      const logUser = usuarioLogado?.nome || 'Administrador';
+      console.log(`[Audit] Justificativa ${id} do aluno ${targetJust.alunoNome} excluída definitivamente por ${logUser}`);
+    }
+  };
+
+  // Aluno: Checkin request
+  const handleSolicitarCheckin = () => {
+    if (!usuarioLogado) return;
+    const userCpfClean = usuarioLogado.cpf ? usuarioLogado.cpf.replace(/\D/g, '') : '';
+    const currentStudent = alunos.find((a) => {
+      if (a.usuarioId != null && usuarioLogado.id != null && (String(a.usuarioId) === String(usuarioLogado.id) || Number(a.usuarioId) === Number(usuarioLogado.id))) return true;
+      if (a.id != null && usuarioLogado.id != null && (String(a.id) === String(usuarioLogado.id) || Number(a.id) === Number(usuarioLogado.id))) return true;
+      if (userCpfClean && a.cpf) {
+        const aCpfClean = a.cpf.replace(/\D/g, '');
+        if (aCpfClean && aCpfClean.length >= 6 && aCpfClean === userCpfClean) return true;
+      }
+      if (a.email && usuarioLogado.email && a.email.trim().toLowerCase() === usuarioLogado.email.trim().toLowerCase()) return true;
+      return false;
+    });
+
+    if (!currentStudent) {
+      alert('Cadastro de aluno não localizado para a conta autenticada.');
+      return;
+    }
+
+    const hojeStr = getSaoPauloDateInfo().dateStr;
+    const checkinId = `chk-aluno-${currentStudent.id}-${hojeStr}`;
+
+    const jaConfirmado =
+      (Array.isArray(currentStudent.checkins) && currentStudent.checkins.includes(hojeStr)) ||
+      checkinsConfirmados.some(
+        (c) =>
+          (c.id === checkinId || Number(c.alunoId) === Number(currentStudent.id) || String(c.userId) === String(usuarioLogado.id)) &&
+          c.data === hojeStr &&
+          (c.status === 'confirmado' || c.status === 'confirmada')
+      ) ||
+      (() => {
+        try {
+          const rawPres = JSON.parse(localStorage.getItem('arena_presencas') || '[]');
+          return rawPres.some(
+            (p: any) =>
+              (Number(p.alunoId) === Number(currentStudent.id) || String(p.userId) === String(usuarioLogado.id)) &&
+              p.data === hojeStr &&
+              (p.status === 'confirmada' || p.status === 'confirmado')
+          );
+        } catch (e) {
+          return false;
+        }
+      })();
+
+    if (jaConfirmado) {
+      alert('Sua presença de hoje já está confirmada nos registros oficiais!');
+      return;
+    }
+
+    const jaSolicitado =
+      checkinsPendentes.some(
+        (c) =>
+          (c.id === checkinId || Number(c.alunoId) === Number(currentStudent.id) || String(c.userId) === String(usuarioLogado.id)) &&
+          c.data === hojeStr &&
+          (c.status === 'pendente' || !c.status)
+      ) ||
+      (() => {
+        try {
+          const rawPending = JSON.parse(localStorage.getItem('arena_checkinsPendentes') || '[]');
+          return rawPending.some(
+            (c: any) =>
+              (Number(c.alunoId) === Number(currentStudent.id) || String(c.userId) === String(usuarioLogado.id)) &&
+              c.data === hojeStr &&
+              (c.status === 'pendente' || !c.status)
+          );
+        } catch (e) {
+          return false;
+        }
+      })() ||
+      (() => {
+        try {
+          const rawPres = JSON.parse(localStorage.getItem('arena_presencas') || '[]');
+          return rawPres.some(
+            (p: any) =>
+              (Number(p.alunoId) === Number(currentStudent.id) || String(p.userId) === String(usuarioLogado.id)) &&
+              p.data === hojeStr &&
+              (p.status === 'pendente' || p.status === 'aguardando' || !p.status)
+          );
+        } catch (e) {
+          return false;
+        }
+      })();
+
+    if (jaSolicitado) {
+      alert('Você já possui uma presença registrada para hoje (na portaria ou no aplicativo) aguardando homologação.');
+      return;
+    }
+
+    const newCheckin: CheckinRequest = {
+      id: checkinId,
+      alunoId: currentStudent.id,
+      alunoNome: currentStudent.nome,
+      data: hojeStr,
+      dataHora: new Date().toISOString(),
+      status: 'pendente',
+      tipoCheckin: 'aluno',
+      turma: currentStudent.turma,
+      turmaId: currentStudent.turmaId,
+      userId: String(usuarioLogado.id),
+    };
+
+    setCheckinsPendentes((prev) => [...prev, newCheckin]);
+
+    // Save directly to Cloud SQL
+    fetch('/api/cloudsql/checkins/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(newCheckin),
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data.code === 'DUPLICATE_ATTENDANCE' || data.code === 'DUPLICATE_PENDING_ATTENDANCE') {
+            console.info('Checkin already synchronized in Cloud SQL backend:', data.error);
+          }
+        }
+        window.dispatchEvent(new CustomEvent('arena_system_sync', { detail: { type: 'checkin', checkinId } }));
+        window.dispatchEvent(new CustomEvent('arena_firestore_sync', { detail: { type: 'checkin', checkinId } }));
+      })
+      .catch((err) => console.error('Error persisting checkin request:', err));
+
+    alert('✅ Solicitação de presença enviada! Aguarde a confirmação do seu professor.');
+  };
+
+  // Provas / exams answers submissions
+  const handleSubmitProvaRespostas = (provaId: number, respostas: { [qIdx: number]: string }) => {
+    if (!usuarioLogado) return;
+    const currentStudent = alunos.find((a) => a.usuarioId === usuarioLogado.id);
+    if (!currentStudent) return;
+
+    setProvasEnviadas((prev) =>
+      prev.map((p) => {
+        if (p.id === provaId) {
+          const updatedRespostas = { ...p.respostas, [currentStudent.id]: respostas };
+          const updatedNotas = { ...p.notas };
+
+          // Automatically grade objective tests
+          if (p.tipo === 'objetiva') {
+            let acertos = 0;
+            p.questoes.forEach((q, idx) => {
+              if (respostas[idx] === q.respostaCorreta) {
+                acertos += q.pontuacao;
+              }
+            });
+            updatedNotas[currentStudent.id] = acertos;
+
+            // Also let's update student's general average grade
+            setAlunos((currentAlunos) =>
+              currentAlunos.map((a) => {
+                if (a.id === currentStudent.id) {
+                  const updatedStu = { ...a, notaAvaliacao: acertos, mediaGeral: acertos };
+                  fetch('/api/cloudsql/students/save', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify(updatedStu),
+                  }).catch((err) => console.error('Error saving student grade in Cloud SQL:', err));
+                  return updatedStu;
+                }
+                return a;
+              })
+            );
+          }
+
+          fetch('/api/cloudsql/exams/submit', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ examId: provaId, alunoId: currentStudent.id, respostas }),
+          }).catch((err) => console.error('Error submitting exam to Cloud SQL:', err));
+
+          return { ...p, respostas: updatedRespostas, notas: updatedNotas };
+        }
+        return p;
+      })
+    );
+  };
+
+  // Admin: Student CRUD helpers
+  const handleAddAluno = (
+    fields: Omit<Student, 'id' | 'usuarioId' | 'checkins' | 'pontosCompeticao' | 'notaAvaliacao' | 'mediaGeral' | 'medalhasOuro' | 'medalhasPrata' | 'medalhasBronze'>,
+    foto: string
+  ) => {
+    const novoId = Math.max(...alunos.map((a) => a.id), 0) + 1;
+    const cleanCpf = fields.cpf && !fields.cpf.startsWith('INF-') ? fields.cpf.replace(/\D/g, '') : '';
+    const cleanName = fields.nome ? fields.nome.trim().toUpperCase() : '';
+
+    // Check if a User already exists with matching CPF or exact Name
+    const existingUser = usuarios.find((u) => {
+      const uCpfClean = u.cpf && !u.cpf.startsWith('INF-') ? u.cpf.replace(/\D/g, '') : '';
+      const uName = u.nome ? u.nome.trim().toUpperCase() : '';
+
+      // Different names cannot be the same person!
+      if (cleanName && uName && cleanName !== uName) return false;
+
+      if (cleanCpf && uCpfClean && cleanCpf === uCpfClean) return true;
+      if (cleanName && uName && cleanName === uName) return true;
+      return false;
+    });
+
+    let linkedUserId: number;
+
+    if (existingUser) {
+      linkedUserId = existingUser.id;
+      setUsuarios((prev) =>
+        prev.map((u) => (u.id === existingUser.id ? { ...u, aprovado: true, status: 'ativo' as const, tipo: 'aluno' } : u))
+      );
+    } else {
+      linkedUserId = Math.max(...usuarios.map((u) => u.id), 0) + 1;
+      const newUser: User = {
+        id: linkedUserId,
+        senha: '1234567',
+        nome: fields.nome,
+        email: fields.email || `aluno${novoId}@arena.com`,
+        cpf: fields.cpf || '',
+        dataNascimento: fields.dataNascimento || '',
+        whatsapp: fields.whatsapp || '',
+        fotoPerfil: foto || '',
+        endereco: '',
+        tipoSangue: '',
+        alergico: '',
+        faixa: fields.faixa || 'Faixa Branca',
+        tipo: 'aluno',
+        aprovado: true,
+        contatoEmergenciaNome: fields.contatoEmergenciaNome || '',
+        contatoEmergenciaTelefone: fields.contatoEmergenciaTelefone || '',
+        professorResponsavelId: fields.professorResponsavelId,
+        professorResponsavelNome: fields.professorResponsavelNome,
+      };
+      setUsuarios((prev) => [...prev, newUser]);
+    }
+
+    const novoAluno: Student = {
+      ...fields,
+      id: novoId,
+      usuarioId: linkedUserId,
+      fotoPerfil: foto,
+      checkins: [],
+      pontosCompeticao: 0,
+      notaAvaliacao: null,
+      mediaGeral: 0,
+      medalhasOuro: 0,
+      medalhasPrata: 0,
+      medalhasBronze: 0,
+      ativo: true,
+    };
+    setAlunos((prev) => [...prev, novoAluno]);
+
+    // Persist to Cloud SQL
+    fetch('/api/cloudsql/students/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(novoAluno),
+    }).catch((err) => console.warn('Cloud SQL student save err:', err));
+
+    if (!existingUser) {
+      fetch('/api/cloudsql/users/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          id: linkedUserId,
+          uid: String(linkedUserId),
+          nome: fields.nome,
+          email: fields.email || `aluno${novoId}@arena.com`,
+          tipo: 'aluno',
+          status: 'ativo',
+          aprovado: true,
+        }),
+      }).catch((err) => console.warn('Cloud SQL user save err:', err));
+    }
+  };
+
+  const handleToggleStatus = (id: number) => {
+    const student = alunos.find((a) => a.id === id);
+    if (!student) return;
+    const newAtivo = !student.ativo;
+
+    setAlunos((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, ativo: newAtivo, status: newAtivo ? 'ativo' : 'inativo' } : a))
+    );
+
+    fetch('/api/cloudsql/students/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ ...student, ativo: newAtivo, status: newAtivo ? 'ativo' : 'inativo' }),
+    }).catch((err) => console.warn('Cloud SQL student toggle status err:', err));
+  };
+
+  const handleDeletarAluno = async (id: number) => {
+    const student = alunos.find((a) => a.id === id);
+    if (!student) return;
+
+    const studentCpfClean = student.cpf ? student.cpf.replace(/\D/g, '') : '';
+    const linkedUser = usuarios.find((u) => {
+      if (student.usuarioId != null && Number(u.id) === Number(student.usuarioId)) return true;
+      if (student.uid && u.uid && String(u.uid) === String(student.uid)) return true;
+      if (studentCpfClean && u.cpf && u.cpf.replace(/\D/g, '') === studentCpfClean) return true;
+      return false;
+    });
+
+    if (linkedUser?.tipo === 'admin' || linkedUser?.email === 'admin@admin.com') {
+      alert('A conta administradora é a conta base da plataforma e não pode ser excluída.');
+      return;
+    }
+
+    try {
+      const headers = await getFreshAuthHeaders();
+
+      // 1. Send DELETE request to Cloud SQL API first
+      const res = await fetch(`/api/cloudsql/students/${id}`, {
+        method: 'DELETE',
+        headers,
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || data.success === false) {
+        const errorMsg = data.error || data.details || `Erro ${res.status} ao excluir aluno.`;
+        alert(`⚠️ Não foi possível excluir o aluno: ${errorMsg}`);
+        return;
+      }
+
+      // 2. Only on HTTP 2xx success: update React state & purge local storage caches
+      const sNameNorm = student.nome ? student.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
+
+      const nextAlunos = alunos.filter((a) => a.id !== id);
+      const nextUsers = usuarios.filter((u) => {
+        if (student.usuarioId != null && Number(u.id) === Number(student.usuarioId)) return false;
+        if (linkedUser && Number(u.id) === Number(linkedUser.id)) return false;
+        const uNameNorm = u.nome ? u.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
+        if (sNameNorm && uNameNorm === sNameNorm && u.tipo === 'aluno') return false;
+        return true;
+      });
+
+      setAlunos(nextAlunos);
+      setUsuarios(nextUsers);
+
+      // Update local storage caches
+      try { localStorage.setItem('arena_alunos', JSON.stringify(nextAlunos)); } catch {}
+      try { localStorage.setItem('arena_usuarios', JSON.stringify(nextUsers)); } catch {}
+
+      // Purge carteirinha from local cache
+      removeCarteirinhaFromLocalCache(linkedUser?.id || student.usuarioId, student.id, studentCpfClean);
+
+      // Cascade delete non-historical local UI state
+      setCheckinsPendentes((prev) => prev.filter(c => Number(c.alunoId) !== Number(id) && (!c.alunoNome || c.alunoNome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") !== sNameNorm)));
+      setNotificacoes((prev) => prev.filter(n => Number(n.usuarioId) !== Number(id) && Number(n.destinatarioId) !== Number(id)));
+
+      alert(`✅ O aluno "${student.nome}" e seus registros foram excluídos com sucesso!`);
+    } catch (err: any) {
+      alert(`⚠️ Erro de rede ou servidor ao tentar excluir o aluno: ${err?.message || String(err)}`);
+    }
+  };
+
+  const handleUpdateAluno = (id: number, updatedFields: Partial<Student> & { tipo?: UserRole }) => {
+    // Standardize name to upper case if present
+    const cleanedFields = { ...updatedFields };
+    if (cleanedFields.nome) {
+      cleanedFields.nome = cleanedFields.nome.trim().toUpperCase();
+    }
+    if (cleanedFields.contatoEmergenciaNome) {
+      cleanedFields.contatoEmergenciaNome = cleanedFields.contatoEmergenciaNome.trim().toUpperCase();
+    }
+
+    const targetStudent = alunos.find((a) => Number(a.id) === Number(id));
+    if (!targetStudent) return;
+
+    const updatedStudentData = { ...targetStudent, ...cleanedFields };
+    fetch('/api/cloudsql/students/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(updatedStudentData),
+    }).catch((err) => console.warn('Cloud SQL student update save notice:', err));
+
+    const studentUsuarioId = targetStudent.usuarioId;
+    const oldCpfClean = targetStudent.cpf ? targetStudent.cpf.replace(/\D/g, '') : '';
+    const newCpfClean = cleanedFields.cpf ? cleanedFields.cpf.replace(/\D/g, '') : oldCpfClean;
+    const oldEmailClean = targetStudent.email ? targetStudent.email.trim().toLowerCase() : '';
+    const newEmailClean = cleanedFields.email ? cleanedFields.email.trim().toLowerCase() : oldEmailClean;
+    const oldNameClean = targetStudent.nome ? targetStudent.nome.trim().toUpperCase() : '';
+
+    // Find if a user already exists for this student using robust matching fallbacks
+    const existingUser = usuarios.find((u) => {
+      if (studentUsuarioId != null && Number(u.id) === Number(studentUsuarioId)) return true;
+      if (Number(u.id) === Number(id)) return true;
+      if (oldCpfClean && u.cpf && u.cpf.replace(/\D/g, '') === oldCpfClean) return true;
+      if (oldEmailClean && u.email && u.email.trim().toLowerCase() === oldEmailClean) return true;
+      if (oldNameClean && u.nome && u.nome.trim().toUpperCase() === oldNameClean) return true;
+      return false;
+    });
+
+    let matchedUserId: number | null = existingUser ? existingUser.id : (studentUsuarioId || null);
+
+    setAlunos((prev) => {
+      const next = prev.map((aluno) => {
+        if (Number(aluno.id) === Number(id)) {
+          return {
+            ...aluno,
+            ...cleanedFields,
+            usuarioId: matchedUserId || aluno.usuarioId || null,
+            ativo: cleanedFields.ativo !== undefined ? cleanedFields.ativo : (aluno.ativo ?? true),
+          };
+        }
+        return aluno;
+      });
+      return next;
+    });
+
+    if (existingUser) {
+      setUsuarios((currentUsers) => {
+        const next = currentUsers.map((u) => {
+          if (Number(u.id) === Number(existingUser.id)) {
+            const updatedUser: User = {
+              ...u,
+              nome: cleanedFields.nome !== undefined ? cleanedFields.nome : u.nome,
+              email: cleanedFields.email !== undefined ? cleanedFields.email : u.email,
+              cpf: cleanedFields.cpf !== undefined ? cleanedFields.cpf : u.cpf,
+              isCpfProvisorio: cleanedFields.isCpfProvisorio !== undefined ? cleanedFields.isCpfProvisorio : u.isCpfProvisorio,
+              cpfProvisorioSubstituidoEm: cleanedFields.cpfProvisorioSubstituidoEm !== undefined ? cleanedFields.cpfProvisorioSubstituidoEm : u.cpfProvisorioSubstituidoEm,
+              cpfProvisorioSubstituidoPor: cleanedFields.cpfProvisorioSubstituidoPor !== undefined ? cleanedFields.cpfProvisorioSubstituidoPor : u.cpfProvisorioSubstituidoPor,
+              cpfProvisorioAnterior: cleanedFields.cpfProvisorioAnterior !== undefined ? cleanedFields.cpfProvisorioAnterior : u.cpfProvisorioAnterior,
+              dataNascimento: cleanedFields.dataNascimento !== undefined ? cleanedFields.dataNascimento : u.dataNascimento,
+              whatsapp: cleanedFields.whatsapp !== undefined ? cleanedFields.whatsapp : u.whatsapp,
+              faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : u.faixa,
+              tipo: cleanedFields.tipo !== undefined ? cleanedFields.tipo : u.tipo,
+              contatoEmergenciaNome: cleanedFields.contatoEmergenciaNome !== undefined ? cleanedFields.contatoEmergenciaNome : u.contatoEmergenciaNome,
+              contatoEmergenciaTelefone: cleanedFields.contatoEmergenciaTelefone !== undefined ? cleanedFields.contatoEmergenciaTelefone : u.contatoEmergenciaTelefone,
+              professorResponsavelId: cleanedFields.professorResponsavelId !== undefined ? cleanedFields.professorResponsavelId : u.professorResponsavelId,
+              professorResponsavelNome: cleanedFields.professorResponsavelNome !== undefined ? cleanedFields.professorResponsavelNome : u.professorResponsavelNome,
+              aprovado: true,
+              status: 'ativo' as const,
+            };
+
+            if (
+              usuarioLogado &&
+              (Number(usuarioLogado.id) === Number(u.id) ||
+                (usuarioLogado.cpf && u.cpf && usuarioLogado.cpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, '')))
+            ) {
+              setUsuarioLogado(updatedUser);
+              persistSessionUser(updatedUser);
+            }
+
+            return updatedUser;
+          }
+          return u;
+        });
+        return next;
+      });
+    } else {
+      const newUserId = Math.max(...usuarios.map((u) => u.id), 0) + 1;
+      const newUser: User = {
+        id: newUserId,
+        senha: '1234567',
+        nome: cleanedFields.nome || targetStudent.nome,
+        email: cleanedFields.email || targetStudent.email || `aluno${id}@arena.com`,
+        cpf: cleanedFields.cpf || targetStudent.cpf || '',
+        dataNascimento: cleanedFields.dataNascimento || targetStudent.dataNascimento || '',
+        whatsapp: cleanedFields.whatsapp || targetStudent.whatsapp || '',
+        fotoPerfil: targetStudent.fotoPerfil || '',
+        endereco: '',
+        tipoSangue: '',
+        alergico: '',
+        faixa: cleanedFields.faixa || targetStudent.faixa || 'Faixa Branca',
+        tipo: cleanedFields.tipo || 'aluno',
+        aprovado: true,
+        status: 'ativo',
+        contatoEmergenciaNome: cleanedFields.contatoEmergenciaNome || targetStudent.contatoEmergenciaNome || '',
+        contatoEmergenciaTelefone: cleanedFields.contatoEmergenciaTelefone || targetStudent.contatoEmergenciaTelefone || '',
+        professorResponsavelId: cleanedFields.professorResponsavelId || targetStudent.professorResponsavelId,
+        professorResponsavelNome: cleanedFields.professorResponsavelNome || targetStudent.professorResponsavelNome,
+      };
+
+      setAlunos((prev) =>
+        prev.map((a) => (Number(a.id) === Number(id) ? { ...a, usuarioId: newUserId } : a))
+      );
+
+      setUsuarios((prev) => [...prev, newUser]);
+    }
+
+    // Also update professores array if matching or if type changed to professor/instrutor
+    setProfessores((prev) => {
+      const next = prev.map((p) => {
+        const matches =
+          (matchedUserId && Number(p.id) === Number(matchedUserId)) ||
+          Number(p.id) === Number(id) ||
+          (oldEmailClean && p.email && p.email.toLowerCase().trim() === oldEmailClean) ||
+          (oldNameClean && p.nome && p.nome.trim().toUpperCase() === oldNameClean);
+
+        if (matches) {
+          return {
+            ...p,
+            nome: cleanedFields.nome !== undefined ? cleanedFields.nome : p.nome,
+            email: cleanedFields.email !== undefined ? cleanedFields.email : p.email,
+            tipo: cleanedFields.tipo !== undefined ? cleanedFields.tipo : p.tipo,
+            faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : p.faixa,
+          };
+        }
+        return p;
+      });
+
+      if (cleanedFields.tipo === 'professor' || cleanedFields.tipo === 'instrutor') {
+        const exists = next.some((p) => (matchedUserId && Number(p.id) === Number(matchedUserId)) || Number(p.id) === Number(id));
+        if (!exists) {
+          next.push({
+            id: matchedUserId || id,
+            nome: cleanedFields.nome || targetStudent.nome,
+            email: cleanedFields.email || targetStudent.email || '',
+            tipo: cleanedFields.tipo,
+            aprovado: true,
+          });
+        }
+      }
+
+      return next;
+    });
+
+    alert('Ficha do competidor atualizada com sucesso!');
+  };
+
+  const handleUpdateUsuario = (id: number, updatedFields: Partial<User>) => {
+    const cleanedFields = { ...updatedFields };
+    if (cleanedFields.nome) {
+      cleanedFields.nome = cleanedFields.nome.trim().toUpperCase();
+    }
+    if (cleanedFields.contatoEmergenciaNome) {
+      cleanedFields.contatoEmergenciaNome = cleanedFields.contatoEmergenciaNome.trim().toUpperCase();
+    }
+
+    const targetUser = usuarios.find((u) => Number(u.id) === Number(id));
+    if (!targetUser) return;
+
+    const updatedUserData = { ...targetUser, ...cleanedFields };
+    fetch('/api/cloudsql/users/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(updatedUserData),
+    }).catch((err) => console.warn('Cloud SQL user update save notice:', err));
+
+    const oldCpfClean = targetUser.cpf ? targetUser.cpf.replace(/\D/g, '') : '';
+    const newCpfClean = cleanedFields.cpf ? cleanedFields.cpf.replace(/\D/g, '') : oldCpfClean;
+    const oldEmailClean = targetUser.email ? targetUser.email.trim().toLowerCase() : '';
+    const newEmailClean = cleanedFields.email ? cleanedFields.email.trim().toLowerCase() : oldEmailClean;
+    const oldNameClean = targetUser.nome ? targetUser.nome.trim().toUpperCase() : '';
+
+    setUsuarios((prev) => {
+      const next = prev.map((u) => {
+        if (Number(u.id) === Number(id)) {
+          const updated = { ...u, ...cleanedFields };
+
+          if (
+            usuarioLogado &&
+            (Number(usuarioLogado.id) === Number(id) ||
+              (usuarioLogado.email && u.email && usuarioLogado.email.toLowerCase() === u.email.toLowerCase()))
+          ) {
+            setUsuarioLogado(updated);
+            persistSessionUser(updated);
+          }
+          return updated;
+        }
+        return u;
+      });
+      return next;
+    });
+
+    // Keep matching student in sync using robust matching fallbacks
+    setAlunos((prev) => {
+      const next = prev.map((a) => {
+        const matches =
+          (a.usuarioId != null && Number(a.usuarioId) === Number(id)) ||
+          Number(a.id) === Number(id) ||
+          (oldCpfClean && a.cpf && a.cpf.replace(/\D/g, '') === oldCpfClean) ||
+          (oldEmailClean && a.email && a.email.trim().toLowerCase() === oldEmailClean) ||
+          (oldNameClean && a.nome && a.nome.trim().toUpperCase() === oldNameClean);
+
+        if (matches) {
+          return {
+            ...a,
+            usuarioId: id,
+            nome: cleanedFields.nome !== undefined ? cleanedFields.nome : a.nome,
+            email: cleanedFields.email !== undefined ? cleanedFields.email : a.email,
+            cpf: cleanedFields.cpf !== undefined ? cleanedFields.cpf : a.cpf,
+            dataNascimento: cleanedFields.dataNascimento !== undefined ? cleanedFields.dataNascimento : a.dataNascimento,
+            whatsapp: cleanedFields.whatsapp !== undefined ? cleanedFields.whatsapp : a.whatsapp,
+            faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : a.faixa,
+            contatoEmergenciaNome: cleanedFields.contatoEmergenciaNome !== undefined ? cleanedFields.contatoEmergenciaNome : a.contatoEmergenciaNome,
+            contatoEmergenciaTelefone: cleanedFields.contatoEmergenciaTelefone !== undefined ? cleanedFields.contatoEmergenciaTelefone : a.contatoEmergenciaTelefone,
+            professorResponsavelId: cleanedFields.professorResponsavelId !== undefined ? cleanedFields.professorResponsavelId : a.professorResponsavelId,
+            professorResponsavelNome: cleanedFields.professorResponsavelNome !== undefined ? cleanedFields.professorResponsavelNome : a.professorResponsavelNome,
+            ativo: cleanedFields.aprovado !== undefined ? cleanedFields.aprovado : a.ativo,
+          };
+        }
+        return a;
+      });
+      try {
+        localStorage.setItem('arena_alunos', JSON.stringify(next));
+      } catch (err) {
+        console.warn('Erro ao salvar arena_alunos no localStorage:', err);
+      }
+      return next;
+    });
+
+    setProfessores((prev) => {
+      const next = prev.map((p) => {
+        const matches =
+          Number(p.id) === Number(id) ||
+          (oldEmailClean && p.email && p.email.toLowerCase().trim() === oldEmailClean) ||
+          (oldNameClean && p.nome && p.nome.trim().toUpperCase() === oldNameClean);
+
+        if (matches) {
+          return {
+            ...p,
+            nome: cleanedFields.nome !== undefined ? cleanedFields.nome : p.nome,
+            email: cleanedFields.email !== undefined ? cleanedFields.email : p.email,
+            aprovado: cleanedFields.aprovado !== undefined ? cleanedFields.aprovado : p.aprovado,
+          };
+        }
+        return p;
+      });
+      try {
+        localStorage.setItem('arena_professores', JSON.stringify(next));
+      } catch (err) {
+        console.warn('Erro ao salvar arena_professores no localStorage:', err);
+      }
+      return next;
+    });
+
+    alert('Cadastro atualizado com sucesso!');
+  };
+
+  const handleExcluirNoticia = async (id: number) => {
+    try {
+      await fetch(`/api/cloudsql/noticias/${encodeURIComponent(id)}`, { method: 'DELETE', headers: getAuthHeaders() });
+    } catch (err) {
+      console.warn('Erro ao deletar notícia do servidor:', err);
+    }
+    setNoticias((prev) => prev.filter((n) => n.id !== id));
+  };
+
+  const handleExcluirVideo = async (id: number) => {
+    try {
+      await fetch(`/api/cloudsql/videos/${encodeURIComponent(id)}`, { method: 'DELETE', headers: getAuthHeaders() });
+    } catch (err) {
+      console.warn('Erro ao deletar vídeo do servidor:', err);
+    }
+    setVideos((prev) => prev.filter((v) => v.id !== id));
+  };
+
+  const handleExcluirLiveStream = async (id: string) => {
+    const updatedList = liveStreams.filter((s) => String(s.id) !== String(id));
+    setLiveStreams(updatedList);
+
+    try {
+      localStorage.setItem('arena_live_streams', JSON.stringify(updatedList));
+    } catch (err) {
+      console.warn('Erro ao salvar arena_live_streams:', err);
+    }
+
+    try {
+      await fetch(`/api/cloudsql/live-streams/${encodeURIComponent(String(id))}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+    } catch (err) {
+      console.warn('Erro ao deletar live stream do Cloud SQL:', err);
+    }
+
+    try {
+      await syncState('liveStreams', updatedList);
+    } catch (err) {
+      console.warn('Erro ao sincronizar liveStreams após exclusão:', err);
+    }
+  };
+
+  const handleUpdateLiveStreams = async (newList: LiveStreamItem[]) => {
+    setLiveStreams(newList);
+
+    try {
+      localStorage.setItem('arena_live_streams', JSON.stringify(newList));
+    } catch (err) {
+      console.warn('Erro ao salvar arena_live_streams:', err);
+    }
+
+    const oldMap = new Map<string, LiveStreamItem>(liveStreams.map((s) => [String(s.id), s]));
+    const newMap = new Map<string, LiveStreamItem>(newList.map((s) => [String(s.id), s]));
+
+    for (const [id] of oldMap) {
+      if (!newMap.has(id)) {
+        try {
+          await fetch(`/api/cloudsql/live-streams/${encodeURIComponent(String(id))}`, {
+            method: 'DELETE',
+            headers: getAuthHeaders(),
+          });
+        } catch (err) {
+          console.warn('Erro ao deletar live stream:', err);
+        }
+      }
+    }
+
+    for (const [id, item] of newMap) {
+      const oldItem = oldMap.get(id);
+      if (!oldItem || JSON.stringify(oldItem) !== JSON.stringify(item)) {
+        try {
+          await fetch('/api/cloudsql/live-streams/save', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ liveStream: item }),
+          });
+        } catch (err) {
+          console.warn('Erro ao salvar live stream:', err);
+        }
+      }
+    }
+
+    try {
+      await syncState('liveStreams', newList);
+    } catch (err) {
+      console.warn('Erro ao sincronizar liveStreams:', err);
+    }
+  };
+
+  const handleCriarNotificacao = async (newNotif: Notification) => {
+    setNotificacoes((prev) => [newNotif, ...prev]);
+
+    try {
+      const res = await fetch('/api/cloudsql/notificacoes/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ notificacao: newNotif }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 403) {
+          alert('Erro de permissão: Você não tem autorização para criar ou modificar esta notificação.');
+        } else {
+          console.warn('Notice saving notification to Cloud SQL:', data);
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao conectar ao servidor para salvar notificação:', err);
+    }
+  };
+
+  const handleRemoverNotificacao = async (id: string) => {
+    const previous = [...notificacoes];
+    setNotificacoes((prev) => prev.filter((n) => n.id !== id));
+
+    try {
+      const res = await fetch(`/api/cloudsql/notificacoes/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 403) {
+          alert('Erro de permissão: Você só pode excluir notificações criadas por você.');
+          setNotificacoes(previous);
+        } else {
+          console.warn('Notice deleting notification from Cloud SQL:', data);
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao conectar ao servidor para excluir notificação:', err);
+    }
+  };
+
+  const handleRemoverVariasNotificacoes = async (ids: string[]) => {
+    const setIds = new Set(ids);
+    const previous = [...notificacoes];
+    setNotificacoes((prev) => prev.filter((n) => !setIds.has(n.id)));
+
+    try {
+      const res = await fetch('/api/cloudsql/notificacoes/delete-batch', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ ids }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 403) {
+          alert('Erro de permissão: Uma ou mais notificações selecionadas pertencem a outros autores.');
+          setNotificacoes(previous);
+        } else {
+          console.warn('Notice batch deleting notifications from Cloud SQL:', data);
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao conectar ao servidor para exclusão em lote:', err);
+    }
+  };
+
+  const handleAtualizarNotificacao = async (updated: Notification) => {
+    const previous = [...notificacoes];
+    setNotificacoes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+
+    try {
+      const res = await fetch('/api/cloudsql/notificacoes/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ notificacao: updated }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 403) {
+          alert('Erro de permissão: Você só pode editar notificações criadas por você.');
+          setNotificacoes(previous);
+        } else {
+          console.warn('Notice updating notification on Cloud SQL:', data);
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao conectar ao servidor para atualizar notificação:', err);
+    }
+  };
+
+  const handleZerarNotificacoes = async () => {
+    const previous = [...notificacoes];
+    setNotificacoes([]);
+
+    try {
+      const res = await fetch('/api/cloudsql/notificacoes/clear-all', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 403) {
+          alert('Erro de permissão: Apenas o Administrador / Mestre Geral pode zerar a base de notificações.');
+          setNotificacoes(previous);
+        } else {
+          console.warn('Notice clearing all notifications on Cloud SQL:', data);
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao conectar ao servidor para zerar notificações:', err);
+    }
+  };
+
+  // Admin: Medal adding helper
+  const handleAdicionarMedalha = (alunoId: number, medalhaTipo: 'ouro' | 'prata' | 'bronze', evento: string) => {
+    let pontos = 150; // bronze default
+    if (medalhaTipo === 'ouro') pontos = 300;
+    else if (medalhaTipo === 'prata') pontos = 200;
+
+    let updatedStudent: Student | null = null;
+
+    setAlunos((prev) =>
+      prev.map((a) => {
+        if (Number(a.id) === Number(alunoId)) {
+          const updated: Student = {
+            ...a,
+            pontosCompeticao: (a.pontosCompeticao || 0) + pontos,
+            medalhasOuro: medalhaTipo === 'ouro' ? (a.medalhasOuro || 0) + 1 : (a.medalhasOuro || 0),
+            medalhasPrata: medalhaTipo === 'prata' ? (a.medalhasPrata || 0) + 1 : (a.medalhasPrata || 0),
+            medalhasBronze: medalhaTipo === 'bronze' ? (a.medalhasBronze || 0) + 1 : (a.medalhasBronze || 0),
+          };
+          updatedStudent = updated;
+          return updated;
+        }
+        return a;
+      })
+    );
+
+    lastLocalUpdateRef.current['alunos'] = Date.now();
+
+    if (updatedStudent) {
+      fetch('/api/cloudsql/students/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(updatedStudent),
+      }).catch((err) => console.warn('Cloud SQL student medal update save notice:', err));
+    }
+
+    const targetObj = updatedStudent || alunos.find((a) => Number(a.id) === Number(alunoId));
+    const studentName = targetObj?.nome || 'Atleta';
+    const medalIcon = medalhaTipo === 'ouro' ? '🥇' : medalhaTipo === 'prata' ? '🥈' : '🥉';
+
+    // Broadcast achievement
+    setNotificacoes((prev) => [
+      {
+        id: Date.now().toString(),
+        texto: `🏆 CONQUISTA NA ARENA! O atleta ${studentName} conquistou a medalha de ${medalIcon} ${medalhaTipo.toUpperCase()} no evento "${evento}" somando +${pontos} pontos no ranking! Parabéns! 🥋🔥`,
+        data: new Date().toLocaleString('pt-BR'),
+        para: 'Enviar para todos',
+        de: 'PROFESSOR YURI CRUZ',
+      },
+      ...prev,
+    ]);
+  };
+
+  // Admin: Saved evaluations saver
+  const handleSaveAvaliacao = (alunoId: number, media: number, detalheAvaliacao?: any) => {
+    setAlunos((prev) =>
+      prev.map((a) => {
+        if (a.id === alunoId) {
+          const updated = { ...a, notaAvaliacao: media, mediaGeral: media };
+          fetch('/api/cloudsql/students/save', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify(updated),
+          }).catch((err) => console.error('Error updating student evaluation grade in Cloud SQL:', err));
+          return updated;
+        }
+        return a;
+      })
+    );
+
+    const alunoTarget = alunos.find((a) => a.id === alunoId);
+    if (alunoTarget) {
+      setNotificacoes((prev) => [
+        {
+          id: Date.now().toString(),
+          texto: `🥋 AVALIAÇÃO DE TATAME CONCLUÍDA! Sua Média Geral de Tatame foi lançada: ${media.toFixed(2).replace('.', ',')}. Acesse o portal para ver os detalhes do seu desempenho!`,
+          data: new Date().toLocaleString('pt-BR'),
+          para: alunoTarget.nome,
+          de: 'PROFESSOR YURI CRUZ',
+        },
+        ...prev,
+      ]);
+    }
+  };
+
+  // Professores & Instrutores Checkin Handlers
+  const handleAddProfessorCheckin = (record: ProfessorCheckinRecord) => {
+    const recordWithId: ProfessorCheckinRecord = {
+      ...record,
+      id: record.id || `chk-prof-${record.usuarioId}-${record.data}`,
+    };
+    setProfessorCheckins((prev) => [recordWithId, ...prev.filter(p => p.id !== recordWithId.id)]);
+
+    const isInstrutor = recordWithId.cargo === 'instrutor' || recordWithId.tipoCheckin === 'instrutor';
+    fetch('/api/cloudsql/checkins/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        ...recordWithId,
+        usuarioId: recordWithId.usuarioId,
+        dataHora: `${recordWithId.data} ${recordWithId.hora}`,
+        status: recordWithId.status || 'PENDENTE',
+        tipoCheckin: isInstrutor ? 'instrutor' : 'professor',
+      }),
+    }).catch((err) => console.error('Error persisting professor checkin request:', err));
+  };
+
+  const handleAprovarProfessorCheckin = (id: string, adminNome: string, adminId: number) => {
+    const dataConfirmacao = new Date().toLocaleString('pt-BR');
+    let updatedRecord: ProfessorCheckinRecord | null = null;
+    setProfessorCheckins((prev) =>
+      prev.map((c) => {
+        if (c.id === id) {
+          updatedRecord = {
+            ...c,
+            status: 'CONFIRMADO',
+            adminResponsavelNome: adminNome,
+            adminResponsavelId: adminId,
+            dataConfirmacao,
+          };
+          return updatedRecord;
+        }
+        return c;
+      })
+    );
+
+    if (updatedRecord) {
+      const rec = updatedRecord as ProfessorCheckinRecord;
+      const isInstrutor = rec.cargo === 'instrutor' || rec.tipoCheckin === 'instrutor';
+      fetch('/api/cloudsql/checkins/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          ...rec,
+          usuarioId: rec.usuarioId,
+          dataHora: `${rec.data} ${rec.hora}`,
+          status: 'CONFIRMADO',
+          tipoCheckin: isInstrutor ? 'instrutor' : 'professor',
+        }),
+      }).catch((err) => console.error('Error persisting professor checkin approval:', err));
+
+      // Sincronizar status da presença na tabela de presencas
+      fetch('/api/cloudsql/presencas/status', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ userId: String(rec.usuarioId), data: rec.data, status: 'confirmada' }),
+      }).catch((err) => console.warn('Cloud SQL presencas status update notice for professor:', err));
+    }
+  };
+
+  const handleRejeitarProfessorCheckin = (id: string, adminNome: string, adminId: number, motivo?: string) => {
+    const dataConfirmacao = new Date().toLocaleString('pt-BR');
+    let updatedRecord: ProfessorCheckinRecord | null = null;
+    setProfessorCheckins((prev) =>
+      prev.map((c) => {
+        if (c.id === id) {
+          updatedRecord = {
+            ...c,
+            status: 'REJEITADO',
+            adminResponsavelNome: adminNome,
+            adminResponsavelId: adminId,
+            dataConfirmacao,
+            motivoRejeicao: motivo || '',
+          };
+          return updatedRecord;
+        }
+        return c;
+      })
+    );
+
+    if (updatedRecord) {
+      const rec = updatedRecord as ProfessorCheckinRecord;
+      const isInstrutor = rec.cargo === 'instrutor' || rec.tipoCheckin === 'instrutor';
+      fetch('/api/cloudsql/checkins/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          ...rec,
+          usuarioId: rec.usuarioId,
+          dataHora: `${rec.data} ${rec.hora}`,
+          status: 'REJEITADO',
+          tipoCheckin: isInstrutor ? 'instrutor' : 'professor',
+        }),
+      }).catch((err) => console.error('Error persisting professor checkin rejection:', err));
+
+      // Sincronizar status da presença na tabela de presencas
+      fetch('/api/cloudsql/presencas/status', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ userId: String(rec.usuarioId), data: rec.data, status: 'rejeitada' }),
+      }).catch((err) => console.warn('Cloud SQL presencas status update notice for professor rejection:', err));
+    }
+  };
+
+  const handleDeleteProfessorCheckin = (id: string) => {
+    setProfessorCheckins((prev) => prev.filter((c) => c.id !== id));
+
+    fetch(`/api/cloudsql/checkins/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    }).catch((err) => console.error('Error deleting professor checkin in Cloud SQL:', err));
+  };
+
+  // Admin: Provas/exams sender
+  const handleEnviarProva = (novaProva: SentExam) => {
+    setProvasEnviadas((prev) => [...prev, novaProva]);
+
+    fetch('/api/cloudsql/exams/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(novaProva),
+    }).catch((err) => console.error('Error saving exam to Cloud SQL:', err));
+
+    const targetLabel = novaProva.alunoId === 'todos' ? 'Enviar para todos' : alunos.find((a) => a.id === novaProva.alunoId)?.nome || 'Atleta';
+    setNotificacoes((prev) => [
+      {
+        id: Date.now().toString(),
+        texto: `📋 NOVO DESAFIO TEÓRICO LANÇADO: "${novaProva.tituloProva}" (${novaProva.questoes.length} questões). Acesse a aba "Provas" para responder e obter sua outorga de faixa!`,
+        data: new Date().toLocaleString('pt-BR'),
+        para: targetLabel,
+        de: novaProva.enviadoPor,
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleRemoverProva = (id: number) => {
+    setProvasEnviadas((prev) => prev.filter((p) => p.id !== id));
+    fetch(`/api/cloudsql/exams/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    }).catch((err) => console.error('Error deleting exam in Cloud SQL:', err));
+  };
+
+  const handleLancarNotaProva = (provaId: number, alunoId: number, nota: number) => {
+    setProvasEnviadas((prev) =>
+      prev.map((p) => {
+        if (p.id === provaId) {
+          const updatedNotas = { ...p.notas, [alunoId]: nota };
+          return { ...p, notas: updatedNotas };
+        }
+        return p;
+      })
+    );
+
+    fetch('/api/cloudsql/exams/grade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ examId: provaId, alunoId, nota }),
+    }).catch((err) => console.error('Error grading exam in Cloud SQL:', err));
+  };
+
+  // Admin / Professor / Instrutor: Turmas management
+  const handleAddTurma = (
+    nome: string,
+    horario: string,
+    diaSemana?: string,
+    professorId?: number,
+    professorNome?: string,
+    instrutorId?: number,
+    instrutorNome?: string
+  ) => {
+    const isInstrutor = usuarioLogado?.tipo === 'instrutor' || Boolean(instrutorId);
+    const novaSchedule: TrainingSchedule = {
+      id: Date.now().toString(),
+      diaSemana: diaSemana || 'Segunda',
+      horario,
+      status: isInstrutor ? 'aguardando' : 'confirmado',
+      professorId: professorId || undefined,
+      professorNome: professorNome || undefined,
+      instrutorId: instrutorId || undefined,
+      instrutorNome: instrutorNome || undefined,
+      nomeTurma: nome,
+    };
+    setTrainingSchedules((prev) => [...prev, novaSchedule]);
+
+    getFreshAuthHeaders().then((headers) => {
+      fetch('/api/cloudsql/training-schedules/save', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ schedule: novaSchedule }),
+      }).catch((e) => console.warn('Error saving schedule:', e));
+
+      fetch('/api/cloudsql/turmas/save', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          turma: {
+            id: novaSchedule.id,
+            nome: novaSchedule.nomeTurma,
+            horario: novaSchedule.horario,
+            diaSemana: novaSchedule.diaSemana,
+            status: novaSchedule.status,
+            professorId: novaSchedule.professorId,
+            professorNome: novaSchedule.professorNome,
+            instrutorId: novaSchedule.instrutorId,
+            instrutorNome: novaSchedule.instrutorNome,
+          },
+        }),
+      }).catch((e) => console.warn('Error saving turma:', e));
+    });
+  };
+
+  const handleRemoveTurma = async (id: string) => {
+    const idStr = String(id).trim();
+    setTrainingSchedules((prev) => prev.filter((t) => String(t.id).trim() !== idStr));
+    setTurmas((prev) => prev.filter((t) => String(t.id).trim() !== idStr));
+
+    try {
+      const headers = await getFreshAuthHeaders();
+      fetch(`/api/cloudsql/training-schedules/delete?id=${encodeURIComponent(idStr)}`, {
+        method: 'DELETE',
+        headers,
+        body: JSON.stringify({ id: idStr }),
+      }).catch((e) => console.warn('Error deleting training schedule:', e));
+
+      fetch(`/api/cloudsql/turmas/delete?id=${encodeURIComponent(idStr)}`, {
+        method: 'DELETE',
+        headers,
+        body: JSON.stringify({ id: idStr }),
+      }).catch((e) => console.warn('Error deleting turma:', e));
+    } catch (err) {
+      console.warn('Notice removing turma in Cloud SQL:', err);
+    }
+  };
+
+  const handleToggleLockTurma = (id: string) => {
+    setTrainingSchedules((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, locked: !t.locked } : t))
+    );
+  };
+
+  // Admin: Graduation Belt promotion helper
+  const handleGraduarAluno = (alunoId: number, faixaOutorgada: string) => {
+    setAlunos((prev) =>
+      prev.map((a) => {
+        if (a.id === alunoId) {
+          const updated = { ...a, faixa: faixaOutorgada, notaAvaliacao: null };
+          fetch('/api/cloudsql/students/save', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify(updated),
+          }).catch((err) => console.error('Error saving student graduation in Cloud SQL:', err));
+          return updated;
+        }
+        return a;
+      })
+    );
+
+    const studentName = alunos.find((a) => a.id === alunoId)?.nome || 'Atleta';
+    setNotificacoes((prev) => [
+      {
+        id: Date.now().toString(),
+        texto: `🥋🎉 SOLENIDADE DE GRADUAÇÃO! Com imensa honra, declaramos o atleta ${studentName} promovido para a Faixa ${faixaOutorgada.toUpperCase()}! Que essa nova etapa traga sabedoria e persistência. Oss! 🔴⚫`,
+        data: new Date().toLocaleString('pt-BR'),
+        para: 'Enviar para todos',
+        de: 'PROFESSOR YURI CRUZ',
+      },
+      ...prev,
+    ]);
+  };
+
+  // Admin: News publisher
+  const handlePublicarNoticia = async (titulo: string, conteudo: string, tipo: 'noticia' | 'aviso' | 'urgente') => {
+    const nova: NewsItem = {
+      id: Date.now(),
+      titulo,
+      conteudo,
+      tipo,
+      data: new Date().toLocaleString('pt-BR'),
+      autor: usuarioLogado?.nome || 'PROFESSOR YURI CRUZ',
+    };
+    try {
+      await fetch('/api/cloudsql/noticias/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ noticia: nova }),
+      });
+    } catch (err) {
+      console.warn('Erro ao salvar notícia no servidor:', err);
+    }
+    setNoticias((prev) => [nova, ...prev]);
+  };
+
+  // Admin/Professor: Video adder
+  const handleAddVideo = async (titulo: string, descricao: string, url: string, base64Local: string | null) => {
+    let videoId: string | null = null;
+    if (url) {
+      if (url.includes('youtube.com/watch?v=')) {
+        videoId = url.split('v=')[1]?.split('&')[0] || null;
+      } else if (url.includes('youtu.be/')) {
+        videoId = url.split('youtu.be/')[1]?.split('?')[0] || null;
+      }
+    }
+
+    const novo: VideoItem = {
+      id: Date.now(),
+      titulo,
+      descricao,
+      url,
+      videoId,
+      arquivoLocal: base64Local,
+      tipoFonte: base64Local ? 'local' : 'youtube',
+      data: new Date().toLocaleString('pt-BR'),
+      autor: usuarioLogado?.nome || 'Mestre Carlos',
+    };
+    try {
+      await fetch('/api/cloudsql/videos/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ video: novo }),
+      });
+    } catch (err) {
+      console.warn('Erro ao salvar vídeo no servidor:', err);
+    }
+    setVideos((prev) => [novo, ...prev]);
+  };
+
+  // Admin: Certificates attaching helper
+  const handleAddCertificado = (alunoId: number, nomeArq: string, pdfBase64: string) => {
+    const student = alunos.find((a) => a.id === alunoId);
+    if (!student) return;
+
+    const novo: CertificateItem = {
+      id: Date.now(),
+      alunoId,
+      alunoNome: student.nome,
+      nomeArquivo: nomeArq,
+      arquivoPDF: pdfBase64,
+      data: new Date().toLocaleString('pt-BR'),
+      enviadoPor: usuarioLogado?.nome || 'Mestre Carlos Silva',
+    };
+
+    setCertificados((prev) => [...prev, novo]);
+
+    // Send a message box alert specifically to that student
+    setNotificacoes((prev) => [
+      {
+        id: Date.now().toString(),
+        texto: `📜 CERTIFICADO EMITIDO: Um novo certificado oficial de graduação (${nomeArq}) foi anexado e está disponível para download na sua aba "Certificados".`,
+        data: new Date().toLocaleString('pt-BR'),
+        para: student.nome,
+        de: usuarioLogado?.nome || 'Diretoria',
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleRemoverCertificado = (id: number) => {
+    setCertificados((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  // Chat: sending notifications custom dispatcher
+  const handleEnviarNotificacao = (texto: string, para: string) => {
+    const nova: Notification = {
+      id: Date.now().toString(),
+      texto,
+      data: new Date().toLocaleString('pt-BR'),
+      para,
+      de: usuarioLogado?.nome || 'Administração',
+    };
+    setNotificacoes((prev) => [nova, ...prev]);
+  };
+
+  // Admin: Approve professor
+  const handleAprovarProfessor = (profId: number) => {
+    handleAprovarUsuario(profId);
+    alert('Professor aprovado com sucesso! Agora ele tem permissão de acesso ao sistema.');
+  };
+
+  // Admin: Theme customization
+  const handleThemeChange = (newThemeKey: string) => {
+    setThemeKey(newThemeKey);
+    try {
+      localStorage.setItem('arena_theme_key', newThemeKey);
+      localStorage.setItem('themeKey', newThemeKey);
+    } catch (e) {
+      console.warn(e);
+    }
+    if (isHydratedRef.current) {
+      syncState('themeKey', newThemeKey);
+    }
+  };
+
+  // Admin: Training schedules checklist
+  const handleAddTrainingSchedule = (diaSemana: string, horario: string, status: 'aguardando' | 'confirmado' | 'cancelado') => {
+    const newId = Date.now().toString();
+    const newItem: TrainingSchedule = {
+      id: newId,
+      diaSemana,
+      horario,
+      status,
+    };
+    setTrainingSchedules((prev) => [...prev, newItem]);
+  };
+
+  const handleUpdateTrainingStatus = (id: string, newStatus: 'aguardando' | 'confirmado' | 'cancelado') => {
+    setTrainingSchedules((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, status: newStatus } : item))
+    );
+  };
+
+  const handleDeleteTrainingSchedule = (id: string) => {
+    setTrainingSchedules((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  // Admin: Approval of users (students/professors/instructors)
+  const handleAprovarUsuario = async (id: number): Promise<boolean> => {
+    const targetUser = usuarios.find((u) => Number(u.id) === Number(id));
+    if (!targetUser) return false;
+
+    const todayStr = getSaoPauloDateInfo().dateStr;
+    const updatedUser: User = {
+      ...targetUser,
+      aprovado: true,
+      status: 'ativo',
+      dataAprovacao: todayStr,
+    };
+
+    try {
+      const authHeaders = await getFreshAuthHeaders();
+
+      // 1. Save approved user status to Cloud SQL FIRST and validate HTTP 2xx
+      const userRes = await fetch('/api/cloudsql/users/save', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(updatedUser),
+      });
+      const userData = await userRes.json().catch(() => ({}));
+
+      if (!userRes.ok || userData.success === false) {
+        const errorMsg = userData.error || userData.details || `Erro ${userRes.status} ao aprovar usuário.`;
+        alert(`⚠️ Não foi possível aprovar o cadastro: ${errorMsg}`);
+        return false;
+      }
+
+      // 2. If student, save approved student status to Cloud SQL FIRST and validate HTTP 2xx
+      let updatedStudentToSave: Student | null = null;
+
+      if (targetUser.tipo === 'aluno') {
+        const targetCpfDigits = targetUser.cpf ? targetUser.cpf.replace(/\D/g, '') : '';
+        const targetEmailLower = targetUser.email ? targetUser.email.trim().toLowerCase() : '';
+
+        // Match existing student by usuarioId, uid, CPF (11 digits), or email
+        const existingStudent = alunos.find((a) => {
+          if (a.usuarioId != null && Number(a.usuarioId) === Number(id)) return true;
+          if (a.uid && targetUser.uid && String(a.uid) === String(targetUser.uid)) return true;
+          if (targetCpfDigits && targetCpfDigits.length === 11 && a.cpf && a.cpf.replace(/\D/g, '') === targetCpfDigits) return true;
+          if (targetEmailLower && !targetEmailLower.endsWith('@arena.com') && a.email && a.email.trim().toLowerCase() === targetEmailLower) return true;
+          return false;
+        });
+
+        if (existingStudent) {
+          updatedStudentToSave = {
+            ...existingStudent,
+            usuarioId: targetUser.id,
+            ativo: true,
+            status: 'ativo' as const,
+            dataAprovacao: existingStudent.dataAprovacao || todayStr,
+            dataInicioTreino: existingStudent.dataInicioTreino || targetUser.dataInicioTreino || todayStr,
+          };
+        } else {
+          const newStudentId = Math.max(...alunos.map((a) => a.id), 0) + 1;
+          updatedStudentToSave = {
+            id: newStudentId,
+            usuarioId: targetUser.id,
+            nome: targetUser.nome,
+            cpf: targetUser.cpf || '',
+            dataNascimento: targetUser.dataNascimento || '',
+            idade: calculatePersonAge(targetUser.dataNascimento),
+            faixa: targetUser.faixa || 'Faixa Branca',
+            fotoPerfil: targetUser.fotoPerfil || '',
+            ativo: true,
+            status: 'ativo',
+            endereco: targetUser.endereco || '',
+            whatsapp: targetUser.whatsapp || '',
+            tipoSangue: targetUser.tipoSangue || '',
+            alergico: targetUser.alergico || '',
+            checkins: [],
+            pontosCompeticao: 0,
+            notaAvaliacao: null,
+            mediaGeral: 0,
+            medalhasOuro: 0,
+            medalhasPrata: 0,
+            medalhasBronze: 0,
+            professorResponsavelId: targetUser.professorResponsavelId,
+            professorResponsavelNome: targetUser.professorResponsavelNome,
+            dataInicioTreino: targetUser.dataInicioTreino || todayStr,
+            dataCadastro: targetUser.dataCadastro || todayStr,
+            dataAprovacao: todayStr,
+            createdAt: targetUser.createdAt || new Date().toISOString(),
+          };
+        }
+
+        const studentRes = await fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify(updatedStudentToSave),
+        });
+        const studentData = await studentRes.json().catch(() => ({}));
+
+        if (!studentRes.ok || studentData.success === false) {
+          const errorMsg = studentData.error || studentData.details || `Erro ${studentRes.status} ao aprovar aluno.`;
+          alert(`⚠️ Não foi possível aprovar o aluno: ${errorMsg}`);
+          return false;
+        }
+      }
+
+      // 3. ONLY after ALL backend calls return HTTP 2xx: update local React state!
+      setUsuarios((prev) =>
+        prev.map((u) => {
+          if (Number(u.id) === Number(id)) {
+            if (u.tipo === 'professor' || u.tipo === 'instrutor') {
+              setProfessores((profList) => {
+                const exists = profList.some((p) => Number(p.id) === Number(id));
+                if (exists) {
+                  return profList.map((p) => (Number(p.id) === Number(id) ? { ...p, aprovado: true } : p));
+                } else {
+                  return [...profList, { id: u.id, nome: u.nome, email: u.email, aprovado: true }];
+                }
+              });
+            }
+            return updatedUser;
+          }
+          return u;
+        })
+      );
+
+      if (updatedStudentToSave) {
+        const stToSave = updatedStudentToSave;
+        setAlunos((prevAlunos) => {
+          const exists = prevAlunos.some((a) => Number(a.id) === Number(stToSave.id));
+          if (exists) {
+            return prevAlunos.map((a) => (Number(a.id) === Number(stToSave.id) ? stToSave : a));
+          } else {
+            return [...prevAlunos, stToSave];
+          }
+        });
+      }
+
+      // 4. Update Carteirinha status to 'ativo' and sync with Cloud SQL & localStorage
+      try {
+        const entityType = updatedUser.tipo === 'aluno' ? 'student' : 'user';
+        const entityId = updatedStudentToSave ? String(updatedStudentToSave.id) : String(updatedUser.id);
+        const cardCred = getOrCreateUserCredential(
+          entityType,
+          entityId,
+          updatedUser,
+          updatedStudentToSave || undefined
+        );
+        if (cardCred) {
+          cardCred.status = 'ativo';
+          saveSingleCredentialCloudSQL(cardCred);
+          updateUserCarteirinhaStatus(updatedUser.id, 'ativo', 'Aprovação oficial de cadastro');
+        }
+      } catch (cardErr) {
+        console.warn('Auto-sync carteirinha upon approval warning:', cardErr);
+      }
+
+      return true;
+    } catch (err: any) {
+      console.error('[handleAprovarUsuario Error]:', err);
+      alert(`⚠️ Erro de rede ao aprovar cadastro: ${err?.message || 'Falha de conexão.'}`);
+      return false;
+    }
+  };
+
+  const handleDeletarUsuario = async (id: number) => {
+    const user = usuarios.find((u) => u.id === id);
+    if (!user) return;
+    if (user.tipo === 'admin' || user.email === 'admin@admin.com') {
+      alert('A conta administradora é a conta base da plataforma e não pode ser excluída.');
+      return;
+    }
+
+    try {
+      const headers = await getFreshAuthHeaders();
+
+      // 1. Send DELETE request to Cloud SQL API first
+      const res = await fetch(`/api/cloudsql/users/${id}`, {
+        method: 'DELETE',
+        headers,
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || data.success === false) {
+        const errorMsg = data.error || data.details || `Erro ${res.status} ao excluir usuário.`;
+        alert(`⚠️ Não foi possível excluir o usuário: ${errorMsg}`);
+        return;
+      }
+
+      // 2. Only on HTTP 2xx success: update React state & purge local storage caches
+      const userCpfClean = user.cpf && !user.cpf.startsWith('INF-') ? user.cpf.replace(/\D/g, '') : '';
+      const userEmailClean = user.email ? user.email.trim().toLowerCase() : '';
+      const uNameNorm = user.nome ? user.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
+
+      const linkedStudent = alunos.find((a) => {
+        if (a.usuarioId != null && Number(a.usuarioId) === Number(id)) return true;
+        if (a.uid && user.uid && String(a.uid) === String(user.uid)) return true;
+        if (userCpfClean && a.cpf && a.cpf.replace(/\D/g, '') === userCpfClean) return true;
+        return false;
+      });
+
+      const nextUsers = usuarios.filter((u) => Number(u.id) !== Number(id));
+      const nextAlunos = alunos.filter((a) => {
+        if (a.usuarioId != null && Number(a.usuarioId) === Number(id)) return false;
+        if (linkedStudent && Number(a.id) === Number(linkedStudent.id)) return false;
+        const aNameNorm = a.nome ? a.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
+        if (uNameNorm && aNameNorm === uNameNorm && user.tipo === 'aluno') return false;
+        return true;
+      });
+
+      setUsuarios(nextUsers);
+      setAlunos(nextAlunos);
+      setProfessores((prev) => prev.filter((p) => {
+        if (Number(p.id) === Number(id)) return false;
+        if (userEmailClean && p.email.trim().toLowerCase() === userEmailClean) return false;
+        return true;
+      }));
+
+      // Cascade remove non-historical local UI state
+      setCheckinsPendentes((prev) => prev.filter(c => Number(c.alunoId) !== Number(id) && (!c.alunoNome || c.alunoNome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") !== uNameNorm)));
+      setNotificacoes((prev) => prev.filter(n => Number(n.usuarioId) !== Number(id) && Number(n.destinatarioId) !== Number(id)));
+
+      alert(`✅ O cadastro de "${user.nome}" foi excluído com sucesso!`);
+    } catch (err: any) {
+      alert(`⚠️ Erro de rede ou servidor ao tentar excluir o usuário: ${err?.message || String(err)}`);
+    }
+  };
+
+  // Admin/User: Personal Profile updates
+  const handleSaveAdminProfile = async (updatedUser: User) => {
+    let u = { ...updatedUser };
+    if (!u.nome) {
+      u.nome = 'Administrador';
+    }
+    setUsuarioLogado(u);
+    persistSessionUser(u);
+    setUsuarios((prev) => prev.map((usr) => (Number(usr.id) === Number(u.id) ? u : usr)));
+
+    // Update associated student details if necessary
+    setAlunos((prev) =>
+      prev.map((a) =>
+        Number(a.usuarioId) === Number(u.id) || (u.cpf && a.cpf && a.cpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, ''))
+          ? {
+              ...a,
+              nome: u.nome,
+              email: u.email || a.email,
+              whatsapp: u.whatsapp,
+              endereco: u.endereco,
+              tipoSangue: u.tipoSangue,
+              alergico: u.alergico,
+              fotoPerfil: u.fotoPerfil,
+              faixa: u.faixa || a.faixa,
+              contatoEmergenciaNome: u.contatoEmergenciaNome,
+              contatoEmergenciaTelefone: u.contatoEmergenciaTelefone,
+              ...(u.senha ? { senha: u.senha } : {}),
+            }
+          : a
+      )
+    );
+
+    // Direct persistence to Cloud SQL backend
+    try {
+      const token = (u as any)?.token || usuarioLogado?.token || (typeof localStorage !== 'undefined' ? localStorage.getItem('arena_auth_token') : null);
+      const authHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+
+      // 1. Persist user entity
+      await fetch('/api/cloudsql/users/save', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(u),
+      });
+
+      // 2. Persist associated student entity if existing
+      const linkedStudent = alunos.find(
+        (a) => Number(a.usuarioId) === Number(u.id) || (u.cpf && a.cpf && a.cpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, ''))
+      );
+      if (linkedStudent) {
+        const studentPayload = {
+          ...linkedStudent,
+          nome: u.nome,
+          email: u.email || linkedStudent.email,
+          whatsapp: u.whatsapp,
+          endereco: u.endereco,
+          tipoSangue: u.tipoSangue,
+          alergico: u.alergico,
+          fotoPerfil: u.fotoPerfil,
+          faixa: u.faixa || linkedStudent.faixa,
+          contatoEmergenciaNome: u.contatoEmergenciaNome,
+          contatoEmergenciaTelefone: u.contatoEmergenciaTelefone,
+          ...(u.senha ? { senha: u.senha } : {}),
+        };
+        await fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify(studentPayload),
+        });
+      }
+    } catch (saveErr) {
+      console.warn('Notice persisting user/student profile to Cloud SQL:', saveErr);
+    }
+  };
+
+  // Admin: Change student password
+  const handleChangeStudentPassword = async (alunoId: number, novaSenha: string) => {
+    const student = alunos.find((a) => Number(a.id) === Number(alunoId));
+    if (!student) return;
+
+    const studentCpfClean = student.cpf ? student.cpf.replace(/\D/g, '') : '';
+    const studentNameNormalized = student.nome ? student.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
+
+    const matchedUser = usuarios.find((u) => {
+      if (student.usuarioId && Number(u.id) === Number(student.usuarioId)) return true;
+      if (studentCpfClean && u.cpf && u.cpf.replace(/\D/g, '') === studentCpfClean) return true;
+      const uNameNormalized = u.nome ? u.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
+      if (uNameNormalized && uNameNormalized === studentNameNormalized && u.tipo === 'aluno') return true;
+      return false;
+    });
+
+    if (!matchedUser) {
+      console.warn('Este aluno não possui uma conta de usuário correspondente em usuarios.');
+      return;
+    }
+
+    const trimmedNewPass = novaSenha.trim();
+    setUsuarios((prev) =>
+      prev.map((u) => (Number(u.id) === Number(matchedUser.id) ? { ...u, senha: trimmedNewPass } : u))
+    );
+
+    await saveUserPassword(matchedUser, trimmedNewPass);
+  };
+
+  // Reusable helper function to persist user password changes to Cloud SQL
+  const saveUserPassword = async (userRecord: User, newSenha: string, authToken?: string): Promise<boolean> => {
+    try {
+      const trimmedPass = newSenha.trim();
+      const updatedUserPayload = {
+        ...userRecord,
+        senha: trimmedPass,
+      };
+
+      const tokenToUse = authToken || (userRecord as any)?.token;
+
+      let authHeaders: Record<string, string>;
+      if (tokenToUse) {
+        authHeaders = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenToUse}`,
+        };
+      } else {
+        authHeaders = await getFreshAuthHeaders();
+      }
+
+      const response = await fetch('/api/cloudsql/users/save', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(updatedUserPayload),
+      });
+
+      if (!response.ok) {
+        console.error(`saveUserPassword: HTTP error ${response.status}`);
+        return false;
+      }
+
+      const json = await response.json().catch(() => null);
+      if (json && json.success === true) {
+        return true;
+      }
+      return false;
+    } catch (err) {
+      console.error('saveUserPassword: Network/Server error', err);
+      return false;
+    }
+  };
+
+  // Admin: Change any user password
+  const handleChangeUserPassword = async (id: number | string, novaSenha: string): Promise<boolean> => {
+    // 1. Direct search by user.id or user.uid
+    let targetUser = usuarios.find(
+      (u) => Number(u.id) === Number(id) || String(u.id) === String(id) || (u.uid && String(u.uid) === String(id))
+    );
+
+    // 2. Fallback: if 'id' was an aluno.id, lookup matching user
+    if (!targetUser) {
+      const student = alunos.find((a) => Number(a.id) === Number(id) || String(a.id) === String(id));
+      if (student) {
+        const studentCpfClean = student.cpf ? student.cpf.replace(/\D/g, '') : '';
+        const studentNameNormalized = student.nome ? student.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
+        targetUser = usuarios.find((u) => {
+          if (student.usuarioId && Number(u.id) === Number(student.usuarioId)) return true;
+          if (studentCpfClean && u.cpf && u.cpf.replace(/\D/g, '') === studentCpfClean) return true;
+          const uNameNormalized = u.nome ? u.nome.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
+          if (uNameNormalized && uNameNormalized === studentNameNormalized && u.tipo === 'aluno') return true;
+          return false;
+        });
+      }
+    }
+
+    if (!targetUser) {
+      alert('Erro: Usuário não encontrado.');
+      return false;
+    }
+
+    const trimmedNewPass = novaSenha.trim();
+    if (!trimmedNewPass) {
+      alert('Erro: A nova senha não pode ser vazia.');
+      return false;
+    }
+
+    // Send POST /api/cloudsql/users/save with auth headers
+    const success = await saveUserPassword(targetUser, trimmedNewPass);
+
+    if (!success) {
+      alert('Erro ao alterar senha no servidor. A alteração NÃO foi salva no banco de dados.');
+      return false;
+    }
+
+    // ONLY update local state AFTER confirmed HTTP 200 & success === true from backend
+    const resolvedUserId = targetUser.id;
+    setUsuarios((prev) =>
+      prev.map((u) => {
+        if (Number(u.id) === Number(resolvedUserId) || String(u.id) === String(resolvedUserId)) {
+          return { ...u, senha: trimmedNewPass };
+        }
+        return u;
+      })
+    );
+
+    // Sync active session if it matches the target user
+    setUsuarioLogado((prev) => {
+      if (prev && (Number(prev.id) === Number(resolvedUserId) || String(prev.id) === String(resolvedUserId))) {
+        const updated = { ...prev, senha: trimmedNewPass };
+        persistSessionUser(updated);
+        return updated;
+      }
+      return prev;
+    });
+
+    alert(`Senha alterada com sucesso para o usuário ${targetUser.nome}!`);
+    return true;
+  };
+
+  // Password Recovery: User submits reset request
+  const handleSubmitRecuperacao = (cpf: string): boolean => {
+    const cleanCpf = cpf.replace(/\D/g, '');
+    const matchedUser = usuarios.find(
+      (u) => u.cpf && u.cpf.replace(/\D/g, '') === cleanCpf
+    );
+
+    if (recuperacoesSenha.some((r) => r.cpf.replace(/\D/g, '') === cleanCpf && r.status === 'pendente')) {
+      alert('Já existe uma solicitação de redefinição pendente para este CPF.');
+      return false;
+    }
+
+    const newRequest = {
+      id: Date.now().toString(),
+      cpf: cpf,
+      email: matchedUser ? matchedUser.email : undefined,
+      data: new Date().toLocaleString('pt-BR'),
+      status: 'pendente' as const,
+    };
+
+    setRecuperacoesSenha((prev) => [...prev, newRequest]);
+    return true;
+  };
+
+  // Password Recovery: Admin clicks "Resetar Senha" (resets to 1234567)
+  const handleResetarSenhaRecuperacao = async (requestId: string): Promise<boolean> => {
+    const request = recuperacoesSenha.find((r) => r.id === requestId);
+    if (!request) return false;
+
+    const cleanReqCpf = request.cpf.replace(/\D/g, '');
+    const userToReset = usuarios.find((u) => {
+      const uCpfClean = u.cpf ? u.cpf.replace(/\D/g, '') : '';
+      return uCpfClean && uCpfClean === cleanReqCpf;
+    });
+
+    if (!userToReset) {
+      alert('Erro: Usuário correspondente a este CPF não foi encontrado.');
+      return false;
+    }
+
+    // Reset password to '1234567' with auth headers
+    const success = await saveUserPassword(userToReset, '1234567');
+
+    if (!success) {
+      alert('Erro: O servidor não confirmou a redefinição de senha. A solicitação NÃO foi resolvida.');
+      return false;
+    }
+
+    // ONLY THEN update local state of usuarios
+    setUsuarios((prev) =>
+      prev.map((u) => (Number(u.id) === Number(userToReset.id) || String(u.id) === String(userToReset.id) ? { ...u, senha: '1234567' } : u))
+    );
+
+    // ONLY THEN remove or mark the request as resolved
+    setRecuperacoesSenha((prev) =>
+      prev.filter((r) => r.id !== requestId)
+    );
+
+    alert(`Senha redefinida com sucesso para 1234567 para o usuário ${userToReset.nome}.`);
+    return true;
+  };
+
+  // Password Recovery: Admin deletes a log
+  const handleRemoverSolicitacaoRecuperacao = (requestId: string) => {
+    setRecuperacoesSenha((prev) => prev.filter((r) => r.id !== requestId));
+  };
+
+  // Password Recovery: Force first-time login change
+  const handleMandatoryPasswordChange = async (userId: number | string, newSenha: string, authToken?: string): Promise<boolean> => {
+    const targetUser = usuarios.find((u) => Number(u.id) === Number(userId) || String(u.id) === String(userId)) || usuarioLogado;
+    if (!targetUser) {
+      alert('Erro: Usuário não encontrado.');
+      return false;
+    }
+
+    const trimmedNewPass = newSenha.trim();
+    if (!trimmedNewPass) {
+      alert('A nova senha não pode ser vazia.');
+      return false;
+    }
+
+    const resetToken = authToken || (targetUser as any)?.token;
+    if (!resetToken && !usuarioLogado) {
+      alert('Erro de autenticação: Token de segurança não encontrado.');
+      return false;
+    }
+
+    // Send POST /api/cloudsql/users/save with auth headers
+    const success = await saveUserPassword(targetUser, trimmedNewPass, resetToken);
+
+    if (!success) {
+      alert('Erro ao salvar a nova senha no banco de dados. Por favor, tente novamente.');
+      return false;
+    }
+
+    // ONLY AFTER backend confirmation:
+    setUsuarios((prev) =>
+      prev.map((u) => {
+        if (Number(u.id) === Number(userId) || String(u.id) === String(userId)) {
+          return { ...u, senha: trimmedNewPass };
+        }
+        return u;
+      })
+    );
+
+    setUsuarioLogado((prev) => {
+      if (prev && (Number(prev.id) === Number(userId) || String(prev.id) === String(userId))) {
+        const updated = { ...prev, senha: trimmedNewPass, token: resetToken || prev.token };
+        persistSessionUser(updated);
+        return updated;
+      }
+      return prev;
+    });
+
+    return true;
+  };
+
+  // Carousel Manage Handlers
+  const handleAdicionarFotoCarrossel = (fotoBase64: string) => {
+    setCarouselFotos((prev) => [...prev, fotoBase64]);
+  };
+
+  const handleRemoverUltimaFoto = () => {
+    setCarouselFotos((prev) => prev.slice(0, -1));
+  };
+
+  // Publicidade Click & View Handlers
+  const handleRegistrarCliquePublicidade = (campaignId: string, pagina: string) => {
+    setPublicidades((prev) =>
+      prev.map((pub) => {
+        if (pub.id === campaignId) {
+          const clicks = (pub.cliques || 0) + 1;
+          const history = pub.historicoCliques || [];
+          const newEntry = {
+            dataHora: new Date().toLocaleString('pt-BR'),
+            pagina,
+          };
+          return {
+            ...pub,
+            cliques: clicks,
+            historicoCliques: [newEntry, ...history].slice(0, 100),
+          };
+        }
+        return pub;
+      })
+    );
+  };
+
+  const handleRegistrarVisualizacaoPublicidade = (campaignId: string) => {
+    setPublicidades((prev) =>
+      prev.map((pub) => {
+        if (pub.id === campaignId) {
+          return {
+            ...pub,
+            visualizacoes: (pub.visualizacoes || 0) + 1,
+          };
+        }
+        return pub;
+      })
+    );
+  };
+
+  // Renders the correct pane based on tab selection
+  const renderAdminPane = () => {
+    const visibleAlunos = alunos.filter((a) => {
+      if (!usuarioLogado) return false;
+
+      // 1. Exclude YURI CRUZ / Admin accounts from student lists
+      const isUriOrAdmin =
+        (a.nome && (a.nome.toUpperCase().includes('URI CRUZ') || a.nome.toUpperCase().includes('YURI CRUZ') || a.nome.toUpperCase().includes('ADMINISTRADOR'))) ||
+        (a.email && (a.email.includes('admin') || a.email.includes('uricruz') || a.email.includes('yuricruz')));
+      if (isUriOrAdmin) return false;
+
+      // 2. Regra Canônica: Apenas alunos aprovados e ativos são operacionais
+      if (!isAlunoOperacional(a, usuarios)) {
+        return false;
+      }
+
+      // 3. Cross-check with linked user profile
+      const matchedUser = usuarios.find((u) => {
+        if (a.usuarioId && (String(u.id) === String(a.usuarioId) || Number(u.id) === Number(a.usuarioId))) return true;
+        if (a.cpf && u.cpf && a.cpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, '')) return true;
+        if (a.email && u.email && a.email.trim().toLowerCase() === u.email.trim().toLowerCase()) return true;
+        return false;
+      });
+
+      if (matchedUser) {
+        if (matchedUser.tipo === 'admin' || matchedUser.tipo === 'professor' || matchedUser.tipo === 'instrutor') {
+          return false; // Exclude non-student user profiles
+        }
+      }
+
+      // 4. For Professors/Instructors: filter by responsible teacher
+      if (usuarioLogado.tipo !== 'admin') {
+        const isProfResp =
+          a.professorResponsavelId === usuarioLogado.id ||
+          (a as any).professorId === usuarioLogado.id ||
+          (Boolean(a.professorResponsavelNome) && Boolean(usuarioLogado.nome) && a.professorResponsavelNome!.trim().toLowerCase() === usuarioLogado.nome.trim().toLowerCase());
+        if (!isProfResp) return false;
+      }
+
+      return true;
+    });
+
+    switch (activeAdminTab) {
+      case 'dashboard':
+        return (
+          <DashboardPane
+            user={usuarioLogado!}
+            usuarios={usuarios}
+            alunos={visibleAlunos}
+            checkinsPendentes={checkinsPendentes}
+            checkinsConfirmados={checkinsConfirmados}
+            notificacoes={notificacoes}
+            carouselFotos={carouselFotos}
+            carouselPaginas={carouselPaginas}
+            onUpdateCarouselPaginas={setCarouselPaginas}
+            logoApp={logoApp}
+            onAprovarCheckin={handleAprovarCheckin}
+            onAprovarTodosCheckins={handleAprovarTodosCheckins}
+            onAdicionarFotoCarrossel={handleAdicionarFotoCarrossel}
+            onRemoverUltimaFoto={handleRemoverUltimaFoto}
+            onOpenParabensModal={handleOpenParabensModal}
+            onLogoChange={setLogoApp}
+            onRemoverNotificacao={handleRemoverNotificacao}
+            trainingSchedules={trainingSchedules}
+            themeKey={themeKey}
+            onThemeChange={handleThemeChange}
+            onAddTrainingSchedule={handleAddTrainingSchedule}
+            onUpdateTrainingStatus={handleUpdateTrainingStatus}
+            onDeleteTrainingSchedule={handleDeleteTrainingSchedule}
+            onAprovarUsuario={handleAprovarUsuario}
+            onDeletarUsuario={handleDeletarUsuario}
+            onSaveAdminProfile={handleSaveAdminProfile}
+            publicidades={publicidades}
+            exibirPublicidadeAdmin={exibirPublicidadeAdmin}
+            onToggleExibirPublicidadeAdmin={handleToggleExibirPublicidadeAdmin}
+            onAddPublicidade={(imagemUrl, paginas, slideNumero) => {
+              setPublicidades((prev) => {
+                const filtered = prev.filter((item) => item.slideNumero !== slideNumero);
+                const newItem: PublicidadeItem = {
+                  id: `slide-${slideNumero}-${Math.random().toString().slice(2, 6)}`,
+                  imagemUrl,
+                  paginas,
+                  slideNumero
+                };
+                return [...filtered, newItem].sort((a, b) => (a.slideNumero || 0) - (b.slideNumero || 0));
+              });
+            }}
+            onRemovePublicidade={(id) => {
+              setPublicidades((prev) => prev.filter((item) => item.id !== id));
+            }}
+            onUpdatePublicidadePages={(id, paginas) => {
+              setPublicidades((prev) =>
+                prev.map((item) => (item.id === id ? { ...item, paginas } : item))
+              );
+            }}
+            justificativasFaltas={justificativasFaltas}
+            onAprovarJustificativa={handleAprovarJustificativa}
+            onRejeitarJustificativa={handleRejeitarJustificativa}
+            publicidadePosicao={publicidadePosicao}
+            onUpdatePublicidadePosicao={setPublicidadePosicao}
+            onRegistrarCliquePublicidade={handleRegistrarCliquePublicidade}
+            onRegistrarVisualizacaoPublicidade={handleRegistrarVisualizacaoPublicidade}
+            onOpenPlacar={() => window.open('https://arenadocompetidor.ai.studio', '_blank', 'noopener,noreferrer')}
+            turmas={turmas}
+            studentDocuments={studentDocuments}
+            operationalTasks={operationalTasks}
+            calendarEvents={customCalendarEvents}
+            studentAchievements={studentAchievements}
+            studentGoals={studentGoals}
+            renewalRecords={registrosRenovacao}
+            retentionRecords={registrosRetencao}
+            sentExams={provasEnviadas}
+            onNavigateToTab={(tabId, subTabId) => {
+              if (subTabId && tabId === 'comunicacaoRetencao') {
+                // handles subtab navigation
+              }
+              setActiveAdminTab(tabId);
+            }}
+          />
+        );
+      case 'alunos':
+        return (
+          <AlunosPane
+            currentUser={usuarioLogado!}
+            alunos={visibleAlunos}
+            onAddAluno={handleAddAluno}
+            onToggleStatus={handleToggleStatus}
+            onDeletarAluno={handleDeletarAluno}
+            onChangePassword={handleChangeStudentPassword}
+            onDeletarUsuario={handleDeletarUsuario}
+            onChangeUserPassword={handleChangeUserPassword}
+            onAprovarUsuario={handleAprovarUsuario}
+            isAdmin={usuarioLogado?.tipo === 'admin'}
+            onUpdateAluno={handleUpdateAluno}
+            onUpdateUsuario={handleUpdateUsuario}
+            usuarios={usuarios}
+          />
+        );
+      case 'checkin': {
+        const myPendingCheckins = checkinsPendentes.filter(req => visibleAlunos.some(a => a.id === req.alunoId));
+        const pendingProfessoresCount = professorCheckins.filter(c => c.status === 'PENDENTE').length;
+        const isAdmin = usuarioLogado?.tipo === 'admin';
+
+        return (
+          <div className="space-y-6">
+            {/* SUB-TAB SWITCHER FOR CHECK-IN MODULE */}
+            <div className="flex flex-wrap gap-2 bg-[#141414] p-1.5 rounded-2xl border border-neutral-800 max-w-2xl text-left">
+              <button
+                type="button"
+                onClick={() => setCheckinSubTab('competidores')}
+                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  checkinSubTab === 'competidores'
+                    ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
+                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <Clock className="w-4 h-4" />
+                <span>{isAdmin ? 'Competidores / Alunos' : 'Minhas Turmas (Alunos)'}</span>
+                {myPendingCheckins.length > 0 && (
+                  <span className="ml-1 px-2 py-0.5 text-[10px] bg-amber-500 text-black font-black rounded-full">
+                    {myPendingCheckins.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCheckinSubTab('professores')}
+                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  checkinSubTab === 'professores'
+                    ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
+                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <Users className="w-4 h-4" />
+                <span>{isAdmin ? 'Professores e Instrutores' : 'Minha Presença & Histórico'}</span>
+                {isAdmin && pendingProfessoresCount > 0 && (
+                  <span className="ml-1 px-2 py-0.5 text-[10px] bg-amber-500 text-black font-black rounded-full">
+                    {pendingProfessoresCount}
+                  </span>
+                )}
+              </button>
+
+              {(isAdmin || usuarioLogado?.email === 'admin@admin.com') && (
+                <button
+                  type="button"
+                  onClick={() => setCheckinSubTab('professorUriCruz')}
+                  className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    checkinSubTab === 'professorUriCruz'
+                      ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
+                      : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <GraduationCap className="w-4 h-4 text-orange-400" />
+                  <span>PROFESSOR YURI CRUZ</span>
+                </button>
+              )}
+            </div>
+
+            {checkinSubTab === 'competidores' ? (
+              <CompetitoresCheckinDashboard
+                currentUser={usuarioLogado!}
+                alunos={visibleAlunos}
+                usuarios={usuarios}
+                checkinsPendentes={checkinsPendentes}
+                checkinsConfirmados={checkinsConfirmados}
+                turmas={turmas}
+                professores={professores}
+                onAprovarCheckin={handleAprovarCheckin}
+                onRejeitarCheckinSingle={handleRejeitarCheckinSingle}
+                onAprovarTodosCheckins={handleAprovarTodosCheckins}
+                isAdmin={isAdmin}
+                justificativasFaltas={justificativasFaltas}
+                onAprovarJustificativa={handleAprovarJustificativa}
+                onRejeitarJustificativa={handleRejeitarJustificativa}
+                onExcluirJustificativa={handleExcluirJustificativa}
+              />
+            ) : checkinSubTab === 'professores' ? (
+              <ProfessoresCheckinPane
+                currentUser={usuarioLogado!}
+                professorCheckins={professorCheckins}
+                onAddCheckin={handleAddProfessorCheckin}
+                onAprovarCheckin={handleAprovarProfessorCheckin}
+                onRejeitarCheckin={handleRejeitarProfessorCheckin}
+                onDeleteCheckin={handleDeleteProfessorCheckin}
+                themeKey={themeKey}
+              />
+            ) : (
+              <ProfessorUriCruzPane
+                currentUser={usuarioLogado!}
+                turmas={turmas}
+                alunos={alunos}
+                usuarios={usuarios}
+                checkinsPendentes={checkinsPendentes}
+                checkinsConfirmados={checkinsConfirmados}
+                justificativasFaltas={justificativasFaltas}
+                trainingSchedules={trainingSchedules}
+                onAprovarCheckin={handleAprovarCheckin}
+                onAprovarTodosCheckins={handleAprovarTodosCheckins}
+                onAprovarJustificativa={handleAprovarJustificativa}
+                onRejeitarJustificativa={handleRejeitarJustificativa}
+                onExcluirJustificativa={handleExcluirJustificativa}
+                themeKey={themeKey}
+              />
+            )}
+          </div>
+        );
+      }
+      case 'rankings':
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} initialTab="ranking" />;
+      case 'gamificacao':
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} />;
+      case 'rankingPresenca':
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} initialTab="frequencia" />;
+      case 'avaliacoes':
+      case 'provas':
+        return (
+          <ProvasEAvaliacoesModule
+            currentUser={usuarioLogado!}
+            alunos={visibleAlunos}
+            turmas={turmas}
+            usuarios={usuarios}
+            checkinsConfirmados={checkinsConfirmados}
+            provasEnviadas={provasEnviadas}
+            onSaveAvaliacaoLegacy={handleSaveAvaliacao}
+            onEnviarProva={handleEnviarProva}
+            onRemoverProva={handleRemoverProva}
+            onLancarNotaProva={handleLancarNotaProva}
+          />
+        );
+      case 'aniversariantes':
+        const spCurrentMonth = getSaoPauloDateInfo().month;
+        const aniversariantesMes = visibleAlunos
+          .filter((a) => {
+            if (!a.dataNascimento) return false;
+            const partes = a.dataNascimento.split('-');
+            return parseInt(partes[1], 10) === spCurrentMonth;
+          })
+          .sort((a, b) => {
+            const dA = parseInt(a.dataNascimento.split('-')[2]);
+            const dB = parseInt(b.dataNascimento.split('-')[2]);
+            return dA - dB;
+          });
+
+        return (
+          <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
+            <div className="flex items-center gap-2 mb-6 border-b border-neutral-900 pb-3 text-left">
+              <Cake className="w-5.5 h-5.5 text-orange-500" />
+              <div>
+                <h3 className="text-base font-bold text-white uppercase tracking-wider">Aniversariantes do Mês</h3>
+                <p className="text-xs text-neutral-400 mt-0.5">Fique de olho e parabenize seus colegas atletas</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {aniversariantesMes.length > 0 ? (
+                aniversariantesMes.map((a) => {
+                  const partes = a.dataNascimento.split('-');
+                  const dia = partes[2];
+                  const mesNome = new Date(2026, parseInt(partes[1]) - 1, 1).toLocaleString('pt-BR', { month: 'long' });
+
+                  return (
+                    <div key={a.id} className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-850 flex items-center justify-between text-left">
+                      <div>
+                        <strong className="text-white text-sm block">{a.nome}</strong>
+                        <span className="text-xs text-neutral-400 block mt-0.5">Dia {dia} de {mesNome}</span>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="col-span-full text-center py-10 opacity-50 text-sm">Nenhum aniversariante registrado neste mês.</div>
+              )}
+            </div>
+          </div>
+        );
+      case 'noticias':
+        return (
+          <NotificacoesCentralPane
+            user={usuarioLogado!}
+            alunos={visibleAlunos}
+            usuarios={usuarios}
+            turmas={turmas}
+            notificacoes={notificacoes}
+            noticias={noticias}
+            onPublicarNoticia={handlePublicarNoticia}
+            onExcluirNoticia={handleExcluirNoticia}
+            onEnviarNotificacao={handleCriarNotificacao}
+            onRemoverNotificacao={handleRemoverNotificacao}
+            onRemoverVariasNotificacoes={handleRemoverVariasNotificacoes}
+            onAtualizarNotificacao={handleAtualizarNotificacao}
+            onZerarNotificacoes={handleZerarNotificacoes}
+            campanhas={campanhas}
+            onSaveCampanha={handleSaveCampanha}
+            onExcluirCampanha={(id) => setCampanhas((prev) => prev.filter((c) => c.id !== id))}
+            templates={messageTemplates}
+            onSaveTemplate={handleSaveTemplate}
+            onExcluirTemplate={(id) => setMessageTemplates((prev) => prev.filter((t) => t.id !== id))}
+            registrosRenovacao={registrosRenovacao}
+            onSaveRegistroRenovacao={handleSaveRegistroRenovacao}
+            registrosRetencao={registrosRetencao}
+            onSaveRegistroRetencao={handleSaveRegistroRetencao}
+            contratosOficiais={contratosOficiais}
+            initialTab="noticias"
+          />
+        );
+      case 'videos':
+        return (
+          <VideosPane
+            user={usuarioLogado!}
+            videos={videos}
+            onAddVideo={handleAddVideo}
+            onExcluirVideo={handleExcluirVideo}
+            liveStreams={liveStreams}
+            onUpdateLiveStreams={handleUpdateLiveStreams}
+            onExcluirLiveStream={handleExcluirLiveStream}
+            alunos={alunos}
+            turmas={turmas}
+            confrontoCampeonatos={confrontoCampeonatos}
+            onAddNotification={(texto, para) => {
+              const newNotif: Notification = {
+                id: `notif-${Date.now()}-${Math.random()}`,
+                texto,
+                data: getSaoPauloDateInfo().dateStr,
+                para,
+                de: usuarioLogado?.nome || 'Administrador',
+              };
+              setNotificacoes((prev) => [newNotif, ...prev]);
+            }}
+            themeKey={themeKey}
+          />
+        );
+      case 'certificados':
+        return (
+          <CertificadosPane
+            user={usuarioLogado!}
+            alunos={visibleAlunos}
+            certificados={certificados}
+            onAddCertificado={handleAddCertificado}
+            onRemoverCertificado={handleRemoverCertificado}
+            contratosOficiais={contratosOficiais}
+            aceitesContratos={contratoAceites}
+            onSaveContract={handleSaveContract}
+            onPublishContractVersion={handlePublishContractVersion}
+          />
+        );
+      case 'turmas':
+        return (
+          <TurmasPane
+            user={usuarioLogado!}
+            turmas={turmas}
+            alunos={visibleAlunos}
+            onAddTurma={handleAddTurma}
+            onRemoveTurma={handleRemoveTurma}
+            onToggleLockTurma={handleToggleLockTurma}
+            onAddAluno={handleAddAluno}
+            onToggleStatus={handleToggleStatus}
+            onDeletarAluno={handleDeletarAluno}
+            onChangePassword={handleChangeStudentPassword}
+            usuarios={usuarios}
+            themeKey={themeKey}
+          />
+        );
+      case 'chat':
+      case 'notificacoes':
+      case 'comunicacaoRetencao':
+      case 'retencaoRenovacao':
+        return (
+          <NotificacoesCentralPane
+            user={usuarioLogado!}
+            alunos={visibleAlunos}
+            usuarios={usuarios}
+            turmas={turmas}
+            notificacoes={notificacoes}
+            noticias={noticias}
+            onPublicarNoticia={handlePublicarNoticia}
+            onExcluirNoticia={handleExcluirNoticia}
+            onEnviarNotificacao={handleCriarNotificacao}
+            onRemoverNotificacao={handleRemoverNotificacao}
+            onRemoverVariasNotificacoes={handleRemoverVariasNotificacoes}
+            onAtualizarNotificacao={handleAtualizarNotificacao}
+            onZerarNotificacoes={handleZerarNotificacoes}
+            campanhas={campanhas}
+            onSaveCampanha={handleSaveCampanha}
+            onExcluirCampanha={(id) => setCampanhas((prev) => prev.filter((c) => c.id !== id))}
+            templates={messageTemplates}
+            onSaveTemplate={handleSaveTemplate}
+            onExcluirTemplate={(id) => setMessageTemplates((prev) => prev.filter((t) => t.id !== id))}
+            registrosRenovacao={registrosRenovacao}
+            onSaveRegistroRenovacao={handleSaveRegistroRenovacao}
+            registrosRetencao={registrosRetencao}
+            onSaveRegistroRetencao={handleSaveRegistroRetencao}
+            contratosOficiais={contratosOficiais}
+          />
+        );
+      case 'agenda':
+        if (usuarioLogado?.tipo !== 'admin' && usuarioLogado?.tipo !== 'professor' && usuarioLogado?.tipo !== 'instrutor') {
+          return (
+            <div className="bg-[#141414] border border-red-500/30 p-8 rounded-3xl text-center space-y-4 max-w-md mx-auto my-8 shadow-2xl animate-scale-in">
+              <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl w-14 h-14 mx-auto flex items-center justify-center">
+                <ShieldAlert className="w-8 h-8" />
+              </div>
+              <h3 className="text-lg font-black text-white uppercase tracking-wider">Acesso Negado</h3>
+              <p className="text-xs text-neutral-400 leading-relaxed">
+                O módulo <strong className="text-white">AGENDA / AULAS EXPERIMENTAIS</strong> é de uso restrito a Administradores e Professores/Instrutores.
+              </p>
+              <button
+                onClick={() => setActiveAdminTab('dashboard')}
+                className="bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-white font-bold py-2.5 px-6 rounded-xl text-xs uppercase tracking-wider transition cursor-pointer"
+              >
+                Voltar ao Dashboard
+              </button>
+            </div>
+          );
+        }
+        return (
+          <AgendaAulasExperimentaisPane
+            currentUser={usuarioLogado!}
+            turmas={turmas}
+            trainingSchedules={trainingSchedules}
+            professores={professores}
+            aulasExperimentais={aulasExperimentais}
+            onUpdateAulasExperimentais={setAulasExperimentais}
+            onUpdateSchedules={setTrainingSchedules}
+          />
+        );
+
+      case 'professores': {
+        const isGlobalAdmin = isStrictAdmin(usuarioLogado);
+        const pendingUsersCount = usuarios.filter((u) => {
+          if (u.aprovado) return false;
+          if (!isGlobalAdmin) {
+            return isPendingRequestAssignedToProfessor(u, usuarioLogado);
+          }
+          return true;
+        }).length;
+
+        return (
+          <div className="space-y-6">
+            {/* Sub-tab Switcher for Mestres & Turmas */}
+            <div className="flex flex-wrap gap-2 bg-[#141414] p-1.5 rounded-xl border border-neutral-800 max-w-5xl text-left">
+              <button
+                type="button"
+                onClick={() => setProfessoresSubTab('solicitacoes')}
+                className={`flex-1 min-w-[160px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer relative ${
+                  professoresSubTab === 'solicitacoes'
+                    ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
+                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <UserCheck className="w-4 h-4" />
+                <span>Solicitações Pendentes</span>
+                {pendingUsersCount > 0 && (
+                  <span className="bg-amber-500 text-black text-[9px] font-black h-4 px-1.5 rounded-full flex items-center justify-center animate-pulse">
+                    {pendingUsersCount}
+                  </span>
+                )}
+              </button>
+              {isGlobalAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setProfessoresSubTab('professores')}
+                  className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    professoresSubTab === 'professores'
+                      ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
+                      : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <Users className="w-4 h-4" />
+                  <span>Mestres & Instrutores</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setProfessoresSubTab('turmas')}
+                className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  professoresSubTab === 'turmas'
+                    ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
+                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <Calendar className="w-4 h-4" />
+                <span>Turmas Cadastradas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setProfessoresSubTab('cadastrados')}
+                className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  professoresSubTab === 'cadastrados'
+                    ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
+                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <Users className="w-4 h-4" />
+                <span>{isGlobalAdmin ? 'Gestão de Cadastrados' : 'Gestão de Seus Alunos'}</span>
+              </button>
+              {isGlobalAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setProfessoresSubTab('reset-requests')}
+                  className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer relative ${
+                    professoresSubTab === 'reset-requests'
+                      ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
+                      : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>Solicitação de Reset</span>
+                  {recuperacoesSenha.filter(r => r.status === 'pendente').length > 0 && (
+                    <span className="bg-red-600 text-white text-[9px] font-black h-4 w-4 rounded-full flex items-center justify-center animate-bounce shadow-md">
+                      {recuperacoesSenha.filter(r => r.status === 'pendente').length}
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {professoresSubTab === 'solicitacoes' && (
+              <SolicitacoesPendentesPane
+                currentUser={usuarioLogado!}
+                usuarios={usuarios}
+                alunos={alunos}
+                onAprovarUsuario={handleAprovarUsuario}
+                onDeletarUsuario={handleDeletarUsuario}
+              />
+            )}
+            {professoresSubTab === 'professores' && (
+              <ProfessoresPane
+                currentUser={usuarioLogado!}
+                usuarios={usuarios}
+                onAprovarUsuario={handleAprovarUsuario}
+                onDeletarUsuario={handleDeletarUsuario}
+                onChangeUserPassword={handleChangeUserPassword}
+                onUpdateUsuario={handleUpdateUsuario}
+              />
+            )}
+            {professoresSubTab === 'turmas' && (
+              <TurmasPane
+                user={usuarioLogado!}
+                turmas={turmas}
+                alunos={visibleAlunos}
+                onAddTurma={handleAddTurma}
+                onRemoveTurma={handleRemoveTurma}
+                onToggleLockTurma={handleToggleLockTurma}
+                onAddAluno={handleAddAluno}
+                onToggleStatus={handleToggleStatus}
+                onDeletarAluno={handleDeletarAluno}
+                onChangePassword={handleChangeStudentPassword}
+                usuarios={usuarios}
+                themeKey={themeKey}
+                onAprovarUsuario={handleAprovarUsuario}
+                onUpdateAluno={handleUpdateAluno}
+                onUpdateUsuario={handleUpdateUsuario}
+              />
+            )}
+            {professoresSubTab === 'cadastrados' && (
+              <AlunosPane
+                currentUser={usuarioLogado!}
+                alunos={visibleAlunos}
+                onAddAluno={handleAddAluno}
+                onToggleStatus={handleToggleStatus}
+                onDeletarAluno={handleDeletarAluno}
+                onChangePassword={handleChangeStudentPassword}
+                onDeletarUsuario={handleDeletarUsuario}
+                onChangeUserPassword={handleChangeUserPassword}
+                onAprovarUsuario={handleAprovarUsuario}
+                isAdmin={usuarioLogado?.tipo === 'admin'}
+                onUpdateAluno={handleUpdateAluno}
+                onUpdateUsuario={handleUpdateUsuario}
+                usuarios={usuarios}
+              />
+            )}
+            {professoresSubTab === 'reset-requests' && (
+              <ResetRequestsPane
+                recuperacoesSenha={recuperacoesSenha}
+                usuarios={usuarios}
+                onResetarSenha={handleResetarSenhaRecuperacao}
+                onRemoverRequest={handleRemoverSolicitacaoRecuperacao}
+              />
+            )}
+          </div>
+        );
+      }
+      case 'confrontoAdmin':
+        return (
+          <div className="bg-[#141414] border border-neutral-850 p-6 rounded-3xl space-y-6 animate-fade-in text-left">
+            <div className="border-b border-neutral-900 pb-4">
+              <h3 className="text-lg font-extrabold text-white uppercase tracking-wider flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-orange-500" />
+                Administração do CAMPEONATOS / INSCRIÇÕES
+              </h3>
+              <p className="text-xs text-neutral-400 mt-1">
+                Painel de Controle e Gestão dos campeonatos, chaves, inscrições e logs do módulo CAMPEONATOS / INSCRIÇÕES.
+              </p>
+            </div>
+            <div className="bg-[#0c0c0c] border border-neutral-850 rounded-2xl p-1 md:p-4">
+              <OConfrontoModule
+                onBack={() => setActiveAdminTab('dashboard')}
+                isAdmin={true}
+                confrontoInscricoes={confrontoInscricoes}
+                onUpdateInscricoes={setConfrontoInscricoes}
+                confrontoManutencao={confrontoManutencao}
+                onUpdateManutencao={setConfrontoManutencao}
+                confrontoCampeonatos={confrontoCampeonatos}
+                onUpdateCampeonatos={setConfrontoCampeonatos}
+                logoApp={logoApp}
+                themeKey={themeKey}
+              />
+            </div>
+          </div>
+        );
+      case 'centralAtendimento':
+        if (usuarioLogado?.tipo !== 'admin') {
+          return (
+            <div className="bg-[#141414] border border-red-500/30 p-8 rounded-3xl text-center space-y-4 max-w-md mx-auto my-8 shadow-2xl animate-scale-in">
+              <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl w-14 h-14 mx-auto flex items-center justify-center">
+                <ShieldAlert className="w-8 h-8" />
+              </div>
+              <h3 className="text-lg font-black text-white uppercase tracking-wider">Acesso Negado</h3>
+              <p className="text-xs text-neutral-400 leading-relaxed">
+                A Central de Inteligência e Gestão de Atendimento (Suporte IA & Protocolos) é de acesso exclusivo do perfil Administrador.
+              </p>
+              <button
+                onClick={() => setActiveAdminTab('dashboard')}
+                className="bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-white font-bold py-2.5 px-6 rounded-xl text-xs uppercase tracking-wider transition cursor-pointer"
+              >
+                Voltar ao Dashboard
+              </button>
+            </div>
+          );
+        }
+        return (
+          <AdminSupportPane
+            notificacoes={notificacoes}
+            onUpdateNotificacoes={setNotificacoes}
+            onClose={() => setActiveAdminTab('dashboard')}
+          />
+        );
+      case 'centralPublicidade':
+        if (usuarioLogado?.tipo !== 'admin') {
+          return (
+            <div className="bg-[#141414] border border-red-500/30 p-8 rounded-3xl text-center space-y-4 max-w-md mx-auto my-8 shadow-2xl animate-scale-in">
+              <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl w-14 h-14 mx-auto flex items-center justify-center">
+                <ShieldAlert className="w-8 h-8" />
+              </div>
+              <h3 className="text-lg font-black text-white uppercase tracking-wider">Acesso Negado</h3>
+              <p className="text-xs text-neutral-400 leading-relaxed">
+                A Central de Publicidade Patrocinada é de acesso exclusivo do perfil Administrador.
+              </p>
+              <button
+                onClick={() => setActiveAdminTab('dashboard')}
+                className="bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-white font-bold py-2.5 px-6 rounded-xl text-xs uppercase tracking-wider transition cursor-pointer"
+              >
+                Voltar ao Dashboard
+              </button>
+            </div>
+          );
+        }
+        return (
+          <CentralPublicidadePane
+            publicidades={publicidades}
+            exibirPublicidadeAdmin={exibirPublicidadeAdmin}
+            onToggleExibirPublicidadeAdmin={handleToggleExibirPublicidadeAdmin}
+            onAddPublicidade={(novaCampanha) => {
+              setPublicidades((prev) => [...prev.filter((p) => p.id !== novaCampanha.id), novaCampanha]);
+            }}
+            onUpdatePublicidade={(campanhaAtualizada) => {
+              setPublicidades((prev) =>
+                prev.map((p) => (p.id === campanhaAtualizada.id ? campanhaAtualizada : p))
+              );
+            }}
+            onRemovePublicidade={(id) => {
+              setPublicidades((prev) => prev.filter((p) => p.id !== id));
+            }}
+            onArchivePublicidade={(id) => {
+              setPublicidades((prev) =>
+                prev.map((p) => (p.id === id ? { ...p, status: 'arquivada' } : p))
+              );
+            }}
+            onRestorePublicidade={(id) => {
+              setPublicidades((prev) =>
+                prev.map((p) => (p.id === id ? { ...p, status: 'ativa' } : p))
+              );
+            }}
+            onResetAllMetrics={() => {
+              setPublicidades((prev) =>
+                prev.map((p) => ({
+                  ...p,
+                  visualizacoes: 0,
+                  cliques: 0,
+                  historicoCliques: [],
+                }))
+              );
+            }}
+          />
+        );
+      case 'carteirinhaAdmin':
+        if (usuarioLogado?.tipo !== 'admin') {
+          return (
+            <div className="bg-[#141414] border border-red-500/30 p-8 rounded-3xl text-center space-y-4 max-w-md mx-auto my-8 shadow-2xl animate-scale-in">
+              <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl w-14 h-14 mx-auto flex items-center justify-center">
+                <ShieldAlert className="w-8 h-8" />
+              </div>
+              <h3 className="text-lg font-black text-white uppercase tracking-wider">Acesso Negado</h3>
+              <p className="text-xs text-neutral-400 leading-relaxed">
+                O Módulo de Gestão das Carteiras Virtuais é de uso exclusivo do perfil Administrador.
+              </p>
+              <button
+                onClick={() => setActiveAdminTab('dashboard')}
+                className="bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-white font-bold py-2.5 px-6 rounded-xl text-xs uppercase tracking-wider transition cursor-pointer"
+              >
+                Voltar ao Dashboard
+              </button>
+            </div>
+          );
+        }
+        return (
+          <CarteirinhaAdminPane
+            usuarios={usuarios}
+            alunos={alunos}
+            currentUser={usuarioLogado}
+          />
+        );
+      case 'registroPresenca':
+        return (
+          <RegistroPresencaPane
+            usuarioLogado={usuarioLogado!}
+            usuarios={usuarios}
+            alunos={visibleAlunos}
+            onClose={() => setActiveAdminTab('dashboard')}
+          />
+        );
+
+      case 'placar':
+        if (usuarioLogado?.tipo !== 'admin') {
+          return (
+            <div className="bg-[#141414] border border-red-500/30 p-8 rounded-3xl text-center space-y-4 max-w-md mx-auto my-8 shadow-2xl animate-scale-in">
+              <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl w-14 h-14 mx-auto flex items-center justify-center">
+                <ShieldAlert className="w-8 h-8" />
+              </div>
+              <h3 className="text-lg font-black text-white uppercase tracking-wider">Acesso Negado</h3>
+              <p className="text-xs text-neutral-400 leading-relaxed">
+                O Módulo de Placar e Cronômetro (CBJJ) é de uso exclusivo do perfil Administrador.
+              </p>
+              <button
+                onClick={() => setActiveAdminTab('dashboard')}
+                className="bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-white font-bold py-2.5 px-6 rounded-xl text-xs uppercase tracking-wider transition cursor-pointer"
+              >
+                Voltar ao Dashboard
+              </button>
+            </div>
+          );
+        }
+        return <PlacarModuleGuard onBack={() => setActiveAdminTab('dashboard')} />;
+      case 'minhaCarteirinha':
+        return (
+          <div className="space-y-6 animate-fade-in text-left max-w-xl mx-auto">
+            <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md">
+              <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
+                <Wallet className="w-5.5 h-5.5 text-orange-500" />
+                <div>
+                  <h3 className="text-base font-bold text-white uppercase tracking-wider">💳 Carteira Digital ACBJJ</h3>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Sua identificação oficial de {
+                      usuarioLogado?.tipo === 'professor' ? 'Mestre / Professor' :
+                      usuarioLogado?.tipo === 'instrutor' ? 'Instrutor' :
+                      usuarioLogado?.tipo === 'arbitro' ? 'Árbitro' :
+                      usuarioLogado?.tipo === 'admin' ? 'Administrador' :
+                      'Atleta / Membro'
+                    } da Arena do Competidor
+                  </p>
+                </div>
+              </div>
+
+              <CarteirinhaCard
+                user={usuarioLogado!}
+                student={alunos.find((a) => Number(a.usuarioId) === Number(usuarioLogado?.id)) || null}
+                config={getCarteirinhaConfig()}
+                userCardData={getUserCarteirinhaData(usuarioLogado!.id)}
+                showPrintButton={true}
+              />
+
+              <div className="mt-4 text-center">
+                <p className="text-[10px] text-neutral-500">
+                  Apresente esta carteira digital na entrada da academia ou durante eventos oficiais ACBJJ.
+                </p>
+              </div>
+            </div>
+          </div>
+        );
+      case 'evolucaoEmpresarial':
+        return (
+          <EvolucaoEmpresarialPane
+            user={usuarioLogado!}
+            alunos={alunos}
+            usuarios={usuarios}
+            turmas={turmas}
+            confrontoCampeonatos={confrontoCampeonatos}
+            confrontoInscricoes={confrontoInscricoes}
+            onUpdateInscricoes={setConfrontoInscricoes}
+            onUpdateCampeonatos={setConfrontoCampeonatos}
+            auditLogs={auditLogs}
+            mensalidades={mensalidades}
+            onSaveMensalidade={handleSaveMensalidade}
+            onExcluirMensalidade={handleExcluirMensalidade}
+            onPagarMensalidade={handlePagarMensalidade}
+            onCancelarMensalidade={handleCancelarMensalidade}
+            onEstornarMensalidade={handleEstornarMensalidade}
+            onAddAuditLog={(acao, entidade, detalhes, dadosAnt, dadosNovos) => {
+              const newLog: AuditLog = {
+                id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                timestamp: new Date().toLocaleString('pt-BR'),
+                userId: usuarioLogado?.id || 1,
+                userNome: usuarioLogado?.nome || 'Admin',
+                userTipo: usuarioLogado?.tipo || 'admin',
+                acao,
+                entidade,
+                detalhes,
+                dadosAnt,
+                dadosNovos,
+                ipAddress: '127.0.0.1 (Cloud Run)',
+              };
+              setAuditLogs((prev) => [newLog, ...prev]);
+            }}
+            healthRecords={healthRecords}
+            onUpdateHealthRecord={(record) => {
+              setHealthRecords((prev) => {
+                const idx = prev.findIndex((h) => h.alunoId === record.alunoId);
+                if (idx >= 0) {
+                  const copy = [...prev];
+                  copy[idx] = record;
+                  return copy;
+                }
+                return [...prev, record];
+              });
+            }}
+            antiEvasionAlerts={antiEvasionAlerts}
+            onUpdateAntiEvasionAlert={(alertId, status, acaoObs) => {
+              setAntiEvasionAlerts((prev) =>
+                prev.map((a) => (a.id === alertId ? { ...a, status, observacaoAcao: acaoObs || a.observacaoAcao } : a))
+              );
+            }}
+            timelineEvents={timelineEvents}
+            onAddTimelineEvent={(event) => {
+              const newEv: TimelineEvent = {
+                ...event,
+                id: `ev_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              };
+              setTimelineEvents((prev) => [newEv, ...prev]);
+            }}
+            teacherAiAnalyses={teacherAiAnalyses}
+            onAddTeacherAiAnalysis={(analysis) => {
+              const newAi: TeacherAiAnalysis = {
+                ...analysis,
+                id: `ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              };
+              setTeacherAiAnalyses((prev) => [newAi, ...prev]);
+            }}
+            studentGoals={studentGoals}
+            onAddStudentGoal={(goal) => {
+              const newGoal: StudentGoal = {
+                ...goal,
+                id: `goal_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              };
+              setStudentGoals((prev) => [...prev, newGoal]);
+            }}
+            onToggleGoalConcluido={(goalId) => {
+              setStudentGoals((prev) =>
+                prev.map((g) => (g.id === goalId ? { ...g, concluido: !g.concluido, progressoPercent: !g.concluido ? 100 : 0 } : g))
+              );
+            }}
+            studentAchievements={studentAchievements}
+            onAddAchievement={(ach) => {
+              const newAch: StudentAchievement = {
+                ...ach,
+                id: `ach_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              };
+              setStudentAchievements((prev) => [...prev, newAch]);
+            }}
+            crmInteractions={crmInteractions}
+            onAddCrmInteraction={(crm) => {
+              const newCrm: CrmInteraction = {
+                ...crm,
+                id: `crm_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              };
+              setCrmInteractions((prev) => [newCrm, ...prev]);
+            }}
+            digitalContracts={digitalContracts}
+            onSignContract={(contractId) => {
+              setDigitalContracts((prev) =>
+                prev.map((c) =>
+                  c.id === contractId
+                    ? {
+                        ...c,
+                        assinado: true,
+                        dataAssinatura: new Date().toLocaleString('pt-BR'),
+                        ipAssinatura: '127.0.0.1 (Cloud Run)',
+                      }
+                    : c
+                )
+              );
+            }}
+            userDigitalDocuments={userDigitalDocuments}
+            onAddDigitalDocument={(doc) => {
+              const newDoc: UserDigitalDocument = {
+                ...doc,
+                id: `doc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              };
+              setUserDigitalDocuments((prev) => [newDoc, ...prev]);
+            }}
+            backupRecords={backupRecords}
+            onCreateBackup={(tipo) => {
+              const snapshotData = {
+                usuarios,
+                alunos,
+                professores,
+                turmas,
+                checkinsConfirmados,
+                notificacoes,
+                provasEnviadas,
+                liveStreams,
+                auditLogs,
+                healthRecords,
+                timelineEvents,
+                crmInteractions,
+              };
+              const jsonStr = JSON.stringify(snapshotData);
+              const sizeKb = Math.round(jsonStr.length / 1024);
+              const totalEnt =
+                usuarios.length +
+                alunos.length +
+                professores.length +
+                turmas.length +
+                checkinsConfirmados.length +
+                notificacoes.length;
+
+              const newBackup: BackupRecord = {
+                id: `bck_${Date.now()}`,
+                dataCriacao: new Date().toLocaleString('pt-BR'),
+                tipo,
+                tamanhoKb: sizeKb,
+                totalEntidades: totalEnt,
+                jsonSnapshot: jsonStr,
+                hashIntegridade: `sha256_${Date.now()}`,
+              };
+              setBackupRecords((prev) => [newBackup, ...prev]);
+            }}
+            onRestoreBackup={(backupId) => {
+              const target = backupRecords.find((b) => b.id === backupId);
+              if (!target) return;
+              try {
+                const parsed = JSON.parse(target.jsonSnapshot);
+                if (parsed.usuarios) setUsuarios(parsed.usuarios);
+                if (parsed.alunos) setAlunos(parsed.alunos);
+                if (parsed.professores) setProfessores(parsed.professores);
+                if (parsed.turmas) setTurmas(parsed.turmas);
+                if (parsed.checkinsConfirmados) setCheckinsConfirmados(parsed.checkinsConfirmados);
+                if (parsed.notificacoes) setNotificacoes(parsed.notificacoes);
+              } catch (e) {
+                console.warn(e);
+              }
+            }}
+          />
+        );
+      case 'centralDocumentos':
+      case 'documentos':
+        return (
+          <CentralDocumentosPane
+            currentUser={usuarioLogado!}
+            alunos={visibleAlunos}
+            documents={studentDocuments}
+            contratosOficiais={contratosOficiais}
+            aceitesContratos={contratoAceites}
+            certificados={certificados}
+            onSaveDocument={handleSaveDocument}
+            onDeleteDocument={handleDeleteDocument}
+            onApproveDocument={handleApproveDocument}
+            onRejectDocument={handleRejectDocument}
+            onRequestDocument={handleRequestDocument}
+            themeKey={themeKey}
+          />
+        );
+      case 'filaTarefas':
+      case 'tarefas':
+        return (
+          <FilaTarefasPane
+            currentUser={usuarioLogado!}
+            tasks={operationalTasks}
+            alunos={visibleAlunos}
+            professores={professores}
+            turmas={turmas}
+            studentDocuments={studentDocuments}
+            registrosRenovacao={registrosRenovacao}
+            aulasExperimentais={aulasExperimentais}
+            onSaveTask={handleSaveTask}
+            onDeleteTask={handleDeleteTask}
+            onToggleTaskStatus={handleToggleTaskStatus}
+            themeKey={themeKey}
+          />
+        );
+      case 'calendarioCompleto':
+      case 'calendario':
+        return (
+          <CalendarioCompletoPane
+            currentUser={usuarioLogado!}
+            turmas={turmas}
+            trainingSchedules={trainingSchedules}
+            professores={professores}
+            alunos={visibleAlunos}
+            aulasExperimentais={aulasExperimentais}
+            tasks={operationalTasks}
+            campeonatos={confrontoCampeonatos}
+            customEvents={customCalendarEvents}
+            onSaveCustomEvent={handleSaveCustomCalendarEvent}
+            onDeleteCustomEvent={handleDeleteCustomCalendarEvent}
+            onNavigateToTab={(tabKey, subTabKey) => {
+              setActiveAdminTab(tabKey);
+              if (subTabKey && tabKey === 'professores') {
+                setProfessoresSubTab(subTabKey as any);
+              }
+            }}
+            themeKey={themeKey}
+          />
+        );
+      default:
+        return null;
+    }
+  };
+
+  const getThemeColors = () => {
+    const activeKey = themeKey || 'emerald';
+    switch (activeKey) {
+      case 'blue':
+        return {
+          primary: '#3b82f6',
+          primaryHover: '#2563eb',
+          secondary: '#1d4ed8',
+          secondaryHover: '#1e40af',
+          contrastText: '#ffffff',
+        };
+      case 'emerald':
+        return {
+          primary: '#10b981',
+          primaryHover: '#059669',
+          secondary: '#047857',
+          secondaryHover: '#065f46',
+          contrastText: '#ffffff',
+        };
+      case 'purple':
+        return {
+          primary: '#a855f7',
+          primaryHover: '#9333ea',
+          secondary: '#701a75',
+          secondaryHover: '#4a044e',
+          contrastText: '#ffffff',
+        };
+      case 'red':
+        return {
+          primary: '#ef4444',
+          primaryHover: '#dc2626',
+          secondary: '#991b1b',
+          secondaryHover: '#7f1d1d',
+          contrastText: '#ffffff',
+        };
+      case 'yellow':
+        return {
+          primary: '#eab308',
+          primaryHover: '#ca8a04',
+          secondary: '#a16207',
+          secondaryHover: '#854d0e',
+          contrastText: '#141414',
+        };
+      case 'cyan':
+        return {
+          primary: '#06b6d4',
+          primaryHover: '#0891b2',
+          secondary: '#0e7490',
+          secondaryHover: '#155e75',
+          contrastText: '#ffffff',
+        };
+      case 'rose':
+        return {
+          primary: '#f43f5e',
+          primaryHover: '#e11d48',
+          secondary: '#be123c',
+          secondaryHover: '#9f1239',
+          contrastText: '#ffffff',
+        };
+      case 'lime':
+        return {
+          primary: '#84cc16',
+          primaryHover: '#65a30d',
+          secondary: '#4d7c0f',
+          secondaryHover: '#3f6212',
+          contrastText: '#141414',
+        };
+      case 'fuchsia':
+        return {
+          primary: '#d946ef',
+          primaryHover: '#c026d3',
+          secondary: '#a21caf',
+          secondaryHover: '#86198f',
+          contrastText: '#ffffff',
+        };
+      case 'white':
+        return {
+          primary: '#ffffff',
+          primaryHover: '#e5e5e5',
+          secondary: '#a3a3a3',
+          secondaryHover: '#737373',
+          contrastText: '#141414',
+        };
+      case 'orange':
+      default:
+        return {
+          primary: '#f97316',
+          primaryHover: '#ea580c',
+          secondary: '#dc2626',
+          secondaryHover: '#b91c1c',
+          contrastText: '#ffffff',
+        };
+    }
+  };
+
+  const themeColors = getThemeColors();
+
+  const getThemeStyleTag = () => {
+    const p = themeColors.primary;
+    const pHov = themeColors.primaryHover;
+    const s = themeColors.secondary;
+    const sHov = themeColors.secondaryHover;
+    const cText = themeColors.contrastText;
+
+    return `
+      :root {
+        --color-orange-500: ${p} !important;
+        --color-orange-600: ${pHov} !important;
+        --color-orange-400: ${p} !important;
+        --color-orange-300: ${p}dd !important;
+        --color-amber-500: ${p} !important;
+        --color-amber-600: ${pHov} !important;
+        --color-amber-400: ${p} !important;
+        --color-red-600: ${s} !important;
+        --color-red-700: ${sHov} !important;
+      }
+
+      .text-orange-300 { color: ${p}dd !important; }
+      .text-orange-400 { color: ${p} !important; }
+      .text-orange-500 { color: ${p} !important; }
+      .text-orange-500\\/80 { color: ${p}cc !important; }
+      .text-orange-500\\/30 { color: ${p}4d !important; }
+      .text-orange-600 { color: ${pHov} !important; }
+      .hover\\:text-orange-400:hover { color: ${p} !important; }
+      .hover\\:text-orange-500:hover { color: ${p} !important; }
+      .hover\\:text-orange-600:hover { color: ${pHov} !important; }
+      .group-hover\\:text-orange-400 { color: ${p} !important; }
+      .group-hover\\:text-orange-500 { color: ${p} !important; }
+
+      .text-amber-400 { color: ${p} !important; }
+      .text-amber-500 { color: ${p} !important; }
+      .text-amber-500\\/80 { color: ${p}cc !important; }
+      .text-amber-500\\/30 { color: ${p}4d !important; }
+      .text-amber-600 { color: ${pHov} !important; }
+
+      .bg-orange-400 { background-color: ${p} !important; }
+      .bg-orange-500 { background-color: ${p} !important; color: ${cText} !important; }
+      .bg-orange-500\\/5 { background-color: ${p}0d !important; }
+      .bg-orange-500\\/10 { background-color: ${p}1a !important; }
+      .bg-orange-500\\/15 { background-color: ${p}26 !important; }
+      .bg-orange-500\\/20 { background-color: ${p}33 !important; }
+      .bg-orange-600 { background-color: ${pHov} !important; color: ${cText} !important; }
+      .hover\\:bg-orange-500:hover { background-color: ${p} !important; color: ${cText} !important; }
+      .hover\\:bg-orange-600:hover { background-color: ${pHov} !important; color: ${cText} !important; }
+
+      .bg-amber-500 { background-color: ${p} !important; }
+      .bg-amber-500\\/10 { background-color: ${p}1a !important; }
+      .bg-amber-500\\/20 { background-color: ${p}33 !important; }
+      .bg-amber-600 { background-color: ${pHov} !important; }
+
+      .border-orange-400\\/20 { border-color: ${p}33 !important; }
+      .border-orange-500 { border-color: ${p} !important; }
+      .border-orange-500\\/10 { border-color: ${p}1a !important; }
+      .border-orange-500\\/20 { border-color: ${p}33 !important; }
+      .border-orange-500\\/30 { border-color: ${p}4d !important; }
+      .border-orange-500\\/40 { border-color: ${p}66 !important; }
+      .border-orange-500\\/50 { border-color: ${p}80 !important; }
+      .focus\\:border-orange-500:focus { border-color: ${p} !important; }
+      .hover\\:border-orange-500:hover { border-color: ${p} !important; }
+      .hover\\:border-orange-500\\/30:hover { border-color: ${p}4d !important; }
+
+      .border-amber-500 { border-color: ${p} !important; }
+      .border-amber-500\\/20 { border-color: ${p}33 !important; }
+      .border-amber-500\\/40 { border-color: ${p}66 !important; }
+      .border-amber-500\\/50 { border-color: ${p}80 !important; }
+
+      .from-orange-500 {
+        --tw-gradient-from: ${p} !important;
+        --tw-gradient-to: ${p}00 !important;
+        --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position, to right), var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to) var(--tw-gradient-to-position, 100%)) !important;
+      }
+      .from-orange-500\\/5 {
+        --tw-gradient-from: ${p}0d !important;
+        --tw-gradient-to: ${p}00 !important;
+        --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position, to right), var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to) var(--tw-gradient-to-position, 100%)) !important;
+      }
+      .from-orange-500\\/10 {
+        --tw-gradient-from: ${p}1a !important;
+        --tw-gradient-to: ${p}00 !important;
+        --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position, to right), var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to) var(--tw-gradient-to-position, 100%)) !important;
+      }
+      .from-orange-600 {
+        --tw-gradient-from: ${pHov} !important;
+        --tw-gradient-to: ${pHov}00 !important;
+        --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position, to right), var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to) var(--tw-gradient-to-position, 100%)) !important;
+      }
+      .from-amber-500 {
+        --tw-gradient-from: ${p} !important;
+        --tw-gradient-to: ${p}00 !important;
+        --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position, to right), var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to) var(--tw-gradient-to-position, 100%)) !important;
+      }
+      .from-amber-500\\/10 {
+        --tw-gradient-from: ${p}1a !important;
+        --tw-gradient-to: ${p}00 !important;
+        --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position, to right), var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to) var(--tw-gradient-to-position, 100%)) !important;
+      }
+
+      .to-orange-500 { --tw-gradient-to: ${p} !important; }
+      .to-orange-500\\/10 { --tw-gradient-to: ${p}1a !important; }
+      .to-orange-600 { --tw-gradient-to: ${pHov} !important; }
+      .to-amber-600 { --tw-gradient-to: ${s} !important; }
+      .to-red-600 { --tw-gradient-to: ${s} !important; }
+      .to-red-700 { --tw-gradient-to: ${sHov} !important; }
+
+      .hover\\:from-orange-600:hover { --tw-gradient-from: ${pHov} !important; }
+      .hover\\:to-red-700:hover { --tw-gradient-to: ${sHov} !important; }
+
+      .shadow-orange-500 { box-shadow: 0 10px 15px -3px ${p}40 !important; }
+      .shadow-orange-500\\/10 { --tw-shadow-color: ${p}1a !important; box-shadow: 0 10px 15px -3px ${p}1a !important; }
+      .shadow-orange-500\\/15 { --tw-shadow-color: ${p}26 !important; box-shadow: 0 10px 15px -3px ${p}26 !important; }
+      .shadow-orange-500\\/20 { --tw-shadow-color: ${p}33 !important; box-shadow: 0 10px 15px -3px ${p}33 !important; }
+      .shadow-orange-500\\/25 { --tw-shadow-color: ${p}40 !important; box-shadow: 0 10px 15px -3px ${p}40 !important; }
+      .shadow-red-600\\/15 { --tw-shadow-color: ${s}26 !important; box-shadow: 0 10px 15px -3px ${s}26 !important; }
+      .shadow-red-600\\/20 { --tw-shadow-color: ${s}33 !important; box-shadow: 0 10px 15px -3px ${s}33 !important; }
+
+      .selection\\:bg-orange-500::selection { background-color: ${p} !important; }
+      .custom-scrollbar::-webkit-scrollbar-thumb { background: ${p} !important; }
+      .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: ${pHov} !important; }
+
+      .login-bg-glow {
+        background-image: radial-gradient(circle at top, ${p}33 0%, transparent 70%) !important;
+      }
+    `;
+  };
+
+  const renderAdminTodayTrainingStatus = () => {
+    const spInfo = getSaoPauloDateInfo();
+    const currentDayName = spInfo.dayName;
+    const classesToday = trainingSchedules.filter((s) => s.diaSemana && s.diaSemana.includes(currentDayName));
+
+    if (classesToday.length > 0) {
+      return (
+        <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl space-y-1.5 text-left">
+          <div className="flex items-center gap-2.5 text-xs font-bold text-emerald-400">
+            <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0" />
+            <span>Hoje é dia de treino! Aulas confirmadas no cronograma:</span>
+          </div>
+          <div className="pl-6 space-y-0.5 text-[11px] text-neutral-400">
+            {classesToday.map((c, idx) => {
+              const linkedTurma = turmas?.find(
+                (t) =>
+                  String(t?.id).trim().toLowerCase() === String((c as any).turmaId || c.id).trim().toLowerCase() ||
+                  (t?.nome && c.nomeTurma && t.nome.trim().toLowerCase() === c.nomeTurma.trim().toLowerCase())
+              );
+
+              const rawInst =
+                c.instrutorNome ||
+                (c as any).instrutor ||
+                (c as any).instrutorResponsavelNome ||
+                linkedTurma?.instrutorNome ||
+                linkedTurma?.instrutorResponsavelNome ||
+                '';
+
+              const rawProf =
+                c.professorNome ||
+                (c as any).professor ||
+                (c as any).professorResponsavelNome ||
+                linkedTurma?.professorNome ||
+                linkedTurma?.professorResponsavelNome ||
+                '';
+
+              let docenteDisplay = '';
+              if (rawInst && rawInst.trim()) {
+                let cleanInst = rawInst.trim().toUpperCase().replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI');
+                if (!cleanInst.startsWith('INSTRUTOR')) {
+                  cleanInst = `INSTRUTOR ${cleanInst}`;
+                }
+                docenteDisplay = `Instrutor: ${cleanInst}`;
+              } else if (rawProf && rawProf.trim()) {
+                const profFormatted = sanitizeProfName(rawProf);
+                docenteDisplay = `Docente Responsável: ${profFormatted}`;
+              } else {
+                docenteDisplay = `Docente Responsável: PROFESSOR YURI CRUZ`;
+              }
+
+              return (
+                <div key={idx}>• {c.horario}{docenteDisplay ? ` - ${docenteDisplay}` : ''}</div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="bg-neutral-900/60 border border-neutral-850 p-3.5 rounded-xl flex items-center gap-2.5 text-left">
+        <XCircle className="w-4 h-4 text-neutral-500 shrink-0" />
+        <span className="text-xs text-neutral-400 font-semibold">Hoje não há turmas ou treinos programados.</span>
+      </div>
+    );
+  };
+
+  const renderAdminProfileWelcomeBlock = () => {
+    const unreadCount = unreadAdminNotifCount;
+    return (
+      <div className="bg-gradient-to-b from-[#1c1c1c] to-[#121212] border border-neutral-800 rounded-3xl p-5 md:p-6 shadow-2xl relative overflow-hidden flex flex-col md:flex-row gap-5 justify-between items-start md:items-stretch text-left">
+        <div className="absolute -top-12 -right-12 w-32 h-32 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
+
+        {/* Left Section: Profile Info and Today's Training Status */}
+        <div className="flex-1 space-y-4 w-full text-left">
+          {/* Profile Header Row with Bell Icon */}
+          <div className="flex items-center justify-between border-b border-neutral-900 pb-3">
+            <div className="flex items-center gap-3.5">
+              {/* Profile Circle */}
+              <div className="w-12 h-12 rounded-full border-2 border-orange-500 overflow-hidden bg-neutral-900 flex items-center justify-center shrink-0 shadow-lg relative">
+                {usuarioLogado?.fotoPerfil ? (
+                  <img src={usuarioLogado.fotoPerfil} alt="Perfil" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                ) : (
+                  <span className="text-white font-black text-lg uppercase">{(usuarioLogado?.nome || 'A').charAt(0)}</span>
+                )}
+              </div>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <h2 className="text-lg md:text-xl font-black text-white tracking-tight">
+                  Olá, {usuarioLogado?.nome || 'Usuário'}!
+                </h2>
+                <button
+                  onClick={handleOpenProfileModal}
+                  className="p-1.5 bg-neutral-900 hover:bg-neutral-800 text-orange-400 hover:text-white rounded-lg border border-neutral-800 text-xs font-bold transition flex items-center gap-1 cursor-pointer w-fit"
+                  title="Editar Cadastro Pessoal do Administrador"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  <span>Editar Perfil</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Notification Bell next to profile name section */}
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  setShowAdminBellNotificationsModal(true);
+                  markUserNotifsAsRead(adminUserKey, scopedAdminNotifs.map((n) => n.id));
+                  setNotifStateVersion((v) => v + 1);
+                }}
+                className="relative p-2.5 bg-neutral-900 hover:bg-neutral-850 text-orange-500 hover:text-white rounded-xl border border-neutral-800 transition active:scale-95 cursor-pointer group"
+                title="Minhas Notificações"
+              >
+                <Bell className={`w-5 h-5 group-hover:rotate-12 transition-transform ${unreadCount > 0 ? 'animate-bounce text-orange-400' : ''}`} />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full animate-ping" />
+                )}
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border border-neutral-900" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Current Date & Training Status Section */}
+          <div className="space-y-3">
+            <div className="text-xs text-neutral-400 font-semibold flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-orange-500 shrink-0" />
+              <span>
+                {new Date().toLocaleDateString('pt-BR', {
+                  timeZone: 'America/Sao_Paulo',
+                  weekday: 'long',
+                  year: 'numeric',
+                  month: 'long',
+                  day: 'numeric'
+                })}
+              </span>
+            </div>
+
+            {renderAdminTodayTrainingStatus()}
+          </div>
+        </div>
+
+        {/* Right Section: Checklist Belt / Role Card */}
+        <div className="w-full md:w-64 bg-neutral-950/60 border border-neutral-850 p-4 rounded-2xl flex flex-col justify-between shrink-0">
+          <div className="space-y-2.5 text-left">
+            <span className="text-[10px] text-orange-500 font-extrabold uppercase tracking-wider block">Verificação de Credenciais</span>
+            
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <div className="w-4 h-4 rounded bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-500 text-[10px] shrink-0 font-bold">✓</div>
+                <span>Status do Perfil: <span className="text-emerald-400 font-extrabold inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>Ativo</span></span>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <div className="w-4 h-4 rounded bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-500 text-[10px] shrink-0 font-bold">✓</div>
+                <span className="capitalize">Tipo: {usuarioLogado?.tipo === 'admin' ? 'Administrador(a)' : usuarioLogado?.tipo === 'professor' ? 'Professor(a)' : 'Instrutor(a)'}</span>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <div className="w-4 h-4 rounded bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-500 text-[10px] shrink-0 font-bold">✓</div>
+                <span>Credencial: Mestre Homologado</span>
+              </div>
+            </div>
+          </div>
+          
+          <div className="mt-4 pt-3 border-t border-neutral-900 text-left">
+            {(() => {
+              const userFaixa = usuarioLogado?.faixa || 'Faixa Preta';
+              const f = userFaixa.toLowerCase();
+              let mainColor = '#171717';
+              let tipColor = '#000000';
+              let textColor = 'text-white';
+
+              if (f.includes('azul')) {
+                mainColor = '#2563eb';
+                textColor = 'text-white';
+              } else if (f.includes('roxa') || f.includes('roxo')) {
+                mainColor = '#7c3aed';
+                textColor = 'text-white';
+              } else if (f.includes('marrom')) {
+                mainColor = '#78350f';
+                textColor = 'text-white';
+              } else if (f.includes('preta') || f.includes('preto')) {
+                mainColor = '#171717';
+                tipColor = '#dc2626';
+                textColor = 'text-white';
+              } else if (f.includes('branca') || f.includes('branco')) {
+                mainColor = '#ffffff';
+                textColor = 'text-neutral-900 font-extrabold';
+              } else if (f.includes('amarela') || f.includes('amarelo')) {
+                mainColor = '#eab308';
+                textColor = 'text-neutral-950 font-extrabold';
+              } else if (f.includes('laranja')) {
+                mainColor = '#f97316';
+                textColor = 'text-white';
+              } else if (f.includes('verde')) {
+                mainColor = '#10b981';
+                textColor = 'text-white';
+              } else if (f.includes('cinza')) {
+                mainColor = '#9ca3af';
+                textColor = 'text-neutral-900 font-extrabold';
+              } else if (f.includes('coral') || f.includes('vermelha') || f.includes('vermelho')) {
+                mainColor = '#dc2626';
+                textColor = 'text-white';
+              }
+
+              const isWhiteBg = f.includes('branca') || f.includes('branco');
+              const containerStyle = isWhiteBg
+                ? 'bg-[#fafafa] border-neutral-400 border-2 shadow-[0_0_8px_rgba(150,150,150,0.4)]'
+                : 'bg-[#eeeeee] border-white border-2 shadow-[0_0_8px_rgba(255,255,255,0.45)]';
+
+              return (
+                <div 
+                  className={`w-full h-8 rounded-xl p-[2px] relative overflow-hidden flex items-center ${containerStyle}`} 
+                  title={`Faixa: ${userFaixa}`}
+                >
+                  <div className="w-full h-full rounded-lg relative overflow-hidden flex">
+                    <div className="w-full h-full flex items-center justify-between" style={{ backgroundColor: mainColor }}>
+                      <span className={`text-[10px] uppercase font-black tracking-widest pl-3 flex items-center gap-1.5 ${textColor}`}>
+                        <span>🥋 {userFaixa}</span>
+                      </span>
+                      <div className="flex h-full items-center shrink-0">
+                        <div className="h-full w-[2px] bg-white opacity-40" />
+                        <div className="h-full w-12 flex items-center justify-center font-bold text-[9px] text-white tracking-tighter shrink-0" style={{ backgroundColor: tipColor }}>
+                          <div className="flex gap-[2px]">
+                            <span className="w-[1.5px] h-3 bg-white/70" />
+                            <span className="w-[1.5px] h-3 bg-white/70" />
+                            <span className="w-[1.5px] h-3 bg-white/70" />
+                            <span className="w-[1.5px] h-3 bg-white/70" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Check if opening direct Telão/Display view
+  const isDirectDisplayWindow = typeof window !== 'undefined' && (() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return p.get('cronoTab') === 'exibicao' || p.get('placarTab') === 'exibicao';
+    } catch (e) {
+      return false;
+    }
+  })();
+
+  if (isDirectDisplayWindow) {
+    return (
+      <div className="w-screen h-screen bg-black overflow-hidden fixed inset-0 z-[999999]">
+        <PlacarModuleGuard />
+      </div>
+    );
+  }
+
+  if (!isHydrated) {
+    const logoSrc = getHeaderLogoSrc(themeKey || 'orange');
+    const containerStyle = getHeaderLogoContainerStyle(themeKey || 'orange');
+    return (
+      <div className="min-h-screen bg-[#0a0a0a] text-white flex flex-col items-center justify-center p-4 font-sans">
+        <div className="flex flex-col items-center gap-4">
+          <div className={`w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center rounded-3xl overflow-hidden p-2 shadow-2xl border transition-all duration-300 ${containerStyle}`}>
+            {!hydrationLogoError && logoSrc ? (
+              <img
+                src={logoSrc}
+                alt="Arena do Competidor"
+                onError={() => setHydrationLogoError(true)}
+                className="w-full h-full object-contain animate-fade-in"
+              />
+            ) : (
+              <Shield className="w-12 h-12 text-white animate-pulse" />
+            )}
+          </div>
+          <div className="text-center">
+            <h1 className="text-xl font-extrabold tracking-wider text-neutral-200">ARENA DO COMPETIDOR</h1>
+            <p className="text-xs text-neutral-500 mt-1">Sincronizando dados com o servidor...</p>
+          </div>
+          <div className="w-8 h-8 border-3 border-orange-500 border-t-transparent rounded-full animate-spin mt-2" />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0f0f0f] text-neutral-200 flex flex-col font-sans selection:bg-orange-500 selection:text-white antialiased animate-slow-fade-in">
+      <style>{getThemeStyleTag()}</style>
+      {isTerminalRoute ? (
+        <TerminalPresencaStandalone
+          usuarioLogado={usuarioLogado}
+          usuarios={usuarios}
+          alunos={alunos}
+          turmas={turmas}
+          trainingSchedules={trainingSchedules}
+          checkinsPendentes={checkinsPendentes}
+          checkinsConfirmados={checkinsConfirmados}
+          professorCheckins={professorCheckins}
+          onCheckinCreated={(newCheckin) => {
+            setCheckinsPendentes((prev) => {
+              if (prev.some(c => c.id === newCheckin.id || (Number(c.alunoId) === Number(newCheckin.alunoId) && c.data === newCheckin.data))) {
+                return prev;
+              }
+              return [...prev, newCheckin];
+            });
+          }}
+        />
+      ) : isTelaoRoute ? (
+        <PlacarModuleGuard isTelao={true} />
+      ) : currentModule === 'confronto' ? (
+        <OConfrontoModule
+          onBack={() => setCurrentModule('arena')}
+          isAdmin={usuarioLogado?.tipo === 'admin'}
+          confrontoInscricoes={confrontoInscricoes}
+          onUpdateInscricoes={setConfrontoInscricoes}
+          confrontoManutencao={confrontoManutencao}
+          onUpdateManutencao={setConfrontoManutencao}
+          confrontoCampeonatos={confrontoCampeonatos}
+          onUpdateCampeonatos={setConfrontoCampeonatos}
+          logoApp={logoApp}
+          themeKey={themeKey}
+          onRegisterAcceptance={handleRegisterContractAcceptance}
+          contratosOficiais={contratosOficiais}
+          liveStreams={liveStreams}
+        />
+      ) : usuarioLogado ? (
+        isAppFullscreen || isStandaloneTelao ? (
+          <div className="w-screen h-screen min-h-screen bg-black text-white p-0 m-0 overflow-hidden select-none fixed inset-0 z-[999999]">
+            {renderAdminPane()}
+          </div>
+        ) : (
+          <div className="flex-1 flex flex-col">
+          {/* HEADER PRINCIPAL */}
+          <header className="sticky top-0 bg-[#0f0f0f]/95 backdrop-blur-md border-b border-neutral-850 z-50">
+            <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 min-h-[4rem] py-2 flex items-center justify-between gap-1.5 sm:gap-3">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                <div 
+                  className={`w-10 h-10 sm:w-14 sm:h-14 flex items-center justify-center rounded-xl sm:rounded-2xl overflow-hidden shrink-0 p-0.5 shadow-lg border transition-all duration-300 ${
+                    getHeaderLogoContainerStyle(themeKey || 'emerald')
+                  }`}
+                >
+                  {headerLogoError ? (
+                    <Shield className={`w-5 h-5 sm:w-7 sm:h-7 ${(themeKey || 'emerald') === 'white' ? 'text-neutral-400' : 'text-white/90'}`} />
+                  ) : (
+                    <img 
+                      src={getHeaderLogoSrc(themeKey || 'emerald')} 
+                      alt="Logo" 
+                      onError={() => setHeaderLogoError(true)}
+                      className="w-full h-full object-contain animate-fade-in" 
+                    />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-xs sm:text-sm font-black text-white tracking-wider leading-none truncate">ARENA DO COMPETIDOR</h1>
+                  <span className={`text-[8px] sm:text-[9px] ${themeClasses.text} font-extrabold uppercase tracking-widest block mt-0.5 truncate`}>ACBJJ PRO</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                {/* Botão de Busca Global */}
+                <button
+                  onClick={() => setShowGlobalSearchModal(true)}
+                  className="flex items-center gap-1.5 sm:gap-2 py-1.5 px-2 sm:px-3 bg-[#181818] hover:bg-neutral-800 border border-neutral-750 hover:border-orange-500/50 text-neutral-200 hover:text-white rounded-xl transition cursor-pointer text-[10px] sm:text-xs font-bold shadow-sm shrink-0 group"
+                  title="Busca Global em Todo o Sistema (Ctrl+K)"
+                >
+                  <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-orange-400 group-hover:scale-110 transition-transform shrink-0" />
+                  <span className="hidden sm:inline">Buscar</span>
+                  <kbd className="hidden md:inline-block px-1.5 py-0.5 text-[9px] font-mono text-neutral-400 bg-neutral-900 border border-neutral-700 rounded-md">
+                    ⌘K
+                  </kbd>
+                </button>
+
+                {/* Botão de Atualização Manual Sob Demanda */}
+                <button
+                  onClick={handleManualRefresh}
+                  disabled={isRefreshingData}
+                  className="flex items-center gap-1 sm:gap-1.5 py-1.5 px-2 sm:px-3 bg-[#1a1a1a] hover:bg-neutral-800 border border-emerald-500/50 hover:border-emerald-500 text-emerald-400 hover:text-emerald-300 rounded-xl transition cursor-pointer text-[10px] sm:text-xs font-bold uppercase tracking-wider shadow-sm shrink-0 disabled:opacity-50"
+                  title="Atualizar Dados Sob Demanda (Sem Listener Permanente)"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400 ${isRefreshingData ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">Atualizar</span>
+                </button>
+
+                {/* Botão Central de Atendimento / Meus Tickets (Apenas Administrador) */}
+                {usuarioLogado?.tipo === 'admin' && (
+                  <button
+                    onClick={() => setShowInternalAiCentral(true)}
+                    className="flex items-center gap-1 sm:gap-1.5 py-1.5 px-2 sm:px-3 bg-[#1a1a1a] hover:bg-neutral-800 border border-orange-500/50 hover:border-orange-500 text-orange-400 hover:text-orange-300 rounded-xl transition cursor-pointer text-[10px] sm:text-xs font-bold uppercase tracking-wider shadow-sm group shrink-0"
+                    title="Central de Atendimento / Meus Tickets"
+                  >
+                    <Ticket className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-orange-500 group-hover:scale-110 transition-transform shrink-0" />
+                    <span className="hidden sm:inline">Central de Atendimento</span>
+                    <span className="sm:hidden">Tickets</span>
+                  </button>
+                )}
+
+                {/* Profile Avatar Pill */}
+                <div
+                  className="flex items-center gap-1.5 border border-neutral-850 rounded-full py-1 px-2 sm:py-1.5 sm:px-3.5 bg-neutral-900/60 select-none text-left shrink-0"
+                  title={usuarioLogado.nome}
+                >
+                  {usuarioLogado.fotoPerfil ? (
+                    <img src={usuarioLogado.fotoPerfil} alt={usuarioLogado.nome} className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover border border-neutral-700 shrink-0" />
+                  ) : (
+                    <UserIcon className="w-4 h-4 sm:w-5 sm:h-5 text-neutral-400 shrink-0" />
+                  )}
+                  <span className="text-xs font-bold text-neutral-300 hidden lg:inline-block max-w-[100px] truncate">
+                    {usuarioLogado.nome}
+                  </span>
+                </div>
+
+                {/* Logout Button */}
+                <button
+                  onClick={handleLogout}
+                  className={`flex items-center gap-1 sm:gap-1.5 py-1.5 px-2.5 sm:px-3 bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 rounded-xl transition cursor-pointer text-[10px] sm:text-xs font-black uppercase tracking-wider shrink-0 ${themeClasses.text}`}
+                  title="Sair da Arena"
+                >
+                  <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span>Sair</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* MAIN BODY AREA */}
+          <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full animate-fade-in">
+            {usuarioLogado.tipo === 'aluno' ? (
+              // RENDER ALUNO CORE COMPONENT
+               <AlunoArea
+                 user={usuarioLogado}
+                 alunos={alunos}
+                 provasEnviadas={provasEnviadas}
+                 noticias={noticias}
+                 videos={videos}
+                 certificados={certificados}
+                 contratosOficiais={contratosOficiais}
+                 aceitesContratos={contratoAceites}
+                 studentDocuments={studentDocuments}
+                 onSaveDocument={handleSaveDocument}
+                 onDeleteDocument={handleDeleteDocument}
+                 onApproveDocument={handleApproveDocument}
+                 onRejectDocument={handleRejectDocument}
+                 onRequestDocument={handleRequestDocument}
+                 notificacoes={notificacoes}
+                 carouselFotos={carouselFotos}
+                 carouselPaginas={carouselPaginas}
+                 onSolicitarCheckin={handleSolicitarCheckin}
+                 onSubmitProvaRespostas={handleSubmitProvaRespostas}
+                 onOpenParabensModal={handleOpenParabensModal}
+                 trainingSchedules={trainingSchedules}
+                 checkinsPendentes={checkinsPendentes}
+                 checkinsConfirmados={checkinsConfirmados}
+                 themeClasses={themeClasses}
+                 publicidades={publicidades}
+                 justificativasFaltas={justificativasFaltas}
+                 onAddJustificativa={handleJustificarFalta}
+                 onSaveProfile={handleSaveAdminProfile}
+                 usuarios={usuarios}
+                 publicidadePosicao={publicidadePosicao}
+                 onOpenAiCentral={() => setShowInternalAiCentral(true)}
+                 liveStreams={liveStreams}
+                 onUpdateLiveStreams={handleUpdateLiveStreams}
+                 turmas={turmas}
+                 confrontoCampeonatos={confrontoCampeonatos}
+                 onAddNotification={(texto, para) => {
+                   const newNotif: Notification = {
+                     id: `notif-${Date.now()}-${Math.random()}`,
+                     texto,
+                     data: getSaoPauloDateInfo().dateStr,
+                     para,
+                     de: usuarioLogado?.nome || 'Administrador',
+                   };
+                   setNotificacoes((prev) => [newNotif, ...prev]);
+                 }}
+                 onRemoverNotificacao={handleRemoverNotificacao}
+                 onAtualizarNotificacao={handleAtualizarNotificacao}
+                 onRemoverVariasNotificacoes={handleRemoverVariasNotificacoes}
+               />
+            ) : (
+              // RENDER ADMIN/PROFESSOR TABS STRUCTURE
+              <div className="space-y-6">
+                {/* TABS HEADER ADMIN - UNIVERSAL HAMBURGER BUTTON */}
+                <div className="sticky top-[64px] z-40 bg-[#0c0c0c] py-2">
+                  <button
+                    onClick={() => setMobileMenuOpen(true)}
+                    className="w-full bg-[#141414] border border-neutral-800 text-white font-bold py-3.5 px-4 rounded-2xl flex items-center justify-between shadow-lg active:scale-[0.98] transition cursor-pointer"
+                  >
+                    <Menu className="w-5 h-5 text-orange-500 shrink-0" />
+                    <span className="text-sm font-black uppercase tracking-wider text-center flex-1">
+                      {[
+                        { id: 'dashboard', label: 'Dashboard' },
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'centralAtendimento', label: 'Central de Atendimento (Suporte IA & Protocolos)' }] : []),
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'centralPublicidade', label: 'Central de Publicidade Patrocinada' }] : []),
+                        ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' ? [{ id: 'comunicacaoRetencao', label: 'Comunicação & Notificações' }] : []),
+                        ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' ? [{ id: 'centralDocumentos', label: 'Central de Documentos do Aluno' }] : []),
+                        ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' ? [{ id: 'filaTarefas', label: 'Fila de Tarefas Operacionais' }] : []),
+                        { id: 'calendarioCompleto', label: 'Calendário Geral da Academia' },
+                        ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' ? [{ id: 'registroPresenca', label: 'Registro de Presença' }] : []),
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'placar', label: 'Placar e Cronômetro (CBJJ)' }] : []),
+                        { id: 'checkin', label: 'Check-in' },
+                        { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas' },
+                        { id: 'provas', label: 'Provas & Avaliações' },
+                        { id: 'videos', label: 'VÍDEO AULAS / AO VIVO' },
+                        { id: 'certificados', label: 'Certificados e Contratos' },
+                        ...(usuarioLogado?.tipo === 'admin'
+                          ? [{ id: 'carteirinhaAdmin', label: 'Gestão das Carteiras Virtuais' }]
+                          : [{ id: 'minhaCarteirinha', label: 'Carteira Digital' }]),
+                        ...((usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' || usuarioLogado?.tipo === 'instrutor')
+                          ? [{ id: 'agenda', label: 'AGENDA / AULAS EXPERIMENTAIS' }]
+                          : []),
+                        { id: 'professores', label: 'Mestres & Instrutores' },
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'evolucaoEmpresarial', label: 'Governança & Evolução (Plano Mestre)' }] : []),
+                        ...(isConfrontoAdmin ? [{ id: 'confrontoAdmin', label: 'Administração CAMPEONATOS / INSCRIÇÕES' }] : []),
+                      ].find((t) => t.id === activeAdminTab)?.label || 'Dashboard'}
+                    </span>
+                    <div className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* USER WELCOME HEADER BLOCK (O Bloco Geral) */}
+                {renderAdminProfileWelcomeBlock()}
+
+                {/* EXCLUSIVE ADMIN PROMINENT BUTTONS FOR CENTRAL DE ATENDIMENTO, PUBLICIDADE, COMUNICAÇÃO & RETENÇÃO, REGISTRO DE PRESENÇA, GAMIFICAÇÃO */}
+                {(usuarioLogado.tipo === 'admin' || usuarioLogado.tipo === 'professor') && activeAdminTab === 'dashboard' && (
+                  <div className="pt-2 space-y-3">
+                    {/* BOTÃO CENTRAL DE TOGGLE DOS ATALHOS */}
+                    <div className="flex flex-col items-center justify-center py-2">
+                      <button
+                        id="btn-toggle-admin-shortcuts"
+                        onClick={() => setShowAdminShortcuts((prev) => !prev)}
+                        aria-expanded={showAdminShortcuts}
+                        className={`group relative py-3.5 px-6 sm:px-8 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-3 transition-all duration-300 transform active:scale-95 cursor-pointer border ${
+                          showAdminShortcuts
+                            ? 'bg-[#181818] hover:bg-[#222222] text-neutral-300 border-neutral-700 shadow-lg'
+                            : 'bg-gradient-to-r from-orange-600 via-amber-600 to-orange-500 hover:from-orange-500 hover:to-amber-500 text-white border-orange-400/40 shadow-[0_0_30px_rgba(249,115,22,0.35)] hover:shadow-[0_0_40px_rgba(249,115,22,0.55)] scale-[1.01]'
+                        }`}
+                        title={showAdminShortcuts ? 'Ocultar painel de atalhos e centrais' : 'Exibir painel de atalhos e centrais'}
+                      >
+                        <span className="flex items-center gap-2">
+                          {showAdminShortcuts ? (
+                            <SlidersHorizontal className="w-4 h-4 text-orange-400" />
+                          ) : (
+                            <Sparkles className="w-4 h-4 text-white animate-pulse" />
+                          )}
+                          <span>{showAdminShortcuts ? 'Ocultar Atalhos & Centrais' : 'Exibir Atalhos & Centrais de Gestão'}</span>
+                        </span>
+
+                        <span
+                          className={`text-[10px] px-2.5 py-0.5 rounded-full font-extrabold uppercase tracking-tight transition-colors ${
+                            showAdminShortcuts
+                              ? 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                              : 'bg-black/30 text-white/95 border border-white/20'
+                          }`}
+                        >
+                          {usuarioLogado.tipo === 'admin' ? '7 Ações Rápidas' : '5 Ações Rápidas'}
+                        </span>
+
+                        {showAdminShortcuts ? (
+                          <ChevronUp className="w-4 h-4 text-neutral-400 group-hover:-translate-y-0.5 transition-transform" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-white group-hover:translate-y-0.5 transition-transform" />
+                        )}
+                      </button>
+                    </div>
+
+                    {/* BLOCO DE ATALHOS COLAPSÁVEL */}
+                    {showAdminShortcuts && (
+                      <div className="space-y-3 animate-fade-in pt-1">
+                        <button
+                          onClick={() => setActiveAdminTab('comunicacaoRetencao')}
+                          className="w-full py-4 px-6 rounded-2xl border-2 border-amber-500/80 bg-gradient-to-r from-amber-950/40 via-orange-950/30 to-red-950/40 hover:from-amber-900/50 hover:to-orange-900/50 text-amber-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(245,158,11,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
+                        >
+                          <Bell className="w-5 h-5 text-amber-400 animate-pulse" />
+                          <span>COMUNICAÇÃO & NOTIFICAÇÕES (CAMPANHAS & RETENÇÃO)</span>
+                        </button>
+
+                        {/* GAMIFICAÇÃO, METAS & CONQUISTAS */}
+                        <button
+                          onClick={() => setActiveAdminTab('gamificacao')}
+                          className="w-full py-4 px-6 rounded-2xl border-2 border-orange-500/80 bg-gradient-to-r from-orange-950/40 via-amber-950/30 to-red-950/40 hover:from-orange-900/50 hover:to-amber-900/50 text-orange-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(249,115,22,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
+                        >
+                          <Zap className="w-5 h-5 text-orange-400 animate-pulse" />
+                          <span>GAMIFICAÇÃO, METAS & CONQUISTAS</span>
+                        </button>
+
+                        {/* BLOCO 2 OPERAÇÃO SHORTCUTS */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <button
+                            onClick={() => setActiveAdminTab('centralDocumentos')}
+                            className="w-full py-3.5 px-4 rounded-2xl border border-blue-500/50 bg-[#0d1624] hover:bg-[#121f33] text-blue-400 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(59,130,246,0.15)] transition-all transform active:scale-[0.99] cursor-pointer"
+                          >
+                            <FolderOpen className="w-4 h-4 text-blue-400" />
+                            <span>Central de Documentos</span>
+                          </button>
+
+                          <button
+                            onClick={() => setActiveAdminTab('filaTarefas')}
+                            className="w-full py-3.5 px-4 rounded-2xl border border-indigo-500/50 bg-[#121124] hover:bg-[#1a1836] text-indigo-400 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(99,102,241,0.15)] transition-all transform active:scale-[0.99] cursor-pointer"
+                          >
+                            <CheckSquare className="w-4 h-4 text-indigo-400" />
+                            <span>Fila de Tarefas</span>
+                          </button>
+
+                          <button
+                            onClick={() => setActiveAdminTab('calendarioCompleto')}
+                            className="w-full py-3.5 px-4 rounded-2xl border border-purple-500/50 bg-[#1a0e24] hover:bg-[#251433] text-purple-400 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(168,85,247,0.15)] transition-all transform active:scale-[0.99] cursor-pointer"
+                          >
+                            <Calendar className="w-4 h-4 text-purple-400" />
+                            <span>Calendário Geral</span>
+                          </button>
+                        </div>
+
+                        {usuarioLogado.tipo === 'admin' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <button
+                              onClick={() => setActiveAdminTab('centralAtendimento')}
+                              className="w-full py-4 px-6 rounded-2xl border-2 border-orange-500 bg-[#16120e] hover:bg-[#201810] text-orange-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(249,115,22,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
+                            >
+                              <Bot className="w-5 h-5 text-orange-500 animate-pulse" />
+                              <span>CENTRAL DE ATENDIMENTO (SUPORTE IA)</span>
+                            </button>
+
+                            <button
+                              onClick={() => setActiveAdminTab('centralPublicidade')}
+                              className="w-full py-4 px-6 rounded-2xl border-2 border-amber-500 bg-[#19150d] hover:bg-[#221c10] text-amber-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(245,158,11,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
+                            >
+                              <Megaphone className="w-5 h-5 text-amber-500" />
+                              <span>CENTRAL DE PUBLICIDADE PATROCINADA</span>
+                            </button>
+                          </div>
+                        )}
+
+                        <button
+                          onClick={() => setActiveAdminTab('registroPresenca')}
+                          className="w-full py-4 px-6 rounded-2xl border-2 border-emerald-500 bg-[#0f1f15] hover:bg-[#14281c] text-emerald-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(16,185,129,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
+                        >
+                          <ScanLine className="w-5 h-5 text-emerald-400 animate-pulse" />
+                          <span>REGISTRO DE PRESENÇA</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* MOBILE FULLSCREEN OVERLAY MENU */}
+                {mobileMenuOpen && (
+                  <div className="fixed inset-0 bg-black/95 backdrop-blur-xl z-[9999] flex flex-col justify-start p-6 overflow-y-auto animate-fade-in text-left">
+                    <div className="flex items-center justify-between border-b border-neutral-900 pb-4 mb-6">
+                      <div className="flex items-center gap-2">
+                        <Shield className="w-5 h-5 text-orange-500" />
+                        <span className="font-black text-white text-xs sm:text-sm tracking-widest uppercase">MÓDULO ARENA DO COMPETIDOR</span>
+                      </div>
+                      <button
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={`py-1.5 px-3 bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1 ${themeClasses.text}`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Fechar</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-w-lg mx-auto w-full pt-4 pb-12">
+                      {usuarioLogado?.tipo === 'admin' && (
+                        <>
+                          <button
+                            onClick={() => {
+                              setActiveAdminTab('centralAtendimento');
+                              setMobileMenuOpen(false);
+                            }}
+                            className="col-span-2 sm:col-span-3 flex items-center justify-center p-4 rounded-2xl border border-orange-500/40 bg-gradient-to-r from-orange-500/10 to-red-500/10 hover:bg-orange-500/20 text-orange-400 font-extrabold text-xs uppercase tracking-wider gap-2 shadow-lg transition active:scale-95 cursor-pointer"
+                          >
+                            <Bot className="w-5 h-5 text-orange-500 animate-pulse" />
+                            <span>Central de Atendimento (Suporte IA & Protocolos)</span>
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              setActiveAdminTab('centralPublicidade');
+                              setMobileMenuOpen(false);
+                            }}
+                            className="col-span-2 sm:col-span-3 flex items-center justify-center p-4 rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-500/10 to-orange-500/10 hover:bg-amber-500/20 text-amber-400 font-extrabold text-xs uppercase tracking-wider gap-2 shadow-lg transition active:scale-95 cursor-pointer"
+                          >
+                            <Megaphone className="w-5 h-5 text-amber-500" />
+                            <span>Central de Publicidade Patrocinada</span>
+                          </button>
+                        </>
+                      )}
+
+                      {(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor') && (
+                        <button
+                          onClick={() => {
+                            setActiveAdminTab('registroPresenca');
+                            setMobileMenuOpen(false);
+                          }}
+                          className="col-span-2 sm:col-span-3 flex items-center justify-center p-4 rounded-2xl border border-emerald-500/40 bg-gradient-to-r from-emerald-500/10 to-teal-500/10 hover:bg-emerald-500/20 text-emerald-400 font-extrabold text-xs uppercase tracking-wider gap-2 shadow-lg transition active:scale-95 cursor-pointer"
+                        >
+                          <ScanLine className="w-5 h-5 text-emerald-400 animate-pulse" />
+                          <span>REGISTRO DE PRESENÇA</span>
+                        </button>
+                      )}
+
+                      {[
+                        { id: 'dashboard', label: 'Dashboard', icon: Grid },
+                        { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas', icon: Zap },
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'placar', label: 'Placar e Cronômetro (CBJJ)', icon: Timer }] : []),
+                        { id: 'checkin', label: 'Check-in', icon: Clock },
+                        { id: 'provas', label: 'Provas & Avaliações', icon: BookOpen },
+                        { id: 'videos', label: 'VÍDEO AULAS / AO VIVO', icon: PlayCircle },
+                        { id: 'certificados', label: 'Certificados e Contratos', icon: FileText },
+                        ...(usuarioLogado?.tipo === 'admin'
+                          ? [{ id: 'carteirinhaAdmin', label: 'Gestão de Carteiras', icon: CreditCard }]
+                          : [{ id: 'minhaCarteirinha', label: 'Carteira Digital', icon: Wallet }]),
+                        ...((usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' || usuarioLogado?.tipo === 'instrutor')
+                          ? [{ id: 'agenda', label: 'AGENDA / AULAS EXPERIMENTAIS', icon: Calendar }]
+                          : []),
+                        ...(usuarioLogado.tipo !== 'aluno' ? [{ id: 'professores', label: 'Mestres & Instrutores', icon: Users }] : []),
+                        ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor'
+                          ? [
+                              { id: 'comunicacaoRetencao', label: 'Comunicação & Notificações', icon: Bell },
+                              { id: 'centralDocumentos', label: 'Documentos do Aluno', icon: FolderOpen },
+                              { id: 'filaTarefas', label: 'Fila de Tarefas', icon: CheckSquare },
+                            ]
+                          : []),
+                        { id: 'calendarioCompleto', label: 'Calendário Geral', icon: Calendar },
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'evolucaoEmpresarial', label: 'Governança & Evolução', icon: ShieldCheck }] : []),
+                        ...(isConfrontoAdmin ? [{ id: 'confrontoAdmin', label: 'Admin CAMPEONATOS / INSCRIÇÕES', icon: Trophy }] : []),
+                      ].map((tab) => {
+                        const Icon = tab.icon;
+                        const active = activeAdminTab === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            onClick={() => {
+                              if (tab.id === 'placar') {
+                                window.open('https://arenadocompetidor.ai.studio', '_blank', 'noopener,noreferrer');
+                              } else {
+                                setActiveAdminTab(tab.id);
+                              }
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`flex flex-col items-center justify-center p-5 rounded-2xl border transition-all text-center gap-2.5 group active:scale-95 cursor-pointer ${
+                              active
+                                ? 'bg-gradient-to-br from-orange-500 to-red-600 border-transparent text-white shadow-lg shadow-orange-500/25'
+                                : 'bg-neutral-900/40 border-neutral-850 hover:border-neutral-750 text-neutral-300 hover:text-white hover:bg-neutral-900'
+                            }`}
+                          >
+                            <div className={`p-3 rounded-xl transition ${active ? 'bg-white/10' : 'bg-[#1a1a1a] group-hover:bg-[#222]'}`}>
+                              <Icon className="w-5 h-5 text-orange-500 group-hover:scale-110 transition-transform" />
+                            </div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider">{tab.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="animate-fade-in">{renderAdminPane()}</div>
+              </div>
+            )}
+          </main>
+
+          <footer className="w-full py-8 mt-auto border-t border-neutral-900/60 text-center text-xs text-neutral-500 leading-relaxed font-sans bg-[#0c0c0c]">
+            <p className="font-medium text-neutral-400">Desenvolvido e Elaborado por:</p>
+            <p className="font-extrabold text-orange-500 text-sm tracking-wide">YURI CRUZ ©</p>
+            <p className="text-[10px] uppercase font-bold tracking-widest text-neutral-600 mt-1">Versão Atualizada 2026</p>
+          </footer>
+        </div>
+        )
+      ) : (
+        <LoginScreen
+          usuarios={usuarios}
+          alunos={alunos}
+          logoApp={logoApp}
+          turmas={turmas}
+          onLoginSuccess={handleLoginSuccess}
+          onRegister={handleRegister}
+          onMandatoryPasswordChange={handleMandatoryPasswordChange}
+          onSubmitRecuperacao={handleSubmitRecuperacao}
+          onOpenConfronto={() => setCurrentModule('confronto')}
+          activeTheme={themeKey || 'emerald'}
+          onRegisterAcceptance={handleRegisterContractAcceptance}
+          contratosOficiais={contratosOficiais}
+          onAgendarExperimental={handleAgendarExperimental}
+        />
+      )}
+
+      {/* MODAL ENVIAR PARABENS */}
+      {showParabensModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
+            <button
+              onClick={() => setShowParabensModal(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-yellow-500 mb-6 pb-2 border-b border-neutral-900">
+              <Cake className="w-6 h-6" />
+              <h2 className="text-xl font-bold text-white">Enviar Parabéns de Aniversário</h2>
+            </div>
+
+            <form onSubmit={handleEnviarParabens} className="space-y-4">
+              <div className="space-y-1">
+                <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">Escreva sua Mensagem</label>
+                <textarea
+                  rows={4}
+                  placeholder="Escreva algo inspirador para incentivar o guerreiro!"
+                  value={parabensMensagem}
+                  onChange={(e) => setParabensMensagem(e.target.value)}
+                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-4 text-xs focus:border-orange-500 outline-none transition min-h-[100px]"
+                />
+              </div>
+
+              <div className="flex gap-3 pt-4 border-t border-neutral-900">
+                <button
+                  type="button"
+                  onClick={() => setShowParabensModal(false)}
+                  className="flex-1 border border-neutral-800 text-neutral-400 py-3 rounded-xl hover:text-white hover:border-neutral-700 transition font-semibold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 bg-yellow-500 hover:bg-yellow-600 text-black font-extrabold py-3 rounded-xl transition cursor-pointer"
+                >
+                  🎂 Enviar Parabéns
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PARABENS USUARIO (BIRTHDAY CONGRATS) */}
+      {showUserBirthdayCongrats && (
+        <div className="fixed inset-0 bg-black/90 backdrop-blur-md z-[1200] flex items-center justify-center p-4 overflow-hidden">
+          <BirthdayConfetti />
+          <div className="bg-[#141414] rounded-3xl p-8 max-w-md w-full border border-yellow-500/40 shadow-2xl relative z-[1210] animate-scale-in text-center overflow-hidden">
+            <div className="absolute -top-10 -left-10 w-24 h-24 bg-yellow-500/10 rounded-full blur-2xl" />
+            <div className="absolute -bottom-10 -right-10 w-24 h-24 bg-orange-500/10 rounded-full blur-2xl" />
+            
+            <button
+              onClick={() => setShowUserBirthdayCongrats(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col items-center">
+              <span className="text-6xl animate-bounce mb-4">🎂</span>
+              <div className="inline-block px-3 py-1 bg-yellow-500/10 text-yellow-500 rounded-full text-[10px] font-black uppercase tracking-widest mb-3">
+                Dia de Festa na Arena!
+              </div>
+              <h2 className="text-2xl font-black text-white tracking-tight mb-2">
+                Feliz Aniversário, <span className="text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-orange-500">{usuarioLogado?.nome.split(' ')[0]}</span>! 🎉
+              </h2>
+              <p className="text-neutral-300 text-sm leading-relaxed mb-6">
+                Hoje a nossa família celebra a sua vida! Que o seu novo ciclo seja repleto de conquistas, saúde, paz, e muitos treinos de Jiu-Jitsu. 
+                <br /><br />
+                A equipe <span className="text-orange-500 font-bold">ACBJJ PRO</span> se orgulha de ter você conosco nos tatames! OSS! 🥋
+              </p>
+
+              <button
+                onClick={() => setShowUserBirthdayCongrats(false)}
+                className="w-full bg-gradient-to-r from-yellow-500 to-orange-600 hover:brightness-110 text-black font-extrabold py-3.5 px-6 rounded-xl transition cursor-pointer shadow-lg shadow-yellow-500/20 active:scale-95"
+              >
+                Muito Obrigado! OSS
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL SINO NOTIFICACOES PARA ADM/PROFESSOR */}
+      {showAdminBellNotificationsModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
+            <button
+              onClick={() => {
+                setShowAdminBellNotificationsModal(false);
+                setConfirmDeleteNotifId(null);
+                setShowConfirmDeleteAllNotifs(false);
+              }}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-orange-500 mb-6 pb-2 border-b border-neutral-900">
+              <Bell className="w-6 h-6 animate-pulse" />
+              <div>
+                <h2 className="text-xl font-bold text-white">Quadro de Notificações</h2>
+                <p className="text-xs text-neutral-400 mt-0.5">Mensagens direcionadas ao seu perfil</p>
+              </div>
+            </div>
+
+            <div className="space-y-3.5 max-h-[55vh] overflow-y-auto pr-1">
+              {scopedAdminNotifs.length > 0 ? (
+                scopedAdminNotifs.map((n) => (
+                  <div
+                    key={n.id}
+                    className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800 text-left space-y-2 hover:border-neutral-750 transition shadow-sm relative group"
+                  >
+                    <div className="flex justify-between items-start gap-2 flex-wrap">
+                      <span className="text-[10px] text-neutral-500 font-mono">📅 {n.data}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[9px] font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/5 py-0.5 px-2 rounded border border-orange-500/10">
+                          De: {n.de}
+                        </span>
+                        <button
+                          onClick={() => setConfirmDeleteNotifId(confirmDeleteNotifId === n.id ? null : n.id)}
+                          className="text-neutral-500 hover:text-red-400 p-1 rounded-lg transition cursor-pointer hover:bg-red-500/10 flex items-center gap-1"
+                          title="Apagar Notificação"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="text-[10px] font-bold">Apagar</span>
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-xs text-neutral-200 whitespace-pre-wrap leading-relaxed">{n.texto}</p>
+
+                    {confirmDeleteNotifId === n.id && (
+                      <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 mt-2 animate-fade-in">
+                        <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar esta notificação?</p>
+                        <div className="flex gap-2 justify-end">
+                          <button
+                            onClick={() => setConfirmDeleteNotifId(null)}
+                            className="px-2.5 py-1 text-[10px] bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            onClick={() => {
+                              deleteUserNotification(adminUserKey, n.id);
+                              setConfirmDeleteNotifId(null);
+                              setNotifStateVersion((v) => v + 1);
+                            }}
+                            className="px-2.5 py-1 text-[10px] bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-md transition cursor-pointer"
+                          >
+                            Confirmar Exclusão
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <div className="text-center py-10 opacity-50 text-sm text-neutral-400">Sua caixa de notificações está limpa.</div>
+              )}
+            </div>
+
+            {scopedAdminNotifs.length > 0 && (
+              <div className="pt-3 border-t border-neutral-900 mt-4">
+                {showConfirmDeleteAllNotifs ? (
+                  <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 text-left animate-fade-in">
+                    <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar TODAS as suas notificações? Esta ação não pode ser desfeita.</p>
+                    <div className="flex gap-2 justify-end">
+                      <button
+                        onClick={() => setShowConfirmDeleteAllNotifs(false)}
+                        className="px-3 py-1.5 text-xs bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        onClick={() => {
+                          deleteAllUserNotifications(
+                            adminUserKey,
+                            scopedAdminNotifs.map((n) => n.id)
+                          );
+                          setShowConfirmDeleteAllNotifs(false);
+                          setNotifStateVersion((v) => v + 1);
+                        }}
+                        className="px-3 py-1.5 text-xs bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-lg transition cursor-pointer"
+                      >
+                        Sim, Apagar Todas
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setShowConfirmDeleteAllNotifs(true)}
+                    className="w-full flex items-center justify-center gap-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 font-bold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Apagar Todas as Notificações</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              onClick={() => {
+                setShowAdminBellNotificationsModal(false);
+                setConfirmDeleteNotifId(null);
+                setShowConfirmDeleteAllNotifs(false);
+              }}
+              className="mt-4 w-full bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white font-bold py-3 px-4 rounded-xl transition cursor-pointer"
+            >
+              Fechar Notificações
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDITAR PERFIL PESSOAL */}
+      {showProfileModal && (() => {
+        const userBirth = editDataNascimento || usuarioLogado?.dataNascimento || '';
+        const profileUserAge = calculatePersonAge(userBirth);
+        const isProfileUserMinor = profileUserAge < 18 && profileUserAge >= 0;
+        const userCpfValue = editCpf || usuarioLogado?.cpf || '';
+        const isProfileUserEditingWithProvisorio = userCpfValue.trim().toUpperCase().startsWith('INF-') || Boolean(usuarioLogado?.isCpfProvisorio);
+        const isProfileUserMinorProvisorio = isProfileUserMinor && isProfileUserEditingWithProvisorio;
+
+        const isPhoneEqual = Boolean(
+          editWhatsapp && editContatoEmergenciaTelefone && editWhatsapp.replace(/\D/g, '') === editContatoEmergenciaTelefone.replace(/\D/g, '')
+        );
+        const showEmergencyError = !isProfileUserMinorProvisorio && isPhoneEqual;
+
+        return (
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1150] flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-[#141414] rounded-3xl p-6 sm:p-8 max-w-2xl w-full border border-neutral-800 shadow-2xl relative my-auto max-h-[90vh] overflow-y-auto text-left animate-scale-in">
+              <button
+                onClick={() => setShowProfileModal(false)}
+                className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+
+              <div className="flex items-center gap-3 text-orange-500 mb-6 pb-2 border-b border-neutral-900">
+                <UserIcon className="w-6 h-6" />
+                <div>
+                  <h2 className="text-xl font-bold text-white">Editar Cadastro Pessoal</h2>
+                  <p className="text-xs text-neutral-400">
+                    {usuarioLogado?.tipo === 'admin'
+                      ? 'Alterações do Perfil de Administrador/Mestre Geral'
+                      : 'Apenas dados autorizados podem ser editados'}
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveUserProfile} className="space-y-4 text-xs">
+                {usuarioLogado?.tipo !== 'admin' && (
+                  <div className="bg-neutral-900/60 p-3 rounded-xl border border-neutral-800 text-[11px] text-neutral-400 flex items-center gap-2">
+                    <span>🔒 Nome Completo, CPF, Data de Nascimento, Faixa e Cargo são protegidos pela Administração.</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Nome Completo</label>
+                    <input
+                      type="text"
+                      required
+                      disabled={usuarioLogado?.tipo !== 'admin'}
+                      value={editNome}
+                      onChange={(e) => setEditNome(e.target.value.toUpperCase())}
+                      className={`w-full text-white border border-neutral-800 rounded-xl py-2.5 px-3 outline-none font-semibold uppercase ${
+                        usuarioLogado?.tipo === 'admin'
+                          ? 'bg-[#1a1a1a] focus:border-orange-500'
+                          : 'bg-[#151515] text-neutral-400 cursor-not-allowed opacity-75'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">WhatsApp / Celular</label>
+                    <input
+                      type="text"
+                      required
+                      value={editWhatsapp}
+                      onChange={(e) => {
+                        const newPhone = maskPhone(e.target.value);
+                        setEditWhatsapp(newPhone);
+                        if (isProfileUserMinorProvisorio) {
+                          setEditContatoEmergenciaTelefone(newPhone);
+                        }
+                      }}
+                      placeholder="(98) 99999-9999"
+                      className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none font-mono ${
+                        showEmergencyError ? 'border-red-500 bg-red-500/10' : 'border-neutral-800'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Email de Acesso</label>
+                    <input
+                      type="email"
+                      required
+                      value={editEmail}
+                      onChange={(e) => setEditEmail(e.target.value)}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Senha de Acesso</label>
+                    <input
+                      type="text"
+                      required
+                      value={editSenha}
+                      onChange={(e) => setEditSenha(e.target.value)}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-1">
+                    {(() => {
+                      const isUserAdmin = usuarioLogado?.tipo === 'admin' || usuarioLogado?.id === 349 || String(usuarioLogado?.id) === '349' || usuarioLogado?.email === 'admin@admin.com';
+                      return (
+                        <>
+                          <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                            CPF {isUserAdmin && <span className="text-orange-400 font-normal lowercase">(identificador especial)</span>}
+                          </label>
+                          <input
+                            type="text"
+                            disabled={!isUserAdmin}
+                            value={editCpf}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (isUserAdmin) {
+                                setEditCpf(val.trim());
+                              } else {
+                                setEditCpf(maskCPF(val));
+                              }
+                            }}
+                            placeholder={isUserAdmin ? '00000000000' : '000.000.000-00'}
+                            className={`w-full text-white border border-neutral-800 rounded-xl py-2.5 px-3 outline-none font-mono ${
+                              isUserAdmin
+                                ? 'bg-[#1a1a1a] focus:border-orange-500'
+                                : 'bg-[#151515] text-neutral-400 cursor-not-allowed opacity-75'
+                            }`}
+                          />
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Data de Nascimento</label>
+                    <input
+                      type="date"
+                      disabled={usuarioLogado?.tipo !== 'admin'}
+                      value={editDataNascimento}
+                      onChange={(e) => setEditDataNascimento(e.target.value)}
+                      className={`w-full text-white border border-neutral-800 rounded-xl py-2.5 px-3 outline-none ${
+                        usuarioLogado?.tipo === 'admin'
+                          ? 'bg-[#1a1a1a] focus:border-orange-500'
+                          : 'bg-[#151515] text-neutral-400 cursor-not-allowed opacity-75'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Graduação (Faixa)</label>
+                    <select
+                      disabled={usuarioLogado?.tipo !== 'admin'}
+                      value={editFaixa}
+                      onChange={(e) => setEditFaixa(e.target.value)}
+                      className={`w-full border border-neutral-800 rounded-xl py-2.5 px-3 outline-none ${
+                        usuarioLogado?.tipo === 'admin'
+                          ? 'bg-[#1a1a1a] text-white focus:border-orange-500 cursor-pointer'
+                          : 'bg-[#151515] text-neutral-400 cursor-not-allowed opacity-75'
+                      }`}
+                    >
+                      <option value="Faixa Branca">Faixa Branca</option>
+                      <option value="Faixa Cinza">Faixa Cinza</option>
+                      <option value="Faixa Amarela">Faixa Amarela</option>
+                      <option value="Faixa Laranja">Faixa Laranja</option>
+                      <option value="Faixa Verde">Faixa Verde</option>
+                      <option value="Faixa Azul">Faixa Azul</option>
+                      <option value="Faixa Roxa">Faixa Roxa</option>
+                      <option value="Faixa Marrom">Faixa Marrom</option>
+                      <option value="Faixa Preta">Faixa Preta</option>
+                      <option value="Faixa Preta-Vermelha">Faixa Preta-Vermelha</option>
+                      <option value="Faixa Vermelha-Branca">Faixa Vermelha-Branca</option>
+                      <option value="Faixa Vermelha">Faixa Vermelha</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Endereço Residencial</label>
+                    <input
+                      type="text"
+                      placeholder="Rua, número, bairro, cidade"
+                      value={editEndereco}
+                      onChange={(e) => setEditEndereco(e.target.value)}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1 sm:col-span-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Tipo Sanguíneo</label>
+                    <input
+                      type="text"
+                      placeholder="Ex: AB+, O-"
+                      value={editTipoSangue}
+                      onChange={(e) => setEditTipoSangue(e.target.value)}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Alergias / Observações Médicas</label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Sem alergias"
+                    value={editAlergico}
+                    onChange={(e) => setEditAlergico(e.target.value)}
+                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                      Contato de Emergência (Nome) {isProfileUserMinor && !isProfileUserEditingWithProvisorio ? '*' : ''}
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="NOME DO CONTATO"
+                      value={editContatoEmergenciaNome}
+                      onChange={(e) => setEditContatoEmergenciaNome(e.target.value.toUpperCase())}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none uppercase font-semibold"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                      Contato de Emergência (Telefone) {isProfileUserMinor && !isProfileUserEditingWithProvisorio ? '*' : ''}
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="(98) 99999-9999"
+                      value={editContatoEmergenciaTelefone}
+                      onChange={(e) => {
+                        const newPhone = maskPhone(e.target.value);
+                        setEditContatoEmergenciaTelefone(newPhone);
+                        if (isProfileUserMinorProvisorio) {
+                          setEditWhatsapp(newPhone);
+                        }
+                      }}
+                      className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none font-mono ${
+                        showEmergencyError ? 'border-red-500 bg-red-500/10' : 'border-neutral-800'
+                      }`}
+                    />
+                    {showEmergencyError && (
+                      <p className="text-[11px] text-red-500 font-bold mt-1.5 bg-red-500/10 border border-red-500/30 p-2 rounded-lg leading-snug">
+                        Atenção! O número de emergência não pode ser igual ao número do WhatsApp. Informe um contato de emergência diferente.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Foto de Perfil</label>
+                <div className="flex items-center gap-3 bg-[#1a1a1a] p-2.5 rounded-xl border border-neutral-800">
+                  {editFotoBase64 ? (
+                    <img src={editFotoBase64} alt="Avatar" className="w-10 h-10 rounded-lg object-cover border border-neutral-700 shrink-0" />
+                  ) : (
+                    <div className="w-10 h-10 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-[8px] text-neutral-500 shrink-0 font-bold uppercase">Sem Foto</div>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                          if (event.target?.result) {
+                            setEditFotoBase64(event.target.result as string);
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }
+                    }}
+                    className="flex-1 text-[10px] text-neutral-400 focus:outline-none file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[9px] file:bg-orange-500 file:text-white cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-4 border-t border-neutral-900">
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(false)}
+                  className="px-5 py-3 border border-neutral-800 text-neutral-400 hover:text-white rounded-xl transition font-semibold text-xs cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-3 px-6 rounded-xl transition shadow-lg shadow-orange-500/15 cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+                >
+                  <span>Salvar Alterações do Perfil</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ); })()}
+
+      {alertQueue.length > 0 && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
+            <h3 className={`text-lg font-bold mb-2 flex items-center gap-2 ${getThemeClasses().text}`}>
+              <AlertCircle className="w-5 h-5 animate-pulse" />
+              Arena do Competidor
+            </h3>
+            <p className="text-neutral-300 text-xs leading-relaxed mb-6 whitespace-pre-wrap">
+              {alertQueue[0].message}
+            </p>
+            <div className="flex justify-end">
+              <button
+                onClick={() => setAlertQueue((prev) => prev.slice(1))}
+                className={`${getThemeClasses().bgBtn} ${getThemeClasses().shadow} hover:brightness-110 text-white font-extrabold text-xs py-2 px-5 rounded-xl shadow-lg transition cursor-pointer`}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showInternalAiCentral && (
+        <AiCentralModal
+          onClose={() => setShowInternalAiCentral(false)}
+          currentUser={usuarioLogado}
+        />
+      )}
+
+      {showGlobalSearchModal && usuarioLogado && (
+        <GlobalSearchModal
+          isOpen={showGlobalSearchModal}
+          onClose={() => setShowGlobalSearchModal(false)}
+          currentUser={usuarioLogado}
+          alunos={alunos}
+          professores={professores}
+          turmas={turmas}
+          contratosOficiais={contratosOficiais}
+          aulasExperimentais={aulasExperimentais}
+          studentDocuments={studentDocuments}
+          operationalTasks={operationalTasks}
+          customCalendarEvents={customCalendarEvents}
+          confrontoCampeonatos={confrontoCampeonatos}
+          onNavigateToTab={(tabKey, subTabKey) => {
+            setActiveAdminTab(tabKey);
+            if (subTabKey && tabKey === 'professores') {
+              setProfessoresSubTab(subTabKey as any);
+            }
+          }}
+        />
+      )}
+
+      {publicVerificationCode && (
+        <PublicCardVerificationModal
+          code={publicVerificationCode}
+          onClose={() => {
+            setPublicVerificationCode(null);
+            if (typeof window !== 'undefined' && window.history) {
+              window.history.replaceState({}, '', '/');
+            }
+          }}
+          usuarios={usuarios}
+          alunos={alunos}
+          currentUser={usuarioLogado}
+        />
+      )}
+    </div>
+  );
+}

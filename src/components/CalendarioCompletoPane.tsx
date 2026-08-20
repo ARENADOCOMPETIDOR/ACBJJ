@@ -1,0 +1,897 @@
+import React, { useState, useMemo } from 'react';
+import {
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Filter,
+  Clock,
+  User,
+  Users,
+  Award,
+  Cake,
+  CheckSquare,
+  Trophy,
+  Sparkles,
+  MapPin,
+  X,
+  List,
+  Grid,
+  Eye,
+  Trash2,
+  CalendarCheck,
+  AlertCircle
+} from 'lucide-react';
+import {
+  User as UserType,
+  Student,
+  Professor,
+  ClassUnit,
+  TrainingSchedule,
+  AulaExperimental,
+  OperationalTask,
+  CalendarEventItem,
+  TipoEventoCalendario,
+  Campeonato
+} from '../types';
+
+interface CalendarioCompletoPaneProps {
+  currentUser: UserType;
+  turmas?: ClassUnit[];
+  trainingSchedules?: TrainingSchedule[];
+  professores?: Professor[];
+  alunos?: Student[];
+  aulasExperimentais?: AulaExperimental[];
+  tasks?: OperationalTask[];
+  campeonatos?: Campeonato[];
+  customEvents?: CalendarEventItem[];
+  onSaveCustomEvent?: (event: CalendarEventItem) => void;
+  onDeleteCustomEvent?: (eventId: string) => void;
+  onNavigateToTab?: (tabKey: string, subTabKey?: string, targetEntityId?: string | number) => void;
+  themeKey?: string;
+}
+
+const DIAS_SEMANA_MAP: Record<number, string> = {
+  0: 'Domingo',
+  1: 'Segunda',
+  2: 'Terça',
+  3: 'Quarta',
+  4: 'Quinta',
+  5: 'Sexta',
+  6: 'Sábado',
+};
+
+const CATEGORIAS_EVENTOS: { key: TipoEventoCalendario | 'todos'; label: string; color: string }[] = [
+  { key: 'todos', label: 'Todos os Eventos', color: 'neutral' },
+  { key: 'aula_regular', label: 'Treinos & Turmas', color: 'emerald' },
+  { key: 'aula_experimental', label: 'Aulas Experimentais', color: 'amber' },
+  { key: 'aniversariante', label: 'Aniversários', color: 'pink' },
+  { key: 'tarefa', label: 'Prazos de Tarefas', color: 'blue' },
+  { key: 'prova_avaliacao', label: 'Avaliações & Provas', color: 'purple' },
+  { key: 'campeonato', label: 'Campeonatos', color: 'orange' },
+  { key: 'seminario', label: 'Seminários & Eventos', color: 'red' },
+];
+
+export default function CalendarioCompletoPane({
+  currentUser,
+  turmas = [],
+  trainingSchedules = [],
+  professores = [],
+  alunos = [],
+  aulasExperimentais = [],
+  tasks = [],
+  campeonatos = [],
+  customEvents = [],
+  onSaveCustomEvent = () => {},
+  onDeleteCustomEvent = () => {},
+  onNavigateToTab = () => {},
+  themeKey = 'orange',
+}: CalendarioCompletoPaneProps) {
+  const isAdmin = currentUser.tipo === 'admin';
+  const isProfessor = currentUser.tipo === 'professor' || currentUser.tipo === 'instrutor';
+  const isStaff = isAdmin || isProfessor;
+
+  // Current calendar navigation date
+  const [currentDate, setCurrentDate] = useState(() => new Date());
+
+  // View Mode: 'mes' | 'semana' | 'agenda'
+  const [calendarView, setCalendarView] = useState<'mes' | 'semana' | 'agenda'>('mes');
+
+  // Filters
+  const [eventTypeFilter, setEventTypeFilter] = useState<string>('todos');
+  const [turmaFilter, setTurmaFilter] = useState<string>('todos');
+  const [professorFilter, setProfessorFilter] = useState<string>('todos');
+
+  // Selected Day Details Modal
+  const [selectedDayDetails, setSelectedDayDetails] = useState<string | null>(null);
+
+  // New Custom Event Modal
+  const [showNewEventModal, setShowNewEventModal] = useState<boolean>(false);
+  const [newEvTitulo, setNewEvTitulo] = useState('');
+  const [newEvDescricao, setNewEvDescricao] = useState('');
+  const [newEvTipo, setNewEvTipo] = useState<TipoEventoCalendario>('seminario');
+  const [newEvDataInicio, setNewEvDataInicio] = useState(() => new Date().toISOString().slice(0, 10));
+  const [newEvHorarioInicio, setNewEvHorarioInicio] = useState('19:00');
+  const [newEvHorarioFim, setNewEvHorarioFim] = useState('21:00');
+  const [newEvLocal, setNewEvLocal] = useState('Dojô Principal - Matriz');
+
+  // Computed Year and Month
+  const currentYear = currentDate.getFullYear();
+  const currentMonth = currentDate.getMonth(); // 0-indexed
+
+  // Navigation handlers
+  const handlePrevMonth = () => {
+    setCurrentDate(new Date(currentYear, currentMonth - 1, 1));
+  };
+
+  const handleNextMonth = () => {
+    setCurrentDate(new Date(currentYear, currentMonth + 1, 1));
+  };
+
+  const handleToday = () => {
+    setCurrentDate(new Date());
+  };
+
+  // Compile all system events into calendar item format
+  const allCompiledEvents = useMemo<CalendarEventItem[]>(() => {
+    const events: CalendarEventItem[] = [];
+
+    // 1. Regular Training Schedules & Classes for the selected month days
+    const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dayDate = new Date(currentYear, currentMonth, day);
+      const dayOfWeekIdx = dayDate.getDay();
+      const dateStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const dayName = DIAS_SEMANA_MAP[dayOfWeekIdx]?.toLowerCase();
+
+      // Check trainingSchedules
+      trainingSchedules.forEach((sch) => {
+        const schDay = sch.diaSemana?.toLowerCase() || '';
+        if (schDay.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && schDay.includes('segunda a sexta'))) {
+          const matchedTurma = turmas.find((t) => t.id === sch.turmaId);
+          const turmaNome = sch.nomeTurma || matchedTurma?.nome || (sch as any).disciplina || 'Jiu-Jitsu';
+          const profNome = sch.professorNome || (sch as any).professor || 'Mestre';
+          const hInicio = (sch as any).horarioInicio || sch.horario?.split('-')?.[0]?.trim() || '19:00';
+          const hFim = (sch as any).horarioFim || sch.horario?.split('-')?.[1]?.trim() || '20:30';
+
+          events.push({
+            id: `sch-${sch.id}-${dateStr}`,
+            titulo: `Treino: ${turmaNome}`,
+            descricao: `Horário: ${hInicio} às ${hFim} • Prof. ${profNome}`,
+            tipo: 'aula_regular',
+            dataInicio: dateStr,
+            horarioInicio: hInicio,
+            horarioFim: hFim,
+            turmaId: sch.turmaId,
+            turmaNome,
+            professorNome: profNome,
+            local: 'Tatame Principal',
+            cor: 'emerald',
+          });
+        }
+      });
+
+      // Also check turmas if trainingSchedules is empty
+      if (trainingSchedules.length === 0) {
+        turmas.forEach((t) => {
+          const tDays = (t.diaSemana || (t as any).dias || '').toLowerCase();
+          const profNome = t.professorNome || (t as any).professor || 'Mestre';
+          if (tDays.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && tDays.includes('seg a sex'))) {
+            events.push({
+              id: `turma-${t.id}-${dateStr}`,
+              titulo: `Treino: ${t.nome}`,
+              descricao: `Horário: ${t.horario || '—'} • Professor: ${profNome}`,
+              tipo: 'aula_regular',
+              dataInicio: dateStr,
+              horarioInicio: t.horario?.split('-')?.[0]?.trim() || '19:00',
+              horarioFim: t.horario?.split('-')?.[1]?.trim() || '20:30',
+              turmaId: t.id,
+              turmaNome: t.nome,
+              professorNome: profNome,
+              cor: 'emerald',
+            });
+          }
+        });
+      }
+
+      // 2. Birthdays for this day
+      const monthStr = String(currentMonth + 1).padStart(2, '0');
+      const dayStr = String(day).padStart(2, '0');
+
+      alunos.forEach((a) => {
+        if (a.dataNascimento) {
+          // Format could be YYYY-MM-DD or DD/MM/YYYY
+          const parts = a.dataNascimento.includes('-') ? a.dataNascimento.split('-') : a.dataNascimento.split('/');
+          let birthMonth = '';
+          let birthDay = '';
+          if (parts.length === 3) {
+            if (parts[0].length === 4) {
+              birthMonth = parts[1];
+              birthDay = parts[2];
+            } else {
+              birthDay = parts[0];
+              birthMonth = parts[1];
+            }
+          }
+          if (birthMonth.padStart(2, '0') === monthStr && birthDay.padStart(2, '0') === dayStr) {
+            events.push({
+              id: `bday-${a.id}-${dateStr}`,
+              titulo: `🎂 Aniversário: ${a.nome}`,
+              descricao: `Aluno da turma ${a.turma || 'Geral'} (${a.faixa || 'Branca'}) comemora aniversário hoje!`,
+              tipo: 'aniversariante',
+              dataInicio: dateStr,
+              alunoId: Number(a.id),
+              alunoNome: a.nome,
+              cor: 'pink',
+            });
+          }
+        }
+      });
+    }
+
+    // 3. Aulas Experimentais
+    aulasExperimentais.forEach((exp) => {
+      if (exp.dataAula) {
+        events.push({
+          id: `exp-${exp.id}`,
+          titulo: `🎯 Experimental: ${exp.nome}`,
+          descricao: `Turma: ${exp.turma} • Horário: ${exp.horario} • WhatsApp: ${exp.whatsapp} (${exp.status})`,
+          tipo: 'aula_experimental',
+          dataInicio: exp.dataAula,
+          horarioInicio: exp.horario?.split('-')?.[0]?.trim(),
+          horarioFim: exp.horario?.split('-')?.[1]?.trim(),
+          turmaNome: exp.turma,
+          status: exp.status,
+          cor: 'amber',
+        });
+      }
+    });
+
+    // 4. Tasks with due dates
+    tasks.forEach((t) => {
+      if (t.dataVencimento) {
+        events.push({
+          id: `task-${t.id}`,
+          titulo: `📌 Tarefa: ${t.titulo}`,
+          descricao: `Prioridade: ${t.prioridade.toUpperCase()} • Responsável: ${t.responsavelNome || 'Equipe'} (${t.status.toUpperCase()})`,
+          tipo: 'tarefa',
+          dataInicio: t.dataVencimento,
+          status: t.status,
+          cor: t.prioridade === 'urgente' ? 'red' : 'blue',
+        });
+      }
+    });
+
+    // 5. Campeonatos
+    campeonatos.forEach((camp) => {
+      if (camp.data) {
+        events.push({
+          id: `camp-${camp.id}`,
+          titulo: `🏆 Campeonato: ${camp.nome}`,
+          descricao: `Local: ${camp.local || 'Arena ACBJJ'} • Status: ${camp.status || 'Confirmado'}`,
+          tipo: 'campeonato',
+          dataInicio: camp.data,
+          local: camp.local,
+          status: camp.status,
+          cor: 'orange',
+        });
+      }
+    });
+
+    // 6. Custom Events
+    customEvents.forEach((ce) => {
+      events.push({
+        ...ce,
+        cor: ce.cor || 'purple',
+      });
+    });
+
+    return events;
+  }, [currentYear, currentMonth, trainingSchedules, turmas, alunos, aulasExperimentais, tasks, campeonatos, customEvents]);
+
+  // Filtered Events
+  const filteredEvents = useMemo(() => {
+    return allCompiledEvents.filter((ev) => {
+      if (eventTypeFilter !== 'todos' && ev.tipo !== eventTypeFilter) return false;
+      if (turmaFilter !== 'todos' && ev.turmaId !== turmaFilter && ev.turmaNome !== turmaFilter) return false;
+      if (professorFilter !== 'todos' && ev.professorNome !== professorFilter) return false;
+      return true;
+    });
+  }, [allCompiledEvents, eventTypeFilter, turmaFilter, professorFilter]);
+
+  // Save new custom event handler
+  const handleSaveNewEvent = () => {
+    if (!newEvTitulo.trim()) {
+      alert('Por favor, informe o título do evento.');
+      return;
+    }
+
+    const eventItem: CalendarEventItem = {
+      id: `custom-ev-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+      titulo: newEvTitulo.trim(),
+      descricao: newEvDescricao.trim() || undefined,
+      tipo: newEvTipo,
+      dataInicio: newEvDataInicio,
+      horarioInicio: newEvHorarioInicio || undefined,
+      horarioFim: newEvHorarioFim || undefined,
+      local: newEvLocal || undefined,
+      criadoPor: currentUser.nome,
+      cor: newEvTipo === 'seminario' ? 'purple' : newEvTipo === 'campeonato' ? 'orange' : 'red',
+    };
+
+    onSaveCustomEvent(eventItem);
+    setShowNewEventModal(false);
+    setNewEvTitulo('');
+    setNewEvDescricao('');
+  };
+
+  // Calendar Month Matrix Generation
+  const calendarGrid = useMemo(() => {
+    const firstDayIndex = new Date(currentYear, currentMonth, 1).getDay(); // 0 = Dom, 1 = Seg...
+    const daysInCurrentMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+    const daysInPrevMonth = new Date(currentYear, currentMonth, 0).getDate();
+
+    const cells: { dateStr: string; dayNum: number; isCurrentMonth: boolean; events: CalendarEventItem[] }[] = [];
+
+    // Previous month trailing days
+    for (let i = firstDayIndex - 1; i >= 0; i--) {
+      const dayNum = daysInPrevMonth - i;
+      const prevMonth = currentMonth === 0 ? 11 : currentMonth - 1;
+      const prevYear = currentMonth === 0 ? currentYear - 1 : currentYear;
+      const dateStr = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+      cells.push({
+        dateStr,
+        dayNum,
+        isCurrentMonth: false,
+        events: filteredEvents.filter((e) => e.dataInicio === dateStr),
+      });
+    }
+
+    // Current month days
+    for (let day = 1; day <= daysInCurrentMonth; day++) {
+      const dateStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      cells.push({
+        dateStr,
+        dayNum: day,
+        isCurrentMonth: true,
+        events: filteredEvents.filter((e) => e.dataInicio === dateStr),
+      });
+    }
+
+    // Next month leading days to complete grid (multiples of 7)
+    const remaining = 42 - cells.length;
+    if (remaining > 0 && remaining < 7) {
+      for (let nextDay = 1; nextDay <= remaining; nextDay++) {
+        const nextMonth = currentMonth === 11 ? 0 : currentMonth + 1;
+        const nextYear = currentMonth === 11 ? currentYear + 1 : currentYear;
+        const dateStr = `${nextYear}-${String(nextMonth + 1).padStart(2, '0')}-${String(nextDay).padStart(2, '0')}`;
+        cells.push({
+          dateStr,
+          dayNum: nextDay,
+          isCurrentMonth: false,
+          events: filteredEvents.filter((e) => e.dataInicio === dateStr),
+        });
+      }
+    }
+
+    return cells;
+  }, [currentYear, currentMonth, filteredEvents]);
+
+  // Selected Day's events
+  const selectedDayEventList = useMemo(() => {
+    if (!selectedDayDetails) return [];
+    return filteredEvents.filter((e) => e.dataInicio === selectedDayDetails);
+  }, [selectedDayDetails, filteredEvents]);
+
+  const monthNames = [
+    'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+  ];
+
+  const getEventBadgeColor = (tipo: TipoEventoCalendario) => {
+    switch (tipo) {
+      case 'aula_regular':
+        return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30';
+      case 'aula_experimental':
+        return 'bg-amber-500/10 text-amber-400 border-amber-500/30';
+      case 'aniversariante':
+        return 'bg-pink-500/10 text-pink-400 border-pink-500/30';
+      case 'tarefa':
+        return 'bg-blue-500/10 text-blue-400 border-blue-500/30';
+      case 'prova_avaliacao':
+      case 'seminario':
+        return 'bg-purple-500/10 text-purple-400 border-purple-500/30';
+      case 'campeonato':
+        return 'bg-orange-500/10 text-orange-400 border-orange-500/30';
+      default:
+        return 'bg-neutral-800 text-neutral-300 border-neutral-700';
+    }
+  };
+
+  const getEventIcon = (tipo: TipoEventoCalendario) => {
+    switch (tipo) {
+      case 'aula_regular':
+        return <Users className="w-3.5 h-3.5" />;
+      case 'aula_experimental':
+        return <CalendarCheck className="w-3.5 h-3.5" />;
+      case 'aniversariante':
+        return <Cake className="w-3.5 h-3.5" />;
+      case 'tarefa':
+        return <CheckSquare className="w-3.5 h-3.5" />;
+      case 'campeonato':
+        return <Trophy className="w-3.5 h-3.5" />;
+      case 'prova_avaliacao':
+      case 'seminario':
+        return <Award className="w-3.5 h-3.5" />;
+      default:
+        return <CalendarIcon className="w-3.5 h-3.5" />;
+    }
+  };
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  return (
+    <div id="calendario-completo-module" className="space-y-6 animate-fade-in">
+      {/* Calendar Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 bg-[#141414] border border-neutral-800 rounded-2xl">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 bg-orange-500/10 border border-orange-500/20 text-orange-500 rounded-xl">
+            <CalendarIcon className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold text-white tracking-tight">
+              Calendário Completo & Cronograma
+            </h2>
+            <p className="text-xs text-neutral-400">
+              Grade de treinos, aulas experimentais, aniversariantes, provas e eventos da academia.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 flex-wrap">
+          {/* Month Navigator */}
+          <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-1">
+            <button
+              onClick={handlePrevMonth}
+              className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-3 text-xs font-bold text-white font-mono">
+              {monthNames[currentMonth]} {currentYear}
+            </span>
+            <button
+              onClick={handleNextMonth}
+              className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <button
+            onClick={handleToday}
+            className="px-3 py-2 bg-neutral-900 border border-neutral-800 hover:border-neutral-700 text-neutral-300 hover:text-white rounded-xl text-xs font-semibold"
+          >
+            Hoje
+          </button>
+
+          {/* View Mode Toggle */}
+          <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-1">
+            <button
+              onClick={() => setCalendarView('mes')}
+              className={`p-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
+                calendarView === 'mes' ? 'bg-orange-500 text-black font-bold' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Grid className="w-4 h-4" />
+              Mês
+            </button>
+            <button
+              onClick={() => setCalendarView('agenda')}
+              className={`p-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
+                calendarView === 'agenda' ? 'bg-orange-500 text-black font-bold' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <List className="w-4 h-4" />
+              Agenda
+            </button>
+          </div>
+
+          {/* Add Event Button (Staff) */}
+          {isStaff && (
+            <button
+              onClick={() => setShowNewEventModal(true)}
+              className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-black font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all shadow-md shadow-orange-500/20"
+            >
+              <Plus className="w-4 h-4" />
+              Novo Evento
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Filter Bar */}
+      <div className="p-4 bg-[#141414] border border-neutral-800 rounded-2xl space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Category Filter */}
+          <div>
+            <select
+              value={eventTypeFilter}
+              onChange={(e) => setEventTypeFilter(e.target.value)}
+              className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
+            >
+              {CATEGORIAS_EVENTOS.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Turma Filter */}
+          <div>
+            <select
+              value={turmaFilter}
+              onChange={(e) => setTurmaFilter(e.target.value)}
+              className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
+            >
+              <option value="todos">Todas as Turmas ({turmas.length})</option>
+              {turmas.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.nome}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Professor Filter */}
+          <div>
+            <select
+              value={professorFilter}
+              onChange={(e) => setProfessorFilter(e.target.value)}
+              className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
+            >
+              <option value="todos">Todos os Professores</option>
+              {professores.map((p) => (
+                <option key={p.id} value={p.nome}>
+                  Prof. {p.nome}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* Month View Matrix */}
+      {calendarView === 'mes' ? (
+        <div className="bg-[#141414] border border-neutral-800 rounded-2xl overflow-hidden shadow-2xl">
+          {/* Days of week header */}
+          <div className="grid grid-cols-7 bg-[#181818] border-b border-neutral-800 text-center text-[11px] font-bold uppercase tracking-wider text-neutral-400 py-3">
+            <span>Dom</span>
+            <span>Seg</span>
+            <span>Ter</span>
+            <span>Qua</span>
+            <span>Qui</span>
+            <span>Sex</span>
+            <span>Sáb</span>
+          </div>
+
+          {/* Calendar Day Cells */}
+          <div className="grid grid-cols-7 divide-x divide-y divide-neutral-850 bg-[#121212]">
+            {calendarGrid.map((cell, idx) => {
+              const isToday = cell.dateStr === todayStr;
+              return (
+                <div
+                  key={`${cell.dateStr}-${idx}`}
+                  onClick={() => setSelectedDayDetails(cell.dateStr)}
+                  className={`min-h-[110px] p-2 transition-all flex flex-col justify-between cursor-pointer hover:bg-neutral-900/60 ${
+                    !cell.isCurrentMonth ? 'opacity-30 bg-[#0f0f0f]' : 'bg-[#141414]'
+                  } ${isToday ? 'ring-1 ring-orange-500 bg-orange-500/5' : ''}`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span
+                      className={`text-xs font-mono font-bold w-6 h-6 rounded-full flex items-center justify-center ${
+                        isToday
+                          ? 'bg-orange-500 text-black'
+                          : cell.isCurrentMonth
+                          ? 'text-white'
+                          : 'text-neutral-500'
+                      }`}
+                    >
+                      {cell.dayNum}
+                    </span>
+
+                    {cell.events.length > 0 && (
+                      <span className="text-[10px] font-mono text-neutral-500 font-semibold">
+                        {cell.events.length} {cell.events.length === 1 ? 'item' : 'itens'}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Compact event badges */}
+                  <div className="space-y-1 mt-1.5 overflow-hidden">
+                    {cell.events.slice(0, 3).map((ev) => (
+                      <div
+                        key={ev.id}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium truncate flex items-center gap-1 border ${getEventBadgeColor(
+                          ev.tipo
+                        )}`}
+                      >
+                        {getEventIcon(ev.tipo)}
+                        <span className="truncate">{ev.titulo.replace(/^[^\w]+/, '')}</span>
+                      </div>
+                    ))}
+                    {cell.events.length > 3 && (
+                      <div className="text-[9px] font-mono text-neutral-400 pl-1">
+                        +{cell.events.length - 3} mais...
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        /* Agenda / List View */
+        <div className="bg-[#141414] border border-neutral-800 rounded-2xl overflow-hidden shadow-xl">
+          <div className="p-4 border-b border-neutral-800 bg-[#181818] flex items-center justify-between">
+            <h3 className="text-sm font-bold text-white">
+              Agenda Cronológica ({monthNames[currentMonth]} {currentYear})
+            </h3>
+            <span className="text-xs text-neutral-400 font-mono">
+              {filteredEvents.length} eventos no período
+            </span>
+          </div>
+
+          <div className="divide-y divide-neutral-850 max-h-[70vh] overflow-y-auto">
+            {filteredEvents.length === 0 ? (
+              <div className="py-16 text-center text-neutral-500 space-y-2">
+                <CalendarIcon className="w-10 h-10 mx-auto text-neutral-600" />
+                <p className="text-sm">Nenhum evento registrado com os filtros atuais.</p>
+              </div>
+            ) : (
+              filteredEvents
+                .sort((a, b) => a.dataInicio.localeCompare(b.dataInicio))
+                .map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="p-4 hover:bg-neutral-900/50 transition-colors flex items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className={`p-2.5 rounded-xl border shrink-0 ${getEventBadgeColor(ev.tipo)}`}>
+                        {getEventIcon(ev.tipo)}
+                      </div>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-white text-sm truncate">{ev.titulo}</span>
+                          <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border shrink-0 ${getEventBadgeColor(ev.tipo)}`}>
+                            {CATEGORIAS_EVENTOS.find((c) => c.key === ev.tipo)?.label || ev.tipo}
+                          </span>
+                        </div>
+                        {ev.descricao && <p className="text-xs text-neutral-400 truncate">{ev.descricao}</p>}
+                        <div className="flex items-center gap-3 text-[11px] text-neutral-500">
+                          <span>Data: <strong className="text-neutral-300">{ev.dataInicio.split('-').reverse().join('/')}</strong></span>
+                          {ev.horarioInicio && (
+                            <span>Horário: <strong className="text-neutral-300">{ev.horarioInicio} {ev.horarioFim ? `às ${ev.horarioFim}` : ''}</strong></span>
+                          )}
+                          {ev.local && <span>Local: <strong className="text-neutral-300">{ev.local}</strong></span>}
+                        </div>
+                      </div>
+                    </div>
+
+                    {ev.id.startsWith('custom-ev-') && (
+                      <button
+                        onClick={() => onDeleteCustomEvent(ev.id)}
+                        className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-750 text-neutral-500 hover:text-red-400"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Day Details Breakdown */}
+      {selectedDayDetails && (
+        <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-[#141414] border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="p-4 border-b border-neutral-800 flex items-center justify-between bg-[#181818]">
+              <div className="flex items-center gap-2.5">
+                <CalendarIcon className="w-5 h-5 text-orange-500" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    Programação do Dia: {selectedDayDetails.split('-').reverse().join('/')}
+                  </h3>
+                  <p className="text-[11px] text-neutral-400 font-mono">
+                    {selectedDayEventList.length} eventos programados
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedDayDetails(null)}
+                className="text-neutral-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-3 flex-1">
+              {selectedDayEventList.length === 0 ? (
+                <div className="py-12 text-center text-neutral-500 space-y-2">
+                  <CalendarCheck className="w-10 h-10 mx-auto text-neutral-600" />
+                  <p className="text-sm font-semibold">Nenhum evento registrado nesta data.</p>
+                </div>
+              ) : (
+                selectedDayEventList.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="p-3.5 bg-[#181818] border border-neutral-800 rounded-xl space-y-2 flex items-start justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className={`p-2 rounded-lg border shrink-0 mt-0.5 ${getEventBadgeColor(ev.tipo)}`}>
+                        {getEventIcon(ev.tipo)}
+                      </div>
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-bold text-white text-sm">{ev.titulo}</h4>
+                          <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${getEventBadgeColor(ev.tipo)}`}>
+                            {CATEGORIAS_EVENTOS.find((c) => c.key === ev.tipo)?.label || ev.tipo}
+                          </span>
+                        </div>
+                        {ev.descricao && <p className="text-xs text-neutral-300">{ev.descricao}</p>}
+                        <div className="flex items-center gap-3 text-[11px] text-neutral-400 pt-1">
+                          {ev.horarioInicio && (
+                            <span className="flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5 text-neutral-500" />
+                              {ev.horarioInicio} {ev.horarioFim ? `- ${ev.horarioFim}` : ''}
+                            </span>
+                          )}
+                          {ev.local && (
+                            <span className="flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5 text-neutral-500" />
+                              {ev.local}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="p-3 bg-[#181818] border-t border-neutral-800 flex items-center justify-end">
+              <button
+                onClick={() => setSelectedDayDetails(null)}
+                className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-semibold"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: New Custom Event */}
+      {showNewEventModal && (
+        <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-[#141414] border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <CalendarIcon className="w-5 h-5 text-orange-500" />
+                Cadastrar Evento Especial
+              </h3>
+              <button onClick={() => setShowNewEventModal(false)} className="text-neutral-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Título do Evento *</label>
+                <input
+                  type="text"
+                  value={newEvTitulo}
+                  onChange={(e) => setNewEvTitulo(e.target.value)}
+                  placeholder="Ex: Seminário Técnico de Defesa Pessoal & Finalizações"
+                  className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Descrição</label>
+                <textarea
+                  rows={2}
+                  value={newEvDescricao}
+                  onChange={(e) => setNewEvDescricao(e.target.value)}
+                  placeholder="Detalhes, vestimenta, palestrante convidado..."
+                  className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Categoria do Evento</label>
+                  <select
+                    value={newEvTipo}
+                    onChange={(e) => setNewEvTipo(e.target.value as any)}
+                    className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                  >
+                    <option value="seminario">Seminário / Workshop</option>
+                    <option value="campeonato">Campeonato / Torneio</option>
+                    <option value="prova_avaliacao">Exame de Graduação</option>
+                    <option value="feriado">Feriado / Recesso</option>
+                    <option value="evento_especial">Aulão Beneficente</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Data *</label>
+                  <input
+                    type="date"
+                    value={newEvDataInicio}
+                    onChange={(e) => setNewEvDataInicio(e.target.value)}
+                    className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Horário Início</label>
+                  <input
+                    type="time"
+                    value={newEvHorarioInicio}
+                    onChange={(e) => setNewEvHorarioInicio(e.target.value)}
+                    className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Horário Término</label>
+                  <input
+                    type="time"
+                    value={newEvHorarioFim}
+                    onChange={(e) => setNewEvHorarioFim(e.target.value)}
+                    className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Local / Tatame</label>
+                <input
+                  type="text"
+                  value={newEvLocal}
+                  onChange={(e) => setNewEvLocal(e.target.value)}
+                  placeholder="Ex: Arena Matriz - Tatame Principal"
+                  className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-neutral-800">
+              <button
+                onClick={() => setShowNewEventModal(false)}
+                className="px-4 py-2 bg-neutral-900 text-neutral-400 hover:text-white rounded-xl text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleSaveNewEvent}
+                className="px-5 py-2 bg-orange-500 hover:bg-orange-600 text-black rounded-xl text-xs font-bold shadow-md shadow-orange-500/20"
+              >
+                Salvar Evento
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

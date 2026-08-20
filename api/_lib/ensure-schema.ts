@@ -1,0 +1,604 @@
+import pkg from 'pg';
+const { Pool } = pkg;
+
+let isSchemaVerified = false;
+
+export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
+  if (isSchemaVerified) return;
+
+  const ddlStatements = [
+    `CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      uid TEXT,
+      cpf TEXT,
+      email TEXT,
+      name TEXT,
+      tipo TEXT DEFAULT 'aluno',
+      perfil_label TEXT,
+      foto_perfil TEXT,
+      status TEXT DEFAULT 'ativo',
+      raw_user JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS uid TEXT;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS cpf TEXT;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS tipo TEXT DEFAULT 'aluno';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS perfil_label TEXT;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS foto_perfil TEXT;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'ativo';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS raw_user JSONB;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();`,
+
+    `CREATE TABLE IF NOT EXISTS alunos (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      nome TEXT NOT NULL,
+      cpf TEXT,
+      rg TEXT,
+      email TEXT,
+      telefone TEXT,
+      data_nascimento TEXT,
+      faixa TEXT,
+      graus INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'ativo',
+      academias TEXT,
+      professor_responsavel TEXT,
+      foto_perfil TEXT,
+      raw_student JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_alunos_cpf_unique ON alunos (cpf) WHERE cpf IS NOT NULL AND cpf != '';`,
+
+    `CREATE TABLE IF NOT EXISTS professores (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      nome TEXT NOT NULL,
+      email TEXT,
+      telefone TEXT,
+      faixa TEXT,
+      grau INTEGER DEFAULT 0,
+      bio TEXT,
+      foto_perfil TEXT,
+      raw_professor JSONB,
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS turmas (
+      id TEXT PRIMARY KEY,
+      nome TEXT NOT NULL,
+      modulo TEXT,
+      horario TEXT,
+      dias TEXT,
+      professor TEXT,
+      professor_id TEXT,
+      instrutor_id TEXT,
+      instrutor_nome TEXT,
+      status TEXT DEFAULT 'ativa',
+      raw_turma JSONB,
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS training_schedules (
+      id TEXT PRIMARY KEY,
+      turma_id TEXT,
+      dia_semana TEXT,
+      horario_inicio TEXT,
+      horario_fim TEXT,
+      disciplina TEXT,
+      professor TEXT,
+      professor_id TEXT,
+      instrutor_id TEXT,
+      instrutor_nome TEXT,
+      raw_schedule JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS aulas_experimentais (
+      id TEXT PRIMARY KEY,
+      nome TEXT NOT NULL,
+      email TEXT,
+      telefone TEXT,
+      turma_id TEXT,
+      data TEXT,
+      status TEXT DEFAULT 'pendente',
+      observacoes TEXT,
+      raw_aula JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS checkins (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      aluno_id TEXT,
+      turma_id TEXT,
+      professor_id TEXT,
+      data_hora TEXT NOT NULL,
+      status TEXT NOT NULL,
+      tipo_checkin TEXT,
+      justificativa TEXT,
+      raw_checkin JSONB,
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS justificativas_faltas (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      data_falta TEXT,
+      motivo TEXT,
+      status TEXT DEFAULT 'pendente',
+      foto_comprovante TEXT,
+      raw_justificativa JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS carteirinhas (
+      id TEXT PRIMARY KEY,
+      credential_id TEXT NOT NULL UNIQUE,
+      auth_code TEXT NOT NULL UNIQUE,
+      entity_type TEXT DEFAULT 'user',
+      entity_id TEXT,
+      user_id TEXT NOT NULL,
+      user_nome TEXT NOT NULL,
+      user_tipo TEXT,
+      foto_perfil TEXT,
+      status TEXT DEFAULT 'ativo',
+      validade TEXT,
+      registro TEXT,
+      qr_token TEXT,
+      raw_carteirinha JSONB,
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `ALTER TABLE carteirinhas ADD COLUMN IF NOT EXISTS entity_type TEXT DEFAULT 'user';`,
+    `ALTER TABLE carteirinhas ADD COLUMN IF NOT EXISTS entity_id TEXT;`,
+
+    `CREATE TABLE IF NOT EXISTS carteirinha_logs (
+      id TEXT PRIMARY KEY,
+      credential_id TEXT,
+      user_id TEXT,
+      user_nome TEXT,
+      data_hora TEXT,
+      metodo TEXT,
+      resultado TEXT,
+      raw_log JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS certificados (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      user_nome TEXT,
+      curso TEXT,
+      data_emissao TEXT,
+      codigo_validacao TEXT,
+      status TEXT,
+      raw_certificado JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS provas_enviadas (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      user_nome TEXT,
+      modulo TEXT,
+      nota TEXT,
+      status TEXT,
+      raw_prova JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS contratos_oficiais (
+      id TEXT PRIMARY KEY,
+      titulo TEXT,
+      versao TEXT,
+      ativo BOOLEAN DEFAULT TRUE,
+      raw_contrato JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS contrato_aceites (
+      id TEXT PRIMARY KEY,
+      contrato_id TEXT,
+      user_id TEXT,
+      data_aceite TEXT,
+      raw_aceite JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS digital_contracts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      doc_type TEXT,
+      raw_doc JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS user_digital_documents (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      doc_type TEXT,
+      raw_doc JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS student_documents (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      aluno_nome TEXT,
+      aluno_cpf TEXT,
+      titulo TEXT,
+      tipo_documento TEXT,
+      categoria TEXT,
+      status TEXT DEFAULT 'pendente',
+      arquivo_url TEXT,
+      nome_arquivo TEXT,
+      tamanho_bytes INTEGER,
+      data_upload TEXT,
+      data_validade TEXT,
+      observacoes TEXT,
+      obrigatorio BOOLEAN DEFAULT FALSE,
+      criado_por TEXT,
+      aprovado_por TEXT,
+      data_aprovacao TEXT,
+      motivo_rejeicao TEXT,
+      versao INTEGER DEFAULT 1,
+      hash_sha256 TEXT,
+      historico JSONB,
+      raw_document JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS student_document_files (
+      file_key TEXT PRIMARY KEY,
+      file_name TEXT,
+      mime_type TEXT,
+      file_size INTEGER,
+      hash_sha256 TEXT,
+      data_base64 TEXT,
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS notificacoes (
+      id TEXT PRIMARY KEY,
+      texto TEXT,
+      data TEXT,
+      para TEXT,
+      de TEXT,
+      created_by_id TEXT,
+      autor_id TEXT,
+      autor_nome TEXT,
+      autor_email TEXT,
+      autor_tipo TEXT,
+      lida BOOLEAN DEFAULT FALSE,
+      arquivada BOOLEAN DEFAULT FALSE,
+      categoria TEXT,
+      prioridade TEXT,
+      status TEXT,
+      agendada_para TEXT,
+      raw_notificacao JSONB
+    );`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS created_by_id TEXT;`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS autor_id TEXT;`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS autor_nome TEXT;`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS autor_email TEXT;`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS autor_tipo TEXT;`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS arquivada BOOLEAN DEFAULT FALSE;`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS categoria TEXT;`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS prioridade TEXT;`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS status TEXT;`,
+    `ALTER TABLE notificacoes ADD COLUMN IF NOT EXISTS agendada_para TEXT;`,
+
+    `CREATE TABLE IF NOT EXISTS publicidades (
+      id TEXT PRIMARY KEY,
+      titulo TEXT,
+      imagem_url TEXT,
+      link_url TEXT,
+      posicao TEXT DEFAULT 'topo',
+      ordem INTEGER DEFAULT 0,
+      ativo BOOLEAN DEFAULT TRUE,
+      raw_publicidade JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS noticias (
+      id TEXT PRIMARY KEY,
+      titulo TEXT,
+      resumo TEXT,
+      conteudo TEXT,
+      imagem_url TEXT,
+      data TEXT,
+      raw_noticia JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS videos (
+      id TEXT PRIMARY KEY,
+      titulo TEXT,
+      descricao TEXT,
+      video_url TEXT,
+      thumb_url TEXT,
+      categoria TEXT,
+      raw_video JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS live_streams (
+      id TEXT PRIMARY KEY,
+      titulo TEXT,
+      descricao TEXT,
+      stream_url TEXT,
+      status TEXT,
+      raw_live JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS campeonatos (
+      id TEXT PRIMARY KEY,
+      nome TEXT NOT NULL,
+      data TEXT,
+      local TEXT,
+      status TEXT,
+      banner_url TEXT,
+      raw_campeonato JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS campeonato_inscricoes (
+      id TEXT PRIMARY KEY,
+      campeonato_id TEXT,
+      atleta_id TEXT,
+      atleta_nome TEXT,
+      cpf TEXT,
+      categoria TEXT,
+      status_pagamento TEXT,
+      raw_inscricao JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      acao TEXT,
+      detalhe TEXT,
+      raw_log JSONB,
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS health_records (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      tipo TEXT,
+      raw_record JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS anti_evasion_alerts (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      nivel_risco TEXT,
+      raw_alert JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS timeline_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      tipo TEXT,
+      raw_event JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS teacher_ai_analyses (
+      id TEXT PRIMARY KEY,
+      professor_id TEXT,
+      aluno_id TEXT,
+      raw_analysis JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS student_goals (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      raw_goal JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS student_achievements (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      raw_achievement JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS crm_interactions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      aluno_id TEXT,
+      raw_interaction JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS backup_records (
+      id TEXT PRIMARY KEY,
+      raw_backup JSONB
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS system_configs (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL,
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS calendar_events (
+      id SERIAL PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      google_event_id TEXT UNIQUE,
+      title TEXT NOT NULL,
+      description TEXT,
+      start_time TIMESTAMP NOT NULL,
+      end_time TIMESTAMP NOT NULL,
+      location TEXT,
+      synced_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS contacts (
+      id SERIAL PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      google_contact_id TEXT UNIQUE,
+      full_name TEXT NOT NULL,
+      email TEXT,
+      phone_number TEXT,
+      relationship TEXT,
+      notes TEXT,
+      synced_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS evaluation_cycles (
+      id TEXT PRIMARY KEY,
+      nome TEXT NOT NULL,
+      descricao TEXT,
+      semestre TEXT,
+      data_inicio TEXT,
+      data_fim TEXT,
+      status TEXT DEFAULT 'ativo',
+      encerrado BOOLEAN DEFAULT FALSE,
+      criado_por TEXT,
+      raw_cycle JSONB,
+      created_at TEXT,
+      updated_at TEXT
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS student_evaluations (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      ciclo_id TEXT,
+      professor_id TEXT,
+      professor_nome TEXT,
+      notas JSONB,
+      media_final TEXT,
+      frequencia_percent TEXT,
+      nota_teorica TEXT,
+      nota_tecnica TEXT,
+      nota_postura TEXT,
+      status TEXT,
+      aprovado BOOLEAN DEFAULT FALSE,
+      observacoes TEXT,
+      data_avaliacao TEXT,
+      raw_evaluation JSONB,
+      created_at TEXT,
+      updated_at TEXT
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS evaluation_settings (
+      id TEXT PRIMARY KEY,
+      nota_minima TEXT,
+      frequencia_minima TEXT,
+      criterios JSONB,
+      pesos JSONB,
+      raw_settings JSONB,
+      updated_at TEXT
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS mensalidades_alunos (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT NOT NULL,
+      aluno_nome TEXT,
+      valor REAL,
+      valor_original REAL,
+      desconto REAL,
+      competencia TEXT,
+      data_vencimento TEXT,
+      data_pagamento TEXT,
+      status TEXT DEFAULT 'Pendente',
+      metodo_pagamento TEXT,
+      transaction_id TEXT,
+      pix_txid TEXT,
+      observacao TEXT,
+      raw_mensalidade JSONB,
+      created_at TEXT,
+      updated_at TEXT
+    );`,
+    `CREATE TABLE IF NOT EXISTS presencas (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      uid TEXT,
+      aluno_id TEXT,
+      nome TEXT NOT NULL,
+      tipo TEXT NOT NULL,
+      cpf TEXT,
+      carteirinha_code TEXT,
+      data TEXT NOT NULL,
+      horario TEXT NOT NULL,
+      timestamp TEXT NOT NULL,
+      origem TEXT DEFAULT 'leitor',
+      status TEXT DEFAULT 'confirmada',
+      faixa_cargo TEXT,
+      turma TEXT,
+      raw_presenca JSONB,
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `CREATE INDEX IF NOT EXISTS idx_presencas_cpf ON presencas(cpf);`,
+    `CREATE TABLE IF NOT EXISTS gratificacoes_recompensas (
+      id TEXT PRIMARY KEY,
+      titulo TEXT NOT NULL,
+      descricao TEXT NOT NULL,
+      nivel_requerido INTEGER DEFAULT 1,
+      xp_requerido INTEGER DEFAULT 0,
+      categoria TEXT DEFAULT 'reconhecimento',
+      icone TEXT DEFAULT '🎁',
+      badge TEXT DEFAULT '',
+      valor_estimado TEXT,
+      regras_resgate TEXT,
+      limite_estoque INTEGER,
+      ativo BOOLEAN DEFAULT TRUE,
+      ordem INTEGER DEFAULT 0,
+      raw_reward JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `CREATE INDEX IF NOT EXISTS idx_gratificacoes_ordem ON gratificacoes_recompensas(ordem, nivel_requerido);`,
+    `CREATE TABLE IF NOT EXISTS resgates_recompensas (
+      id TEXT PRIMARY KEY,
+      recompensa_id TEXT NOT NULL,
+      recompensa_titulo TEXT,
+      aluno_id TEXT NOT NULL,
+      aluno_nome TEXT,
+      aluno_cpf TEXT,
+      data_solicitacao TEXT NOT NULL,
+      data_atendimento TEXT,
+      status TEXT DEFAULT 'solicitado',
+      observacoes TEXT,
+      atendido_por TEXT,
+      raw_resgate JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `CREATE INDEX IF NOT EXISTS idx_resgates_aluno ON resgates_recompensas(aluno_id);`,
+    `CREATE TABLE IF NOT EXISTS metas_alunos (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT NOT NULL,
+      aluno_nome TEXT,
+      titulo TEXT NOT NULL,
+      descricao TEXT,
+      tipo TEXT DEFAULT 'semanal',
+      meta_alvo INTEGER DEFAULT 1,
+      progresso_atual INTEGER DEFAULT 0,
+      unidade TEXT DEFAULT 'treinos',
+      data_inicio TEXT,
+      data_limite TEXT,
+      data_conclusao TEXT,
+      status TEXT DEFAULT 'em_andamento',
+      recompensa_xp INTEGER DEFAULT 100,
+      automatica BOOLEAN DEFAULT FALSE,
+      criado_por TEXT,
+      raw_goal JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `CREATE INDEX IF NOT EXISTS idx_metas_aluno ON metas_alunos(aluno_id);`,
+    `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS professor_id TEXT;`,
+    `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_id TEXT;`,
+    `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_nome TEXT;`,
+    `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS professor_id TEXT;`,
+    `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS instrutor_id TEXT;`,
+    `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS instrutor_nome TEXT;`,
+  ];
+
+  try {
+    await pool.query(ddlStatements.join('\n\n'));
+  } catch (err: any) {
+    // If batch execution fails, fallback to sequential execution to capture individual statement errors
+    console.warn('Batch DDL notice, falling back to sequential statements:', err?.message || String(err));
+    for (const statement of ddlStatements) {
+      try {
+        await pool.query(statement);
+      } catch (innerErr: any) {
+        console.warn('DDL execution notice:', innerErr?.message || String(innerErr));
+      }
+    }
+  }
+  isSchemaVerified = true;
+}

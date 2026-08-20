@@ -1,0 +1,10 @@
+{
+  "name": "Arena do Competidor",
+  "description": "ACBJJ PRO - Gestão de Academia e Arena do Competidor para alunos, professores e administradores.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
