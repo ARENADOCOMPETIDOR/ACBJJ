@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon } from 'lucide-react';
+import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon, AlertTriangle, Loader2, Calendar, MapPin } from 'lucide-react';
 import { getAuthHeaders } from '../utils/authHeaders';
 
 interface Championship {
@@ -41,6 +41,9 @@ export default function ConfrontoAdminCampeonatos({
   const [editingChamp, setEditingChamp] = useState<Partial<Championship> | null>(null);
   const [newModality, setNewModality] = useState('');
   const [imageError, setImageError] = useState(false);
+  const [champToDelete, setChampToDelete] = useState<Championship | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -149,23 +152,32 @@ export default function ConfrontoAdminCampeonatos({
     setIsEditing(true);
   };
 
-  const handleDelete = async (id: string, title: string) => {
-    if (window.confirm(`Deseja realmente deletar o campeonato "${title}"? Esta ação é irreversível!`)) {
-      try {
-        const res = await fetch(`/api/cloudsql/campeonatos/${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          headers: getAuthHeaders(),
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'Erro ao deletar campeonato');
-        }
-        const updated = confrontoCampeonatos.filter(c => c.id !== id);
-        onUpdateCampeonatos(updated);
-        addAuditLog('Campeonato Deletado', `Deletou o campeonato: "${title}" (ID: ${id})`);
-      } catch (err: any) {
-        alert(`Erro ao excluir no banco: ${err?.message || err}`);
+  const handleOpenDeleteModal = (champ: Championship) => {
+    setDeleteError(null);
+    setChampToDelete(champ);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!champToDelete) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch(`/api/cloudsql/campeonatos/${encodeURIComponent(champToDelete.id)}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Erro ao deletar campeonato');
       }
+      const updated = confrontoCampeonatos.filter(c => c.id !== champToDelete.id);
+      onUpdateCampeonatos(updated);
+      addAuditLog('Campeonato Deletado', `Deletou o campeonato: "${champToDelete.title}" (ID: ${champToDelete.id})`);
+      setChampToDelete(null);
+    } catch (err: any) {
+      setDeleteError(`Erro ao excluir no banco: ${err?.message || err}`);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -371,9 +383,10 @@ export default function ConfrontoAdminCampeonatos({
                     <Edit className="w-3.5 h-3.5" />
                   </button>
                   <button
-                    onClick={() => handleDelete(champ.id, champ.title)}
+                    id={`btn-excluir-campeonato-${champ.id}`}
+                    onClick={() => handleOpenDeleteModal(champ)}
                     className="p-1.5 bg-neutral-950 border border-neutral-850 hover:border-red-900 rounded-lg text-neutral-500 hover:text-red-500 transition cursor-pointer"
-                    title="Excluir"
+                    title="Excluir Campeonato"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -786,6 +799,136 @@ export default function ConfrontoAdminCampeonatos({
             </div>
           </form>
         )
+      )}
+
+      {/* MODAL MODERNO DE CONFIRMAÇÃO DE EXCLUSÃO DE CAMPEONATO */}
+      {champToDelete && (
+        <div
+          id="modal-excluir-campeonato-backdrop"
+          className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isDeleting) {
+              setChampToDelete(null);
+            }
+          }}
+        >
+          <div
+            id="modal-excluir-campeonato-card"
+            className="bg-[#141414] border border-red-500/30 rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl shadow-black/80 space-y-5 text-center relative overflow-hidden animate-scale-up"
+          >
+            {/* Brilho Superior Suave de Alerta */}
+            <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-48 h-32 bg-red-500/10 rounded-full blur-2xl pointer-events-none" />
+
+            {/* Botão de Fechar Superior */}
+            <button
+              id="btn-fechar-modal-excluir"
+              type="button"
+              disabled={isDeleting}
+              onClick={() => setChampToDelete(null)}
+              className="absolute top-4 right-4 p-2 text-neutral-400 hover:text-white rounded-xl hover:bg-neutral-850 transition disabled:opacity-50 cursor-pointer"
+              title="Fechar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            {/* Ícone de Destaque */}
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-red-500/10 border border-red-500/25 text-red-500 mx-auto flex items-center justify-center shadow-lg shadow-red-500/10">
+              <Trash2 className="w-6 h-6 sm:w-7 sm:h-7" />
+            </div>
+
+            {/* Título e Subtítulo */}
+            <div className="space-y-1">
+              <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
+                Excluir Campeonato?
+              </h3>
+              <p className="text-xs text-neutral-400 leading-relaxed max-w-xs mx-auto">
+                Esta ação é irreversível e removerá este campeonato e suas configurações do sistema.
+              </p>
+            </div>
+
+            {/* Card com Detalhes do Campeonato Selecionado */}
+            <div className="bg-[#0f0f0f] border border-neutral-800/90 rounded-2xl p-3.5 text-left flex items-center gap-3.5">
+              {champToDelete.banner ? (
+                <img
+                  src={champToDelete.banner}
+                  alt={champToDelete.title}
+                  className="w-14 h-14 rounded-xl object-cover shrink-0 border border-neutral-800 bg-neutral-950"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                />
+              ) : (
+                <div className="w-14 h-14 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-center shrink-0 text-neutral-600">
+                  <ImageIcon className="w-6 h-6" />
+                </div>
+              )}
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="text-xs font-black text-white truncate" title={champToDelete.title}>
+                  {champToDelete.title}
+                </p>
+                {champToDelete.subtitle && (
+                  <p className="text-[10px] text-neutral-400 truncate">
+                    {champToDelete.subtitle}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px] text-neutral-400">
+                  {champToDelete.date && (
+                    <span className="flex items-center gap-1">
+                      <Calendar className="w-3 h-3 text-orange-500 shrink-0" />
+                      <span>{champToDelete.date}</span>
+                    </span>
+                  )}
+                  {champToDelete.city && (
+                    <span className="flex items-center gap-1">
+                      <MapPin className="w-3 h-3 text-neutral-500 shrink-0" />
+                      <span className="truncate">{champToDelete.city}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Alerta de Erro caso a exclusão falhe */}
+            {deleteError && (
+              <div className="bg-red-500/10 border border-red-500/30 text-red-400 p-3 rounded-xl text-xs text-left flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
+                <span className="leading-snug">{deleteError}</span>
+              </div>
+            )}
+
+            {/* Botões de Ação */}
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                id="btn-cancelar-exclusao-campeonato"
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setChampToDelete(null)}
+                className="py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-750 text-neutral-300 hover:text-white rounded-xl font-bold text-xs uppercase tracking-wider transition cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                id="btn-confirmar-exclusao-campeonato"
+                type="button"
+                disabled={isDeleting}
+                onClick={handleConfirmDelete}
+                className="py-3 px-4 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-red-600/25 active:scale-95 disabled:opacity-50"
+              >
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Excluindo...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" />
+                    <span>Excluir</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
