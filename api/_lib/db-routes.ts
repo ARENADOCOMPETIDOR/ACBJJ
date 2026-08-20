@@ -7689,6 +7689,89 @@ router.get(['/notificacoes', '/notifications'], async (req: Request, res: Respon
   }
 });
 
+router.post(['/notificacoes/mark-read', '/notifications/mark-read'], async (req: AuthRequest, res: Response) => {
+  try {
+    const notifId = String(req.body.id || req.body.notifId || req.body.notificationId || '').trim();
+    if (!notifId) {
+      return res.status(400).json({ error: 'Notification ID is required' });
+    }
+
+    const user = req.user || req.body.user;
+    const userKey = String(req.body.userId || user?.id || user?.uid || user?.email || 'user').trim();
+    const userNome = String(req.body.userNome || user?.nome || user?.name || (user as any)?.displayName || 'Usuário').trim();
+    const userEmail = String(req.body.userEmail || user?.email || '').trim().toLowerCase();
+    const status = (req.body.status === 'dispensado' ? 'dispensado' : 'lido') as 'lido' | 'dispensado';
+    const nowIso = new Date().toISOString();
+
+    if (isDatabaseUrlConfigured) {
+      const existingList = await db.select().from(schema.notificacoes).where(eq(schema.notificacoes.id, notifId)).limit(1);
+      if (existingList.length === 0) {
+        return res.status(404).json({ error: 'Notification not found' });
+      }
+
+      const record = existingList[0];
+      const raw = (record.rawNotificacao as any) || {};
+
+      const currentLidaPor: string[] = Array.isArray(raw.lidaPor) ? raw.lidaPor : [];
+      const updatedLidaPor = currentLidaPor.includes(userKey) ? currentLidaPor : [...currentLidaPor, userKey];
+
+      const currentRecibos: any[] = Array.isArray(raw.recibos) ? raw.recibos : [];
+      const receiptIdx = currentRecibos.findIndex((r: any) => 
+        String(r.userId) === userKey || 
+        (userEmail && String(r.userEmail || '').toLowerCase() === userEmail) ||
+        (user?.id && String(r.userId) === String(user.id))
+      );
+
+      let updatedRecibos: any[];
+      if (receiptIdx >= 0) {
+        updatedRecibos = [...currentRecibos];
+        updatedRecibos[receiptIdx] = {
+          ...updatedRecibos[receiptIdx],
+          userNome: userNome !== 'Usuário' ? userNome : updatedRecibos[receiptIdx].userNome,
+          userEmail: userEmail || updatedRecibos[receiptIdx].userEmail,
+          readAt: nowIso,
+          status,
+        };
+      } else {
+        const newReceipt = {
+          userId: userKey,
+          userNome: userNome || 'Usuário',
+          userEmail: userEmail || undefined,
+          displayedAt: nowIso,
+          readAt: nowIso,
+          status,
+        };
+        updatedRecibos = [...currentRecibos, newReceipt];
+      }
+
+      const isFirstRead = !currentLidaPor.includes(userKey);
+      const visualizacoes = (raw.visualizacoes || 0) + (isFirstRead ? 1 : 0);
+      const novosUsuariosAlcancados = (raw.novosUsuariosAlcancados || 0) + (isFirstRead ? 1 : 0);
+
+      const updatedRaw = {
+        ...raw,
+        id: record.id,
+        lidaPor: updatedLidaPor,
+        recibos: updatedRecibos,
+        visualizacoes,
+        novosUsuariosAlcancados,
+      };
+
+      await db.update(schema.notificacoes)
+        .set({
+          rawNotificacao: updatedRaw,
+        })
+        .where(eq(schema.notificacoes.id, notifId));
+
+      return res.json({ success: true, notificacao: updatedRaw, notification: updatedRaw });
+    }
+
+    return res.json({ success: true, message: 'Updated in local mock mode' });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to mark notification as read', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
 router.post(['/notificacoes/save', '/notifications/save'], requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const notif = req.body.notificacao || req.body.notification || req.body;

@@ -5,7 +5,91 @@ import { formatProfessorDisplayName } from './professorUtils';
 
 export function getUserKey(user: User | null): string {
   if (!user) return 'guest';
-  return String(user.id || user.email || user.nome || 'guest');
+  return String(user.id || user.uid || user.email || user.nome || 'guest');
+}
+
+/**
+ * Canonically checks whether a notification has already been viewed/read by the given user.
+ */
+export function isNotificationReadByUser(notif: Notification, user: User | null): boolean {
+  if (!user || !notif) return false;
+  const userKey = getUserKey(user);
+  const readIds = getUserReadNotifIds(userKey);
+
+  if (readIds.includes(notif.id)) return true;
+
+  const userKeyStr = String(userKey).toLowerCase().trim();
+  const userIdStr = user.id ? String(user.id).toLowerCase().trim() : '';
+  const userEmailStr = user.email ? String(user.email).toLowerCase().trim() : '';
+  const userUidStr = user.uid ? String(user.uid).toLowerCase().trim() : '';
+
+  if (notif.lidaPor && Array.isArray(notif.lidaPor)) {
+    const isLida = notif.lidaPor.some((k) => {
+      const kStr = String(k).toLowerCase().trim();
+      return (
+        kStr === userKeyStr ||
+        (userIdStr && kStr === userIdStr) ||
+        (userEmailStr && kStr === userEmailStr) ||
+        (userUidStr && kStr === userUidStr)
+      );
+    });
+    if (isLida) return true;
+  }
+
+  if (notif.recibos && Array.isArray(notif.recibos)) {
+    const receipt = notif.recibos.find((r) => {
+      const rIdStr = String(r.userId).toLowerCase().trim();
+      const rEmailStr = r.userEmail ? String(r.userEmail).toLowerCase().trim() : '';
+      return (
+        rIdStr === userKeyStr ||
+        (userIdStr && rIdStr === userIdStr) ||
+        (userEmailStr && (rIdStr === userEmailStr || rEmailStr === userEmailStr)) ||
+        (userUidStr && rIdStr === userUidStr)
+      );
+    });
+    if (receipt && (receipt.status === 'lido' || receipt.status === 'dispensado')) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Asynchronously sends mark-read confirmation to Cloud SQL server.
+ */
+export async function markNotificationAsReadRemotely(
+  notifId: string,
+  user: User | null,
+  status: 'lido' | 'dispensado' = 'lido'
+): Promise<void> {
+  if (!notifId || !user) return;
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    const token = localStorage.getItem('arena_jwt_token') || sessionStorage.getItem('arena_jwt_token');
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const userKey = getUserKey(user);
+    const userNome = user.nome || 'Usuário';
+    const userEmail = user.email || '';
+
+    await fetch('/api/cloudsql/notificacoes/mark-read', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        id: notifId,
+        userId: userKey,
+        userNome,
+        userEmail,
+        status,
+      }),
+    });
+  } catch (err) {
+    console.warn('Notice syncing notification read status with Cloud SQL:', err);
+  }
 }
 
 /**
@@ -147,23 +231,23 @@ export function getUserScopedNotifications(
 
   const userKey = getUserKey(user);
   const deletedIds = getUserDeletedNotifIds(userKey);
-  const readIds = getUserReadNotifIds(userKey);
   const todayStr = getSaoPauloDateInfo().dateStr;
 
   const uName = (user.nome || '').toLowerCase().trim();
   const uEmail = (user.email || '').toLowerCase().trim();
   const uType = (user.tipo || '').toLowerCase().trim();
+  const uId = user.id ? String(user.id).toLowerCase().trim() : '';
 
   const scoped = notificacoes.filter((n) => {
     if (!n.id) return false;
 
-    // Ignore soft-deleted IDs if any lingering in legacy storage
+    // Ignore soft-deleted IDs if any lingering in storage
     if (deletedIds.includes(n.id)) return false;
 
     // Filter out archived unless explicitly requested
     if (!includeArchived && n.arquivada) return false;
 
-    // If notification has an active status check
+    // Check if communication is persistent
     const isPersistent =
       n.tipoComunicacao === 'boas_vindas' ||
       n.tipoComunicacao === 'institucional_persistente' ||
@@ -172,9 +256,11 @@ export function getUserScopedNotifications(
       n.tipoPersistencia === 'todos_inclusive_futuros' ||
       n.audienceType === 'todos_inclusive_futuros' ||
       n.audienceType === 'novos_usuarios_primeiro_login' ||
-      n.audienceType === 'institucional_persistente';
+      n.audienceType === 'institucional_persistente' ||
+      (n.categoria && n.categoria.toLowerCase() === 'boas-vindas') ||
+      (n.categoria && n.categoria.toLowerCase() === 'institucional');
 
-    // Check expiration for persistent items
+    // Check expiration and active state for persistent items
     if (isPersistent) {
       if (isCommunicationExpired(n, todayStr)) {
         return false;
@@ -182,84 +268,88 @@ export function getUserScopedNotifications(
       if (n.ativo === false || n.status === 'Desativada') {
         return false;
       }
-
-      // Check display rules for the user
-      const isAlreadyRead =
-        readIds.includes(n.id) ||
-        (n.lidaPor && n.lidaPor.includes(userKey)) ||
-        (n.recibos && n.recibos.some((r) => String(r.userId) === userKey && (r.status === 'lido' || r.status === 'dispensado')));
-
-      if (n.regraExibicao === 'uma_vez' && isAlreadyRead) {
-        // If display rule is 'uma_vez' and user already completed/read it,
-        // do not present as active notification unless archived view is requested
-        if (!includeArchived) return false;
-      }
-
-      // If it is a Welcome message, target all non-admin users or new users
-      if (
-        n.tipoComunicacao === 'boas_vindas' ||
-        n.tipoPersistencia === 'boas_vindas' ||
-        n.audienceType === 'novos_usuarios_primeiro_login'
-      ) {
-        return true;
-      }
-
-      // If it is persistent institutional or all-future-users
-      if (
-        n.tipoComunicacao === 'institucional_persistente' ||
-        n.tipoPersistencia === 'institucional_persistente' ||
-        n.tipoPersistencia === 'todos_inclusive_futuros' ||
-        n.audienceType === 'todos_inclusive_futuros' ||
-        n.audienceType === 'institucional_persistente'
-      ) {
-        return true;
-      }
     }
 
-    const target = (n.para || '').toLowerCase().trim();
+    // Check display rules for the user
+    const isAlreadyRead = isNotificationReadByUser(n, user);
 
-    // Broadcasts
+    if (n.regraExibicao === 'uma_vez' && isAlreadyRead) {
+      // If display rule is 'uma_vez' and user already completed/read it,
+      // do not present as active notification unless archived view is requested
+      if (!includeArchived) return false;
+    }
+
+    // Persistent welcome messages target all non-admin users or new users
     if (
-      target === 'enviar para todos' ||
-      target === 'todos' ||
-      target === 'todos os usuários' ||
-      target === 'todos os usuarios' ||
-      target === 'todos os alunos' ||
-      target === 'todos_inclusive_futuros' ||
-      target === 'novos_usuarios_primeiro_login' ||
-      target === 'institucional_persistente'
+      n.tipoComunicacao === 'boas_vindas' ||
+      n.tipoPersistencia === 'boas_vindas' ||
+      n.audienceType === 'novos_usuarios_primeiro_login' ||
+      (n.categoria && n.categoria.toLowerCase() === 'boas-vindas')
     ) {
       return true;
     }
 
-    // Direct recipient match
-    if (target === uName || target === uEmail) {
+    // Persistent institutional notices target all users
+    if (
+      n.tipoComunicacao === 'institucional_persistente' ||
+      n.tipoPersistencia === 'institucional_persistente' ||
+      n.tipoPersistencia === 'todos_inclusive_futuros' ||
+      n.audienceType === 'todos_inclusive_futuros' ||
+      n.audienceType === 'institucional_persistente' ||
+      (n.categoria && n.categoria.toLowerCase() === 'institucional')
+    ) {
+      return true;
+    }
+
+    const rawTarget = (n.para || n.publicoAlvo || '').toLowerCase().trim();
+    // Normalize target by removing emojis and extra symbols
+    const target = rawTarget.replace(/[^\w\s\u00C0-\u017F]/gi, ' ').replace(/\s+/g, ' ').trim();
+
+    // Universal broadcasts
+    if (
+      target.includes('todos') ||
+      target.includes('todos os') ||
+      target.includes('enviar para todos') ||
+      target.includes('geral') ||
+      target.includes('institucional') ||
+      target.includes('atletas ativos') ||
+      rawTarget.includes('todos_inclusive_futuros') ||
+      rawTarget.includes('novos_usuarios_primeiro_login') ||
+      rawTarget.includes('institucional_persistente')
+    ) {
+      return true;
+    }
+
+    // Direct recipient match by name, email or ID
+    if (
+      (uName && (target === uName || rawTarget === uName)) ||
+      (uEmail && (target === uEmail || rawTarget === uEmail)) ||
+      (uId && (target === uId || rawTarget === uId))
+    ) {
       return true;
     }
 
     // Role specific
     if (uType === 'aluno') {
       return (
-        target === 'todos os alunos' ||
-        target === 'aluno' ||
-        target === 'alunos' ||
+        target.includes('aluno') ||
+        target.includes('atletas') ||
         (n.faixaTarget && user.faixa && n.faixaTarget.toLowerCase() === user.faixa.toLowerCase()) ||
         (n.turma && user.turma && n.turma.toLowerCase() === user.turma.toLowerCase())
       );
     } else if (uType === 'professor' || uType === 'instrutor') {
       return (
-        target === 'professores' ||
-        target === 'todos os professores' ||
-        target === 'professor' ||
-        target === 'instrutores' ||
-        target === 'instrutor'
+        target.includes('professor') ||
+        target.includes('instrutor') ||
+        target.includes('professores') ||
+        target.includes('instrutores')
       );
     } else if (uType === 'arbitro') {
-      return target === 'árbitros' || target === 'arbitros' || target === 'árbitro' || target === 'arbitro';
+      return target.includes('arbitro') || target.includes('árbitro') || target.includes('arbitros') || target.includes('árbitros');
     } else if (uType === 'secretaria') {
-      return target === 'secretaria';
+      return target.includes('secretaria');
     } else if (uType === 'financeiro') {
-      return target === 'financeiro';
+      return target.includes('financeiro');
     } else if (uType === 'admin') {
       return true; // Admin sees all system notifications
     }
@@ -277,17 +367,10 @@ export function getUserUnreadCount(
   students: Student[] = []
 ): number {
   if (!user) return 0;
-  const userKey = getUserKey(user);
   const scopedNotifs = getUserScopedNotifications(notificacoes, user, false, students);
-  const readIds = getUserReadNotifIds(userKey);
 
   return scopedNotifs.filter((n) => {
-    if (readIds.includes(n.id)) return false;
-    if (n.lidaPor && n.lidaPor.includes(userKey)) return false;
-    if (n.recibos && n.recibos.some((r) => String(r.userId) === userKey && (r.status === 'lido' || r.status === 'dispensado'))) {
-      return false;
-    }
-    return n.status !== 'Lida';
+    return !isNotificationReadByUser(n, user);
   }).length;
 }
 
@@ -375,6 +458,9 @@ export function recordNotificationReceipt(
 
   // Also cache to local read ids
   markUserNotifsAsRead(userKey, [notifId]);
+
+  // Sync to Cloud SQL in background
+  markNotificationAsReadRemotely(notifId, user, status === 'dispensado' ? 'dispensado' : 'lido').catch(() => {});
 
   return notificacoes.map((n) => {
     if (n.id === notifId) {

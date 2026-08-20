@@ -494,7 +494,7 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
       prioridade: commPriority,
       status: tipoComunicacao === 'agendada' ? 'Agendada' : 'Ativa',
       visualizacoes: 0,
-      lidaPor: [String(user.id || 'admin')],
+      lidaPor: [],
       arquivada: false,
       agendadaPara: agendadaStr,
       tipo: commChannel === 'whatsapp' ? 'whatsapp' : 'enviada',

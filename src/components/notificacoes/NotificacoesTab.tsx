@@ -229,7 +229,7 @@ export const NotificacoesTab: React.FC<NotificacoesTabProps> = ({
       prioridade,
       status: agendadaParaStr ? 'Agendada' : 'Enviada',
       visualizacoes: 0,
-      lidaPor: [adminKey],
+      lidaPor: [],
       arquivada: false,
       agendadaPara: agendadaParaStr,
       turma: targetType === 'turma' ? selectedTurma : '',

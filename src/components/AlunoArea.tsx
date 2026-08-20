@@ -22,6 +22,8 @@ import {
   getPendingWelcomeMessagesForUser,
   getPendingPersistentNoticesForUser,
   recordNotificationReceipt,
+  isNotificationReadByUser,
+  markNotificationAsReadRemotely,
 } from '../utils/notificationUtils';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
@@ -240,13 +242,6 @@ export default function AlunoArea({
     historicoProvas: [],
     historicoGraduacoes: [],
   };
-
-  useEffect(() => {
-    if (activeTab === 'notificacoes') {
-      markUserNotifsAsRead(studentUserKey, personalNotifications.map((n) => n.id));
-      setNotifStateVersion((v) => v + 1);
-    }
-  }, [activeTab]);
 
   useEffect(() => {
     const fetchMinhasPresencas = async () => {
@@ -1619,8 +1614,6 @@ export default function AlunoArea({
               <button
                 onClick={() => {
                   setShowBellNotificationsModal(true);
-                  markUserNotifsAsRead(studentUserKey, personalNotifications.map((n) => n.id));
-                  setNotifStateVersion((v) => v + 1);
                 }}
                 className="relative p-2.5 bg-neutral-900 hover:bg-neutral-850 text-orange-500 hover:text-white rounded-xl border border-neutral-800 transition active:scale-95 cursor-pointer group"
                 title="Minhas Notificações"
@@ -2858,57 +2851,99 @@ export default function AlunoArea({
 
               <div className="space-y-3.5 max-w-xl">
                 {personalNotifications.length > 0 ? (
-                  personalNotifications.map((n) => (
-                    <div
-                      key={n.id}
-                      className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800 text-left space-y-2 hover:border-neutral-750 transition shadow-sm relative group"
-                    >
-                      <div className="flex justify-between items-start gap-2 flex-wrap">
-                        <span className="text-[10px] text-neutral-500 font-mono">📅 {formatDateBR(n.data)}</span>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[9px] font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/5 py-0.5 px-2 rounded border border-orange-500/10">
-                            De: {n.de}
-                          </span>
-                          <button
-                            onClick={() => setConfirmDeleteNotifId(confirmDeleteNotifId === n.id ? null : n.id)}
-                            className="text-neutral-500 hover:text-red-400 p-1 rounded-lg transition cursor-pointer hover:bg-red-500/10 flex items-center gap-1"
-                            title="Apagar Notificação"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span className="text-[10px] font-bold">Apagar</span>
-                          </button>
-                        </div>
-                      </div>
-                      <p className="text-xs text-neutral-200 whitespace-pre-wrap leading-relaxed">{n.texto}</p>
-
-                      {confirmDeleteNotifId === n.id && (
-                        <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 mt-2 animate-fade-in">
-                          <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar esta notificação?</p>
-                          <div className="flex gap-2 justify-end">
+                  personalNotifications.map((n) => {
+                    const isRead = isNotificationReadByUser(n, user);
+                    return (
+                      <div
+                        key={n.id}
+                        className={`p-4 rounded-xl border text-left space-y-2.5 transition shadow-sm relative group ${
+                          isRead
+                            ? 'bg-[#181818] border-neutral-800 opacity-90'
+                            : 'bg-[#1f1a14] border-orange-500/30 shadow-orange-950/10'
+                        }`}
+                      >
+                        <div className="flex justify-between items-start gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[10px] text-neutral-400 font-mono">📅 {formatDateBR(n.data)}</span>
+                            {n.hora && <span className="text-[10px] text-neutral-500 font-mono">⏰ {n.hora}</span>}
+                            {isRead ? (
+                              <span className="text-[9px] font-bold text-neutral-400 bg-neutral-800/80 px-2 py-0.5 rounded border border-neutral-700">
+                                ✓ Lida
+                              </span>
+                            ) : (
+                              <span className="text-[9px] font-extrabold text-orange-400 bg-orange-500/15 px-2 py-0.5 rounded border border-orange-500/30 animate-pulse">
+                                🔵 Não Lida
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[9px] font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/5 py-0.5 px-2 rounded border border-orange-500/10">
+                              De: {n.de}
+                            </span>
                             <button
-                              onClick={() => setConfirmDeleteNotifId(null)}
-                              className="px-2.5 py-1 text-[10px] bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                              onClick={() => setConfirmDeleteNotifId(confirmDeleteNotifId === n.id ? null : n.id)}
+                              className="text-neutral-500 hover:text-red-400 p-1 rounded-lg transition cursor-pointer hover:bg-red-500/10 flex items-center gap-1"
+                              title="Apagar Notificação"
                             >
-                              Cancelar
-                            </button>
-                            <button
-                              onClick={() => {
-                                if (onRemoverNotificacao) {
-                                  onRemoverNotificacao(n.id);
-                                }
-                                deleteUserNotification(studentUserKey, n.id);
-                                setConfirmDeleteNotifId(null);
-                                setNotifStateVersion((v) => v + 1);
-                              }}
-                              className="px-2.5 py-1 text-[10px] bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-md transition cursor-pointer"
-                            >
-                              Confirmar Exclusão
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span className="text-[10px] font-bold">Apagar</span>
                             </button>
                           </div>
                         </div>
-                      )}
-                    </div>
-                  ))
+
+                        {n.titulo && (
+                          <h4 className="text-xs font-bold text-white tracking-wide">
+                            {n.titulo}
+                          </h4>
+                        )}
+
+                        <p className="text-xs text-neutral-200 whitespace-pre-wrap leading-relaxed">{n.texto}</p>
+
+                        {!isRead && (
+                          <div className="pt-1 flex justify-end">
+                            <button
+                              onClick={() => {
+                                recordNotificationReceipt(notificacoes, n.id, user, 'lido');
+                                markUserNotifsAsRead(studentUserKey, [n.id]);
+                                markNotificationAsReadRemotely(n.id, user, 'lido');
+                                setNotifStateVersion((v) => v + 1);
+                              }}
+                              className="text-[10px] font-bold px-3 py-1.5 bg-orange-500/10 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/30 rounded-lg transition cursor-pointer flex items-center gap-1.5"
+                            >
+                              <span>✓ Marcar como Lida</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {confirmDeleteNotifId === n.id && (
+                          <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 mt-2 animate-fade-in">
+                            <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar esta notificação?</p>
+                            <div className="flex gap-2 justify-end">
+                              <button
+                                onClick={() => setConfirmDeleteNotifId(null)}
+                                className="px-2.5 py-1 text-[10px] bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                onClick={() => {
+                                  if (onRemoverNotificacao) {
+                                    onRemoverNotificacao(n.id);
+                                  }
+                                  deleteUserNotification(studentUserKey, n.id);
+                                  setConfirmDeleteNotifId(null);
+                                  setNotifStateVersion((v) => v + 1);
+                                }}
+                                className="px-2.5 py-1 text-[10px] bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-md transition cursor-pointer"
+                              >
+                                Confirmar Exclusão
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 ) : (
                   <div className="text-center py-10 opacity-50 text-sm">Sua caixa de mensagens está limpa.</div>
                 )}
@@ -3377,54 +3412,96 @@ export default function AlunoArea({
 
             <div className="space-y-3.5 max-h-[55vh] overflow-y-auto pr-1">
               {personalNotifications.length > 0 ? (
-                personalNotifications.map((n) => (
-                  <div
-                    key={n.id}
-                    className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800 text-left space-y-2 hover:border-neutral-750 transition shadow-sm relative group"
-                  >
-                    <div className="flex justify-between items-start gap-2 flex-wrap">
-                      <span className="text-[10px] text-neutral-500 font-mono">📅 {n.data}</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[9px] font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/5 py-0.5 px-2 rounded border border-orange-500/10">
-                          De: {n.de}
-                        </span>
-                        <button
-                          onClick={() => setConfirmDeleteNotifId(confirmDeleteNotifId === n.id ? null : n.id)}
-                          className="text-neutral-500 hover:text-red-400 p-1 rounded-lg transition cursor-pointer hover:bg-red-500/10 flex items-center gap-1"
-                          title="Apagar Notificação"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span className="text-[10px] font-bold">Apagar</span>
-                        </button>
-                      </div>
-                    </div>
-                    <p className="text-xs text-neutral-200 whitespace-pre-wrap leading-relaxed">{n.texto}</p>
-
-                    {confirmDeleteNotifId === n.id && (
-                      <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 mt-2 animate-fade-in">
-                        <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar esta notificação?</p>
-                        <div className="flex gap-2 justify-end">
+                personalNotifications.map((n) => {
+                  const isRead = isNotificationReadByUser(n, user);
+                  return (
+                    <div
+                      key={n.id}
+                      className={`p-4 rounded-xl border text-left space-y-2.5 transition shadow-sm relative group ${
+                        isRead
+                          ? 'bg-[#181818] border-neutral-800 opacity-90'
+                          : 'bg-[#1f1a14] border-orange-500/30 shadow-orange-950/10'
+                      }`}
+                    >
+                      <div className="flex justify-between items-start gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[10px] text-neutral-400 font-mono">📅 {n.data}</span>
+                          {n.hora && <span className="text-[10px] text-neutral-500 font-mono">⏰ {n.hora}</span>}
+                          {isRead ? (
+                            <span className="text-[9px] font-bold text-neutral-400 bg-neutral-800/80 px-2 py-0.5 rounded border border-neutral-700">
+                              ✓ Lida
+                            </span>
+                          ) : (
+                            <span className="text-[9px] font-extrabold text-orange-400 bg-orange-500/15 px-2 py-0.5 rounded border border-orange-500/30 animate-pulse">
+                              🔵 Não Lida
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[9px] font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/5 py-0.5 px-2 rounded border border-orange-500/10">
+                            De: {n.de}
+                          </span>
                           <button
-                            onClick={() => setConfirmDeleteNotifId(null)}
-                            className="px-2.5 py-1 text-[10px] bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                            onClick={() => setConfirmDeleteNotifId(confirmDeleteNotifId === n.id ? null : n.id)}
+                            className="text-neutral-500 hover:text-red-400 p-1 rounded-lg transition cursor-pointer hover:bg-red-500/10 flex items-center gap-1"
+                            title="Apagar Notificação"
                           >
-                            Cancelar
-                          </button>
-                          <button
-                            onClick={() => {
-                              deleteUserNotification(studentUserKey, n.id);
-                              setConfirmDeleteNotifId(null);
-                              setNotifStateVersion((v) => v + 1);
-                            }}
-                            className="px-2.5 py-1 text-[10px] bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-md transition cursor-pointer"
-                          >
-                            Confirmar Exclusão
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span className="text-[10px] font-bold">Apagar</span>
                           </button>
                         </div>
                       </div>
-                    )}
-                  </div>
-                ))
+
+                      {n.titulo && (
+                        <h4 className="text-xs font-bold text-white tracking-wide">
+                          {n.titulo}
+                        </h4>
+                      )}
+
+                      <p className="text-xs text-neutral-200 whitespace-pre-wrap leading-relaxed">{n.texto}</p>
+
+                      {!isRead && (
+                        <div className="pt-1 flex justify-end">
+                          <button
+                            onClick={() => {
+                              recordNotificationReceipt(notificacoes, n.id, user, 'lido');
+                              markUserNotifsAsRead(studentUserKey, [n.id]);
+                              markNotificationAsReadRemotely(n.id, user, 'lido');
+                              setNotifStateVersion((v) => v + 1);
+                            }}
+                            className="text-[10px] font-bold px-3 py-1.5 bg-orange-500/10 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/30 rounded-lg transition cursor-pointer flex items-center gap-1.5"
+                          >
+                            <span>✓ Marcar como Lida</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {confirmDeleteNotifId === n.id && (
+                        <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 mt-2 animate-fade-in">
+                          <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar esta notificação?</p>
+                          <div className="flex gap-2 justify-end">
+                            <button
+                              onClick={() => setConfirmDeleteNotifId(null)}
+                              className="px-2.5 py-1 text-[10px] bg-neutral-800 text-neutral-300 hover:text-white rounded-lg font-bold transition cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              onClick={() => {
+                                deleteUserNotification(studentUserKey, n.id);
+                                setConfirmDeleteNotifId(null);
+                                setNotifStateVersion((v) => v + 1);
+                              }}
+                              className="px-2.5 py-1 text-[10px] bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-md transition cursor-pointer"
+                            >
+                              Confirmar Exclusão
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               ) : (
                 <div className="text-center py-10 opacity-50 text-sm text-neutral-400">Sua caixa de mensagens está limpa.</div>
               )}
