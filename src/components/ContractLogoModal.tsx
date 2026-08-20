@@ -230,21 +230,72 @@ export default function ContractLogoModal({ isOpen, onClose, onSaved }: Contract
           )}
         </div>
 
-        {/* SEÇÃO 2: PERSONALIZAÇÃO DA CAIXA E CORES */}
-        <div className="space-y-4 bg-[#1a1a1a] p-5 rounded-2xl border border-neutral-800">
+        {/* SEÇÃO 2: ALINHAMENTO E TAMANHO DA LOGO */}
+        <div className="space-y-4 bg-[#1a1a1a] p-5 rounded-2xl border border-neutral-800 text-left">
           <div className="flex items-center justify-between border-b border-neutral-800/80 pb-3">
             <label className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-2">
               <Palette className="w-4 h-4 text-orange-400" />
-              Personalização da Caixa da Logomarca
+              Alinhamento e Formato no Documento
             </label>
           </div>
 
+          {/* SELETOR DE ALINHAMENTO */}
+          <div className="space-y-2">
+            <span className="text-xs font-bold text-neutral-300 block">Posicionamento da Logo no Documento:</span>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: 'left', label: '⬅ À Esquerda' },
+                { id: 'center', label: '⏺ Centralizada (Padrão)' },
+                { id: 'right', label: '➡ À Direita' },
+              ].map((pos) => (
+                <button
+                  key={pos.id}
+                  type="button"
+                  onClick={() => setConfig((prev) => ({ ...prev, alignment: pos.id as any }))}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center justify-center text-center ${
+                    (config.alignment || 'center') === pos.id
+                      ? 'border-orange-500 bg-orange-500/15 text-white shadow-sm'
+                      : 'border-neutral-800 bg-[#121212] text-neutral-400 hover:border-neutral-700 hover:text-white'
+                  }`}
+                >
+                  {pos.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* SELETOR DE TAMANHO PROPORCIONAL */}
+          <div className="space-y-2 pt-2">
+            <span className="text-xs font-bold text-neutral-300 block">Escala da Imagem (Proporção Mantida 100%):</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                { id: 'small', label: 'Compacta (48px)' },
+                { id: 'medium', label: 'Média (80px)' },
+                { id: 'large', label: 'Grande (96px)' },
+                { id: 'banner', label: 'Destaque (128px)' },
+              ].map((sz) => (
+                <button
+                  key={sz.id}
+                  type="button"
+                  onClick={() => setConfig((prev) => ({ ...prev, sizePreset: sz.id as any }))}
+                  className={`py-2 px-2.5 rounded-xl border text-[11px] font-bold transition cursor-pointer text-center ${
+                    (config.sizePreset || 'medium') === sz.id
+                      ? 'border-orange-500 bg-orange-500/15 text-white shadow-sm'
+                      : 'border-neutral-800 bg-[#121212] text-neutral-400 hover:border-neutral-700 hover:text-white'
+                  }`}
+                >
+                  {sz.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* TOGGLE DA CAIXA DE FUNDO */}
-          <label className="flex items-center justify-between p-3.5 bg-[#121212] rounded-xl border border-neutral-800 cursor-pointer hover:border-neutral-700 transition">
+          <label className="flex items-center justify-between p-3.5 bg-[#121212] rounded-xl border border-neutral-800 cursor-pointer hover:border-neutral-700 transition mt-2">
             <div className="space-y-0.5 text-left">
               <span className="text-xs font-bold text-white block">Exibir caixa atrás da logomarca</span>
               <span className="text-[11px] text-neutral-400 block">
-                Cria um container colorido ao fundo. Desative caso prefira exibir apenas a imagem PNG transparente direta.
+                Cria um container colorido ao fundo. Desative para exibir apenas a imagem transparente direta.
               </span>
             </div>
             <input

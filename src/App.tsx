@@ -723,6 +723,13 @@ export default function App() {
               localStorage.setItem('themeKey', valStr);
             } catch (e) {}
           }
+          if (key === 'arena_contract_logo_config' && val) {
+            try {
+              const valStr = typeof val === 'string' ? val : JSON.stringify(val);
+              localStorage.setItem('arena_contract_logo_config', valStr);
+              window.dispatchEvent(new Event('arena_contract_logo_updated'));
+            } catch (e) {}
+          }
           window.dispatchEvent(new CustomEvent('arena_system_sync', { detail: { key, value: val } }));
           window.dispatchEvent(new CustomEvent('arena_firestore_sync', { detail: { key, value: val } }));
         }

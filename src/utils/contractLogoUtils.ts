@@ -2,39 +2,130 @@ export interface ContractLogoConfig {
   imageUrl?: string;
   showBox: boolean;
   boxColor: string;
+  alignment?: 'center' | 'left' | 'right';
+  sizePreset?: 'small' | 'medium' | 'large' | 'banner';
 }
 
 export const DEFAULT_CONTRACT_LOGO_CONFIG: ContractLogoConfig = {
   imageUrl: '',
-  showBox: true,
+  showBox: false,
   boxColor: '#ea580c',
+  alignment: 'center',
+  sizePreset: 'medium',
 };
 
 const STORAGE_KEY_LOGO_CONFIG = 'arena_contract_logo_config';
 
+let inMemoryLogoConfig: ContractLogoConfig | null = null;
+let inFlightFetchPromise: Promise<ContractLogoConfig> | null = null;
+
 export function getContractLogoConfig(): ContractLogoConfig {
+  if (inMemoryLogoConfig) {
+    return { ...inMemoryLogoConfig };
+  }
   try {
-    const saved = localStorage.getItem(STORAGE_KEY_LOGO_CONFIG);
+    const saved = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY_LOGO_CONFIG) : null;
     if (saved) {
-      return { ...DEFAULT_CONTRACT_LOGO_CONFIG, ...JSON.parse(saved) };
+      const parsed = JSON.parse(saved);
+      const config: ContractLogoConfig = {
+        ...DEFAULT_CONTRACT_LOGO_CONFIG,
+        ...parsed,
+        alignment: parsed.alignment || 'center',
+        sizePreset: parsed.sizePreset || 'medium',
+      };
+      inMemoryLogoConfig = config;
+      return { ...config };
     }
   } catch (e) {
-    console.error('Erro ao ler arena_contract_logo_config:', e);
+    console.error('Erro ao ler arena_contract_logo_config do localStorage:', e);
   }
-  return DEFAULT_CONTRACT_LOGO_CONFIG;
+  return { ...DEFAULT_CONTRACT_LOGO_CONFIG };
+}
+
+export function setInMemoryLogoConfig(config: ContractLogoConfig): void {
+  const sanitized: ContractLogoConfig = {
+    ...DEFAULT_CONTRACT_LOGO_CONFIG,
+    ...config,
+    alignment: config.alignment || 'center',
+    sizePreset: config.sizePreset || 'medium',
+  };
+  inMemoryLogoConfig = sanitized;
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY_LOGO_CONFIG, JSON.stringify(sanitized));
+      window.dispatchEvent(new Event('arena_contract_logo_updated'));
+    }
+  } catch (e) {
+    // ignore quota
+  }
+}
+
+export async function fetchRemoteContractLogoConfig(): Promise<ContractLogoConfig> {
+  if (inFlightFetchPromise) {
+    return inFlightFetchPromise;
+  }
+
+  inFlightFetchPromise = (async () => {
+    try {
+      const res = await fetch('/api/data', {
+        headers: {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data[STORAGE_KEY_LOGO_CONFIG]) {
+          const raw = data[STORAGE_KEY_LOGO_CONFIG];
+          const remoteConfig: ContractLogoConfig = {
+            ...DEFAULT_CONTRACT_LOGO_CONFIG,
+            ...raw,
+            alignment: raw.alignment || 'center',
+            sizePreset: raw.sizePreset || 'medium',
+          };
+          inMemoryLogoConfig = remoteConfig;
+          try {
+            if (typeof window !== 'undefined') {
+              localStorage.setItem(STORAGE_KEY_LOGO_CONFIG, JSON.stringify(remoteConfig));
+              window.dispatchEvent(new Event('arena_contract_logo_updated'));
+            }
+          } catch (e) {
+            // ignore quota
+          }
+          return remoteConfig;
+        }
+      }
+    } catch (e) {
+      console.warn('Notice fetching remote arena_contract_logo_config:', e);
+    }
+    return getContractLogoConfig();
+  })().finally(() => {
+    inFlightFetchPromise = null;
+  });
+
+  return inFlightFetchPromise;
 }
 
 export async function saveContractLogoConfig(config: ContractLogoConfig): Promise<{ success: boolean; error?: string }> {
   try {
+    const sanitizedConfig: ContractLogoConfig = {
+      ...DEFAULT_CONTRACT_LOGO_CONFIG,
+      ...config,
+      alignment: config.alignment || 'center',
+      sizePreset: config.sizePreset || 'medium',
+    };
+
+    inMemoryLogoConfig = sanitizedConfig;
+
     try {
-      localStorage.setItem(STORAGE_KEY_LOGO_CONFIG, JSON.stringify(config));
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY_LOGO_CONFIG, JSON.stringify(sanitizedConfig));
+      }
     } catch (storageErr) {
       console.warn('Quota exceeded ao salvar no localStorage arena_contract_logo_config. Executando limpeza preventiva...', storageErr);
       try {
-        // Clear non-critical temporary keys if quota is tight
         const disposableKeys = ['arena_temp_cache', 'arena_audit_logs_cache', 'arena_backup_history_temp'];
         disposableKeys.forEach((k) => localStorage.removeItem(k));
-        localStorage.setItem(STORAGE_KEY_LOGO_CONFIG, JSON.stringify(config));
+        localStorage.setItem(STORAGE_KEY_LOGO_CONFIG, JSON.stringify(sanitizedConfig));
       } catch (retryErr) {
         console.warn('Persistência local ignorada por limite de cota; sincronizando diretamente com servidor.', retryErr);
       }
@@ -52,7 +143,7 @@ export async function saveContractLogoConfig(config: ContractLogoConfig): Promis
       },
       body: JSON.stringify({
         key: STORAGE_KEY_LOGO_CONFIG,
-        data: config,
+        data: sanitizedConfig,
       }),
     });
 
