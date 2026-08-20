@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { User, Student, StudentDocumentItem, CategoriaDocumentoAluno, DocumentHistoryEntry } from '../types';
 import { uploadDocumentFile } from '../services/documentService';
+import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import {
   FileText,
   Upload,
@@ -101,7 +102,7 @@ export default function MeusDocumentosAlunoPane({
 
   // KPI counts
   const stats = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getSaoPauloDateInfo().dateStr;
     const pendentes = myDocuments.filter((d) => d.status === 'pendente').length;
     const emAnalise = myDocuments.filter((d) => d.status === 'em_analise').length;
     const aprovados = myDocuments.filter((d) => d.status === 'aprovado').length;

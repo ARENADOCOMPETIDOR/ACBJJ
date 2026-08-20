@@ -39,6 +39,7 @@ import {
   RetentionRiskStudent,
   AulaExperimental
 } from '../types';
+import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 
 interface FilaTarefasPaneProps {
   currentUser: UserType;
@@ -185,7 +186,7 @@ export default function FilaTarefasPane({
       categoria: formCategoria,
       prioridade: formPrioridade,
       status: formStatus,
-      dataCriacao: editingTask ? editingTask.dataCriacao : new Date().toISOString().slice(0, 10),
+      dataCriacao: editingTask ? editingTask.dataCriacao : getSaoPauloDateInfo().dateStr,
       dataVencimento: formDataVencimento || undefined,
       responsavelId: formResponsavelId || undefined,
       responsavelNome,
@@ -223,7 +224,7 @@ export default function FilaTarefasPane({
   // Smart Auto-Generator of tasks based on real system state
   const handleAutoGenerateSmartTasks = () => {
     let createdCount = 0;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getSaoPauloDateInfo().dateStr;
 
     // 1. Pending Documents to Validate
     const pendingDocs = studentDocuments.filter((d) => d.status === 'pendente');
@@ -383,7 +384,7 @@ export default function FilaTarefasPane({
     }
     if (!due) return <span className="text-[11px] text-neutral-500">Sem prazo</span>;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getSaoPauloDateInfo().dateStr;
     if (due < today) {
       return (
         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-400">

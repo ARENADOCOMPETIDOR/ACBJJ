@@ -34,6 +34,7 @@ import {
   TipoEventoCalendario,
   Campeonato
 } from '../types';
+import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 
 interface CalendarioCompletoPaneProps {
   currentUser: UserType;
@@ -91,8 +92,11 @@ export default function CalendarioCompletoPane({
   const isProfessor = currentUser.tipo === 'professor' || currentUser.tipo === 'instrutor';
   const isStaff = isAdmin || isProfessor;
 
-  // Current calendar navigation date
-  const [currentDate, setCurrentDate] = useState(() => new Date());
+  // Current calendar navigation date based on America/Sao_Paulo timezone
+  const [currentDate, setCurrentDate] = useState(() => {
+    const sp = getSaoPauloDateInfo();
+    return new Date(sp.year, sp.month - 1, sp.day);
+  });
 
   // View Mode: 'mes' | 'semana' | 'agenda'
   const [calendarView, setCalendarView] = useState<'mes' | 'semana' | 'agenda'>('mes');
@@ -110,7 +114,7 @@ export default function CalendarioCompletoPane({
   const [newEvTitulo, setNewEvTitulo] = useState('');
   const [newEvDescricao, setNewEvDescricao] = useState('');
   const [newEvTipo, setNewEvTipo] = useState<TipoEventoCalendario>('seminario');
-  const [newEvDataInicio, setNewEvDataInicio] = useState(() => new Date().toISOString().slice(0, 10));
+  const [newEvDataInicio, setNewEvDataInicio] = useState(() => getSaoPauloDateInfo().dateStr);
   const [newEvHorarioInicio, setNewEvHorarioInicio] = useState('19:00');
   const [newEvHorarioFim, setNewEvHorarioFim] = useState('21:00');
   const [newEvLocal, setNewEvLocal] = useState('Dojô Principal - Matriz');
@@ -129,7 +133,8 @@ export default function CalendarioCompletoPane({
   };
 
   const handleToday = () => {
-    setCurrentDate(new Date());
+    const sp = getSaoPauloDateInfo();
+    setCurrentDate(new Date(sp.year, sp.month - 1, sp.day));
   };
 
   // Compile all system events into calendar item format
@@ -429,7 +434,7 @@ export default function CalendarioCompletoPane({
     }
   };
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getSaoPauloDateInfo().dateStr;
 
   return (
     <div id="calendario-completo-module" className="space-y-6 animate-fade-in">

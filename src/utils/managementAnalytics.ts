@@ -18,6 +18,7 @@ import { calculateGamificationProfile } from '../utils/gamificationEngine';
 import { calculateRetentionRisks } from '../utils/retentionUtils';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { isStrictAdmin } from '../utils/authorizationUtils';
+import { getSaoPauloDateInfo } from './scheduleUtils';
 
 export type DashboardPeriod = 'hoje' | 'semana' | 'mes' | 'trimestre' | 'semestre' | 'ano' | 'custom';
 
@@ -173,11 +174,11 @@ export interface ExecutiveDashboardData {
  * Helper to get date boundaries for a selected period in America/Sao_Paulo
  */
 export function getPeriodDateRange(period: DashboardPeriod, customStart?: string, customEnd?: string): { startStr: string; endStr: string; prevStartStr: string; prevEndStr: string; label: string } {
-  const now = new Date();
-  const format = (d: Date) => d.toISOString().slice(0, 10);
+  const sp = getSaoPauloDateInfo();
+  const format = (d: Date) => getSaoPauloDateInfo(d).dateStr;
 
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
-  const todayStr = format(today);
+  const today = new Date(sp.year, sp.month - 1, sp.day, 12, 0, 0);
+  const todayStr = sp.dateStr;
 
   if (period === 'hoje') {
     const yesterday = new Date(today);
@@ -385,7 +386,7 @@ export function calculateManagementIntelligence(params: {
     filters.dataFim
   );
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getSaoPauloDateInfo().dateStr;
 
   // 1. Alunos Base Indicators
   const totalCadastrados = scopedStudents.length;

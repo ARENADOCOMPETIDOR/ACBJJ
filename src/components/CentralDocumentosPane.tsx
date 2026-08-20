@@ -38,6 +38,7 @@ import {
   CertificateItem
 } from '../types';
 import { uploadDocumentFile } from '../services/documentService';
+import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 
 interface CentralDocumentosPaneProps {
   currentUser: UserType;
@@ -161,7 +162,7 @@ export default function CentralDocumentosPane({
 
       // Validity filter
       if (validityFilter !== 'todos') {
-        const today = new Date().toISOString().slice(0, 10);
+        const today = getSaoPauloDateInfo().dateStr;
         if (validityFilter === 'vencido') {
           if (!doc.dataValidade || doc.dataValidade >= today) return false;
         } else if (validityFilter === 'a_vencer') {
@@ -200,7 +201,7 @@ export default function CentralDocumentosPane({
     const pendentes = relevantDocs.filter((d) => d.status === 'pendente' || d.status === 'em_analise').length;
     const rejeitados = relevantDocs.filter((d) => d.status === 'rejeitado').length;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getSaoPauloDateInfo().dateStr;
     const vencidos = relevantDocs.filter((d) => d.dataValidade && d.dataValidade < today).length;
 
     return { total, aprovados, pendentes, rejeitados, vencidos };
@@ -269,7 +270,7 @@ export default function CentralDocumentosPane({
       arquivoUrl: finalArquivoUrl,
       nomeArquivo: uploadNomeArquivo || undefined,
       tamanhoBytes: uploadTamanhoBytes || undefined,
-      dataUpload: new Date().toISOString().slice(0, 10),
+      dataUpload: getSaoPauloDateInfo().dateStr,
       dataValidade: uploadDataValidade || undefined,
       observacoes: uploadObservacoes.trim() || undefined,
       obrigatorio: isObrigatorio,
@@ -362,7 +363,7 @@ export default function CentralDocumentosPane({
         tipoDocumento: reqTipoDoc.trim(),
         categoria: reqCategoria,
         status: 'pendente',
-        dataUpload: new Date().toISOString().slice(0, 10),
+        dataUpload: getSaoPauloDateInfo().dateStr,
         dataSolicitacao: new Date().toISOString(),
         dataLimite: reqDataLimite || undefined,
         solicitadoPor: currentUser.nome,
@@ -432,7 +433,7 @@ export default function CentralDocumentosPane({
         <span className="text-[11px] font-medium text-neutral-400">Vitalício / Indeterminado</span>
       );
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getSaoPauloDateInfo().dateStr;
     const isExpired = dataValidade < today;
     const diffDays = Math.ceil((new Date(dataValidade).getTime() - new Date(today).getTime()) / (1000 * 3600 * 24));
 
