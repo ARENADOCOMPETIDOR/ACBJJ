@@ -512,15 +512,21 @@ export default function AlunosPane({
                           {aluno.ativo ? 'Ativo' : 'Inativo'}
                         </span>
                       </div>
-                      <div>
-                        <span className="text-[9px] text-neutral-500 uppercase font-bold block">CPF</span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 justify-between">
+                          <span className="text-[9px] text-neutral-500 uppercase font-bold block">CPF</span>
+                          {(aluno.cpf?.startsWith('INF-') || aluno.isCpfProvisorio) && (
+                            <span className="bg-amber-500/20 text-amber-400 text-[8px] font-black px-1.5 py-0.5 rounded border border-amber-500/30 uppercase tracking-wider whitespace-nowrap shrink-0">
+                              IIP Provisório
+                            </span>
+                          )}
+                        </div>
                         {aluno.cpf?.startsWith('INF-') || aluno.isCpfProvisorio ? (
-                          <span className="font-mono text-amber-300 text-[11px] font-bold truncate flex items-center gap-1" title="Identificador Provisório (IIP)">
-                            <span>{aluno.cpf}</span>
-                            <span className="bg-amber-500/20 text-amber-400 text-[8px] px-1 py-0.2 rounded border border-amber-500/30">IIP Provisório</span>
+                          <span className="font-mono text-amber-300 text-[11px] font-bold truncate block mt-0.5" title={`Identificador Provisório (IIP): ${aluno.cpf}`}>
+                            {aluno.cpf}
                           </span>
                         ) : (
-                          <span className="font-mono text-neutral-300 text-[11px] truncate block">{aluno.cpf || 'Não cadastrado'}</span>
+                          <span className="font-mono text-neutral-300 text-[11px] truncate block mt-0.5">{aluno.cpf || 'Não cadastrado'}</span>
                         )}
                       </div>
                     </div>

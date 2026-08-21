@@ -275,13 +275,13 @@ export default function SolicitacoesPendentesPane({
                         <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded border ${getRoleBadgeStyle(user.tipo)}`}>
                           {getRoleLabel(user.tipo)}
                         </span>
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 flex-wrap">
                           {(user.isCpfProvisorio || user.cpf?.startsWith('INF-') || !isAdultPerson(user)) && (
-                            <span className="text-[10px] font-extrabold text-amber-300 bg-amber-500/20 border border-amber-500/30 px-1.5 py-0.5 rounded">
+                            <span className="text-[10px] font-extrabold text-amber-300 bg-amber-500/20 border border-amber-500/30 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
                               IIP Provisório
                             </span>
                           )}
-                          <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded">
+                          <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded whitespace-nowrap shrink-0">
                             Aguardando Aprovação
                           </span>
                         </div>

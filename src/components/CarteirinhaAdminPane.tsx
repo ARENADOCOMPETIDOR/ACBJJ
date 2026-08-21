@@ -49,9 +49,10 @@ interface CarteirinhaAdminPaneProps {
   usuarios: User[];
   alunos: Student[];
   currentUser?: User | null;
+  onDeletarUsuario?: (idOrUid: number | string, userObj?: User) => Promise<void> | void;
 }
 
-export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser }: CarteirinhaAdminPaneProps) {
+export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser, onDeletarUsuario }: CarteirinhaAdminPaneProps) {
   const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'personalizacao' | 'usuarios' | 'validacao'>('dashboard');
 
   // Config state
@@ -62,6 +63,11 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser }: 
   const [isSavingWatermark, setIsSavingWatermark] = useState(false);
   const [isResettingWatermark, setIsResettingWatermark] = useState(false);
   const [isResettingVisuals, setIsResettingVisuals] = useState(false);
+
+  // User deletion state
+  const [userToDelete, setUserToDelete] = useState<User | null>(null);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
+  const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
 
   // Action-Specific Centered Inline Messages State
   const [inlineFeedback, setInlineFeedback] = useState<{
@@ -261,6 +267,25 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser }: 
       logoFileInputRef.current.value = '';
     }
     showInlineFeedback('visual', 'Logomarca removida. Padrão Arena do Competidor reativado.');
+  };
+
+  const handleOpenDeleteUser = (user: User) => {
+    setDeleteUserError(null);
+    setUserToDelete(user);
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!userToDelete || !onDeletarUsuario) return;
+    setIsDeletingUser(true);
+    setDeleteUserError(null);
+    try {
+      await onDeletarUsuario(userToDelete.id, userToDelete);
+      setUserToDelete(null);
+    } catch (err: any) {
+      setDeleteUserError(err?.message || 'Erro ao excluir usuário.');
+    } finally {
+      setIsDeletingUser(false);
+    }
   };
 
   // User status updates
@@ -1572,10 +1597,21 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser }: 
                             {cardData.status !== 'cancelado' && (
                               <button
                                 onClick={() => handleOpenCancel(u)}
-                                className="p-1 text-neutral-500 hover:text-red-400 transition cursor-pointer"
+                                className="p-1 text-neutral-500 hover:text-amber-400 transition cursor-pointer"
                                 title="Cancelar Carteirinha"
                               >
                                 <XCircle className="w-4 h-4" />
+                              </button>
+                            )}
+
+                            {onDeletarUsuario && !isAdminAccount(u) && (
+                              <button
+                                id={`btn-deletar-usuario-carteirinha-${u.id}`}
+                                onClick={() => handleOpenDeleteUser(u)}
+                                className="p-1 text-neutral-500 hover:text-red-400 transition cursor-pointer"
+                                title="Excluir Cadastro Definitivamente"
+                              >
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             )}
                           </div>
@@ -1802,6 +1838,102 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser }: 
                   : confirmModal.type === 'reativar'
                   ? 'Confirmar Reativação'
                   : 'Confirmar Nova Via'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE USUÁRIO */}
+      {userToDelete && (
+        <div
+          id="modal-excluir-usuario-carteirinha-backdrop"
+          className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isDeletingUser) {
+              setUserToDelete(null);
+            }
+          }}
+        >
+          <div
+            id="modal-excluir-usuario-carteirinha-card"
+            className="bg-[#141414] border border-red-500/30 rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl shadow-black/80 space-y-5 text-center relative overflow-hidden animate-scale-up"
+          >
+            {/* Brilho Superior Suave */}
+            <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-48 h-32 bg-red-500/10 rounded-full blur-2xl pointer-events-none" />
+
+            <button
+              id="btn-fechar-modal-excluir-usuario"
+              type="button"
+              disabled={isDeletingUser}
+              onClick={() => setUserToDelete(null)}
+              className="absolute top-4 right-4 p-2 text-neutral-400 hover:text-white rounded-xl hover:bg-neutral-850 transition disabled:opacity-50 cursor-pointer"
+              title="Fechar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-red-500/10 border border-red-500/25 text-red-500 mx-auto flex items-center justify-center shadow-lg shadow-red-500/10">
+              <Trash2 className="w-6 h-6 sm:w-7 sm:h-7" />
+            </div>
+
+            <div className="space-y-1">
+              <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
+                Excluir Cadastro Definitivamente?
+              </h3>
+              <p className="text-xs text-neutral-400 leading-relaxed max-w-xs mx-auto">
+                Esta ação removerá permanentemente o usuário <strong className="text-white">{userToDelete.nome}</strong> e sua carteirinha virtual do sistema.
+              </p>
+            </div>
+
+            {/* Informações do usuário selecionado */}
+            <div className="bg-[#0f0f0f] border border-neutral-800/90 rounded-2xl p-3.5 text-left flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-white font-bold text-sm shrink-0">
+                {userToDelete.nome?.charAt(0) || 'U'}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-black text-white truncate">{userToDelete.nome}</p>
+                <p className="text-[10px] text-neutral-400 truncate">{userToDelete.email || 'Sem e-mail'}</p>
+                <span className="inline-block mt-1 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20">
+                  {userToDelete.tipo || 'aluno'}
+                </span>
+              </div>
+            </div>
+
+            {deleteUserError && (
+              <div className="bg-red-500/10 border border-red-500/30 text-red-400 p-3 rounded-xl text-xs text-left flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
+                <span className="leading-snug">{deleteUserError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                id="btn-cancelar-exclusao-usuario"
+                type="button"
+                disabled={isDeletingUser}
+                onClick={() => setUserToDelete(null)}
+                className="py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-750 text-neutral-300 hover:text-white rounded-xl font-bold text-xs uppercase tracking-wider transition cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                id="btn-confirmar-exclusao-usuario"
+                type="button"
+                disabled={isDeletingUser}
+                onClick={handleConfirmDeleteUser}
+                className="py-3 px-4 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-red-600/25 active:scale-95 disabled:opacity-50"
+              >
+                {isDeletingUser ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Excluindo...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" />
+                    <span>Excluir</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

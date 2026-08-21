@@ -942,9 +942,12 @@ export default function App() {
       );
     };
 
-    // Remove any user claiming to be 'aluno' if they are the admin/YURI CRUZ
+    // Remove any user claiming to be 'aluno' if they are the admin/YURI CRUZ, or residual test user
     list = list.filter((u) => {
+      if (!u) return false;
       if (u.tipo === 'aluno' && isUriOrAdmin(u)) return false;
+      if (u.email && u.email.includes('344208@arena.com')) return false;
+      if (u.nome && u.nome.toUpperCase().includes('LUCAS SANTOS TESTE')) return false;
       return true;
     });
 
@@ -5689,6 +5692,7 @@ export default function App() {
             usuarios={usuarios}
             alunos={alunos}
             currentUser={usuarioLogado}
+            onDeletarUsuario={handleDeletarUsuario}
           />
         );
       case 'registroPresenca':
