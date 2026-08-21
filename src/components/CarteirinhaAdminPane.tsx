@@ -28,6 +28,9 @@ import {
   Image as ImageIcon,
   ShieldAlert,
   QrCode,
+  Lock,
+  KeyRound,
+  EyeOff,
 } from 'lucide-react';
 import CarteirinhaCard from './CarteirinhaCard';
 import CarteirinhaAuthenticator from './CarteirinhaAuthenticator';
@@ -64,7 +67,12 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser, on
   const [isResettingWatermark, setIsResettingWatermark] = useState(false);
   const [isResettingVisuals, setIsResettingVisuals] = useState(false);
 
-  // User deletion state
+  // User deletion & authentication states
+  const [userToAuthenticate, setUserToAuthenticate] = useState<User | null>(null);
+  const [authPasswordInput, setAuthPasswordInput] = useState('');
+  const [showAuthPassword, setShowAuthPassword] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
   const [userToDelete, setUserToDelete] = useState<User | null>(null);
   const [isDeletingUser, setIsDeletingUser] = useState(false);
   const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
@@ -270,8 +278,35 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser, on
   };
 
   const handleOpenDeleteUser = (user: User) => {
+    setAuthPasswordInput('');
+    setAuthError(null);
+    setShowAuthPassword(false);
+    setUserToAuthenticate(user);
+  };
+
+  const handleConfirmAuthPassword = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!userToAuthenticate) return;
+
+    if (authPasswordInput.trim() !== '321654') {
+      setAuthError('Senha de autenticação incorreta. Acesso negado.');
+      return;
+    }
+
+    // Authentication succeeded: proceed to the final delete confirmation modal
+    const user = userToAuthenticate;
+    setUserToAuthenticate(null);
+    setAuthPasswordInput('');
+    setAuthError(null);
     setDeleteUserError(null);
     setUserToDelete(user);
+  };
+
+  const handleCancelAuth = () => {
+    setUserToAuthenticate(null);
+    setAuthPasswordInput('');
+    setAuthError(null);
+    setShowAuthPassword(false);
   };
 
   const handleConfirmDeleteUser = async () => {
@@ -1843,7 +1878,124 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser, on
           </div>
         </div>
       )}
-      {/* MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE USUÁRIO */}
+      {/* MODAL 1: AUTENTICAÇÃO DE SEGURANÇA COM SENHA */}
+      {userToAuthenticate && (
+        <div
+          id="modal-autenticacao-excluir-usuario-backdrop"
+          className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              handleCancelAuth();
+            }
+          }}
+        >
+          <div
+            id="modal-autenticacao-excluir-usuario-card"
+            className="bg-[#141414] border border-amber-500/30 rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl shadow-black/80 space-y-5 text-center relative overflow-hidden animate-scale-up"
+          >
+            {/* Brilho Superior Âmbar */}
+            <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-48 h-32 bg-amber-500/10 rounded-full blur-2xl pointer-events-none" />
+
+            <button
+              id="btn-fechar-modal-autenticacao"
+              type="button"
+              onClick={handleCancelAuth}
+              className="absolute top-4 right-4 p-2 text-neutral-400 hover:text-white rounded-xl hover:bg-neutral-850 transition cursor-pointer"
+              title="Fechar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-500 mx-auto flex items-center justify-center shadow-lg shadow-amber-500/10">
+              <KeyRound className="w-6 h-6 sm:w-7 sm:h-7" />
+            </div>
+
+            <div className="space-y-1">
+              <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
+                Autorização Requerida
+              </h3>
+              <p className="text-xs text-neutral-400 leading-relaxed max-w-xs mx-auto">
+                Digite a senha de autenticação para liberar a exclusão de <strong className="text-white">{userToAuthenticate.nome}</strong>.
+              </p>
+            </div>
+
+            {/* Informações do usuário */}
+            <div className="bg-[#0f0f0f] border border-neutral-800/90 rounded-2xl p-3 text-left flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-white font-bold text-xs shrink-0">
+                {userToAuthenticate.nome?.charAt(0) || 'U'}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-black text-white truncate">{userToAuthenticate.nome}</p>
+                <p className="text-[10px] text-neutral-400 truncate">{userToAuthenticate.email || 'Sem e-mail'}</p>
+              </div>
+              <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
+                {userToAuthenticate.tipo || 'aluno'}
+              </span>
+            </div>
+
+            <form onSubmit={handleConfirmAuthPassword} className="space-y-4 text-left">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider block">
+                  Senha de Autenticação
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-neutral-500">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <input
+                    id="input-senha-autenticacao-exclusao"
+                    type={showAuthPassword ? 'text' : 'password'}
+                    value={authPasswordInput}
+                    onChange={(e) => {
+                      setAuthPasswordInput(e.target.value);
+                      if (authError) setAuthError(null);
+                    }}
+                    placeholder="Digite a senha..."
+                    autoFocus
+                    className="w-full pl-10 pr-10 py-3 bg-[#0a0a0a] border border-neutral-750 focus:border-amber-500 rounded-xl text-white text-sm tracking-wider placeholder:text-neutral-600 focus:outline-none transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthPassword(!showAuthPassword)}
+                    className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-neutral-500 hover:text-neutral-300 transition cursor-pointer"
+                    title={showAuthPassword ? 'Ocultar senha' : 'Exibir senha'}
+                  >
+                    {showAuthPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {authError && (
+                <div className="bg-red-500/10 border border-red-500/30 text-red-400 p-3 rounded-xl text-xs flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
+                  <span className="leading-snug font-medium">{authError}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <button
+                  id="btn-cancelar-autenticacao"
+                  type="button"
+                  onClick={handleCancelAuth}
+                  className="py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-750 text-neutral-300 hover:text-white rounded-xl font-bold text-xs uppercase tracking-wider transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  id="btn-confirmar-senha-autenticacao"
+                  type="submit"
+                  className="py-3 px-4 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 rounded-xl transition cursor-pointer shadow-lg shadow-amber-500/20 active:scale-95"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>Avançar</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: CONFIRMAÇÃO DE EXCLUSÃO DE USUÁRIO */}
       {userToDelete && (
         <div
           id="modal-excluir-usuario-carteirinha-backdrop"
