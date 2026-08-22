@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData } from '../types';
 import { Shield, User as UserIcon, Printer, Eye, QrCode, Layers, RotateCw } from 'lucide-react';
-import { getPerfilCarteirinhaLabel, getCarteirinhaConfig, getUserCredential, getOrCreateUserCredential } from '../utils/carteirinhaUtils';
+import { getPerfilCarteirinhaLabel, getCarteirinhaConfig, getUserCredential, getOrCreateUserCredential, isCarteirinhaProfessorOrInstrutor } from '../utils/carteirinhaUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
 import {
   openCarteirinhaInNewTab,
@@ -76,6 +76,9 @@ export default function CarteirinhaCard({
   const rawProf = student?.professorResponsavelNome || user.professorResponsavelNome || 'PROFESSOR YURI CRUZ';
   const professorNome = formatProfessorDisplayName(rawProf, 'PROFESSOR YURI CRUZ').toUpperCase();
   const turmaNome = (student as any)?.turma || (user as any)?.turma || 'Turma Principal';
+
+  const isProfOrInstrutor = isCarteirinhaProfessorOrInstrutor(user, student);
+  const showProfessorField = !isProfOrInstrutor;
 
   const regNumber = credential.registro || (student?.id
     ? `ACBJJ2026${String(student.id).padStart(3, '0')}`
@@ -375,7 +378,7 @@ export default function CarteirinhaCard({
                     </div>
                   )}
 
-                  {config.exibirProfessor && (
+                  {config.exibirProfessor && showProfessorField ? (
                     <div>
                       <span className="text-[7px] text-neutral-400 font-bold uppercase tracking-wider block">
                         Professor
@@ -384,6 +387,8 @@ export default function CarteirinhaCard({
                         {professorNome}
                       </span>
                     </div>
+                  ) : (
+                    <div></div>
                   )}
 
                   {config.exibirTurma && (
