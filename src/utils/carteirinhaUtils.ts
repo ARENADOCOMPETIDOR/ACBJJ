@@ -1617,6 +1617,49 @@ export function getPerfilCarteirinhaLabel(tipo?: string, userPerfilLabel?: strin
 }
 
 /**
+ * Determines whether a card belongs to a Professor, Instructor or Staff/Admin,
+ * for whom the "Professor" field must NOT be rendered on their carteirinha.
+ * The "Professor" field belongs exclusively to Competitor / Student cards.
+ */
+export function isCarteirinhaProfessorOrInstrutor(user?: User | null, student?: Student | null): boolean {
+  if (!user && !student) return false;
+
+  if (student && (!user || user.tipo === 'aluno')) {
+    const sTipo = String((student as any).tipo || '').toLowerCase();
+    const sPerfil = String((student as any).perfilLabel || (student as any).funcao || '').toLowerCase();
+    if (sTipo === 'professor' || sTipo === 'instrutor' || sPerfil.includes('professor') || sPerfil.includes('instrutor')) {
+      return true;
+    }
+    return false;
+  }
+
+  if (user) {
+    const uTipo = String(user.tipo || '').toLowerCase();
+    const uPerfil = String(user.perfilLabel || '').toLowerCase();
+    const uFuncao = String((user as any).funcao || '').toLowerCase();
+
+    if (
+      uTipo === 'professor' ||
+      uTipo === 'instrutor' ||
+      uTipo === 'admin' ||
+      uTipo === 'administrador' ||
+      uTipo === 'arbitro' ||
+      uTipo === 'árbitro' ||
+      uPerfil.includes('professor') ||
+      uPerfil.includes('instrutor') ||
+      uPerfil.includes('auxiliar') ||
+      uFuncao.includes('professor') ||
+      uFuncao.includes('instrutor') ||
+      uFuncao.includes('auxiliar')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Normalizes belt / faixa strings to prevent duplicated 'FAIXA FAIXA' prefixes
  * and guarantees a canonical 'FAIXA <COR>' format (e.g. 'FAIXA BRANCA', 'FAIXA AZUL').
  */
