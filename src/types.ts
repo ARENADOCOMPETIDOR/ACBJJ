@@ -90,6 +90,7 @@ export interface User {
   tituloExibicao?: string;
   turma?: string;
   turmaId?: string;
+  horario?: string;
   statusAnuidade?: string;
   statusMensalidade?: string;
   exameSaudeData?: string;
@@ -150,6 +151,7 @@ export interface Student {
   professorResponsavelNome?: string;
   turma?: string;
   turmaId?: string;
+  horario?: string;
   dataInicioTreino?: string;
   contatoEmergenciaNome?: string;
   contatoEmergenciaTelefone?: string;

@@ -486,44 +486,55 @@ router.post('/register', async (req: Request, res: Response) => {
           });
 
         if (student || role === 'aluno') {
-          const studentData = student || {
+          const studentPayload = student ? {
+            ...newUser,
+            ...student,
+            userId: baseUid,
+            cpf: cleanCpf || student.cpf || newUser.cpf || null,
+            email: cleanEmail || student.email || newUser.email || null,
+            status: 'pendente',
+            aprovado: false,
+            ativo: false,
+          } : {
+            ...newUser,
             id: String(newUser.id && String(newUser.id).startsWith('aluno-') ? newUser.id : `aluno-${Date.now()}-${Math.floor(Math.random() * 1000000)}`),
             userId: baseUid,
-            nome: newUser.nome,
-            cpf: cleanCpf,
-            email: cleanEmail,
-            telefone: newUser.whatsapp,
+            nome: newUser.nome || 'Novo Aluno',
+            cpf: cleanCpf || null,
+            email: cleanEmail || null,
+            telefone: newUser.whatsapp || null,
             status: 'pendente',
-            rawStudent: { ...newUser, status: 'pendente', aprovado: false },
+            aprovado: false,
+            ativo: false,
           };
 
-          const sId = String(studentData.id || baseUid);
+          const sId = String(studentPayload.id || baseUid);
           await db.insert(schema.alunos)
             .values({
               id: sId,
               userId: baseUid,
-              nome: studentData.nome || newUser.nome || 'Novo Aluno',
+              nome: studentPayload.nome || newUser.nome || 'Novo Aluno',
               cpf: cleanCpf,
-              email: cleanEmail || studentData.email || null,
-              telefone: studentData.telefone || studentData.whatsapp || newUser.whatsapp || null,
-              faixa: studentData.faixa || newUser.faixa || null,
-              academias: studentData.academia || studentData.academias || null,
-              professorResponsavel: studentData.professorResponsavelNome || studentData.professorResponsavel || null,
+              email: cleanEmail || studentPayload.email || null,
+              telefone: studentPayload.telefone || studentPayload.whatsapp || newUser.whatsapp || null,
+              faixa: studentPayload.faixa || newUser.faixa || null,
+              academias: studentPayload.academia || studentPayload.academias || null,
+              professorResponsavel: studentPayload.professorResponsavelNome || studentPayload.professorResponsavel || null,
               status: 'pendente',
-              rawStudent: studentData,
+              rawStudent: studentPayload,
             })
             .onConflictDoUpdate({
               target: schema.alunos.id,
               set: {
-                nome: studentData.nome || newUser.nome || 'Novo Aluno',
+                nome: studentPayload.nome || newUser.nome || 'Novo Aluno',
                 cpf: cleanCpf,
-                email: cleanEmail || studentData.email || null,
-                telefone: studentData.telefone || studentData.whatsapp || newUser.whatsapp || null,
-                faixa: studentData.faixa || newUser.faixa || null,
-                academias: studentData.academia || studentData.academias || null,
-                professorResponsavel: studentData.professorResponsavelNome || studentData.professorResponsavel || null,
+                email: cleanEmail || studentPayload.email || null,
+                telefone: studentPayload.telefone || studentPayload.whatsapp || newUser.whatsapp || null,
+                faixa: studentPayload.faixa || newUser.faixa || null,
+                academias: studentPayload.academia || studentPayload.academias || null,
+                professorResponsavel: studentPayload.professorResponsavelNome || studentPayload.professorResponsavel || null,
                 status: 'pendente',
-                rawStudent: studentData,
+                rawStudent: studentPayload,
                 updatedAt: new Date(),
               },
             });

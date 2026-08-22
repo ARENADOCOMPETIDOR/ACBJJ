@@ -203,6 +203,8 @@ export default function LoginScreen({
   const [cadFaixa, setCadFaixa] = useState('');
   const [cadAcademia, setCadAcademia] = useState('');
   const [cadProfessorId, setCadProfessorId] = useState<number | ''>('');
+  const [cadTurmaId, setCadTurmaId] = useState('');
+  const [cadTurmaNome, setCadTurmaNome] = useState('');
   const [cadDataInicio, setCadDataInicio] = useState(() => getSaoPauloDateInfo().dateStr);
   const [cadContatoEmergenciaNome, setCadContatoEmergenciaNome] = useState('');
   const [cadContatoEmergenciaTelefone, setCadContatoEmergenciaTelefone] = useState('');
@@ -241,6 +243,43 @@ export default function LoginScreen({
     if (!expHorario || !turmas) return [];
     return turmas.filter((t) => t.horario === expHorario);
   }, [expHorario, turmas]);
+
+  // Turmas filtradas para o professor selecionado no cadastro de Competidor
+  const turmasForCadProfessor = React.useMemo(() => {
+    if (!turmas || turmas.length === 0) return [];
+    if (!cadProfessorId) return [];
+    const profIdStr = String(cadProfessorId);
+    const selectedUser = usuarios.find((u) => u.id === cadProfessorId);
+    const profNameUpper = selectedUser?.nome?.trim().toUpperCase() || '';
+
+    const directMatches = turmas.filter((t) => {
+      const pIdMatch = t.professorId != null && String(t.professorId) === profIdStr;
+      const pRespMatch = t.professorResponsavelId != null && String(t.professorResponsavelId) === profIdStr;
+      const instMatch = t.instrutorId != null && String(t.instrutorId) === profIdStr;
+      const instRespMatch = t.instrutorResponsavelId != null && String(t.instrutorResponsavelId) === profIdStr;
+      const nameMatch = profNameUpper && t.professorNome && t.professorNome.trim().toUpperCase().includes(profNameUpper);
+      return pIdMatch || pRespMatch || instMatch || instRespMatch || nameMatch;
+    });
+
+    // Se o professor selecionado ainda não tiver turmas vinculadas especificamente, exibe todas as turmas ativas para não travar o cadastro
+    return directMatches.length > 0 ? directMatches : turmas;
+  }, [turmas, cadProfessorId, usuarios]);
+
+  // Se o professor mudar e a turma previamente selecionada não pertencer à lista, resetar
+  React.useEffect(() => {
+    if (!cadProfessorId) {
+      setCadTurmaId('');
+      setCadTurmaNome('');
+      return;
+    }
+    if (cadTurmaId) {
+      const existsInList = turmasForCadProfessor.some((t) => String(t.id) === String(cadTurmaId));
+      if (!existsInList) {
+        setCadTurmaId('');
+        setCadTurmaNome('');
+      }
+    }
+  }, [cadProfessorId, turmasForCadProfessor, cadTurmaId]);
 
   // Auto-select turma if only 1 exists for chosen time, or reset invalid selection
   React.useEffect(() => {
@@ -360,6 +399,8 @@ export default function LoginScreen({
     setCadWhatsapp('');
     setCadTipo('');
     setCadProfessorId('');
+    setCadTurmaId('');
+    setCadTurmaNome('');
     setCadDataInicio(getSaoPauloDateInfo().dateStr);
     setCadFaixa('');
     setCadAcademia('');
@@ -535,6 +576,22 @@ export default function LoginScreen({
     const selectedProf = usuarios.find((u) => u.id === cadProfessorId);
     const todayStr = getSaoPauloDateInfo().dateStr;
 
+    if (cadTipo === 'aluno') {
+      if (!cadProfessorId) {
+        alert('Por favor, selecione o Professor / Instrutor Responsável!');
+        return;
+      }
+      if (turmasForCadProfessor.length > 0 && !cadTurmaId) {
+        alert('Por favor, selecione a Turma de Treino!');
+        return;
+      }
+    }
+
+    const selectedTurmaObj = turmas?.find((t) => String(t.id) === String(cadTurmaId));
+    const finalTurmaNome = selectedTurmaObj?.nome || cadTurmaNome || '';
+    const finalTurmaId = selectedTurmaObj?.id != null ? String(selectedTurmaObj.id) : (cadTurmaId ? String(cadTurmaId) : undefined);
+    const finalHorario = selectedTurmaObj?.horario || '';
+
     const novoUsuario: User = {
       id: novoId,
       email: finalEmail,
@@ -556,6 +613,9 @@ export default function LoginScreen({
       academia: cadAcademia || '',
       professorResponsavelId: Number(cadProfessorId) || null,
       professorResponsavelNome: selectedProf?.nome || '',
+      turma: finalTurmaNome,
+      turmaId: finalTurmaId,
+      horario: finalHorario,
       dataInicioTreino: cadDataInicio || todayStr,
       dataCadastro: todayStr,
       createdAt: new Date().toISOString(),
@@ -601,6 +661,9 @@ export default function LoginScreen({
         medalhasBronze: 0,
         professorResponsavelId: Number(cadProfessorId) || undefined,
         professorResponsavelNome: selectedProf?.nome || undefined,
+        turma: finalTurmaNome,
+        turmaId: finalTurmaId,
+        horario: finalHorario,
         dataInicioTreino: cadDataInicio || todayStr,
         dataCadastro: todayStr,
         createdAt: new Date().toISOString(),
@@ -1196,6 +1259,42 @@ export default function LoginScreen({
                     />
                   </div>
                 </div>
+
+                {cadTipo === 'aluno' && (
+                  <div className="space-y-1">
+                    <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block flex items-center justify-between">
+                      <span>Turma de Treino *</span>
+                      {cadProfessorId && turmasForCadProfessor.length > 0 && (
+                        <span className="text-[10px] text-orange-400 font-normal">
+                          ({turmasForCadProfessor.length} turma{turmasForCadProfessor.length > 1 ? 's' : ''} disponível{turmasForCadProfessor.length > 1 ? 'is' : ''})
+                        </span>
+                      )}
+                    </label>
+                    <select
+                      required={cadTipo === 'aluno'}
+                      value={cadTurmaId}
+                      disabled={!cadProfessorId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCadTurmaId(val);
+                        const found = turmas?.find((t) => String(t.id) === val);
+                        setCadTurmaNome(found ? found.nome : '');
+                      }}
+                      className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 px-3 text-sm focus:border-orange-500 outline-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        !cadTurmaId && cadProfessorId ? 'border-orange-500/50' : 'border-neutral-800'
+                      }`}
+                    >
+                      <option value="">
+                        {!cadProfessorId ? 'Selecione o Professor primeiro...' : 'Selecione a Turma *'}
+                      </option>
+                      {turmasForCadProfessor.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nome} ({t.horario || 'Horário a definir'}{t.dias || t.diaSemana ? ` - ${t.dias || t.diaSemana}` : ''})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* BLOCO 3: DADOS DE EMERGÊNCIA E RESPONSÁVEL LEGAL */}
