@@ -165,6 +165,133 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       });
     }
 
+    // --- RECONCILIAÇÃO AUTOMÁTICA USERS × ALUNOS (AUTO-HEALING) ---
+    // Invariante: Todo usuário com tipo = 'aluno' DEVE possuir uma ficha correspondente em state.alunos
+    if (state.usuarios && state.usuarios.length > 0) {
+      if (!state.alunos) state.alunos = [];
+
+      for (const u of state.usuarios) {
+        if (u.tipo === 'aluno') {
+          const uId = u.id !== undefined && u.id !== null ? Number(u.id) : null;
+          const uUid = u.uid ? String(u.uid) : '';
+          const uCpfClean = u.cpf ? String(u.cpf).replace(/\D/g, '') : '';
+          const uEmailClean = u.email ? String(u.email).trim().toLowerCase() : '';
+
+          let matchedStudentIndex = state.alunos.findIndex((a: any) => {
+            if (uId !== null && a.usuarioId != null && Number(a.usuarioId) === uId) return true;
+            if (uId !== null && (Number(a.id) === uId || String(a.id) === String(uId))) return true;
+            if (uUid && a.userId && String(a.userId) === uUid) return true;
+            if (uUid && String(a.id) === uUid) return true;
+            if (uCpfClean && uCpfClean.length === 11 && a.cpf && String(a.cpf).replace(/\D/g, '') === uCpfClean) return true;
+            if (uEmailClean && !uEmailClean.endsWith('@arena.com') && a.email && String(a.email).trim().toLowerCase() === uEmailClean) return true;
+            return false;
+          });
+
+          const isUserActive = u.aprovado === true || u.status === 'ativo';
+
+          if (matchedStudentIndex >= 0) {
+            // Sincronizar dados essenciais
+            const existingSt = state.alunos[matchedStudentIndex];
+            state.alunos[matchedStudentIndex] = {
+              ...existingSt,
+              usuarioId: uId !== null ? uId : existingSt.usuarioId,
+              nome: existingSt.nome || u.nome || 'Aluno Arena',
+              cpf: existingSt.cpf || u.cpf || null,
+              email: existingSt.email || u.email || null,
+              whatsapp: existingSt.whatsapp || u.whatsapp || null,
+              telefone: existingSt.telefone || existingSt.whatsapp || u.whatsapp || null,
+              faixa: existingSt.faixa || u.faixa || 'Branca',
+              turma: existingSt.turma || u.turma || '',
+              turmaId: existingSt.turmaId || (u.turmaId ? String(u.turmaId) : ''),
+              dataInicioTreino: existingSt.dataInicioTreino || u.dataInicioTreino || u.dataCadastro || '',
+              professorResponsavelId: existingSt.professorResponsavelId !== undefined ? existingSt.professorResponsavelId : u.professorResponsavelId,
+              professorResponsavelNome: existingSt.professorResponsavelNome || u.professorResponsavelNome || '',
+              tipo: 'aluno',
+              ativo: existingSt.ativo !== undefined ? existingSt.ativo : isUserActive,
+              status: existingSt.status || (isUserActive ? 'ativo' : 'pendente'),
+            };
+          } else {
+            // Criar ficha faltante para o usuário aluno (ex: Eduardo Felipe ID 378 migrado de perfil)
+            const syntheticStudentId = uId !== null ? uId : `aluno-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+            const newStudentObj: any = {
+              id: syntheticStudentId,
+              usuarioId: uId !== null ? uId : syntheticStudentId,
+              userId: uUid || String(syntheticStudentId),
+              nome: u.nome || 'Aluno Arena',
+              cpf: u.cpf || null,
+              email: u.email || null,
+              whatsapp: u.whatsapp || u.telefone || null,
+              telefone: u.whatsapp || u.telefone || null,
+              faixa: u.faixa || 'Branca',
+              graduacao: u.faixa || 'Branca',
+              turma: u.turma || '',
+              turmaId: u.turmaId ? String(u.turmaId) : '',
+              dataNascimento: u.dataNascimento || null,
+              idade: 18,
+              endereco: u.endereco || '',
+              tipoSangue: u.tipoSangue || '',
+              alergico: u.alergico || 'Nenhum',
+              fotoPerfil: u.fotoPerfil || u.foto || '',
+              ativo: isUserActive,
+              status: isUserActive ? 'ativo' : 'pendente',
+              checkins: [],
+              pontosCompeticao: 0,
+              notaAvaliacao: null,
+              mediaGeral: 0,
+              medalhasOuro: 0,
+              medalhasPrata: 0,
+              medalhasBronze: 0,
+              presencas: 0,
+              historicoGraduacoes: [],
+              dataCadastro: u.dataCadastro || new Date().toISOString().split('T')[0],
+              dataInicioTreino: u.dataInicioTreino || u.dataCadastro || new Date().toISOString().split('T')[0],
+              tipo: 'aluno',
+              professorResponsavelId: u.professorResponsavelId || null,
+              professorResponsavelNome: u.professorResponsavelNome || '',
+              contatoEmergenciaNome: u.contatoEmergenciaNome || '',
+              contatoEmergenciaTelefone: u.contatoEmergenciaTelefone || '',
+            };
+
+            state.alunos.push(newStudentObj);
+
+            // Persistir de forma assíncrona na tabela schema.alunos para curar o banco de dados
+            if (isDatabaseUrlConfigured) {
+              const sId = String(syntheticStudentId);
+              const cleanCpfDigits = u.cpf ? String(u.cpf).replace(/\D/g, '') : null;
+              db.insert(schema.alunos)
+                .values({
+                  id: sId,
+                  userId: uUid || String(syntheticStudentId),
+                  nome: u.nome || 'Aluno Arena',
+                  cpf: cleanCpfDigits || u.cpf || null,
+                  email: u.email || null,
+                  telefone: u.whatsapp || u.telefone || null,
+                  faixa: u.faixa || 'Branca',
+                  status: isUserActive ? 'ativo' : 'pendente',
+                  professorResponsavel: u.professorResponsavelNome || null,
+                  rawStudent: newStudentObj,
+                })
+                .onConflictDoUpdate({
+                  target: schema.alunos.id,
+                  set: {
+                    nome: u.nome || 'Aluno Arena',
+                    cpf: cleanCpfDigits || u.cpf || null,
+                    email: u.email || null,
+                    telefone: u.whatsapp || u.telefone || null,
+                    faixa: u.faixa || 'Branca',
+                    status: isUserActive ? 'ativo' : 'pendente',
+                    professorResponsavel: u.professorResponsavelNome || null,
+                    rawStudent: newStudentObj,
+                    updatedAt: new Date(),
+                  }
+                })
+                .catch((err) => console.warn('[CloudSQL Auto-Healing Alunos Insert Warning]:', err));
+            }
+          }
+        }
+      }
+    }
+
     if (professoresRows && professoresRows.length > 0) {
       state.professores = professoresRows.map((r: any) => r.rawProfessor || {
         id: r.id,

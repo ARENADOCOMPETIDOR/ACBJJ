@@ -2232,31 +2232,110 @@ export default function App() {
     usuarioLogado.cpf?.replace(/\D/g, '') === '12345678912'
   );
 
-  // --- SEGURANÇA E VÍNCULO DE USUÁRIOS/ALUNOS ---
+  // --- SEGURANÇA E VÍNCULO DE USUÁRIOS/ALUNOS (INVARIANTE: TODO USER ALUNO TEM FICHA EM ALUNOS) ---
   useEffect(() => {
     if (!hasInitialFetchedRef.current || !usuarios || usuarios.length === 0) return;
     
     setAlunos((prevAlunos) => {
       let modified = false;
-      const nextAlunos = prevAlunos.map((a) => {
-        if (a.usuarioId != null) {
-          const linkedUser = usuarios.find((u) => Number(u.id) === Number(a.usuarioId));
-          if (!linkedUser) {
-            const match = usuarios.find((u) =>
-              (u.email && a.email && u.email.toLowerCase().trim() === a.email.toLowerCase().trim()) ||
-              (u.cpf && a.cpf && u.cpf.replace(/\D/g, '') === a.cpf.replace(/\D/g, '')) ||
-              (u.nome && a.nome && u.nome.toUpperCase().trim() === a.nome.toUpperCase().trim())
-            );
-            if (match && Number(a.usuarioId) !== Number(match.id)) {
+      const nextAlunos = [...prevAlunos];
+
+      // 1. Ajustar usuarioId e sincronizar campos em alunos existentes
+      for (let i = 0; i < nextAlunos.length; i++) {
+        const a = nextAlunos[i];
+        let linkedUser = a.usuarioId != null ? usuarios.find((u) => Number(u.id) === Number(a.usuarioId)) : undefined;
+
+        if (!linkedUser) {
+          const match = usuarios.find((u) =>
+            (u.email && a.email && u.email.toLowerCase().trim() === a.email.toLowerCase().trim() && !u.email.endsWith('@arena.com')) ||
+            (u.cpf && a.cpf && u.cpf.replace(/\D/g, '') === a.cpf.replace(/\D/g, '') && u.cpf.replace(/\D/g, '').length === 11) ||
+            (u.nome && a.nome && u.nome.toUpperCase().trim() === a.nome.toUpperCase().trim())
+          );
+          if (match) {
+            linkedUser = match;
+            if (Number(a.usuarioId) !== Number(match.id)) {
               modified = true;
-              return { ...a, usuarioId: Number(match.id) };
+              nextAlunos[i] = { ...a, usuarioId: Number(match.id) };
             }
           }
         }
-        return a;
-      });
+      }
+
+      // 2. Auto-healing: Para todo usuário com tipo === 'aluno', garantir que existe ficha em alunos
+      for (const u of usuarios) {
+        if (u.tipo === 'aluno') {
+          const uId = u.id != null ? Number(u.id) : null;
+          const uUid = u.uid ? String(u.uid) : '';
+          const uCpfClean = u.cpf ? String(u.cpf).replace(/\D/g, '') : '';
+          const uEmailClean = u.email ? String(u.email).trim().toLowerCase() : '';
+
+          const studentExists = nextAlunos.some((a) => {
+            if (uId !== null && a.usuarioId != null && Number(a.usuarioId) === uId) return true;
+            if (uId !== null && (Number(a.id) === uId || String(a.id) === String(uId))) return true;
+            if (uUid && a.userId && String(a.userId) === uUid) return true;
+            if (uCpfClean && uCpfClean.length === 11 && a.cpf && String(a.cpf).replace(/\D/g, '') === uCpfClean) return true;
+            if (uEmailClean && !uEmailClean.endsWith('@arena.com') && a.email && String(a.email).trim().toLowerCase() === uEmailClean) return true;
+            return false;
+          });
+
+          if (!studentExists) {
+            modified = true;
+            const syntheticId = uId !== null ? uId : (Math.max(...nextAlunos.map((a) => Number(a.id) || 0), 0) + 1);
+            const isUserActive = u.aprovado === true || u.status === 'ativo';
+            const newStudent: Student = {
+              id: syntheticId,
+              usuarioId: uId !== null ? uId : syntheticId,
+              nome: u.nome || 'Aluno Arena',
+              email: u.email || '',
+              cpf: u.cpf || '',
+              whatsapp: u.whatsapp || '',
+              faixa: u.faixa || 'Faixa Branca',
+              graduacao: u.faixa || 'Faixa Branca',
+              turma: u.turma || '',
+              turmaId: u.turmaId ? String(u.turmaId) : '',
+              dataNascimento: u.dataNascimento || '',
+              idade: 18,
+              endereco: u.endereco || '',
+              tipoSangue: u.tipoSangue || '',
+              alergico: u.alergico || 'Nenhum',
+              fotoPerfil: u.fotoPerfil || '',
+              ativo: isUserActive,
+              status: isUserActive ? 'ativo' : 'pendente',
+              checkins: [],
+              pontosCompeticao: 0,
+              notaAvaliacao: null,
+              mediaGeral: 0,
+              medalhasOuro: 0,
+              medalhasPrata: 0,
+              medalhasBronze: 0,
+              presencas: 0,
+              historicoGraduacoes: [],
+              dataCadastro: u.dataCadastro || getSaoPauloDateInfo().dateStr,
+              dataInicioTreino: u.dataInicioTreino || u.dataCadastro || getSaoPauloDateInfo().dateStr,
+              tipo: 'aluno',
+              professorResponsavelId: u.professorResponsavelId || null,
+              professorResponsavelNome: u.professorResponsavelNome || '',
+              contatoEmergenciaNome: u.contatoEmergenciaNome || '',
+              contatoEmergenciaTelefone: u.contatoEmergenciaTelefone || '',
+            };
+            nextAlunos.push(newStudent);
+
+            // Persistir de forma assíncrona para Cloud SQL
+            fetch('/api/cloudsql/students/save', {
+              method: 'POST',
+              headers: getAuthHeaders(),
+              body: JSON.stringify(newStudent),
+            }).catch((err) => console.warn('Cloud SQL student auto-heal save notice:', err));
+          }
+        }
+      }
 
       if (modified) {
+        try {
+          localStorage.setItem('arena_alunos', JSON.stringify(nextAlunos));
+        } catch (e) {
+          console.warn('Erro ao salvar arena_alunos no localStorage:', e);
+        }
         return nextAlunos;
       }
       return prevAlunos;

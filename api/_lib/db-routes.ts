@@ -1104,6 +1104,136 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
         resultUser = insertedRows[0];
       }
 
+      // --- SINCRONIZAÇÃO AUTOMÁTICA USERS × ALUNOS (GARANTIA DE CONSISTÊNCIA TOTAL) ---
+      try {
+        const studentUserId = targetUid;
+        const studentNumericId = existingUserRecord?.id || (typeof user.id === 'number' ? user.id : null);
+
+        if (user.tipo === 'aluno') {
+          // Procurar ficha de aluno existente
+          const existingStudentRows = await db.select()
+            .from(schema.alunos)
+            .where(
+              or(
+                eq(schema.alunos.userId, studentUserId),
+                studentNumericId ? eq(schema.alunos.id, String(studentNumericId)) : undefined,
+                cleanCpf ? eq(schema.alunos.cpf, cleanCpf) : undefined,
+                user.email && !user.email.endsWith('@arena.com') ? eq(schema.alunos.email, user.email.toLowerCase().trim()) : undefined
+              )
+            )
+            .catch(() => []);
+
+          const existingStudent = existingStudentRows[0];
+          const prevRawStudent = existingStudent?.rawStudent || {};
+
+          const fullStudentObj = {
+            ...prevRawStudent,
+            id: existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`),
+            usuarioId: studentNumericId || user.id || null,
+            userId: studentUserId,
+            nome: user.nome || user.name || prevRawStudent.nome || 'Aluno Arena',
+            cpf: cleanCpf || user.cpf || prevRawStudent.cpf || null,
+            email: user.email || prevRawStudent.email || null,
+            whatsapp: user.whatsapp || user.telefone || prevRawStudent.whatsapp || null,
+            telefone: user.whatsapp || user.telefone || prevRawStudent.telefone || null,
+            faixa: user.faixa || prevRawStudent.faixa || 'Branca',
+            graduacao: user.faixa || prevRawStudent.graduacao || prevRawStudent.faixa || 'Branca',
+            turma: user.turma !== undefined ? user.turma : (prevRawStudent.turma || ''),
+            turmaId: user.turmaId !== undefined ? (user.turmaId ? String(user.turmaId) : '') : (prevRawStudent.turmaId || ''),
+            dataInicioTreino: user.dataInicioTreino || prevRawStudent.dataInicioTreino || user.dataCadastro || prevRawStudent.dataCadastro || new Date().toISOString().split('T')[0],
+            dataCadastro: user.dataCadastro || prevRawStudent.dataCadastro || new Date().toISOString().split('T')[0],
+            professorResponsavelId: user.professorResponsavelId !== undefined ? user.professorResponsavelId : prevRawStudent.professorResponsavelId,
+            professorResponsavelNome: user.professorResponsavelNome || prevRawStudent.professorResponsavelNome || '',
+            contatoEmergenciaNome: user.contatoEmergenciaNome || prevRawStudent.contatoEmergenciaNome || '',
+            contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || prevRawStudent.contatoEmergenciaTelefone || '',
+            ativo: user.aprovado === true || user.status === 'ativo' || prevRawStudent.ativo === true,
+            status: (user.aprovado === true || user.status === 'ativo') ? 'ativo' : 'pendente',
+            tipo: 'aluno',
+          };
+
+          const studentDbId = String(existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`));
+
+          if (existingStudent?.id) {
+            await db.update(schema.alunos)
+              .set({
+                userId: studentUserId,
+                nome: fullStudentObj.nome,
+                cpf: cleanCpf || user.cpf || null,
+                email: user.email || null,
+                telefone: user.whatsapp || user.telefone || null,
+                faixa: user.faixa || 'Branca',
+                status: fullStudentObj.status,
+                professorResponsavel: fullStudentObj.professorResponsavelNome || null,
+                rawStudent: fullStudentObj,
+                updatedAt: new Date(),
+              })
+              .where(eq(schema.alunos.id, existingStudent.id))
+              .catch((err) => console.warn('[CloudSQL Alunos Sync Update Warning]:', err));
+          } else {
+            await db.insert(schema.alunos)
+              .values({
+                id: studentDbId,
+                userId: studentUserId,
+                nome: fullStudentObj.nome,
+                cpf: cleanCpf || user.cpf || null,
+                email: user.email || null,
+                telefone: user.whatsapp || user.telefone || null,
+                faixa: user.faixa || 'Branca',
+                status: fullStudentObj.status,
+                professorResponsavel: fullStudentObj.professorResponsavelNome || null,
+                rawStudent: fullStudentObj,
+              })
+              .onConflictDoUpdate({
+                target: schema.alunos.id,
+                set: {
+                  nome: fullStudentObj.nome,
+                  cpf: cleanCpf || user.cpf || null,
+                  email: user.email || null,
+                  telefone: user.whatsapp || user.telefone || null,
+                  faixa: user.faixa || 'Branca',
+                  status: fullStudentObj.status,
+                  professorResponsavel: fullStudentObj.professorResponsavelNome || null,
+                  rawStudent: fullStudentObj,
+                  updatedAt: new Date(),
+                }
+              })
+              .catch((err) => console.warn('[CloudSQL Alunos Sync Insert Warning]:', err));
+          }
+        } else {
+          // Se perfil alterado para outro (ex: instrutor, professor, admin), atualizar tipo na ficha para consistência
+          const existingStudentRows = await db.select()
+            .from(schema.alunos)
+            .where(
+              or(
+                eq(schema.alunos.userId, studentUserId),
+                studentNumericId ? eq(schema.alunos.id, String(studentNumericId)) : undefined,
+                cleanCpf ? eq(schema.alunos.cpf, cleanCpf) : undefined
+              )
+            )
+            .catch(() => []);
+
+          if (existingStudentRows.length > 0) {
+            for (const est of existingStudentRows) {
+              const updatedRawSt = {
+                ...(est.rawStudent || {}),
+                tipo: user.tipo,
+                turma: '',
+                turmaId: '',
+              };
+              await db.update(schema.alunos)
+                .set({
+                  rawStudent: updatedRawSt,
+                  updatedAt: new Date(),
+                })
+                .where(eq(schema.alunos.id, est.id))
+                .catch(() => {});
+            }
+          }
+        }
+      } catch (syncErr) {
+        console.warn('Non-blocking users-to-alunos sync notice:', syncErr);
+      }
+
       // Audit Log with token-derived userUid
       try {
         await db.insert(schema.auditLogs).values({
@@ -1723,6 +1853,63 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
           }
         })
         .returning();
+
+      // --- SINCRONIZAR USUÁRIO CORRESPONDENTE EM schema.users ---
+      try {
+        const uId = a.usuarioId != null ? Number(a.usuarioId) : (typeof id === 'number' ? id : null);
+        const uUid = a.userId ? String(a.userId) : (id ? String(id) : null);
+
+        const userMatches = await db.select()
+          .from(schema.users)
+          .where(
+            or(
+              uId ? eq(schema.users.id, uId) : undefined,
+              uUid ? eq(schema.users.uid, uUid) : undefined,
+              cleanCpf ? eq(schema.users.cpf, cleanCpf) : undefined,
+              a.email && !a.email.endsWith('@arena.com') ? eq(schema.users.email, a.email.toLowerCase().trim()) : undefined
+            )
+          )
+          .catch(() => []);
+
+        if (userMatches.length > 0) {
+          for (const uMatch of userMatches) {
+            const currentRawUser = uMatch.rawUser || {};
+            const syncedRawUser = {
+              ...currentRawUser,
+              nome: a.nome || currentRawUser.nome || uMatch.name,
+              cpf: cleanCpf || a.cpf || currentRawUser.cpf,
+              email: a.email || currentRawUser.email || uMatch.email,
+              whatsapp: a.telefone || a.whatsapp || currentRawUser.whatsapp,
+              faixa: a.faixa || currentRawUser.faixa,
+              turma: a.turma !== undefined ? a.turma : currentRawUser.turma,
+              turmaId: a.turmaId !== undefined ? a.turmaId : currentRawUser.turmaId,
+              dataInicioTreino: a.dataInicioTreino || currentRawUser.dataInicioTreino,
+              professorResponsavelId: a.professorResponsavelId !== undefined ? a.professorResponsavelId : currentRawUser.professorResponsavelId,
+              professorResponsavelNome: a.professorResponsavelNome || currentRawUser.professorResponsavelNome,
+              contatoEmergenciaNome: a.contatoEmergenciaNome || currentRawUser.contatoEmergenciaNome,
+              contatoEmergenciaTelefone: a.contatoEmergenciaTelefone || currentRawUser.contatoEmergenciaTelefone,
+              tipo: a.tipo || 'aluno',
+              aprovado: studentStatus === 'ativo' ? true : currentRawUser.aprovado,
+              status: studentStatus,
+            };
+
+            await db.update(schema.users)
+              .set({
+                name: syncedRawUser.nome,
+                cpf: cleanCpf || uMatch.cpf,
+                email: syncedRawUser.email,
+                tipo: a.tipo || 'aluno',
+                status: studentStatus,
+                rawUser: syncedRawUser,
+                updatedAt: new Date(),
+              })
+              .where(eq(schema.users.id, uMatch.id))
+              .catch(() => {});
+          }
+        }
+      } catch (userSyncErr) {
+        console.warn('Non-blocking user sync from student save error:', userSyncErr);
+      }
 
       // Audit Log with token-derived author
       try {
