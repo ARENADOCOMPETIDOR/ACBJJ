@@ -1,7 +1,7 @@
 import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData, CarteirinhaCredential } from '../types';
-import { getPerfilCarteirinhaLabel, getCarteirinhaConfig, getOrCreateUserCredential, isCarteirinhaProfessorOrInstrutor } from './carteirinhaUtils';
+import { getPerfilCarteirinhaLabel, getCarteirinhaConfig, getOrCreateUserCredential } from './carteirinhaUtils';
 import { formatProfessorDisplayName } from './professorUtils';
 
 export interface CarteirinhaPrintOptions {
@@ -70,9 +70,6 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
   const rawProf = student?.professorResponsavelNome || user.professorResponsavelNome || 'PROFESSOR YURI CRUZ';
   const professorNome = formatProfessorDisplayName(rawProf, 'PROFESSOR YURI CRUZ').toUpperCase();
   const turmaNome = (student as any)?.turma || (user as any)?.turma || 'Turma Principal';
-
-  const isProfOrInstrutor = isCarteirinhaProfessorOrInstrutor(user, student);
-  const showProfessorField = !isProfOrInstrutor;
 
   const regNumber =
     credential.registro ||
@@ -696,7 +693,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                   }
 
                   ${
-                    config.exibirProfessor && showProfessorField
+                    config.exibirProfessor
                       ? `
                     <div class="meta-col">
                       <span class="meta-label">Professor</span>
