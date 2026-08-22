@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Student, User, UserRole, isAdultPerson } from '../types';
+import { Student, User, UserRole, isAdultPerson, ClassUnit } from '../types';
 import { isStrictAdmin, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
 import {
   Search,
@@ -15,6 +15,8 @@ import {
   Edit,
   Trash2,
   Check,
+  BookOpen,
+  Calendar,
 } from 'lucide-react';
 import { maskPhone, formatDateBR } from '../utils/formatters';
 import { validarCPF, maskCPF } from './OConfrontoModule';
@@ -22,6 +24,7 @@ import { validarCPF, maskCPF } from './OConfrontoModule';
 interface AlunosPaneProps {
   currentUser?: User;
   alunos: Student[];
+  turmas?: ClassUnit[];
   onAddAluno?: (
     aluno: Omit<
       Student,
@@ -45,7 +48,7 @@ interface AlunosPaneProps {
   onAprovarUsuario?: (id: number) => void;
   isAdmin?: boolean;
   onUpdateAluno?: (id: number, updatedFields: Partial<Student> & { tipo?: UserRole }) => void;
-  onUpdateUsuario?: (id: number, updatedFields: Partial<User>) => void;
+  onUpdateUsuario?: (id: number, updatedFields: Partial<User> & { turma?: string; turmaId?: string; dataInicioTreino?: string }) => void;
   usuarios?: User[];
   onAddAuditLog?: (
     acao: string,
@@ -59,6 +62,7 @@ interface AlunosPaneProps {
 export default function AlunosPane({
   currentUser,
   alunos,
+  turmas = [],
   onToggleStatus,
   onDeletarAluno,
   onChangePassword,
@@ -103,6 +107,8 @@ export default function AlunosPane({
   const [editStudentTipo, setEditStudentTipo] = useState<UserRole>('aluno');
   const [editWhatsapp, setEditWhatsapp] = useState('');
   const [editDataInicioTreino, setEditDataInicioTreino] = useState('');
+  const [editTurma, setEditTurma] = useState('');
+  const [editTurmaId, setEditTurmaId] = useState('');
   const [editContatoEmergenciaNome, setEditContatoEmergenciaNome] = useState('');
   const [editContatoEmergenciaTelefone, setEditContatoEmergenciaTelefone] = useState('');
   const [editProfId, setEditProfId] = useState<number | ''>('');
@@ -117,6 +123,9 @@ export default function AlunosPane({
   const [editUserFaixa, setEditUserFaixa] = useState('');
   const [editUserWhatsapp, setEditUserWhatsapp] = useState('');
   const [editUserTipo, setEditUserTipo] = useState<UserRole>('professor');
+  const [editUserTurma, setEditUserTurma] = useState('');
+  const [editUserTurmaId, setEditUserTurmaId] = useState('');
+  const [editUserDataInicioTreino, setEditUserDataInicioTreino] = useState('');
   const [editUserContatoEmergenciaNome, setEditUserContatoEmergenciaNome] = useState('');
   const [editUserContatoEmergenciaTelefone, setEditUserContatoEmergenciaTelefone] = useState('');
 
@@ -131,6 +140,18 @@ export default function AlunosPane({
     setEditUserTipo(user.tipo || 'professor');
     setEditUserContatoEmergenciaNome(user.contatoEmergenciaNome || '');
     setEditUserContatoEmergenciaTelefone(user.contatoEmergenciaTelefone || '');
+
+    const matchedStudent = alunos.find((a) => {
+      if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
+      if (Number(a.id) === Number(user.id)) return true;
+      if (user.cpf && a.cpf && a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) return true;
+      if (user.email && a.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
+      return false;
+    });
+
+    setEditUserTurma(matchedStudent?.turma || (user as any).turma || '');
+    setEditUserTurmaId((matchedStudent as any)?.turmaId || (user as any).turmaId || '');
+    setEditUserDataInicioTreino(matchedStudent?.dataInicioTreino || user.dataInicioTreino || '');
   };
 
   const handleStartEdit = (aluno: Student) => {
@@ -141,6 +162,8 @@ export default function AlunosPane({
     setEditFaixa(aluno.faixa || 'Branca');
     setEditWhatsapp(aluno.whatsapp || '');
     setEditDataInicioTreino(aluno.dataInicioTreino || '');
+    setEditTurma(aluno.turma || '');
+    setEditTurmaId((aluno as any).turmaId ? String((aluno as any).turmaId) : '');
     setEditContatoEmergenciaNome(aluno.contatoEmergenciaNome || '');
     setEditContatoEmergenciaTelefone(aluno.contatoEmergenciaTelefone || '');
     setEditProfId(aluno.professorResponsavelId || '');
@@ -1391,6 +1414,12 @@ export default function AlunosPane({
                   }
 
                   const finalUpperNome = editNome.trim().toUpperCase();
+                  const selectedTurmaObj = turmas.find(
+                    (t) => String(t.id) === String(editTurmaId) || t.nome.trim().toUpperCase() === editTurma.trim().toUpperCase()
+                  );
+
+                  const profId = editProfId ? Number(editProfId) : (selectedTurmaObj?.professorId || null);
+                  const profNome = editProfNome || selectedTurmaObj?.professorNome || '';
 
                   if (onUpdateAluno) {
                     onUpdateAluno(studentToEdit.id, {
@@ -1404,11 +1433,13 @@ export default function AlunosPane({
                       faixa: editFaixa,
                       tipo: editStudentTipo,
                       whatsapp: editWhatsapp.trim(),
+                      turma: editStudentTipo === 'aluno' ? (selectedTurmaObj?.nome || editTurma.trim()) : '',
+                      turmaId: editStudentTipo === 'aluno' ? (selectedTurmaObj?.id ? String(selectedTurmaObj.id) : editTurmaId) : undefined,
                       dataInicioTreino: editDataInicioTreino,
                       contatoEmergenciaNome: editContatoEmergenciaNome.trim().toUpperCase(),
                       contatoEmergenciaTelefone: editContatoEmergenciaTelefone.trim(),
-                      professorResponsavelId: editProfId ? Number(editProfId) : null,
-                      professorResponsavelNome: editProfNome || '',
+                      professorResponsavelId: profId ? Number(profId) : undefined,
+                      professorResponsavelNome: profNome,
                     });
                   }
                   setStudentToEdit(null);
@@ -1508,9 +1539,51 @@ export default function AlunosPane({
                     />
                   </div>
 
+                  {/* Turma */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Turma {editStudentTipo === 'aluno' ? '*' : '(Opcional)'}</span>
+                    </label>
+                    {editStudentTipo === 'aluno' ? (
+                      <select
+                        required
+                        value={editTurmaId || editTurma}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const found = turmas.find((t) => String(t.id) === val || t.nome === val);
+                          if (found) {
+                            setEditTurmaId(String(found.id));
+                            setEditTurma(found.nome);
+                            if (found.professorId) setEditProfId(found.professorId);
+                            if (found.professorNome) setEditProfNome(found.professorNome);
+                          } else {
+                            setEditTurmaId('');
+                            setEditTurma(val);
+                          }
+                        }}
+                        className="w-full bg-[#1a1a1a] text-white border border-orange-500/40 rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none font-semibold cursor-pointer"
+                      >
+                        <option value="">Selecione uma turma...</option>
+                        {turmas.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.nome} ({t.horario || 'Horário flexível'}{t.professorNome ? ` - Prof. ${t.professorNome}` : ''})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="p-2 bg-neutral-900/60 rounded-xl border border-neutral-800 text-neutral-400 text-[11px]">
+                        Turma gerenciada via aba Turmas
+                      </div>
+                    )}
+                  </div>
+
                   {/* Data Inicio */}
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Data de Início nos Treinos</label>
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Data de Início nos Treinos</span>
+                    </label>
                     <input
                       type="date"
                       value={editDataInicioTreino}
@@ -1596,7 +1669,7 @@ export default function AlunosPane({
                       <select
                         value={editStudentTipo}
                         onChange={(e) => setEditStudentTipo(e.target.value as UserRole)}
-                        className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none font-medium cursor-pointer"
+                        className="w-full bg-[#1a1a1a] text-white border border-orange-500/40 rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none font-bold text-orange-400 cursor-pointer"
                       >
                         <option value="aluno">Aluno / Competidor</option>
                         <option value="professor">Professor / Mestre</option>
@@ -1724,8 +1797,12 @@ export default function AlunosPane({
                     }
                   }
 
+                  const selectedTurmaObj = turmas.find(
+                    (t) => String(t.id) === String(editUserTurmaId) || t.nome.trim().toUpperCase() === editUserTurma.trim().toUpperCase()
+                  );
+
                   if (onUpdateUsuario) {
-                    onUpdateUsuario(userToEdit.id, {
+                    onUpdateUsuario(Number(userToEdit.id), {
                       nome: finalUpperNome,
                       email: editUserEmail.trim().toLowerCase(),
                       cpf: editUserCpf.trim(),
@@ -1737,6 +1814,9 @@ export default function AlunosPane({
                       whatsapp: editUserWhatsapp.trim(),
                       faixa: editUserFaixa,
                       tipo: editUserTipo,
+                      turma: editUserTipo === 'aluno' ? (selectedTurmaObj?.nome || editUserTurma.trim()) : '',
+                      turmaId: editUserTipo === 'aluno' ? (selectedTurmaObj?.id ? String(selectedTurmaObj.id) : editUserTurmaId) : undefined,
+                      dataInicioTreino: editUserDataInicioTreino,
                       contatoEmergenciaNome: editUserContatoEmergenciaNome.trim().toUpperCase(),
                       contatoEmergenciaTelefone: editUserContatoEmergenciaTelefone.trim(),
                     });
@@ -1752,6 +1832,10 @@ export default function AlunosPane({
                       dataNascimento: editUserDataNascimento,
                       whatsapp: editUserWhatsapp.trim(),
                       faixa: editUserFaixa,
+                      tipo: editUserTipo,
+                      turma: editUserTipo === 'aluno' ? (selectedTurmaObj?.nome || editUserTurma.trim()) : '',
+                      turmaId: editUserTipo === 'aluno' ? (selectedTurmaObj?.id ? String(selectedTurmaObj.id) : editUserTurmaId) : undefined,
+                      dataInicioTreino: editUserDataInicioTreino,
                       contatoEmergenciaNome: editUserContatoEmergenciaNome.trim().toUpperCase(),
                       contatoEmergenciaTelefone: editUserContatoEmergenciaTelefone.trim(),
                     });
@@ -1861,13 +1945,64 @@ export default function AlunosPane({
                     <select
                       value={editUserTipo}
                       onChange={(e) => setEditUserTipo(e.target.value as UserRole)}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-medium cursor-pointer"
+                      className="w-full bg-[#1a1a1a] text-white border border-orange-500/40 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-bold text-orange-400 cursor-pointer"
                     >
                       <option value="aluno">Aluno / Competidor</option>
                       <option value="professor">Professor / Mestre</option>
                       <option value="instrutor">Instrutor Auxiliar</option>
                       <option value="admin">Administrador Geral</option>
                     </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Turma {editUserTipo === 'aluno' ? '*' : '(Opcional)'}</span>
+                    </label>
+                    {editUserTipo === 'aluno' ? (
+                      <select
+                        required
+                        value={editUserTurmaId || editUserTurma}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const found = turmas.find((t) => String(t.id) === val || t.nome === val);
+                          if (found) {
+                            setEditUserTurmaId(String(found.id));
+                            setEditUserTurma(found.nome);
+                          } else {
+                            setEditUserTurmaId('');
+                            setEditUserTurma(val);
+                          }
+                        }}
+                        className="w-full bg-[#1a1a1a] text-white border border-orange-500/40 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-semibold cursor-pointer"
+                      >
+                        <option value="">Selecione uma turma obrigatória...</option>
+                        {turmas.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.nome} ({t.horario || 'Horário flexível'}{t.professorNome ? ` - Prof. ${t.professorNome}` : ''})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="p-2.5 bg-neutral-900/60 rounded-xl border border-neutral-800 text-neutral-400 text-[11px]">
+                        Turma gerenciada via aba Turmas
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Data de Início nos Treinos</span>
+                    </label>
+                    <input
+                      type="date"
+                      value={editUserDataInicioTreino}
+                      onChange={(e) => setEditUserDataInicioTreino(e.target.value)}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-medium cursor-pointer"
+                    />
                   </div>
                 </div>
 

@@ -1,7 +1,8 @@
-import { CarteirinhaConfig, UserCarteirinhaData, User, Student, CarteirinhaCredential, CarteirinhaAuthLog } from '../types';
+import { CarteirinhaConfig, UserCarteirinhaData, User, Student, CarteirinhaCredential, CarteirinhaAuthLog, ClassUnit } from '../types';
 import { INITIAL_USERS, INITIAL_STUDENTS } from '../data';
 import { getAuthHeaders } from './authHeaders';
 import { getSaoPauloDateInfo } from './scheduleUtils';
+import { formatProfessorDisplayName } from './professorUtils';
 
 export const DEFAULT_CARTEIRINHA_CONFIG: CarteirinhaConfig = {
   corPrincipal: '#0f0f0f',
@@ -1680,5 +1681,253 @@ export function formatFaixaDisplay(faixa?: string | null): string {
   const upper = withoutPrefix.toUpperCase().replace(/\s+/g, ' ');
 
   return `FAIXA ${upper}`;
+}
+
+export interface CarteirinhaResolvedDetails {
+  perfilLabel: string;
+  roleType: 'aluno' | 'professor' | 'instrutor' | 'admin' | 'arbitro';
+  isAluno: boolean;
+  isProfessor: boolean;
+  isInstrutor: boolean;
+  isAdmin: boolean;
+  showProfessorField: boolean;
+  professorNome: string;
+  showTurmaField: boolean;
+  turmaNome: string;
+  turmaId?: string;
+  dataInicioTreino?: string;
+}
+
+/**
+ * Single source of truth for resolving Carteirinha relationship metadata
+ * (perfil label, professor responsibility, and real turma association).
+ *
+ * Rules:
+ * 1. ALUNO:
+ *    - Professor: shown if configured (defaults to student's responsible professor or Yuri Cruz)
+ *    - Turma: shown ONLY if there is a real assigned class (no fictitious "Turma Principal")
+ * 2. PROFESSOR:
+ *    - Professor: NEVER shown (a professor is the master himself)
+ *    - Turma: shown ONLY if there is a real class created / assigned to this professor
+ * 3. INSTRUTOR:
+ *    - Professor: always PROFESSOR YURI CRUZ
+ *    - Turma: shown ONLY if there is a real class created / assigned to this instructor
+ * 4. ADMIN:
+ *    - Professor: not shown
+ *    - Turma: not shown unless assigned a real class
+ */
+export function resolveCarteirinhaRelationship(
+  user?: User | null,
+  student?: Student | null,
+  providedTurmas?: ClassUnit[] | null
+): CarteirinhaResolvedDetails {
+  // 1. Resolve Turmas List
+  let turmas: ClassUnit[] = [];
+  if (providedTurmas && Array.isArray(providedTurmas) && providedTurmas.length > 0) {
+    turmas = providedTurmas;
+  } else {
+    try {
+      const stored = localStorage.getItem('arena_turmas') || localStorage.getItem('turmas');
+      if (stored) {
+        turmas = JSON.parse(stored);
+      }
+    } catch {
+      turmas = [];
+    }
+  }
+
+  // 2. Identify Role Type
+  let rawRole = (user?.tipo || (student as any)?.tipo || 'aluno').toLowerCase();
+  if (student && !user && !(student as any).tipo) {
+    rawRole = 'aluno';
+  }
+
+  let roleType: 'aluno' | 'professor' | 'instrutor' | 'admin' | 'arbitro' = 'aluno';
+  if (rawRole === 'professor' || rawRole === 'mestre') {
+    roleType = 'professor';
+  } else if (rawRole === 'instrutor' || rawRole === 'instrutor auxiliar') {
+    roleType = 'instrutor';
+  } else if (rawRole === 'admin' || rawRole === 'administrador') {
+    roleType = 'admin';
+  } else if (rawRole === 'arbitro' || rawRole === 'árbitro') {
+    roleType = 'arbitro';
+  } else {
+    roleType = 'aluno';
+  }
+
+  const isAluno = roleType === 'aluno';
+  const isProfessor = roleType === 'professor';
+  const isInstrutor = roleType === 'instrutor';
+  const isAdmin = roleType === 'admin';
+
+  // 3. Resolve Perfil Label
+  const perfilLabel = getPerfilCarteirinhaLabel(roleType, user?.perfilLabel || (student as any)?.perfilLabel);
+
+  // 4. Resolve Data Inicio Treino
+  const dataInicioTreino = student?.dataInicioTreino || user?.dataInicioTreino || '';
+
+  // 5. Helper to check if turma string is fictitious or empty
+  const isFictitiousTurma = (t?: string | null) => {
+    if (!t) return true;
+    const clean = t.trim().toLowerCase();
+    return (
+      clean === '' ||
+      clean === 'turma principal' ||
+      clean === 'turma vinculada' ||
+      clean === 'sem turma' ||
+      clean === 'turma' ||
+      clean === 'principal' ||
+      clean === 'nenhuma'
+    );
+  };
+
+  // 6. Resolve Professor Field & Value
+  let showProfessorField = false;
+  let professorNome = '';
+
+  if (isProfessor) {
+    // PROFESSOR: NUNCA exibe campo Professor (ele é o próprio responsável)
+    showProfessorField = false;
+    professorNome = '';
+  } else if (isInstrutor) {
+    // INSTRUTOR: Sempre subordinado a PROFESSOR YURI CRUZ
+    showProfessorField = true;
+    professorNome = 'PROFESSOR YURI CRUZ';
+  } else if (isAluno) {
+    // ALUNO: Exibe o professor responsável vinculado
+    showProfessorField = true;
+    const rawProf =
+      student?.professorResponsavelNome ||
+      user?.professorResponsavelNome ||
+      (student as any)?.professor ||
+      (user as any)?.professor ||
+      '';
+
+    // Se não tiver nome explícito de professor, tenta achar via turma vinculada
+    let resolvedProf = rawProf;
+    if (!resolvedProf) {
+      const studentTurmaId = student?.turmaId || (user as any)?.turmaId;
+      const studentTurmaNome = student?.turma || (user as any)?.turma;
+      if (studentTurmaId || studentTurmaNome) {
+        const matchingTurma = turmas.find(
+          (t) =>
+            (studentTurmaId && String(t.id).trim() === String(studentTurmaId).trim()) ||
+            (studentTurmaNome &&
+              !isFictitiousTurma(studentTurmaNome) &&
+              t.nome.trim().toLowerCase() === studentTurmaNome.trim().toLowerCase())
+        );
+        if (matchingTurma && matchingTurma.professorNome) {
+          resolvedProf = matchingTurma.professorNome;
+        }
+      }
+    }
+
+    professorNome = formatProfessorDisplayName(resolvedProf, 'PROFESSOR YURI CRUZ').toUpperCase();
+  } else {
+    // Admin / Arbitro: sem campo professor
+    showProfessorField = false;
+    professorNome = '';
+  }
+
+  // 7. Resolve Turma Field & Value
+  let showTurmaField = false;
+  let turmaNome = '';
+  let turmaId: string | undefined = undefined;
+
+  if (isAluno) {
+    const candidateTurmaId = student?.turmaId || (user as any)?.turmaId;
+    const candidateTurmaNome = student?.turma || (user as any)?.turma;
+
+    if (candidateTurmaId) {
+      const match = turmas.find((t) => String(t.id).trim() === String(candidateTurmaId).trim());
+      if (match && match.nome && !isFictitiousTurma(match.nome)) {
+        turmaNome = match.nome.toUpperCase();
+        turmaId = match.id;
+        showTurmaField = true;
+      }
+    }
+
+    if (!showTurmaField && candidateTurmaNome && !isFictitiousTurma(candidateTurmaNome)) {
+      // Checa se existe na lista real ou se é um nome válido de turma
+      const match = turmas.find((t) => t.nome.trim().toLowerCase() === candidateTurmaNome.trim().toLowerCase());
+      if (match && match.nome) {
+        turmaNome = match.nome.toUpperCase();
+        turmaId = match.id;
+      } else {
+        turmaNome = candidateTurmaNome.trim().toUpperCase();
+      }
+      showTurmaField = true;
+    }
+  } else if (isProfessor) {
+    // Professor: busca turmas criadas/vinculadas a este professor
+    const uId = user?.id !== undefined ? String(user.id) : (student?.usuarioId ? String(student.usuarioId) : '');
+    const uNome = (user?.nome || student?.nome || '').trim().toUpperCase();
+
+    const profTurma = turmas.find((t) => {
+      const tProfId = t.professorId !== undefined && t.professorId !== null ? String(t.professorId).trim() : '';
+      const tProfRespId =
+        t.professorResponsavelId !== undefined && t.professorResponsavelId !== null
+          ? String(t.professorResponsavelId).trim()
+          : '';
+      const tProfNome = (t.professorNome || t.professorResponsavelNome || '').trim().toUpperCase();
+
+      if (uId && (tProfId === uId || tProfRespId === uId)) return true;
+      if (uNome && tProfNome && (tProfNome === uNome || uNome.includes(tProfNome) || tProfNome.includes(uNome))) return true;
+      return false;
+    });
+
+    if (profTurma && profTurma.nome && !isFictitiousTurma(profTurma.nome)) {
+      turmaNome = profTurma.nome.toUpperCase();
+      turmaId = profTurma.id;
+      showTurmaField = true;
+    } else {
+      showTurmaField = false;
+      turmaNome = '';
+    }
+  } else if (isInstrutor) {
+    // Instrutor: busca turmas criadas/vinculadas a este instrutor
+    const uId = user?.id !== undefined ? String(user.id) : (student?.usuarioId ? String(student.usuarioId) : '');
+    const uNome = (user?.nome || student?.nome || '').trim().toUpperCase();
+
+    const instTurma = turmas.find((t) => {
+      const tInstId = t.instrutorId !== undefined && t.instrutorId !== null ? String(t.instrutorId).trim() : '';
+      const tInstRespId =
+        t.instrutorResponsavelId !== undefined && t.instrutorResponsavelId !== null
+          ? String(t.instrutorResponsavelId).trim()
+          : '';
+      const tInstNome = (t.instrutorNome || t.instrutorResponsavelNome || '').trim().toUpperCase();
+
+      if (uId && (tInstId === uId || tInstRespId === uId)) return true;
+      if (uNome && tInstNome && (tInstNome === uNome || uNome.includes(tInstNome) || tInstNome.includes(uNome))) return true;
+      return false;
+    });
+
+    if (instTurma && instTurma.nome && !isFictitiousTurma(instTurma.nome)) {
+      turmaNome = instTurma.nome.toUpperCase();
+      turmaId = instTurma.id;
+      showTurmaField = true;
+    } else {
+      showTurmaField = false;
+      turmaNome = '';
+    }
+  } else {
+    showTurmaField = false;
+    turmaNome = '';
+  }
+
+  return {
+    perfilLabel,
+    roleType,
+    isAluno,
+    isProfessor,
+    isInstrutor,
+    isAdmin,
+    showProfessorField,
+    professorNome,
+    showTurmaField,
+    turmaNome,
+    turmaId,
+    dataInicioTreino,
+  };
 }
 

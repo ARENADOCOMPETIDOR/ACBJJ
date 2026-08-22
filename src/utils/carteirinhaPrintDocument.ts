@@ -1,7 +1,13 @@
 import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData, CarteirinhaCredential } from '../types';
-import { getPerfilCarteirinhaLabel, getCarteirinhaConfig, getOrCreateUserCredential, isCarteirinhaProfessorOrInstrutor } from './carteirinhaUtils';
+import {
+  getPerfilCarteirinhaLabel,
+  getCarteirinhaConfig,
+  getOrCreateUserCredential,
+  isCarteirinhaProfessorOrInstrutor,
+  resolveCarteirinhaRelationship,
+} from './carteirinhaUtils';
 import { formatProfessorDisplayName } from './professorUtils';
 
 export interface CarteirinhaPrintOptions {
@@ -11,6 +17,7 @@ export interface CarteirinhaPrintOptions {
   userCardData?: UserCarteirinhaData | null;
   credential?: CarteirinhaCredential | null;
   includePrintScript?: boolean;
+  turmas?: any[] | null;
 }
 
 export function sanitizeFilename(name: string): string {
@@ -65,14 +72,13 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
       ? getOrCreateUserCredential('student', student.id, null, student)
       : getOrCreateUserCredential('user', user.id, user, null));
 
-  const roleLabel = student ? 'Atleta / Aluno' : getPerfilCarteirinhaLabel(user.tipo, user.perfilLabel);
+  const resolved = resolveCarteirinhaRelationship(user, student, options.turmas);
+  const roleLabel = resolved.perfilLabel;
   const foto = student?.fotoPerfil || user.fotoPerfil || '';
-  const rawProf = student?.professorResponsavelNome || user.professorResponsavelNome || 'PROFESSOR YURI CRUZ';
-  const professorNome = formatProfessorDisplayName(rawProf, 'PROFESSOR YURI CRUZ').toUpperCase();
-  const turmaNome = (student as any)?.turma || (user as any)?.turma || 'Turma Principal';
-
-  const isProfOrInstrutor = isCarteirinhaProfessorOrInstrutor(user, student);
-  const showProfessorField = !isProfOrInstrutor;
+  const professorNome = resolved.professorNome;
+  const showProfessorField = resolved.showProfessorField;
+  const turmaNome = resolved.turmaNome;
+  const showTurmaField = resolved.showTurmaField;
 
   const regNumber =
     credential.registro ||
@@ -709,7 +715,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
 
                 <div class="meta-row">
                   ${
-                    config.exibirTurma
+                    config.exibirTurma && showTurmaField
                       ? `
                     <div class="meta-col">
                       <span class="meta-label">Turma</span>

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { User, UserRole, isAdultPerson, TituloTratamento } from '../types';
-import { Users, Search, Phone, Mail, MessageCircle, Key, Trash2, CheckCircle, Edit, Shield, Award } from 'lucide-react';
+import { User, UserRole, isAdultPerson, TituloTratamento, ClassUnit, Student } from '../types';
+import { Users, Search, Phone, Mail, MessageCircle, Key, Trash2, CheckCircle, Edit, Shield, Award, Calendar, BookOpen } from 'lucide-react';
 import { maskPhone } from '../utils/formatters';
 import { validarCPF, maskCPF } from './OConfrontoModule';
 import {
@@ -12,15 +12,19 @@ import {
 interface ProfessoresPaneProps {
   currentUser: User;
   usuarios: User[];
+  alunos?: Student[];
+  turmas?: ClassUnit[];
   onAprovarUsuario: (id: number) => void;
   onDeletarUsuario: (id: number) => void;
   onChangeUserPassword: (id: any, novaSenha: string) => Promise<boolean> | void;
-  onUpdateUsuario?: (id: number, updatedFields: Partial<User>) => void;
+  onUpdateUsuario?: (id: number, updatedFields: Partial<User> & { turma?: string; turmaId?: string; dataInicioTreino?: string; professorResponsavelId?: number; professorResponsavelNome?: string }) => void;
 }
 
 export default function ProfessoresPane({
   currentUser,
   usuarios,
+  alunos = [],
+  turmas = [],
   onAprovarUsuario,
   onDeletarUsuario,
   onChangeUserPassword,
@@ -47,6 +51,9 @@ export default function ProfessoresPane({
   const [editUserWhatsapp, setEditUserWhatsapp] = useState('');
   const [editUserTipo, setEditUserTipo] = useState<UserRole>('professor');
   const [editUserTratamento, setEditUserTratamento] = useState<TituloTratamento>('Professor');
+  const [editUserTurma, setEditUserTurma] = useState('');
+  const [editUserTurmaId, setEditUserTurmaId] = useState('');
+  const [editUserDataInicioTreino, setEditUserDataInicioTreino] = useState('');
 
   const handleStartEditUser = (user: User) => {
     setUserToEdit(user);
@@ -58,6 +65,18 @@ export default function ProfessoresPane({
     setEditUserWhatsapp(user.whatsapp || '');
     setEditUserTipo(user.tipo || 'professor');
     setEditUserTratamento(getProfessorTratamento(user));
+
+    const matchedStudent = alunos.find((a) => {
+      if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
+      if (Number(a.id) === Number(user.id)) return true;
+      if (user.cpf && a.cpf && a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) return true;
+      if (user.email && a.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
+      return false;
+    });
+
+    setEditUserTurma(matchedStudent?.turma || (user as any).turma || '');
+    setEditUserTurmaId((matchedStudent as any)?.turmaId || (user as any).turmaId || '');
+    setEditUserDataInicioTreino(matchedStudent?.dataInicioTreino || user.dataInicioTreino || '');
   };
 
   // Helper for WhatsApp link
@@ -572,10 +591,24 @@ export default function ProfessoresPane({
                     return;
                   }
 
+                  // Strict validation: if role is 'aluno', turma is mandatory!
+                  if (editUserTipo === 'aluno' && !editUserTurma.trim() && !editUserTurmaId) {
+                    alert('Para cadastrar ou migrar este usuário para o perfil de Aluno / Competidor, é obrigatório selecionar uma Turma real.');
+                    return;
+                  }
+
                   const finalUpperNome = editUserNome.trim().toUpperCase();
+                  const selectedTurmaObj = turmas.find(
+                    (t) => String(t.id) === String(editUserTurmaId) || t.nome.trim().toUpperCase() === editUserTurma.trim().toUpperCase()
+                  );
+
+                  const profId = selectedTurmaObj?.professorId || undefined;
+                  const profNome =
+                    selectedTurmaObj?.professorNome ||
+                    (editUserTipo === 'instrutor' ? 'PROFESSOR YURI CRUZ' : undefined);
 
                   if (onUpdateUsuario) {
-                    onUpdateUsuario(userToEdit.id, {
+                    onUpdateUsuario(Number(userToEdit.id), {
                       nome: finalUpperNome,
                       email: editUserEmail.trim().toLowerCase(),
                       cpf: editUserCpf.trim(),
@@ -584,6 +617,11 @@ export default function ProfessoresPane({
                       faixa: editUserFaixa,
                       tipo: editUserTipo,
                       tratamento: editUserTratamento,
+                      turma: editUserTipo === 'aluno' ? (selectedTurmaObj?.nome || editUserTurma.trim()) : '',
+                      turmaId: editUserTipo === 'aluno' ? (selectedTurmaObj?.id ? String(selectedTurmaObj.id) : editUserTurmaId) : undefined,
+                      dataInicioTreino: editUserDataInicioTreino || undefined,
+                      professorResponsavelId: profId ? Number(profId) : undefined,
+                      professorResponsavelNome: profNome,
                     });
                   }
                   setUserToEdit(null);
@@ -679,43 +717,102 @@ export default function ProfessoresPane({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Perfil de Acesso</label>
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Perfil de Acesso / Cargo</label>
                     <select
                       value={editUserTipo}
                       onChange={(e) => setEditUserTipo(e.target.value as UserRole)}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-medium cursor-pointer"
+                      className="w-full bg-[#1a1a1a] text-white border border-orange-500/40 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-bold text-orange-400 cursor-pointer"
                     >
                       <option value="aluno">Aluno / Competidor</option>
-                      <option value="professor">Professor</option>
+                      <option value="professor">Professor / Mestre</option>
                       <option value="instrutor">Instrutor Auxiliar</option>
                       <option value="admin">Administrador Geral</option>
                     </select>
                   </div>
                 </div>
 
-                <div className="p-3 bg-neutral-900/60 rounded-xl border border-neutral-800 space-y-2">
-                  <div className="flex items-center gap-2 text-orange-400 text-[11px] font-bold uppercase tracking-wider">
-                    <Award className="w-4 h-4" />
-                    <span>Tratamento & Título de Exibição</span>
+                {/* TURMA E DATA DE INÍCIO NOS TREINOS */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Turma {editUserTipo === 'aluno' ? '*' : '(Opcional)'}</span>
+                    </label>
+                    {editUserTipo === 'aluno' ? (
+                      <select
+                        required
+                        value={editUserTurmaId || editUserTurma}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const found = turmas.find((t) => String(t.id) === val || t.nome === val);
+                          if (found) {
+                            setEditUserTurmaId(String(found.id));
+                            setEditUserTurma(found.nome);
+                          } else {
+                            setEditUserTurmaId('');
+                            setEditUserTurma(val);
+                          }
+                        }}
+                        className="w-full bg-[#1a1a1a] text-white border border-orange-500/40 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-semibold cursor-pointer"
+                      >
+                        <option value="">Selecione uma turma obrigatória...</option>
+                        {turmas.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.nome} ({t.horario || 'Horário flexível'}{t.professorNome ? ` - Prof. ${t.professorNome}` : ''})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="p-2.5 bg-neutral-900/60 rounded-xl border border-neutral-800 text-neutral-400 text-[11px]">
+                        Turma gerenciada via aba Turmas
+                      </div>
+                    )}
+                    {editUserTipo === 'aluno' && turmas.length === 0 && (
+                      <p className="text-[10px] text-amber-400 mt-1">
+                        Aviso: Nenhuma turma cadastrada. Crie uma turma na aba "Turmas" para vincular alunos.
+                      </p>
+                    )}
                   </div>
-                  <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Define o tratamento institucional usado em notificações, mensagens, WhatsApp, certificados e no placeholder <code className="text-orange-400 font-mono text-[10px] bg-neutral-950 px-1 py-0.5 rounded">{'{{professor}}'}</code>.
-                  </p>
-                  <div className="space-y-1 pt-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Título de Tratamento</label>
-                    <select
-                      value={editUserTratamento}
-                      onChange={(e) => setEditUserTratamento(e.target.value as TituloTratamento)}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-700 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-semibold cursor-pointer"
-                    >
-                      {TRATAMENTOS_PROFESSORES_DISPONIVEIS.map((t) => (
-                        <option key={t.valor} value={t.valor}>
-                          {t.label} (ex: {t.label} {editUserNome || 'Nome'})
-                        </option>
-                      ))}
-                    </select>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Data de Início nos Treinos</span>
+                    </label>
+                    <input
+                      type="date"
+                      value={editUserDataInicioTreino}
+                      onChange={(e) => setEditUserDataInicioTreino(e.target.value)}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-medium cursor-pointer"
+                    />
                   </div>
                 </div>
+
+                {editUserTipo !== 'aluno' && (
+                  <div className="p-3 bg-neutral-900/60 rounded-xl border border-neutral-800 space-y-2">
+                    <div className="flex items-center gap-2 text-orange-400 text-[11px] font-bold uppercase tracking-wider">
+                      <Award className="w-4 h-4" />
+                      <span>Tratamento & Título de Exibição</span>
+                    </div>
+                    <p className="text-[11px] text-neutral-400 leading-relaxed">
+                      Define o tratamento institucional usado em notificações, mensagens, WhatsApp, certificados e no placeholder <code className="text-orange-400 font-mono text-[10px] bg-neutral-950 px-1 py-0.5 rounded">{'{{professor}}'}</code>.
+                    </p>
+                    <div className="space-y-1 pt-1">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Título de Tratamento</label>
+                      <select
+                        value={editUserTratamento}
+                        onChange={(e) => setEditUserTratamento(e.target.value as TituloTratamento)}
+                        className="w-full bg-[#1a1a1a] text-white border border-neutral-700 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-semibold cursor-pointer"
+                      >
+                        {TRATAMENTOS_PROFESSORES_DISPONIVEIS.map((t) => (
+                          <option key={t.valor} value={t.valor}>
+                            {t.label} (ex: {t.label} {editUserNome || 'Nome'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-end gap-3 pt-4 border-t border-neutral-800">
                   <button

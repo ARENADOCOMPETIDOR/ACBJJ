@@ -3,7 +3,14 @@ import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData } from '../types';
 import { Shield, User as UserIcon, Printer, Eye, QrCode, Layers, RotateCw } from 'lucide-react';
-import { getPerfilCarteirinhaLabel, getCarteirinhaConfig, getUserCredential, getOrCreateUserCredential, isCarteirinhaProfessorOrInstrutor } from '../utils/carteirinhaUtils';
+import {
+  getPerfilCarteirinhaLabel,
+  getCarteirinhaConfig,
+  getUserCredential,
+  getOrCreateUserCredential,
+  isCarteirinhaProfessorOrInstrutor,
+  resolveCarteirinhaRelationship,
+} from '../utils/carteirinhaUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
 import {
   openCarteirinhaInNewTab,
@@ -20,6 +27,7 @@ interface CarteirinhaCardProps {
   userCardData?: UserCarteirinhaData | null;
   showPrintButton?: boolean;
   isSimulatedAvatar?: boolean;
+  turmas?: any[];
 }
 
 export const BrazilFlagSvg = () => (
@@ -38,6 +46,7 @@ export default function CarteirinhaCard({
   userCardData,
   showPrintButton = true,
   isSimulatedAvatar = false,
+  turmas,
 }: CarteirinhaCardProps) {
   const [currentConfig, setCurrentConfig] = React.useState<CarteirinhaConfig>(() => ({
     ...getCarteirinhaConfig(),
@@ -70,15 +79,17 @@ export default function CarteirinhaCard({
       ? getUserCredential('student', student.id, null, student)
       : getUserCredential('user', user.id, user, null);
   }, [student, user]);
-  const roleLabel = student ? 'Atleta / Aluno' : getPerfilCarteirinhaLabel(user.tipo, user.perfilLabel);
 
+  const resolved = React.useMemo(() => {
+    return resolveCarteirinhaRelationship(user, student, turmas);
+  }, [user, student, turmas]);
+
+  const roleLabel = resolved.perfilLabel;
   const foto = student?.fotoPerfil || user.fotoPerfil || '';
-  const rawProf = student?.professorResponsavelNome || user.professorResponsavelNome || 'PROFESSOR YURI CRUZ';
-  const professorNome = formatProfessorDisplayName(rawProf, 'PROFESSOR YURI CRUZ').toUpperCase();
-  const turmaNome = (student as any)?.turma || (user as any)?.turma || 'Turma Principal';
-
-  const isProfOrInstrutor = isCarteirinhaProfessorOrInstrutor(user, student);
-  const showProfessorField = !isProfOrInstrutor;
+  const professorNome = resolved.professorNome;
+  const showProfessorField = resolved.showProfessorField;
+  const turmaNome = resolved.turmaNome;
+  const showTurmaField = resolved.showTurmaField;
 
   const regNumber = credential.registro || (student?.id
     ? `ACBJJ2026${String(student.id).padStart(3, '0')}`
@@ -185,6 +196,7 @@ export default function CarteirinhaCard({
       config,
       userCardData,
       credential,
+      turmas,
     });
   };
 
@@ -195,6 +207,7 @@ export default function CarteirinhaCard({
       config,
       userCardData,
       credential,
+      turmas,
     });
   };
 
@@ -391,7 +404,7 @@ export default function CarteirinhaCard({
                     <div></div>
                   )}
 
-                  {config.exibirTurma && (
+                  {config.exibirTurma && showTurmaField ? (
                     <div>
                       <span className="text-[7px] text-neutral-400 font-bold uppercase tracking-wider block">
                         Turma
@@ -400,6 +413,8 @@ export default function CarteirinhaCard({
                         {turmaNome}
                       </span>
                     </div>
+                  ) : (
+                    <div></div>
                   )}
 
                   {config.exibirGraduacao && (

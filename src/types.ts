@@ -117,6 +117,7 @@ export interface Student {
   cpf: string;
   dataNascimento: string;
   idade: number;
+  tipo?: UserRole | string;
   genero?: string;
   responsavelNome?: string;
   responsavelCpf?: string;
@@ -687,12 +688,17 @@ export interface UserCarteirinhaData {
 export interface AuditLog {
   id: string;
   timestamp: string;
-  userId: number;
-  userNome: string;
+  userId?: number;
+  usuarioId?: number;
+  userNome?: string;
+  usuarioNome?: string;
+  usuarioEmail?: string;
   userTipo?: string;
-  acao: 'CRIACAO' | 'ATUALIZACAO' | 'EXCLUSAO' | 'SINCRONIZACAO' | 'AUTENTICACAO' | 'UPLOAD' | 'ERRO' | 'RESTAURACAO';
-  entidade: string;
-  detalhes: string;
+  acao: 'CRIACAO' | 'ATUALIZACAO' | 'EXCLUSAO' | 'SINCRONIZACAO' | 'AUTENTICACAO' | 'UPLOAD' | 'ERRO' | 'RESTAURACAO' | 'MIGRACAO_PERFIL';
+  entidade?: string;
+  modulo?: string;
+  detalhes?: string;
+  descricao?: string;
   ip?: string;
   ipAddress?: string;
   dadosAnt?: any;

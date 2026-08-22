@@ -16,7 +16,7 @@ import {
   FileText,
   User as UserIcon,
 } from 'lucide-react';
-import { User, Student, CarteirinhaConfig, UserCarteirinhaData } from '../types';
+import { User, Student, CarteirinhaConfig, UserCarteirinhaData, ClassUnit } from '../types';
 import {
   getUserCarteirinhaData,
   getPerfilCarteirinhaLabel,
@@ -91,12 +91,14 @@ export function formatUserRegistrationDate(user: User): string {
 interface CarteirinhaBatchManagerProps {
   usuarios: User[];
   alunos?: Student[];
+  turmas?: ClassUnit[];
   config?: CarteirinhaConfig;
 }
 
 export default function CarteirinhaBatchManager({
   usuarios,
   alunos = [],
+  turmas = [],
   config: propConfig,
 }: CarteirinhaBatchManagerProps) {
   const config = propConfig || getCarteirinhaConfig();
@@ -241,10 +243,19 @@ export default function CarteirinhaBatchManager({
   const handleVerCarteirinhaIndividual = async (user: User) => {
     try {
       const cardData = getUserCarteirinhaData(user.id, user);
+      const matchedStudent = alunos.find((a) => {
+        if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
+        if (Number(a.id) === Number(user.id)) return true;
+        if (user.cpf && a.cpf && a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) return true;
+        if (user.email && a.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
+        return false;
+      });
       await openCarteirinhaInNewTab({
         user,
+        student: matchedStudent || null,
         config,
         userCardData: cardData,
+        turmas,
       });
     } catch (err) {
       console.error('Erro ao abrir visualização:', err);
@@ -255,10 +266,19 @@ export default function CarteirinhaBatchManager({
   const handlePrintIndividual = async (user: User) => {
     try {
       const cardData = getUserCarteirinhaData(user.id, user);
+      const matchedStudent = alunos.find((a) => {
+        if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
+        if (Number(a.id) === Number(user.id)) return true;
+        if (user.cpf && a.cpf && a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) return true;
+        if (user.email && a.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
+        return false;
+      });
       await printCarteirinhaInNewTab({
         user,
+        student: matchedStudent || null,
         config,
         userCardData: cardData,
+        turmas,
       });
     } catch (err) {
       console.error('Erro ao abrir impressão:', err);

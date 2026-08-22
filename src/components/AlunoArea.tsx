@@ -2358,6 +2358,7 @@ export default function AlunoArea({
                   config={getCarteirinhaConfig()}
                   userCardData={getUserCarteirinhaData(user.id, currentStudent || user)}
                   showPrintButton={true}
+                  turmas={turmas}
                 />
 
                 <div className="mt-4 text-center">

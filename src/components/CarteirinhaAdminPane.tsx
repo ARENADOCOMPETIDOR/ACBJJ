@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { User, Student, CarteirinhaConfig, UserCarteirinhaData } from '../types';
+import { User, Student, CarteirinhaConfig, UserCarteirinhaData, ClassUnit } from '../types';
 import {
   Wallet,
   Settings,
@@ -51,11 +51,12 @@ import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 interface CarteirinhaAdminPaneProps {
   usuarios: User[];
   alunos: Student[];
+  turmas?: ClassUnit[];
   currentUser?: User | null;
   onDeletarUsuario?: (idOrUid: number | string, userObj?: User) => Promise<void> | void;
 }
 
-export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser, onDeletarUsuario }: CarteirinhaAdminPaneProps) {
+export default function CarteirinhaAdminPane({ usuarios, alunos, turmas = [], currentUser, onDeletarUsuario }: CarteirinhaAdminPaneProps) {
   const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'personalizacao' | 'usuarios' | 'validacao'>('dashboard');
 
   // Config state
@@ -1453,6 +1454,7 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser, on
                 userCardData={referenceCardData}
                 showPrintButton={true}
                 isSimulatedAvatar={true}
+                turmas={turmas}
               />
 
               <p className="text-[10px] text-neutral-500 text-center leading-relaxed">
@@ -1467,7 +1469,7 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, currentUser, on
       {activeSubTab === 'usuarios' && (
         <div className="space-y-6 animate-fade-in">
           {/* SEÇÃO 1: EMISSÃO E DOWNLOAD DE CARTEIRINHAS (NOVA ÁREA DE GESTÃO) */}
-          <CarteirinhaBatchManager usuarios={validApprovedUsers} alunos={alunos} config={config} />
+          <CarteirinhaBatchManager usuarios={validApprovedUsers} alunos={alunos} turmas={turmas} config={config} />
 
           {/* SEÇÃO 2: GESTÃO DE STATUS, VALIDADE E REEMISSÃO DE VIAS */}
           <div className="bg-[#141414] p-5 sm:p-6 rounded-3xl border border-neutral-800 space-y-5 shadow-xl">
