@@ -394,24 +394,62 @@ export function calculateManagementIntelligence(params: {
   const alunosInativos = scopedStudents.filter((s) => s.ativo === false).length;
 
   // New students in current period vs previous period
-  const getStudentCreationDate = (s: Student) => {
-    return s.dataInicioTreino || s.dataAprovacao || s.dataCadastro || s.createdAt || '2025-01-01';
+  const getStudentCreationDate = (s: Student): string => {
+    const isMockPlaceholder = (d?: string) => !d || d.startsWith('2025-01-01');
+
+    // 1. Check direct student properties
+    if (s.dataCadastro && !isMockPlaceholder(s.dataCadastro)) return s.dataCadastro.slice(0, 10);
+    if (s.dataInicioTreino && !isMockPlaceholder(s.dataInicioTreino)) return s.dataInicioTreino.slice(0, 10);
+    if (s.dataAprovacao && !isMockPlaceholder(s.dataAprovacao)) return s.dataAprovacao.slice(0, 10);
+    if (s.createdAt && !isMockPlaceholder(s.createdAt)) return s.createdAt.slice(0, 10);
+
+    // 2. Cross-reference with User if available
+    if (users && users.length > 0) {
+      const u = users.find((user) =>
+        (s.usuarioId && Number(user.id) === Number(s.usuarioId)) ||
+        (s.id && Number(user.id) === Number(s.id)) ||
+        (s.cpf && user.cpf && s.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) ||
+        (s.email && user.email && s.email.toLowerCase().trim() === user.email.toLowerCase().trim())
+      );
+      if (u) {
+        if (u.dataCadastro && !isMockPlaceholder(u.dataCadastro)) return u.dataCadastro.slice(0, 10);
+        if (u.dataAprovacao && !isMockPlaceholder(u.dataAprovacao)) return u.dataAprovacao.slice(0, 10);
+        if (u.dataInscricao && !isMockPlaceholder(u.dataInscricao)) return u.dataInscricao.slice(0, 10);
+        if (u.createdAt && !isMockPlaceholder(u.createdAt)) return u.createdAt.slice(0, 10);
+      }
+    }
+
+    // 3. If student has checkins recorded, use the date of the earliest check-in
+    if (Array.isArray(s.checkins) && s.checkins.length > 0) {
+      const sorted = [...s.checkins].filter((d) => Boolean(d) && !isMockPlaceholder(d)).sort();
+      if (sorted[0]) return sorted[0].slice(0, 10);
+    }
+    const studentCheckins = confirmedCheckins.filter(
+      (c) => (c.alunoId === s.id || Number(c.alunoId) === s.id || (s.usuarioId && (c as any).usuarioId === s.usuarioId)) && c.data
+    );
+    if (studentCheckins.length > 0) {
+      const sorted = studentCheckins.map((c) => c.data!.slice(0, 10)).sort();
+      if (sorted[0]) return sorted[0];
+    }
+
+    // 4. Fallback to todayStr so recent registrations without historical dates count in the current cycle
+    return todayStr;
   };
 
   const novosNoPeriodo = scopedStudents.filter((s) => {
-    const d = getStudentCreationDate(s).slice(0, 10);
+    const d = getStudentCreationDate(s);
     return d >= startStr && d <= endStr;
   }).length;
 
   const comparativoPeriodoAnteriorNovos = scopedStudents.filter((s) => {
-    const d = getStudentCreationDate(s).slice(0, 10);
+    const d = getStudentCreationDate(s);
     return d >= prevStartStr && d <= prevEndStr;
   }).length;
 
-  // Cancelled/desligados (inactive whose updatedAt or status reflects this)
+  // Cancelled/desligados (inactive students)
   const desligadosNoPeriodo = scopedStudents.filter((s) => {
     if (s.ativo !== false) return false;
-    const d = getStudentCreationDate(s).slice(0, 10);
+    const d = getStudentCreationDate(s);
     return d <= endStr;
   }).length;
 
@@ -438,17 +476,17 @@ export function calculateManagementIntelligence(params: {
     const mEndStr = `${mYear}-${String(mNum + 1).padStart(2, '0')}-${String(mEnd.getDate()).padStart(2, '0')}`;
 
     const novosM = scopedStudents.filter((s) => {
-      const d = getStudentCreationDate(s).slice(0, 10);
+      const d = getStudentCreationDate(s);
       return d >= mStartStr && d <= mEndStr;
     }).length;
 
     const saidasM = scopedStudents.filter((s) => {
-      return s.ativo === false && getStudentCreationDate(s).slice(0, 10) <= mEndStr;
+      return s.ativo === false && getStudentCreationDate(s) <= mEndStr;
     }).length;
 
     // Cumulative active at month end
     const baseFinalM = scopedStudents.filter((s) => {
-      const d = getStudentCreationDate(s).slice(0, 10);
+      const d = getStudentCreationDate(s);
       return d <= mEndStr && s.ativo !== false;
     }).length;
 
@@ -464,21 +502,52 @@ export function calculateManagementIntelligence(params: {
     });
   }
 
-  // 2. Frequência Indicators
-  const validCheckins = confirmedCheckins.filter((c) => {
-    if (!c.data) return false;
+  // 2. Frequência Indicators (Unified from confirmedCheckins + individual student.checkins)
+  const validCheckinMap = new Map<string, { alunoId: number; data: string; hora?: string }>();
+
+  confirmedCheckins.forEach((c) => {
+    if (!c.data) return;
     const aId = Number(c.alunoId);
-    return scopedStudentIds.has(aId);
+    const cleanDate = c.data.slice(0, 10);
+    const hora = (c as any).horario || (c as any).dataHora || c.data;
+    const uId = (c as any).usuarioId || (c as any).userId;
+    if (scopedStudentIds.has(aId)) {
+      const key = `${aId}_${cleanDate}_${hora}`;
+      validCheckinMap.set(key, { alunoId: aId, data: cleanDate, hora });
+    } else if (uId) {
+      const matchS = scopedStudents.find((s) => s.usuarioId === uId || s.usuarioId === Number(uId));
+      if (matchS) {
+        const key = `${matchS.id}_${cleanDate}_${hora}`;
+        validCheckinMap.set(key, { alunoId: matchS.id, data: cleanDate, hora });
+      }
+    }
   });
 
-  const presencasPeriodoAtual = validCheckins.filter((c) => c.data >= startStr && c.data <= endStr).length;
-  const presencasPeriodoAnterior = validCheckins.filter((c) => c.data >= prevStartStr && c.data <= prevEndStr).length;
+  // Also include student.checkins array
+  scopedStudents.forEach((s) => {
+    if (Array.isArray(s.checkins)) {
+      s.checkins.forEach((d) => {
+        if (!d || typeof d !== 'string') return;
+        const cleanDate = d.slice(0, 10);
+        const key = `${s.id}_${cleanDate}`;
+        if (!validCheckinMap.has(key)) {
+          validCheckinMap.set(key, { alunoId: s.id, data: cleanDate });
+        }
+      });
+    }
+  });
+
+  const validCheckinList = Array.from(validCheckinMap.values());
+  const validCheckins = validCheckinList;
+
+  const presencasPeriodoAtual = validCheckinList.filter((c) => c.data >= startStr && c.data <= endStr).length;
+  const presencasPeriodoAnterior = validCheckinList.filter((c) => c.data >= prevStartStr && c.data <= prevEndStr).length;
 
   const variacaoPresencaPercent = presencasPeriodoAnterior > 0
     ? Math.round(((presencasPeriodoAtual - presencasPeriodoAnterior) / presencasPeriodoAnterior) * 1000) / 10
     : presencasPeriodoAtual > 0 ? 100 : 0;
 
-  const presencasHoje = validCheckins.filter((c) => c.data === todayStr).length;
+  const presencasHoje = validCheckinList.filter((c) => c.data === todayStr).length;
   const checkinsPendentesHoje = pendingCheckins.filter((c) => scopedStudentIds.has(Number(c.alunoId))).length;
 
   // Calculate high vs low frequency students
@@ -486,7 +555,7 @@ export function calculateManagementIntelligence(params: {
   let alunosBaixaFrequencia = 0;
 
   scopedStudents.forEach((s) => {
-    const sCheckinsCount = (s.checkins?.length || 0) + validCheckins.filter((c) => Number(c.alunoId) === s.id).length;
+    const sCheckinsCount = validCheckinList.filter((c) => c.alunoId === s.id).length;
     if (sCheckinsCount >= 10) alunosAltaFrequencia++;
     else if (sCheckinsCount <= 2 && s.ativo !== false) alunosBaixaFrequencia++;
   });
@@ -495,7 +564,7 @@ export function calculateManagementIntelligence(params: {
     ? Math.min(100, Math.round((presencasPeriodoAtual / Math.max(1, totalCadastrados * 4)) * 100))
     : 0;
 
-  // Attendance Evolution (Weekly / Monthly breakdown)
+  // Attendance Evolution (Monthly breakdown)
   const evolucaoFrequencia: AttendanceEvolutionPoint[] = [];
   for (let i = 5; i >= 0; i--) {
     const targetDate = new Date(nowYear, nowMonth - i, 1, 12, 0, 0);
@@ -511,8 +580,8 @@ export function calculateManagementIntelligence(params: {
     const pmEnd = new Date(mYear - 1, mNum + 1, 0, 12, 0, 0);
     const pmEndStr = `${mYear - 1}-${String(mNum + 1).padStart(2, '0')}-${String(pmEnd.getDate()).padStart(2, '0')}`;
 
-    const presCurr = validCheckins.filter((c) => c.data >= mStartStr && c.data <= mEndStr).length;
-    const presPrev = validCheckins.filter((c) => c.data >= pmStartStr && c.data <= pmEndStr).length;
+    const presCurr = validCheckinList.filter((c) => c.data >= mStartStr && c.data <= mEndStr).length;
+    const presPrev = validCheckinList.filter((c) => c.data >= pmStartStr && c.data <= pmEndStr).length;
 
     evolucaoFrequencia.push({
       label: mLabel,

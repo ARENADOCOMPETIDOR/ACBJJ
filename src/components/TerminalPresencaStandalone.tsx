@@ -2170,7 +2170,7 @@ export default function TerminalPresencaStandalone({
       {/* STAGE CONTAINER WITH CALIBRATION OVERLAYS */}
       <div
         ref={standaloneContainerRef}
-        className="flex-1 w-full h-full min-h-[500px] bg-[#0a0a0a] text-white p-4 sm:p-8 flex flex-col justify-between relative overflow-hidden select-none"
+        className="flex-1 w-full h-full min-h-[500px] bg-[#0a0a0a] text-white p-4 sm:p-8 flex flex-col justify-between relative overflow-visible select-none"
       >
         {/* CALIBRATION OVERLAYS (FLOATING ON TOP OF CONTENT WITHOUT AFFECTING GEOMETRY) */}
         {showCalibrationTools && (

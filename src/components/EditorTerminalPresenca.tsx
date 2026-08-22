@@ -532,6 +532,80 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
     };
   };
 
+  // Unified Mouse -> Canvas Logical Coordinate Converter
+  const getCanvasLogicalCoords = useCallback(
+    (clientX: number, clientY: number) => {
+      if (!canvasRef.current) {
+        return { logicalX: 0, logicalY: 0, scaleX: 1, scaleY: 1, canvasRect: null };
+      }
+      const rect = canvasRef.current.getBoundingClientRect();
+      const scaleX = rect.width > 0 ? targetWidth / rect.width : 1;
+      const scaleY = rect.height > 0 ? targetHeight / rect.height : 1;
+      const logicalX = (clientX - rect.left) * scaleX;
+      const logicalY = (clientY - rect.top) * scaleY;
+      return { logicalX, logicalY, scaleX, scaleY, canvasRect: rect };
+    },
+    [targetWidth, targetHeight]
+  );
+
+  // Real Geometry Bounding Box State for Selected Elements
+  const [selectedBounds, setSelectedBounds] = useState<
+    Array<{
+      key: string;
+      name: string;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+    }>
+  >([]);
+
+  // Recalculate Real Rendered Bounding Boxes for Selected Elements
+  const updateSelectionBounds = useCallback(() => {
+    if (!canvasRef.current || selectedKeys.length === 0) {
+      setSelectedBounds([]);
+      return;
+    }
+    const canvasRect = canvasRef.current.getBoundingClientRect();
+    if (canvasRect.width === 0 || canvasRect.height === 0) return;
+    const scaleX = targetWidth / canvasRect.width;
+    const scaleY = targetHeight / canvasRect.height;
+
+    const boxes: Array<{
+      key: string;
+      name: string;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+    }> = [];
+
+    selectedKeys.forEach((key) => {
+      const domEl = canvasRef.current?.querySelector<HTMLElement>(`[data-element-key="${key}"]`);
+      if (domEl) {
+        const elemRect = domEl.getBoundingClientRect();
+        boxes.push({
+          key,
+          name: ELEMENT_METADATA[key]?.name || key,
+          left: (elemRect.left - canvasRect.left) * scaleX,
+          top: (elemRect.top - canvasRect.top) * scaleY,
+          width: elemRect.width * scaleX,
+          height: elemRect.height * scaleY,
+        });
+      }
+    });
+
+    setSelectedBounds(boxes);
+  }, [selectedKeys, targetWidth, targetHeight]);
+
+  // Keep selection bounding box synchronized on layout / zoom / preview changes
+  useEffect(() => {
+    updateSelectionBounds();
+    const handleResize = () => updateSelectionBounds();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [updateSelectionBounds, config, effectiveZoom, previewState]);
+
   // Resize handle mousedown for parent container or resizable elements
   const handleResizeMouseDown = (e: React.MouseEvent, key: string, handle: string) => {
     e.stopPropagation();
@@ -564,12 +638,15 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
       if (!e.shiftKey && !e.ctrlKey) {
         setSelectedKeys([]);
       }
-      const rect = canvasRef.current?.getBoundingClientRect();
-      if (rect) {
-        const startX = (e.clientX - rect.left) / effectiveZoom;
-        const startY = (e.clientY - rect.top) / effectiveZoom;
+      const coords = getCanvasLogicalCoords(e.clientX, e.clientY);
+      if (coords.canvasRect) {
         setIsMarquee(true);
-        setMarqueeBox({ startX, startY, currentX: startX, currentY: startY });
+        setMarqueeBox({
+          startX: coords.logicalX,
+          startY: coords.logicalY,
+          currentX: coords.logicalX,
+          currentY: coords.logicalY,
+        });
       }
     }
   };
@@ -578,8 +655,9 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
     // 1. Resizing Parent Container or Element
     if (isResizing && resizeStartRef.current.key) {
       const { key, handle, startX, startY, startWidth, startHeight, startScale } = resizeStartRef.current;
-      const deltaX = (e.clientX - startX) / effectiveZoom;
-      const deltaY = (e.clientY - startY) / effectiveZoom;
+      const { scaleX, scaleY } = getCanvasLogicalCoords(e.clientX, e.clientY);
+      const deltaX = (e.clientX - startX) * scaleX;
+      const deltaY = (e.clientY - startY) * scaleY;
 
       let newWidth = startWidth;
       let newHeight = startHeight;
@@ -615,68 +693,144 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
         unitHeight: 'px',
         scale: newScale,
       });
+      requestAnimationFrame(updateSelectionBounds);
       return;
     }
 
     if (isMarquee && canvasRef.current && marqueeBox) {
-      const rect = canvasRef.current.getBoundingClientRect();
-      const currentX = (e.clientX - rect.left) / effectiveZoom;
-      const currentY = (e.clientY - rect.top) / effectiveZoom;
-      setMarqueeBox((prev) => (prev ? { ...prev, currentX, currentY } : null));
+      const coords = getCanvasLogicalCoords(e.clientX, e.clientY);
+      setMarqueeBox((prev) => (prev ? { ...prev, currentX: coords.logicalX, currentY: coords.logicalY } : null));
       return;
     }
 
     if (!isDragging || selectedKeys.length === 0 || !canvasRef.current) return;
 
-    const canvasRect = canvasRef.current.getBoundingClientRect();
-    const deltaXPixels = (e.clientX - dragStartRef.current.x) / effectiveZoom;
-    const deltaYPixels = (e.clientY - dragStartRef.current.y) / effectiveZoom;
+    const { scaleX, scaleY, canvasRect } = getCanvasLogicalCoords(e.clientX, e.clientY);
+    if (!canvasRect) return;
 
-    // Alignment snap guides
-    let snapX: number | undefined = undefined;
-    let snapY: number | undefined = undefined;
+    const deltaLogicalX = (e.clientX - dragStartRef.current.x) * scaleX;
+    const deltaLogicalY = (e.clientY - dragStartRef.current.y) * scaleY;
+
+    // Real Smart Guides: Unify geometry calculation using actual rendered DOM bounds in canvas logical coordinates
+    const allDoms = canvasRef.current.querySelectorAll<HTMLElement>('[data-element-key]');
+    const otherGeoms: Array<{
+      key: string;
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+      centerX: number;
+      centerY: number;
+      width: number;
+      height: number;
+    }> = [];
+
+    allDoms.forEach((el) => {
+      const k = el.getAttribute('data-element-key');
+      if (!k || selectedKeys.includes(k)) return;
+      const r = el.getBoundingClientRect();
+      const l = (r.left - canvasRect.left) * scaleX;
+      const t = (r.top - canvasRect.top) * scaleY;
+      const w = r.width * scaleX;
+      const h = r.height * scaleY;
+      otherGeoms.push({
+        key: k,
+        left: l,
+        right: l + w,
+        top: t,
+        bottom: t + h,
+        centerX: l + w / 2,
+        centerY: t + h / 2,
+        width: w,
+        height: h,
+      });
+    });
+
+    // Guide alignment candidates (canvas center, edges, and real elements bounds)
+    const candidateGuideX: number[] = [0, targetWidth / 2, targetWidth];
+    const candidateGuideY: number[] = [0, targetHeight / 2, targetHeight];
+    otherGeoms.forEach((g) => {
+      candidateGuideX.push(g.left, g.centerX, g.right);
+      candidateGuideY.push(g.top, g.centerY, g.bottom);
+    });
+
+    const primaryKey = selectedKeys[0];
+    const primaryEl = canvasRef.current.querySelector<HTMLElement>(`[data-element-key="${primaryKey}"]`);
+    let snapXGuideline: number | undefined = undefined;
+    let snapYGuideline: number | undefined = undefined;
+    let snapAdjustX = 0;
+    let snapAdjustY = 0;
+
+    if (primaryEl) {
+      const pr = primaryEl.getBoundingClientRect();
+      const primaryW = pr.width * scaleX;
+      const primaryH = pr.height * scaleY;
+      const curLeft = (pr.left - canvasRect.left) * scaleX;
+      const curTop = (pr.top - canvasRect.top) * scaleY;
+      const curRight = curLeft + primaryW;
+      const curBottom = curTop + primaryH;
+      const curCenterX = curLeft + primaryW / 2;
+      const curCenterY = curTop + primaryH / 2;
+
+      const SNAP_THRESHOLD = 7;
+
+      for (const gx of candidateGuideX) {
+        if (Math.abs(curLeft - gx) < SNAP_THRESHOLD) {
+          snapXGuideline = gx;
+          snapAdjustX = gx - curLeft;
+          break;
+        }
+        if (Math.abs(curCenterX - gx) < SNAP_THRESHOLD) {
+          snapXGuideline = gx;
+          snapAdjustX = gx - curCenterX;
+          break;
+        }
+        if (Math.abs(curRight - gx) < SNAP_THRESHOLD) {
+          snapXGuideline = gx;
+          snapAdjustX = gx - curRight;
+          break;
+        }
+      }
+
+      for (const gy of candidateGuideY) {
+        if (Math.abs(curTop - gy) < SNAP_THRESHOLD) {
+          snapYGuideline = gy;
+          snapAdjustY = gy - curTop;
+          break;
+        }
+        if (Math.abs(curCenterY - gy) < SNAP_THRESHOLD) {
+          snapYGuideline = gy;
+          snapAdjustY = gy - curCenterY;
+          break;
+        }
+        if (Math.abs(curBottom - gy) < SNAP_THRESHOLD) {
+          snapYGuideline = gy;
+          snapAdjustY = gy - curBottom;
+          break;
+        }
+      }
+    }
 
     selectedKeys.forEach((key) => {
       const init = dragStartRef.current.initialPosMap[key];
       if (!init) return;
 
-      let newX = init.x;
-      let newY = init.y;
+      let newX = init.x + deltaLogicalX + snapAdjustX;
+      let newY = init.y + deltaLogicalY + snapAdjustY;
 
-      if (init.unitX === '%') {
-        const deltaXPercent = (deltaXPixels / (canvasRect.width / effectiveZoom)) * 100;
-        newX = Math.round((init.x + deltaXPercent) * 10) / 10;
+      if (gridSnapEnabled) {
+        newX = Math.round(newX / gridSnapSize) * gridSnapSize;
+        newY = Math.round(newY / gridSnapSize) * gridSnapSize;
       } else {
-        newX = Math.round(init.x + deltaXPixels);
-        if (gridSnapEnabled) {
-          newX = Math.round(newX / gridSnapSize) * gridSnapSize;
-        }
-      }
-
-      if (init.unitY === '%') {
-        const deltaYPercent = (deltaYPixels / (canvasRect.height / effectiveZoom)) * 100;
-        newY = Math.round((init.y + deltaYPercent) * 10) / 10;
-      } else {
-        newY = Math.round(init.y + deltaYPixels);
-        if (gridSnapEnabled) {
-          newY = Math.round(newY / gridSnapSize) * gridSnapSize;
-        }
-      }
-
-      // Check alignment snap guides
-      if (Math.abs(newX) < 5) {
-        newX = 0;
-        snapX = 0;
-      }
-      if (Math.abs(newY) < 5) {
-        newY = 0;
-        snapY = 0;
+        newX = Math.round(newX);
+        newY = Math.round(newY);
       }
 
       updateElementStyle(key, { x: newX, y: newY });
     });
 
-    setSnapGuideLines({ x: snapX, y: snapY });
+    setSnapGuideLines({ x: snapXGuideline, y: snapYGuideline });
+    requestAnimationFrame(updateSelectionBounds);
   };
 
   const handleMouseUp = () => {
@@ -687,31 +841,33 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
       const boxBottom = Math.max(marqueeBox.startY, marqueeBox.currentY);
 
       if (boxRight - boxLeft > 5 || boxBottom - boxTop > 5) {
-        const canvasRect = canvasRef.current.getBoundingClientRect();
-        const marqueeScreenLeft = canvasRect.left + boxLeft * effectiveZoom;
-        const marqueeScreenTop = canvasRect.top + boxTop * effectiveZoom;
-        const marqueeScreenRight = canvasRect.left + boxRight * effectiveZoom;
-        const marqueeScreenBottom = canvasRect.top + boxBottom * effectiveZoom;
+        const { scaleX, scaleY, canvasRect } = getCanvasLogicalCoords(0, 0);
+        if (canvasRect) {
+          const newlySelected: string[] = [];
+          const domElements = canvasRef.current.querySelectorAll<HTMLElement>('[data-element-key]');
 
-        const newlySelected: string[] = [];
-        const domElements = canvasRef.current.querySelectorAll<HTMLElement>('[data-element-key]');
+          domElements.forEach((el) => {
+            const key = el.getAttribute('data-element-key');
+            if (!key) return;
+            const r = el.getBoundingClientRect();
+            const elLeft = (r.left - canvasRect.left) * scaleX;
+            const elTop = (r.top - canvasRect.top) * scaleY;
+            const elRight = elLeft + r.width * scaleX;
+            const elBottom = elTop + r.height * scaleY;
 
-        domElements.forEach((el) => {
-          const key = el.getAttribute('data-element-key');
-          if (!key) return;
-          const r = el.getBoundingClientRect();
-          if (
-            r.left < marqueeScreenRight &&
-            r.right > marqueeScreenLeft &&
-            r.top < marqueeScreenBottom &&
-            r.bottom > marqueeScreenTop
-          ) {
-            newlySelected.push(key);
+            if (
+              elLeft < boxRight &&
+              elRight > boxLeft &&
+              elTop < boxBottom &&
+              elBottom > boxTop
+            ) {
+              newlySelected.push(key);
+            }
+          });
+
+          if (newlySelected.length > 0) {
+            setSelectedKeys((prev) => Array.from(new Set([...prev, ...newlySelected])));
           }
-        });
-
-        if (newlySelected.length > 0) {
-          setSelectedKeys((prev) => Array.from(new Set([...prev, ...newlySelected])));
         }
       }
     }
@@ -722,6 +878,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
     setIsMarquee(false);
     setMarqueeBox(null);
     setSnapGuideLines({});
+    requestAnimationFrame(updateSelectionBounds);
   };
 
   // Keyboard controls for fine pixel movement
@@ -1756,14 +1913,6 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
             />
           )}
 
-          {/* SNAP ALIGNMENT GUIDE LINES */}
-          {snapGuideLines.x !== undefined && (
-            <div className="absolute top-0 bottom-0 w-px bg-red-500 shadow-[0_0_8px_#ef4444] z-[9999] pointer-events-none" style={{ left: '50%' }} />
-          )}
-          {snapGuideLines.y !== undefined && (
-            <div className="absolute left-0 right-0 h-px bg-red-500 shadow-[0_0_8px_#ef4444] z-[9999] pointer-events-none" style={{ top: '50%' }} />
-          )}
-
           {/* SIZED FRAME THAT CONTROLS SCROLLABLE BOUNDS AND REALISTIC PROPORTIONS */}
           <div
             style={{
@@ -1801,7 +1950,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                 top: 0,
                 left: 0,
               }}
-              className={`bg-[#0a0a0a] text-white p-6 sm:p-10 flex flex-col justify-between border-2 border-neutral-800 rounded-3xl shadow-2xl relative overflow-hidden select-none transition-shadow duration-150 ${
+              className={`bg-[#0a0a0a] text-white p-6 sm:p-10 flex flex-col justify-between border-2 border-neutral-800 rounded-3xl shadow-2xl relative overflow-visible select-none transition-shadow duration-150 ${
                 isDragging ? 'cursor-grabbing' : ''
               }`}
             >
@@ -1818,11 +1967,93 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
 
               {/* RESOLUTION BADGE */}
               <TerminalResolutionBadge resolutionKey={previewResolution} zoom={effectiveZoom} />
+
+              {/* SNAP ALIGNMENT GUIDE LINES (DRAWN EXACTLY AT REAL LOGICAL COORDS) */}
+              {snapGuideLines.x !== undefined && (
+                <div
+                  className="absolute top-0 bottom-0 w-0.5 bg-orange-500 shadow-[0_0_10px_#f97316] z-[9999] pointer-events-none"
+                  style={{ left: `${snapGuideLines.x}px` }}
+                />
+              )}
+              {snapGuideLines.y !== undefined && (
+                <div
+                  className="absolute left-0 right-0 h-0.5 bg-orange-500 shadow-[0_0_10px_#f97316] z-[9999] pointer-events-none"
+                  style={{ top: `${snapGuideLines.y}px` }}
+                />
+              )}
+
+              {/* REAL GEOMETRY BOUNDING BOXES FOR SELECTED ELEMENTS */}
+              {selectedBounds.map((box) => (
+                <div
+                  key={`real-bbox-${box.key}`}
+                  className="absolute pointer-events-none z-[9990] border-2 border-orange-500 rounded-sm shadow-[0_0_15px_rgba(249,115,22,0.45)]"
+                  style={{
+                    left: `${box.left}px`,
+                    top: `${box.top}px`,
+                    width: `${box.width}px`,
+                    height: `${box.height}px`,
+                  }}
+                >
+                  {/* BADGE LABEL WITH NAME & REAL MEASUREMENTS */}
+                  <div className="absolute -top-7 left-0 bg-orange-500 text-black text-[10px] font-black font-mono px-2 py-0.5 rounded shadow-lg flex items-center gap-1.5 whitespace-nowrap z-50 pointer-events-none select-none">
+                    <span>{box.name}</span>
+                    <span className="opacity-80 font-bold">
+                      {Math.round(box.width)}×{Math.round(box.height)}px
+                    </span>
+                  </div>
+
+                  {/* CORNER RESIZE HANDLES */}
+                  <div
+                    className="absolute -top-2 -left-2 w-4 h-4 bg-white border-2 border-orange-500 rounded-md shadow-md cursor-nwse-resize pointer-events-auto hover:scale-125 transition-transform"
+                    onMouseDown={(e) => handleResizeMouseDown(e, box.key, 'nw')}
+                    title="Redimensionar Canto Noroeste"
+                  />
+                  <div
+                    className="absolute -top-2 -right-2 w-4 h-4 bg-white border-2 border-orange-500 rounded-md shadow-md cursor-nesw-resize pointer-events-auto hover:scale-125 transition-transform"
+                    onMouseDown={(e) => handleResizeMouseDown(e, box.key, 'ne')}
+                    title="Redimensionar Canto Nordeste"
+                  />
+                  <div
+                    className="absolute -bottom-2 -left-2 w-4 h-4 bg-white border-2 border-orange-500 rounded-md shadow-md cursor-nesw-resize pointer-events-auto hover:scale-125 transition-transform"
+                    onMouseDown={(e) => handleResizeMouseDown(e, box.key, 'sw')}
+                    title="Redimensionar Canto Sudoeste"
+                  />
+                  <div
+                    className="absolute -bottom-2 -right-2 w-4 h-4 bg-white border-2 border-orange-500 rounded-md shadow-md cursor-nwse-resize pointer-events-auto hover:scale-125 transition-transform"
+                    onMouseDown={(e) => handleResizeMouseDown(e, box.key, 'se')}
+                    title="Redimensionar Canto Sudeste"
+                  />
+
+                  {/* EDGE RESIZE HANDLES */}
+                  <div
+                    className="absolute top-1/2 -left-2 -translate-y-1/2 w-3.5 h-3.5 bg-orange-500 border-2 border-white rounded-sm shadow-md cursor-ew-resize pointer-events-auto hover:scale-125 transition-transform"
+                    onMouseDown={(e) => handleResizeMouseDown(e, box.key, 'w')}
+                    title="Redimensionar Largura Esquerda"
+                  />
+                  <div
+                    className="absolute top-1/2 -right-2 -translate-y-1/2 w-3.5 h-3.5 bg-orange-500 border-2 border-white rounded-sm shadow-md cursor-ew-resize pointer-events-auto hover:scale-125 transition-transform"
+                    onMouseDown={(e) => handleResizeMouseDown(e, box.key, 'e')}
+                    title="Redimensionar Largura Direita"
+                  />
+                  <div
+                    className="absolute -top-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-orange-500 border-2 border-white rounded-sm shadow-md cursor-ns-resize pointer-events-auto hover:scale-125 transition-transform"
+                    onMouseDown={(e) => handleResizeMouseDown(e, box.key, 'n')}
+                    title="Redimensionar Altura Superior"
+                  />
+                  <div
+                    className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-orange-500 border-2 border-white rounded-sm shadow-md cursor-ns-resize pointer-events-auto hover:scale-125 transition-transform"
+                    onMouseDown={(e) => handleResizeMouseDown(e, box.key, 's')}
+                    title="Redimensionar Altura Inferior"
+                  />
+                </div>
+              ))}
+
             {/* TERMINAL HEADER SECTION */}
             <div className="flex flex-wrap items-center justify-between border-b border-neutral-900 pb-4 gap-4 relative">
               {/* LOGO + BRANDING */}
               <div className="flex items-center gap-4">
                 <div
+                  data-element-key="header_logo"
                   style={getRenderStyle('header_logo')}
                   onMouseDown={(e) => handleElementMouseDown(e, 'header_logo')}
                   className={`cursor-grab relative transition-ring ${
@@ -1840,6 +2071,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
 
                 <div>
                   <h1
+                    data-element-key="header_academyName"
                     style={getRenderStyle('header_academyName')}
                     onMouseDown={(e) => handleElementMouseDown(e, 'header_academyName')}
                     className={`text-xl sm:text-2xl font-black tracking-widest text-white uppercase cursor-grab ${
@@ -1850,6 +2082,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                   </h1>
 
                   <p
+                    data-element-key="header_unitName"
                     style={getRenderStyle('header_unitName')}
                     onMouseDown={(e) => handleElementMouseDown(e, 'header_unitName')}
                     className={`text-xs text-orange-400 font-extrabold uppercase tracking-widest flex items-center gap-2 cursor-grab ${
@@ -1864,6 +2097,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
 
               {/* CLOCK CONTAINER BOX & TEXT */}
               <div
+                data-element-key="header_clockBox"
                 style={getRenderStyle('header_clockBox')}
                 onMouseDown={(e) => handleElementMouseDown(e, 'header_clockBox')}
                 className={`text-center bg-[#141414] border border-neutral-800 py-2.5 px-6 rounded-2xl shadow-xl flex flex-col items-center justify-center cursor-grab ${
@@ -1871,6 +2105,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                 }`}
               >
                 <div
+                  data-element-key="header_clock"
                   style={getRenderStyle('header_clock')}
                   onMouseDown={(e) => handleElementMouseDown(e, 'header_clock')}
                   className={`text-2xl sm:text-3xl font-black font-mono text-orange-400 tracking-wider cursor-grab ${
@@ -1881,6 +2116,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                 </div>
 
                 <div
+                  data-element-key="header_date"
                   style={getRenderStyle('header_date')}
                   onMouseDown={(e) => handleElementMouseDown(e, 'header_date')}
                   className={`text-[10px] sm:text-xs text-neutral-400 font-extrabold tracking-widest uppercase mt-0.5 cursor-grab ${
@@ -1893,6 +2129,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
 
               {/* CONTROLS */}
               <div
+                data-element-key="header_controls"
                 style={getRenderStyle('header_controls')}
                 onMouseDown={(e) => handleElementMouseDown(e, 'header_controls')}
                 className={`flex items-center gap-2 cursor-grab ${
@@ -1915,6 +2152,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
             {/* FLOATING CALIBRATION BUTTON ELEMENT */}
             {(config.elements?.terminalCalibrationButton?.visible !== false || selectedKeys.includes('terminalCalibrationButton')) && (
               <div
+                data-element-key="terminalCalibrationButton"
                 style={{
                   ...getRenderStyle('terminalCalibrationButton'),
                   position: 'absolute',
@@ -1964,68 +2202,6 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     : 'hover:ring-1 hover:ring-orange-500/40'
                 }`}
               >
-                {/* 8-POINT INTERACTIVE RESIZE HANDLES & HEADER BADGE WHEN CONTAINER PAI IS SELECTED */}
-                {selectedKeys.includes('stage_card') && (
-                  <>
-                    {/* CONTAINER BADGE WITH REAL-TIME DIMENSIONS */}
-                    <div className="absolute -top-8 left-0 bg-orange-500 text-black text-[10px] font-black uppercase px-3 py-1 rounded-t-xl shadow-lg flex items-center gap-1.5 pointer-events-none z-50 select-none">
-                      <Layout className="w-3.5 h-3.5 stroke-[2.5]" />
-                      <span>
-                        CONTAINER PAI (BOX CENTRAL) — {config.elements?.stage_card?.width ?? 680}px × {config.elements?.stage_card?.height ?? 520}px ({Math.round((config.elements?.stage_card?.scale ?? 1) * 100)}%)
-                      </span>
-                    </div>
-
-                    {/* NW */}
-                    <div
-                      onMouseDown={(e) => handleResizeMouseDown(e, 'stage_card', 'nw')}
-                      className="absolute -top-2.5 -left-2.5 w-5 h-5 bg-orange-500 border-2 border-white rounded-md cursor-nwse-resize z-50 shadow-xl hover:scale-125 transition-transform flex items-center justify-center"
-                      title="Redimensionar Canto Superior Esquerdo"
-                    />
-                    {/* N */}
-                    <div
-                      onMouseDown={(e) => handleResizeMouseDown(e, 'stage_card', 'n')}
-                      className="absolute -top-2.5 left-1/2 -translate-x-1/2 w-5 h-5 bg-orange-500 border-2 border-white rounded-md cursor-ns-resize z-50 shadow-xl hover:scale-125 transition-transform flex items-center justify-center"
-                      title="Redimensionar Altura Superior"
-                    />
-                    {/* NE */}
-                    <div
-                      onMouseDown={(e) => handleResizeMouseDown(e, 'stage_card', 'ne')}
-                      className="absolute -top-2.5 -right-2.5 w-5 h-5 bg-orange-500 border-2 border-white rounded-md cursor-nesw-resize z-50 shadow-xl hover:scale-125 transition-transform flex items-center justify-center"
-                      title="Redimensionar Canto Superior Direito"
-                    />
-                    {/* W */}
-                    <div
-                      onMouseDown={(e) => handleResizeMouseDown(e, 'stage_card', 'w')}
-                      className="absolute top-1/2 -translate-y-1/2 -left-2.5 w-5 h-5 bg-orange-500 border-2 border-white rounded-md cursor-ew-resize z-50 shadow-xl hover:scale-125 transition-transform flex items-center justify-center"
-                      title="Redimensionar Largura Esquerda"
-                    />
-                    {/* E */}
-                    <div
-                      onMouseDown={(e) => handleResizeMouseDown(e, 'stage_card', 'e')}
-                      className="absolute top-1/2 -translate-y-1/2 -right-2.5 w-5 h-5 bg-orange-500 border-2 border-white rounded-md cursor-ew-resize z-50 shadow-xl hover:scale-125 transition-transform flex items-center justify-center"
-                      title="Redimensionar Largura Direita"
-                    />
-                    {/* SW */}
-                    <div
-                      onMouseDown={(e) => handleResizeMouseDown(e, 'stage_card', 'sw')}
-                      className="absolute -bottom-2.5 -left-2.5 w-5 h-5 bg-orange-500 border-2 border-white rounded-md cursor-nesw-resize z-50 shadow-xl hover:scale-125 transition-transform flex items-center justify-center"
-                      title="Redimensionar Canto Inferior Esquerdo"
-                    />
-                    {/* S */}
-                    <div
-                      onMouseDown={(e) => handleResizeMouseDown(e, 'stage_card', 's')}
-                      className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 w-5 h-5 bg-orange-500 border-2 border-white rounded-md cursor-ns-resize z-50 shadow-xl hover:scale-125 transition-transform flex items-center justify-center"
-                      title="Redimensionar Altura Inferior"
-                    />
-                    {/* SE */}
-                    <div
-                      onMouseDown={(e) => handleResizeMouseDown(e, 'stage_card', 'se')}
-                      className="absolute -bottom-2.5 -right-2.5 w-5 h-5 bg-orange-500 border-2 border-white rounded-md cursor-nwse-resize z-50 shadow-xl hover:scale-125 transition-transform flex items-center justify-center"
-                      title="Redimensionar Canto Inferior Direito"
-                    />
-                  </>
-                )}
-
                 {/* QUICK SELECTOR BADGE ON HOVER */}
                 {!selectedKeys.includes('stage_card') && (
                   <button
@@ -2047,6 +2223,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     className="w-full h-full text-center space-y-5 flex flex-col items-center justify-center"
                   >
                     <span
+                      data-element-key="stage_badge"
                       style={getRenderStyle('stage_badge')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'stage_badge')}
                       className={`text-xs font-black uppercase tracking-[0.3em] text-orange-500 bg-orange-500/10 px-4 py-1 rounded-full border border-orange-500/20 inline-block cursor-grab ${
@@ -2057,6 +2234,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </span>
 
                     <h2
+                      data-element-key="stage_title"
                       style={getRenderStyle('stage_title')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'stage_title')}
                       className={`text-2xl sm:text-3xl font-black text-white uppercase tracking-wider cursor-grab ${
@@ -2067,6 +2245,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </h2>
 
                     <div
+                      data-element-key="stage_scannerIcon"
                       style={getRenderStyle('stage_scannerIcon')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'stage_scannerIcon')}
                       className={`w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-orange-500/10 border-2 border-orange-500/30 flex items-center justify-center mx-auto text-orange-500 shadow-xl cursor-grab ${
@@ -2077,6 +2256,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </div>
 
                     <h3
+                      data-element-key="stage_waitingTitle"
                       style={getRenderStyle('stage_waitingTitle')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'stage_waitingTitle')}
                       className={`text-lg sm:text-2xl font-black text-white uppercase tracking-wider cursor-grab ${
@@ -2087,6 +2267,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </h3>
 
                     <p
+                      data-element-key="stage_subtitle"
                       style={getRenderStyle('stage_subtitle')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'stage_subtitle')}
                       className={`text-xs sm:text-sm text-neutral-400 max-w-md mx-auto cursor-grab ${
@@ -2097,6 +2278,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </p>
 
                     <div
+                      data-element-key="stage_scannerInput"
                       style={getRenderStyle('stage_scannerInput')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'stage_scannerInput')}
                       className={`w-full bg-[#0d0d0d] border border-orange-500/60 text-orange-400 font-mono text-center text-xs sm:text-sm py-3 px-4 sm:px-6 rounded-2xl flex items-center justify-center gap-2.5 shadow-inner cursor-grab ${
@@ -2113,6 +2295,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     {/* ENTRADA MANUAL — CARD ID */}
                     {(config.elements?.manualCardInput?.visible !== false || selectedKeys.includes('manualCardInput')) && (
                       <div
+                        data-element-key="manualCardInput"
                         style={{
                           ...getRenderStyle('manualCardInput'),
                           width: `${config.elements?.manualCardInput?.width ?? DEFAULT_ELEMENT_STYLES.manualCardInput?.width ?? 672}${config.elements?.manualCardInput?.unitWidth ?? 'px'}`,
@@ -2162,6 +2345,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                       <Loader2 className="w-8 h-8 animate-spin" />
                     </div>
                     <h3
+                      data-element-key="ident_title"
                       style={getRenderStyle('ident_title')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'ident_title')}
                       className={`text-xl sm:text-2xl font-black text-blue-400 uppercase tracking-wider cursor-grab ${
@@ -2171,6 +2355,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                       IDENTIFICANDO CARTEIRINHA...
                     </h3>
                     <p
+                      data-element-key="ident_subtitle"
                       style={getRenderStyle('ident_subtitle')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'ident_subtitle')}
                       className={`text-xs sm:text-sm text-neutral-400 cursor-grab ${
@@ -2192,6 +2377,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                       <Loader2 className="w-8 h-8 animate-spin" />
                     </div>
                     <h3
+                      data-element-key="reg_title"
                       style={getRenderStyle('reg_title')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'reg_title')}
                       className={`text-xl sm:text-2xl font-black text-amber-400 uppercase tracking-wider cursor-grab ${
@@ -2201,6 +2387,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                       REGISTRANDO PRESENÇA...
                     </h3>
                     <p
+                      data-element-key="reg_subtitle"
                       style={getRenderStyle('reg_subtitle')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'reg_subtitle')}
                       className={`text-xs sm:text-sm text-neutral-400 cursor-grab ${
@@ -2219,6 +2406,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     className="w-full h-full text-center space-y-5 flex flex-col items-center justify-center"
                   >
                     <div
+                      data-element-key="success_badge"
                       style={getRenderStyle('success_badge')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'success_badge')}
                       className={`flex items-center justify-center gap-2 bg-emerald-500/20 border-2 border-emerald-500 text-emerald-400 py-2.5 px-6 rounded-full w-max mx-auto shadow-xl cursor-grab ${
@@ -2233,6 +2421,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
 
                     <div className="flex flex-col sm:flex-row items-center justify-center gap-5 max-w-xl mx-auto bg-[#103a22] border border-emerald-500/40 p-5 rounded-2xl text-left">
                       <div
+                        data-element-key="success_photo"
                         style={getRenderStyle('success_photo')}
                         onMouseDown={(e) => handleElementMouseDown(e, 'success_photo')}
                         className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border-2 border-emerald-400 overflow-hidden bg-neutral-900 shrink-0 flex items-center justify-center shadow-lg cursor-grab ${
@@ -2244,6 +2433,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
 
                       <div className="space-y-1.5 flex-1 min-w-0">
                         <span
+                          data-element-key="success_userType"
                           style={getRenderStyle('success_userType')}
                           onMouseDown={(e) => handleElementMouseDown(e, 'success_userType')}
                           className={`text-[10px] font-black uppercase tracking-widest text-emerald-300 bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-400/30 inline-block cursor-grab ${
@@ -2253,6 +2443,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                           ALUNO
                         </span>
                         <h3
+                          data-element-key="success_userName"
                           style={getRenderStyle('success_userName')}
                           onMouseDown={(e) => handleElementMouseDown(e, 'success_userName')}
                           className={`text-lg sm:text-xl font-black text-white uppercase leading-tight truncate cursor-grab ${
@@ -2262,6 +2453,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                           GABRIEL SILVA (EXEMPLO)
                         </h3>
                         <div
+                          data-element-key="success_belt"
                           style={getRenderStyle('success_belt')}
                           onMouseDown={(e) => handleElementMouseDown(e, 'success_belt')}
                           className={`text-xs text-amber-300 font-bold cursor-grab ${
@@ -2273,6 +2465,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
 
                         <div className="pt-2 border-t border-emerald-500/30 text-[11px] font-mono text-emerald-300 font-bold flex items-center justify-between">
                           <span
+                            data-element-key="success_entryTime"
                             style={getRenderStyle('success_entryTime')}
                             onMouseDown={(e) => handleElementMouseDown(e, 'success_entryTime')}
                             className={`cursor-grab ${selectedKeys.includes('success_entryTime') ? 'ring-2 ring-orange-500' : ''}`}
@@ -2280,6 +2473,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                             Horário: 09:32:47
                           </span>
                           <span
+                            data-element-key="success_entryDate"
                             style={getRenderStyle('success_entryDate')}
                             onMouseDown={(e) => handleElementMouseDown(e, 'success_entryDate')}
                             className={`cursor-grab ${selectedKeys.includes('success_entryDate') ? 'ring-2 ring-orange-500' : ''}`}
@@ -2291,6 +2485,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </div>
 
                     <p
+                      data-element-key="success_message"
                       style={getRenderStyle('success_message')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'success_message')}
                       className={`text-xs text-emerald-300 font-bold uppercase tracking-wider cursor-grab ${
@@ -2309,6 +2504,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     className="w-full h-full text-center space-y-5 flex flex-col items-center justify-center"
                   >
                     <div
+                      data-element-key="error_badge"
                       style={getRenderStyle('error_badge')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'error_badge')}
                       className={`flex items-center justify-center gap-2 bg-red-600/20 border-2 border-red-500 text-red-300 py-2.5 px-6 rounded-full w-max mx-auto shadow-xl cursor-grab ${
@@ -2322,6 +2518,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </div>
                     <div className="max-w-xl mx-auto bg-[#3d1010] border border-red-500/40 p-6 rounded-2xl space-y-2">
                       <h3
+                        data-element-key="error_title"
                         style={getRenderStyle('error_title')}
                         onMouseDown={(e) => handleElementMouseDown(e, 'error_title')}
                         className={`text-lg sm:text-xl font-black text-white uppercase cursor-grab ${
@@ -2331,6 +2528,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                         CÓDIGO INVÁLIDO OU NÃO CADASTRADO
                       </h3>
                       <p
+                        data-element-key="error_message"
                         style={getRenderStyle('error_message')}
                         onMouseDown={(e) => handleElementMouseDown(e, 'error_message')}
                         className={`text-xs sm:text-sm text-neutral-300 cursor-grab ${
@@ -2350,6 +2548,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     className="w-full h-full text-center space-y-5 flex flex-col items-center justify-center"
                   >
                     <div
+                      data-element-key="dup_badge"
                       style={getRenderStyle('dup_badge')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'dup_badge')}
                       className={`flex items-center justify-center gap-2 bg-amber-500/20 border-2 border-amber-500 text-amber-300 py-2.5 px-6 rounded-full w-max mx-auto shadow-xl cursor-grab ${
@@ -2363,6 +2562,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </div>
                     <div className="max-w-xl mx-auto bg-[#38280f] border border-amber-500/40 p-6 rounded-2xl space-y-2">
                       <h3
+                        data-element-key="dup_userName"
                         style={getRenderStyle('dup_userName')}
                         onMouseDown={(e) => handleElementMouseDown(e, 'dup_userName')}
                         className={`text-lg sm:text-xl font-black text-white uppercase cursor-grab ${
@@ -2372,6 +2572,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                         GABRIEL SILVA
                       </h3>
                       <p
+                        data-element-key="dup_message"
                         style={getRenderStyle('dup_message')}
                         onMouseDown={(e) => handleElementMouseDown(e, 'dup_message')}
                         className={`text-xs sm:text-sm text-amber-300 font-bold cursor-grab ${
@@ -2391,6 +2592,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     className="w-full h-full text-center space-y-5 flex flex-col items-center justify-center"
                   >
                     <div
+                      data-element-key="dberror_badge"
                       style={getRenderStyle('dberror_badge')}
                       onMouseDown={(e) => handleElementMouseDown(e, 'dberror_badge')}
                       className={`flex items-center justify-center gap-2 bg-red-600/20 border-2 border-red-500 text-red-300 py-2.5 px-6 rounded-full w-max mx-auto shadow-xl cursor-grab ${
@@ -2404,6 +2606,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                     </div>
                     <div className="max-w-xl mx-auto bg-[#3d1010] border border-red-500/40 p-6 rounded-2xl space-y-2">
                       <h3
+                        data-element-key="dberror_title"
                         style={getRenderStyle('dberror_title')}
                         onMouseDown={(e) => handleElementMouseDown(e, 'dberror_title')}
                         className={`text-base sm:text-lg font-black text-red-300 uppercase cursor-grab ${
@@ -2413,6 +2616,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                         FALHA DE COMUNICAÇÃO
                       </h3>
                       <p
+                        data-element-key="dberror_message"
                         style={getRenderStyle('dberror_message')}
                         onMouseDown={(e) => handleElementMouseDown(e, 'dberror_message')}
                         className={`text-xs sm:text-sm text-neutral-300 cursor-grab ${
@@ -2430,6 +2634,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
             {/* TERMINAL FOOTER SECTION */}
             <div className="border-t border-neutral-900 pt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-neutral-500 relative">
               <div
+                data-element-key="footer_terminalBadge"
                 style={getRenderStyle('footer_terminalBadge')}
                 onMouseDown={(e) => handleElementMouseDown(e, 'footer_terminalBadge')}
                 className={`flex items-center gap-2 cursor-grab ${
@@ -2440,6 +2645,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
               </div>
 
               <div
+                data-element-key="footer_connectionBadge"
                 style={getRenderStyle('footer_connectionBadge')}
                 onMouseDown={(e) => handleElementMouseDown(e, 'footer_connectionBadge')}
                 className={`cursor-grab ${

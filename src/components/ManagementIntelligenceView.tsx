@@ -507,22 +507,34 @@ export default function ManagementIntelligenceView({
               <div className="space-y-3 pt-2">
                 {analytics.evolucaoCrescimento.map((pt, i) => {
                   const maxBase = Math.max(...analytics.evolucaoCrescimento.map((p) => p.baseFinal), 1);
-                  const barWidth = Math.min(100, Math.max(10, Math.round((pt.baseFinal / maxBase) * 100)));
+                  const barWidth = pt.baseFinal > 0
+                    ? Math.min(100, Math.max(6, Math.round((pt.baseFinal / maxBase) * 100)))
+                    : 0;
                   return (
                     <div key={i} className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-bold text-neutral-300">{pt.label}</span>
                         <div className="flex items-center gap-2">
-                          <span className="text-emerald-400 text-[11px] font-bold">+{pt.novos} novos</span>
+                          {pt.novos > 0 ? (
+                            <span className="text-emerald-400 text-[11px] font-bold">+{pt.novos} novos</span>
+                          ) : (
+                            <span className="text-neutral-500 text-[11px]">+0 novos</span>
+                          )}
                           {pt.saidas > 0 && <span className="text-red-400 text-[11px]">-{pt.saidas} saídas</span>}
-                          <span className="font-black text-white text-xs ml-1">{pt.baseFinal} alunos</span>
+                          <span className={`font-black text-xs ml-1 ${pt.baseFinal > 0 ? 'text-white' : 'text-neutral-500'}`}>
+                            {pt.baseFinal} {pt.baseFinal === 1 ? 'aluno' : 'alunos'}
+                          </span>
                         </div>
                       </div>
                       <div className="h-2.5 w-full bg-neutral-900 rounded-full overflow-hidden flex">
-                        <div
-                          style={{ width: `${barWidth}%` }}
-                          className="bg-gradient-to-r from-orange-500 to-red-600 rounded-full transition-all duration-500"
-                        />
+                        {barWidth > 0 ? (
+                          <div
+                            style={{ width: `${barWidth}%` }}
+                            className="bg-gradient-to-r from-orange-500 to-red-600 rounded-full transition-all duration-500"
+                          />
+                        ) : (
+                          <div className="w-0" />
+                        )}
                       </div>
                     </div>
                   );
@@ -538,14 +550,16 @@ export default function ManagementIntelligenceView({
                   <p className="text-xs text-neutral-400 mt-0.5">Histórico mensal de check-ins validados no tatame</p>
                 </div>
                 <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20">
-                  {analytics.presencasPeriodoAtual} presenças no período
+                  {analytics.presencasPeriodoAtual} {analytics.presencasPeriodoAtual === 1 ? 'presença' : 'presenças'} no período
                 </span>
               </div>
 
               <div className="space-y-3 pt-2">
                 {analytics.evolucaoFrequencia.map((pt, i) => {
                   const maxPres = Math.max(...analytics.evolucaoFrequencia.map((p) => p.presencasAtual), 1);
-                  const barWidth = Math.min(100, Math.max(8, Math.round((pt.presencasAtual / maxPres) * 100)));
+                  const barWidth = pt.presencasAtual > 0
+                    ? Math.min(100, Math.max(6, Math.round((pt.presencasAtual / maxPres) * 100)))
+                    : 0;
                   return (
                     <div key={i} className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
@@ -554,14 +568,20 @@ export default function ManagementIntelligenceView({
                           {pt.presencasAnterior > 0 && (
                             <span className="text-neutral-500 text-[11px]">Ano ant: {pt.presencasAnterior}</span>
                           )}
-                          <span className="font-black text-orange-400 text-xs">{pt.presencasAtual} check-ins</span>
+                          <span className={`font-black text-xs ${pt.presencasAtual > 0 ? 'text-orange-400' : 'text-neutral-500'}`}>
+                            {pt.presencasAtual} {pt.presencasAtual === 1 ? 'check-in' : 'check-ins'}
+                          </span>
                         </div>
                       </div>
                       <div className="h-2.5 w-full bg-neutral-900 rounded-full overflow-hidden flex">
-                        <div
-                          style={{ width: `${barWidth}%` }}
-                          className="bg-gradient-to-r from-amber-500 to-orange-500 rounded-full transition-all duration-500"
-                        />
+                        {barWidth > 0 ? (
+                          <div
+                            style={{ width: `${barWidth}%` }}
+                            className="bg-gradient-to-r from-amber-500 to-orange-500 rounded-full transition-all duration-500"
+                          />
+                        ) : (
+                          <div className="w-0" />
+                        )}
                       </div>
                     </div>
                   );

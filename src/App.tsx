@@ -376,12 +376,17 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
     peso: u.peso || '',
     altura: u.altura || '',
     observacoesMedicas: u.observacoesMedicas || '',
-    dataInscricao: u.dataInscricao || u.createdAt || '2025-01-01T00:00:00.000Z',
+    dataInscricao: u.dataInscricao && !u.dataInscricao.startsWith('2025-01-01')
+      ? u.dataInscricao
+      : (u.dataCadastro || u.dataAprovacao || (u.createdAt && !u.createdAt.startsWith('2025-01-01') ? u.createdAt : new Date().toISOString())),
   };
   return JSON.parse(JSON.stringify(resUser));
 }
 
 export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
+  const currentIso = new Date().toISOString();
+  const currentTodayStr = getSaoPauloDateInfo().dateStr;
+
   if (!a || typeof a !== 'object') {
     return {
       id: Date.now(),
@@ -410,7 +415,9 @@ export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
       medalhasBronze: 0,
       presencas: 0,
       historicoGraduacoes: [],
-      createdAt: '2025-01-01T00:00:00.000Z',
+      dataCadastro: currentTodayStr,
+      dataInicioTreino: currentTodayStr,
+      createdAt: currentIso,
     };
   }
 
@@ -438,6 +445,14 @@ export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
       if (!studentWhatsapp) studentWhatsapp = matchingUser.whatsapp || '';
     }
   }
+
+  const cleanCreatedAt = a.createdAt && !a.createdAt.startsWith('2025-01-01')
+    ? a.createdAt
+    : (a.dataCadastro || a.dataInicioTreino || a.dataAprovacao || currentIso);
+
+  const cleanDataCadastro = a.dataCadastro && !a.dataCadastro.startsWith('2025-01-01')
+    ? a.dataCadastro
+    : (a.dataInicioTreino || a.dataAprovacao || cleanCreatedAt.slice(0, 10));
 
   const resStudent = {
     ...a,
@@ -467,7 +482,9 @@ export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
     medalhasBronze: typeof a.medalhasBronze === 'number' ? a.medalhasBronze : 0,
     presencas: typeof a.presencas === 'number' ? a.presencas : 0,
     historicoGraduacoes: Array.isArray(a.historicoGraduacoes) ? a.historicoGraduacoes : [],
-    createdAt: a.createdAt || '2025-01-01T00:00:00.000Z',
+    dataCadastro: cleanDataCadastro,
+    dataInicioTreino: a.dataInicioTreino || cleanDataCadastro,
+    createdAt: cleanCreatedAt,
   };
   return JSON.parse(JSON.stringify(resStudent));
 }
@@ -3084,6 +3101,9 @@ export default function App() {
 
     let linkedUserId: number;
 
+    const todaySp = getSaoPauloDateInfo().dateStr;
+    const nowIsoStr = new Date().toISOString();
+
     if (existingUser) {
       linkedUserId = existingUser.id;
       setUsuarios((prev) =>
@@ -3110,6 +3130,9 @@ export default function App() {
         contatoEmergenciaTelefone: fields.contatoEmergenciaTelefone || '',
         professorResponsavelId: fields.professorResponsavelId,
         professorResponsavelNome: fields.professorResponsavelNome,
+        dataCadastro: todaySp,
+        dataInscricao: todaySp,
+        createdAt: nowIsoStr,
       };
       setUsuarios((prev) => [...prev, newUser]);
     }
@@ -3127,6 +3150,9 @@ export default function App() {
       medalhasPrata: 0,
       medalhasBronze: 0,
       ativo: true,
+      dataCadastro: todaySp,
+      dataInicioTreino: todaySp,
+      createdAt: nowIsoStr,
     };
     setAlunos((prev) => [...prev, novoAluno]);
 
