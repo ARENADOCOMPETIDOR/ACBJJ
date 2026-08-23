@@ -62,6 +62,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const cleanInputDigits = inputCpf.replace(/\D/g, '');
     const rawInputUpper = inputCpf.toUpperCase().trim();
     const isInputEmail = inputCpf.includes('@');
+    const inputIs11Digits = cleanInputDigits.length === 11;
+
+    const maskCpfSafe = (val: string) => {
+      const d = val.replace(/\D/g, '');
+      if (d.length === 11) return `${d.slice(0, 3)}.***.***-${d.slice(9, 11)}`;
+      if (val.length > 4) return `${val.slice(0, 4)}***`;
+      return '***';
+    };
 
     // Query DB users with fallback to initial data if DB unavailable or empty
     let dbUsers: any[] = [];
@@ -113,7 +121,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     let matchedRawUser: any = null;
     let substitutedMatchFound = false;
 
-    // 1. Search in dbUsers
+    // =========================================================================
+    // FASE 1: BUSCA POR IDENTIFICADOR ATUAL CANÔNICO (users.cpf / rawUser.cpf / email / uid)
+    // Regra Canônica: O CPF oficial atual tem prioridade ABSOLUTA sobre qualquer histórico.
+    // =========================================================================
+
+    // 1.1 Verificar em dbUsers
     for (const uRow of dbUsers) {
       let rawUser: any = uRow.rawUser;
       if (typeof rawUser === 'string') {
@@ -123,50 +136,60 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         rawUser = uRow;
       }
 
-      const userCpf = String(rawUser.cpf || uRow.cpf || uRow.uid || '').trim();
+      const userCpf = String(uRow.cpf || rawUser.cpf || '').trim();
       const cleanUserDigits = userCpf.replace(/\D/g, '');
       const rawUserUpper = userCpf.toUpperCase().trim();
+      const userUid = String(uRow.uid || rawUser.uid || '').trim();
+      const userDbId = String(uRow.id || rawUser.id || '').trim();
 
-      const isProvisorio = Boolean(
-        rawUser.isCpfProvisorio ||
-        uRow.isCpfProvisorio ||
+      const isCurrentProvisorio = Boolean(
         rawUserUpper.startsWith('INF-') ||
-        rawUserUpper.startsWith('IIP-')
+        rawUserUpper.startsWith('IIP-') ||
+        (cleanUserDigits.length !== 11 && !userCpf.includes('@') && Boolean(rawUser.isCpfProvisorio || uRow.isCpfProvisorio))
       );
 
-      const substituidoEm = rawUser.cpfProvisorioSubstituidoEm || uRow.cpfProvisorioSubstituidoEm;
-      const anteriorIip = String(rawUser.cpfProvisorioAnterior || rawUser.oldCpfProvisorio || uRow.cpfProvisorioAnterior || '').trim();
-      const cleanAnteriorDigits = anteriorIip.replace(/\D/g, '');
-      const rawAnteriorUpper = anteriorIip.toUpperCase().trim();
+      // Match por dígitos de CPF oficial atual (ambos têm 11 dígitos e coincidem)
+      const isOfficialCpfMatch = (
+        cleanInputDigits.length === 11 &&
+        cleanUserDigits.length === 11 &&
+        cleanInputDigits === cleanUserDigits &&
+        !isCurrentProvisorio
+      );
 
-      // Check if input matches a substituted IIP
-      const matchesSubstitutedAnterior =
-        (cleanInputDigits && cleanAnteriorDigits && cleanInputDigits === cleanAnteriorDigits) ||
-        (rawInputUpper && rawAnteriorUpper && rawInputUpper === rawAnteriorUpper);
+      // Match exato de CPF / IIP atual (ex: 'INF-00000000001' ou CPF formatado)
+      const isExactStringMatch = Boolean(rawInputUpper && rawUserUpper && rawInputUpper === rawUserUpper);
 
-      if (matchesSubstitutedAnterior) {
-        substitutedMatchFound = true;
-        continue;
-      }
+      // Match por dígitos para outros formatos de documento cadastrado
+      const isDigitMatch = Boolean(
+        cleanInputDigits &&
+        cleanUserDigits &&
+        cleanInputDigits === cleanUserDigits &&
+        !isCurrentProvisorio
+      );
 
-      // Check match by current identifier / email
-      const isCpfDigitMatch = cleanInputDigits && cleanUserDigits && cleanInputDigits === cleanUserDigits;
-      const isRawStringMatch = rawInputUpper && rawUserUpper && rawInputUpper === rawUserUpper;
-      const isEmailMatch = isInputEmail && String(rawUser.email || uRow.email || '').toLowerCase() === inputCpf.toLowerCase();
+      // Match por e-mail
+      const isEmailMatch = isInputEmail && (
+        String(rawUser.email || uRow.email || '').toLowerCase() === inputCpf.toLowerCase()
+      );
 
-      if (isCpfDigitMatch || isRawStringMatch || isEmailMatch) {
-        if (isProvisorio && substituidoEm) {
-          substitutedMatchFound = true;
-          continue;
-        }
+      // Match por UID ou ID do sistema
+      const isIdMatch = Boolean(
+        (userUid && userUid === inputCpf) ||
+        (userDbId && userDbId === inputCpf)
+      );
 
+      if (isOfficialCpfMatch || isExactStringMatch || isDigitMatch || isEmailMatch || isIdMatch) {
         matchedUserRow = uRow;
         matchedRawUser = rawUser;
+
+        if (isOfficialCpfMatch || (!isCurrentProvisorio && cleanUserDigits.length === 11)) {
+          console.log(`[AUTH AUDIT] LOGIN_CPF_OFFICIAL: User ${userUid || userDbId} identified via current official CPF (${maskCpfSafe(userCpf)})`);
+        }
         break;
       }
     }
 
-    // 2. Search in dbStudents if not found in dbUsers
+    // 1.2 Se não encontrado em dbUsers, verificar em dbStudents
     if (!matchedUserRow) {
       for (const sRow of dbStudents) {
         let rawStudent: any = sRow.rawStudent;
@@ -177,40 +200,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           rawStudent = sRow;
         }
 
-        const studentCpf = String(rawStudent.cpf || sRow.cpf || '').trim();
+        const studentCpf = String(sRow.cpf || rawStudent.cpf || '').trim();
         const cleanStudentDigits = studentCpf.replace(/\D/g, '');
         const rawStudentUpper = studentCpf.toUpperCase().trim();
 
-        const isProvisorio = Boolean(
-          rawStudent.isCpfProvisorio ||
-          sRow.isCpfProvisorio ||
+        const isCurrentProvisorio = Boolean(
           rawStudentUpper.startsWith('INF-') ||
-          rawStudentUpper.startsWith('IIP-')
+          rawStudentUpper.startsWith('IIP-') ||
+          (cleanStudentDigits.length !== 11 && !studentCpf.includes('@') && Boolean(rawStudent.isCpfProvisorio || sRow.isCpfProvisorio))
         );
 
-        const substituidoEm = rawStudent.cpfProvisorioSubstituidoEm || sRow.cpfProvisorioSubstituidoEm;
-        const anteriorIip = String(rawStudent.cpfProvisorioAnterior || rawStudent.oldCpfProvisorio || sRow.cpfProvisorioAnterior || '').trim();
-        const cleanAnteriorDigits = anteriorIip.replace(/\D/g, '');
-        const rawAnteriorUpper = anteriorIip.toUpperCase().trim();
+        const isOfficialCpfMatch = (
+          cleanInputDigits.length === 11 &&
+          cleanStudentDigits.length === 11 &&
+          cleanInputDigits === cleanStudentDigits &&
+          !isCurrentProvisorio
+        );
 
-        const matchesSubstitutedAnterior =
-          (cleanInputDigits && cleanAnteriorDigits && cleanInputDigits === cleanAnteriorDigits) ||
-          (rawInputUpper && rawAnteriorUpper && rawInputUpper === rawAnteriorUpper);
+        const isExactStringMatch = Boolean(rawInputUpper && rawStudentUpper && rawInputUpper === rawStudentUpper);
+        const isDigitMatch = Boolean(cleanInputDigits && cleanStudentDigits && cleanInputDigits === cleanStudentDigits && !isCurrentProvisorio);
+        const isEmailMatch = isInputEmail && String(rawStudent.email || sRow.email || '').toLowerCase() === inputCpf.toLowerCase();
 
-        if (matchesSubstitutedAnterior) {
-          substitutedMatchFound = true;
-          continue;
-        }
-
-        const isCpfDigitMatch = cleanInputDigits && cleanStudentDigits && cleanInputDigits === cleanStudentDigits;
-        const isRawStringMatch = rawInputUpper && rawStudentUpper && rawInputUpper === rawStudentUpper;
-
-        if (isCpfDigitMatch || isRawStringMatch) {
-          if (isProvisorio && substituidoEm) {
-            substitutedMatchFound = true;
-            continue;
-          }
-
+        if (isOfficialCpfMatch || isExactStringMatch || isDigitMatch || isEmailMatch) {
           matchedUserRow = {
             id: sRow.id,
             uid: sRow.userId || sRow.id,
@@ -229,7 +240,95 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             tipo: 'aluno',
             status: sRow.status || 'ativo',
           };
+
+          if (isOfficialCpfMatch || (!isCurrentProvisorio && cleanStudentDigits.length === 11)) {
+            console.log(`[AUTH AUDIT] LOGIN_CPF_OFFICIAL: Student ${sRow.id} identified via current official CPF (${maskCpfSafe(studentCpf)})`);
+          }
           break;
+        }
+      }
+    }
+
+    // =========================================================================
+    // FASE 2: SE NENHUM USUÁRIO FOI ENCONTRADO PELO IDENTIFICADOR ATUAL
+    // Avaliar se o identificador informado corresponde a um IIP histórico substituído.
+    // O erro IIP_SUBSTITUTED SOMENTE é emitido se o identificador informado NÃO for
+    // o CPF atual e coincidir com um IIP provisório antigo que foi substituído.
+    // =========================================================================
+    if (!matchedUserRow) {
+      // 2.1 Checar histórico em dbUsers
+      for (const uRow of dbUsers) {
+        let rawUser: any = uRow.rawUser;
+        if (typeof rawUser === 'string') {
+          try { rawUser = JSON.parse(rawUser); } catch { rawUser = {}; }
+        }
+        if (!rawUser || typeof rawUser !== 'object') rawUser = uRow;
+
+        const userCurrentCpf = String(uRow.cpf || rawUser.cpf || '').trim();
+        const cleanCurrentDigits = userCurrentCpf.replace(/\D/g, '');
+        const currentIsOfficial = cleanCurrentDigits.length === 11 && !userCurrentCpf.toUpperCase().startsWith('INF-') && !userCurrentCpf.toUpperCase().startsWith('IIP-');
+
+        const anteriorIip = String(rawUser.cpfProvisorioAnterior || rawUser.oldCpfProvisorio || uRow.cpfProvisorioAnterior || '').trim();
+        const rawAnteriorUpper = anteriorIip.toUpperCase().trim();
+        const cleanAnteriorDigits = anteriorIip.replace(/\D/g, '');
+        const substituidoEm = rawUser.cpfProvisorioSubstituidoEm || uRow.cpfProvisorioSubstituidoEm;
+
+        const isRealAnteriorIip = Boolean(
+          anteriorIip &&
+          rawAnteriorUpper !== userCurrentCpf.toUpperCase() &&
+          (rawAnteriorUpper.startsWith('INF-') || rawAnteriorUpper.startsWith('IIP-') || substituidoEm)
+        );
+
+        const isHistoricallySubstituted = Boolean(substituidoEm || (rawAnteriorUpper.startsWith('INF-') && currentIsOfficial));
+
+        if (isRealAnteriorIip && isHistoricallySubstituted) {
+          const matchesAnteriorString = rawInputUpper && rawAnteriorUpper && rawInputUpper === rawAnteriorUpper;
+          const matchesAnteriorDigits = cleanInputDigits && cleanAnteriorDigits && cleanInputDigits === cleanAnteriorDigits && rawAnteriorUpper.startsWith('INF-');
+
+          if (matchesAnteriorString || matchesAnteriorDigits) {
+            substitutedMatchFound = true;
+            console.log(`[AUTH AUDIT] LOGIN_IIP_SUBSTITUTED: Attempt with old substituted IIP (${rawAnteriorUpper}) for user ${uRow.uid || uRow.id}`);
+            break;
+          }
+        }
+      }
+
+      // 2.2 Checar histórico em dbStudents se ainda não achou
+      if (!substitutedMatchFound) {
+        for (const sRow of dbStudents) {
+          let rawStudent: any = sRow.rawStudent;
+          if (typeof rawStudent === 'string') {
+            try { rawStudent = JSON.parse(rawStudent); } catch { rawStudent = {}; }
+          }
+          if (!rawStudent || typeof rawStudent !== 'object') rawStudent = sRow;
+
+          const studentCurrentCpf = String(sRow.cpf || rawStudent.cpf || '').trim();
+          const cleanCurrentDigits = studentCurrentCpf.replace(/\D/g, '');
+          const currentIsOfficial = cleanCurrentDigits.length === 11 && !studentCurrentCpf.toUpperCase().startsWith('INF-') && !studentCurrentCpf.toUpperCase().startsWith('IIP-');
+
+          const anteriorIip = String(rawStudent.cpfProvisorioAnterior || rawStudent.oldCpfProvisorio || sRow.cpfProvisorioAnterior || '').trim();
+          const rawAnteriorUpper = anteriorIip.toUpperCase().trim();
+          const cleanAnteriorDigits = anteriorIip.replace(/\D/g, '');
+          const substituidoEm = rawStudent.cpfProvisorioSubstituidoEm || sRow.cpfProvisorioSubstituidoEm;
+
+          const isRealAnteriorIip = Boolean(
+            anteriorIip &&
+            rawAnteriorUpper !== studentCurrentCpf.toUpperCase() &&
+            (rawAnteriorUpper.startsWith('INF-') || rawAnteriorUpper.startsWith('IIP-') || substituidoEm)
+          );
+
+          const isHistoricallySubstituted = Boolean(substituidoEm || (rawAnteriorUpper.startsWith('INF-') && currentIsOfficial));
+
+          if (isRealAnteriorIip && isHistoricallySubstituted) {
+            const matchesAnteriorString = rawInputUpper && rawAnteriorUpper && rawInputUpper === rawAnteriorUpper;
+            const matchesAnteriorDigits = cleanInputDigits && cleanAnteriorDigits && cleanInputDigits === cleanAnteriorDigits && rawAnteriorUpper.startsWith('INF-');
+
+            if (matchesAnteriorString || matchesAnteriorDigits) {
+              substitutedMatchFound = true;
+              console.log(`[AUTH AUDIT] LOGIN_IIP_SUBSTITUTED: Attempt with old substituted IIP (${rawAnteriorUpper}) for student ${sRow.id}`);
+              break;
+            }
+          }
         }
       }
     }
@@ -298,6 +397,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // Sanitize user object (STRICTLY REMOVE SENHA/PASSWORD/SECRETS)
     const { senha: _s, password: _p, secret: _sec, token: _t, hash: _h, credentials: _c, ...safeRawUser } = matchedRawUser;
+
+    const userFinalCpf = String(matchedUserRow.cpf || safeRawUser.cpf || '').trim();
+    const userFinalDigits = userFinalCpf.replace(/\D/g, '');
+    const isActuallyOfficial = userFinalDigits.length === 11 && !userFinalCpf.toUpperCase().startsWith('INF-') && !userFinalCpf.toUpperCase().startsWith('IIP-');
+
     const safeUser = {
       ...safeRawUser,
       id: matchedUserRow.id || safeRawUser.id,
@@ -306,6 +410,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       email: matchedUserRow.email || safeRawUser.email,
       tipo: matchedUserRow.tipo || safeRawUser.tipo || 'aluno',
       status: matchedUserRow.status || safeRawUser.status || 'ativo',
+      ...(isActuallyOfficial ? { isCpfProvisorio: false } : {}),
     };
 
     // Audit Log (wrapped safely so audit error never fails login)

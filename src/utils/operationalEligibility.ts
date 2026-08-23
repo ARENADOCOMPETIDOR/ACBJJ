@@ -21,6 +21,46 @@ export function cleanCpfDigits(cpf?: string | null): string {
 }
 
 /**
+ * Validação estrutural de CPF com algoritmo dos dígitos verificadores (Módulo 11).
+ */
+export function validarCPF(cpf?: string | null): boolean {
+  if (!cpf) return false;
+  const clean = cleanCpfDigits(cpf);
+  if (clean.length !== 11) return false;
+  if (/^(\d)\1{10}$/.test(clean)) return false;
+
+  let soma = 0;
+  for (let i = 0; i < 9; i++) soma += parseInt(clean.charAt(i), 10) * (10 - i);
+  let resto = 11 - (soma % 11);
+  let digito1 = resto === 10 || resto === 11 ? 0 : resto;
+  if (digito1 !== parseInt(clean.charAt(9), 10)) return false;
+
+  soma = 0;
+  for (let i = 0; i < 10; i++) soma += parseInt(clean.charAt(i), 10) * (11 - i);
+  resto = 11 - (soma % 11);
+  let digito2 = resto === 10 || resto === 11 ? 0 : resto;
+  if (digito2 !== parseInt(clean.charAt(10), 10)) return false;
+
+  return true;
+}
+
+/**
+ * Mascara CPF de forma segura para não expor dados sensíveis em logs ou exibições públicas.
+ */
+export function maskCpfSafe(cpf?: string | null): string {
+  if (!cpf) return '***';
+  const clean = cleanCpfDigits(cpf);
+  if (clean.length === 11) {
+    return `${clean.slice(0, 3)}.***.***-${clean.slice(9, 11)}`;
+  }
+  const str = String(cpf).trim();
+  if (str.length > 4) {
+    return `${str.slice(0, 4)}***`;
+  }
+  return '***';
+}
+
+/**
  * Compara dois identificadores (numéricos ou strings) de forma segura e tolerante.
  * Exemplo: 378 === "378" -> true
  */
@@ -374,11 +414,10 @@ export function buildOperationalStudentView(
     : (student?.email && !student.email.endsWith('@arena.com') ? student.email.trim().toLowerCase() : (user?.email || student?.email || ''));
   const canonicalFotoPerfil = user?.fotoPerfil || rawU.foto || student?.fotoPerfil || '';
   const canonicalCpf = user?.cpf || student?.cpf || '';
-  const canonicalIsCpfProvisorio = Boolean(
-    user?.isCpfProvisorio ??
-    student?.isCpfProvisorio ??
-    (canonicalCpf.startsWith('INF-') || canonicalCpf.startsWith('IIP-'))
-  );
+  const canonicalCpfDigits = cleanCpfDigits(canonicalCpf);
+  const isCpfExplicitlyProvisorio = canonicalCpf.toUpperCase().startsWith('INF-') || canonicalCpf.toUpperCase().startsWith('IIP-');
+  const hasValid11DigitCpf = canonicalCpfDigits.length === 11 && !isCpfExplicitlyProvisorio;
+  const canonicalIsCpfProvisorio = isCpfExplicitlyProvisorio || (!hasValid11DigitCpf && !canonicalCpf.includes('@') && Boolean(user?.isCpfProvisorio ?? student?.isCpfProvisorio));
   const canonicalWhatsapp = user?.whatsapp || rawU.telefone || student?.whatsapp || student?.telefone || '';
 
   // 3. Status Operacional (Prioridade User)

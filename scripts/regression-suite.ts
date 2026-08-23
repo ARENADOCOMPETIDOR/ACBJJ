@@ -1,5 +1,6 @@
 import { db, ensureSchema, isDatabaseUrlConfigured } from '../api/_lib/db.js';
 import * as schema from '../api/_lib/schema.js';
+import { eq, sql } from 'drizzle-orm';
 import {
   findCanonicalUser,
   resolveCurrentUserRole,
@@ -414,6 +415,166 @@ async function runAllTests() {
     assert(duplicatesCount === 0, 'Database', `Zero duplicidades em 'usuario_turmas' (duplicatas: ${duplicatesCount})`);
   } else {
     console.log('  ℹ️ Database URL not configured or local environment, skipping live DB checks.');
+  }
+
+  // =========================================================
+  // SUITE 5: LOGIN POR CPF OFICIAL & HISTÓRICO DE IIP (CORREÇÃO CRÍTICA)
+  // =========================================================
+  console.log(`\n[SUITE 5] LOGIN POR CPF OFICIAL & HISTÓRICO DE IIP (CORREÇÃO CRÍTICA)`);
+
+  const baseUrl = 'http://localhost:3000/api/cloudsql/login';
+
+  // Test 5.1: Eduardo Felipe (CPF Oficial Formatado 045.009.423-51 + Senha Padrão)
+  try {
+    const res1 = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cpf: '045.009.423-51', senha: '1234567' }),
+    });
+    const data1: any = await res1.json();
+    assert(
+      res1.status === 200 && data1.ok === true && data1.user?.nome?.toUpperCase().includes('EDUARDO') && data1.user?.isCpfProvisorio === false,
+      'LoginAuth',
+      `5.1: Login por CPF Oficial Formatado ('045.009.423-51') é permitido com status 200 e isCpfProvisorio=false`
+    );
+    assert(
+      data1.requiresReset === true,
+      'LoginAuth',
+      `5.1b: Senha padrão '1234567' requer reset de senha (requiresReset: true)`
+    );
+  } catch (err: any) {
+    assert(false, 'LoginAuth', `5.1: Falha ao chamar endpoint de login: ${err?.message}`);
+  }
+
+  // Test 5.2: Eduardo Felipe (CPF Oficial Sem Pontuação 04500942351)
+  try {
+    const res2 = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cpf: '04500942351', senha: '1234567' }),
+    });
+    const data2: any = await res2.json();
+    assert(
+      res2.status === 200 && data2.ok === true && data2.user?.cpf?.replace(/\D/g, '') === '04500942351',
+      'LoginAuth',
+      `5.2: Login por CPF Oficial Sem Pontuação ('04500942351') é permitido com status 200`
+    );
+  } catch (err: any) {
+    assert(false, 'LoginAuth', `5.2: Falha ao testar CPF sem pontuação: ${err?.message}`);
+  }
+
+  // Test 5.3: CPF Oficial com Senha Incorreta (NUNCA deve retornar IIP_SUBSTITUTED)
+  try {
+    const res3 = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cpf: '045.009.423-51', senha: 'senha_incorreta_teste' }),
+    });
+    const data3: any = await res3.json();
+    assert(
+      res3.status === 401 && data3.code === 'INVALID_CREDENTIALS',
+      'LoginAuth',
+      `5.3: CPF Oficial com Senha Incorreta retorna HTTP 401 INVALID_CREDENTIALS (NUNCA IIP_SUBSTITUTED)`
+    );
+  } catch (err: any) {
+    assert(false, 'LoginAuth', `5.3: Falha ao testar senha incorreta: ${err?.message}`);
+  }
+
+  // Test 5.4: CPF Inexistente
+  try {
+    const res4 = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cpf: '999.888.777-66', senha: 'qualquer_senha' }),
+    });
+    const data4: any = await res4.json();
+    assert(
+      res4.status === 401 && data4.code === 'INVALID_CREDENTIALS',
+      'LoginAuth',
+      `5.4: CPF Inexistente retorna HTTP 401 INVALID_CREDENTIALS`
+    );
+  } catch (err: any) {
+    assert(false, 'LoginAuth', `5.4: Falha ao testar CPF inexistente: ${err?.message}`);
+  }
+
+  // Test 5.5: IIP Antigo Substituído (deve retornar HTTP 401 IIP_SUBSTITUTED)
+  try {
+    // Inserir temporariamente ou testar usuário com IIP substituído
+    if (isDatabaseUrlConfigured) {
+      const tempIipUser = {
+        uid: 'usr-test-iip-substituted',
+        cpf: '71630129038',
+        email: 'iipsub@arena.com',
+        name: 'USUÁRIO COM IIP SUBSTITUÍDO',
+        tipo: 'aluno',
+        status: 'ativo',
+        rawUser: {
+          uid: 'usr-test-iip-substituted',
+          cpf: '71630129038',
+          nome: 'USUÁRIO COM IIP SUBSTITUÍDO',
+          senha: '1234567',
+          isCpfProvisorio: false,
+          cpfProvisorioAnterior: 'INF-99999999999',
+          cpfProvisorioSubstituidoEm: '2026-08-01T12:00:00.000Z',
+          cpfProvisorioSubstituidoPor: 'Mestre/Admin',
+          aprovado: true,
+          status: 'ativo',
+        },
+      };
+
+      await db.insert(schema.users).values(tempIipUser as any).onConflictDoUpdate({
+        target: schema.users.uid,
+        set: tempIipUser as any,
+      });
+
+      // Tentativa 1: Login com o IIP Antigo ('INF-99999999999') -> DEVE RETORNAR IIP_SUBSTITUTED
+      const resIip = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cpf: 'INF-99999999999', senha: '1234567' }),
+      });
+      const dataIip: any = await resIip.json();
+      assert(
+        resIip.status === 401 && dataIip.code === 'IIP_SUBSTITUTED',
+        'LoginAuth',
+        `5.5: Tentativa com IIP Antigo substituído ('INF-99999999999') retorna HTTP 401 IIP_SUBSTITUTED`
+      );
+
+      // Tentativa 2: Login com o novo CPF Oficial ('71630129038') -> DEVE LOGAR NORMALMENTE COM HTTP 200
+      const resOfficial = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cpf: '71630129038', senha: '1234567' }),
+      });
+      const dataOfficial: any = await resOfficial.json();
+      assert(
+        resOfficial.status === 200 && dataOfficial.ok === true,
+        'LoginAuth',
+        `5.5b: Usuário com histórico de IIP autentica com sucesso (HTTP 200) ao usar seu CPF Oficial atual`
+      );
+
+      // Limpeza
+      await db.delete(schema.users).where(eq(schema.users.uid, 'usr-test-iip-substituted')).catch(() => {});
+    }
+  } catch (err: any) {
+    assert(false, 'LoginAuth', `5.5: Falha no teste de IIP_SUBSTITUTED: ${err?.message}`);
+  }
+
+  // Test 5.6: Leonardo Corrêa com IIP Atual Ativo (não substituído)
+  try {
+    const resLeo = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cpf: 'INF-00000000001', senha: '1234567' }),
+    });
+    const dataLeo: any = await resLeo.json();
+    assert(
+      (resLeo.status === 200 && dataLeo.ok === true) || (resLeo.status === 401 && dataLeo.code === 'INVALID_CREDENTIALS'),
+      'LoginAuth',
+      `5.6: IIP Provisório Atual não substituído não gera IIP_SUBSTITUTED (Retornou: ${dataLeo.code || 'HTTP 200 OK'})`
+    );
+  } catch (err: any) {
+    assert(false, 'LoginAuth', `5.6: Falha ao testar IIP atual: ${err?.message}`);
   }
 
   // =========================================================

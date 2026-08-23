@@ -1464,12 +1464,17 @@ export default function AlunosPane({
                     }
                   }
 
-                  let updatedIsProvisorio = studentToEdit.isCpfProvisorio;
+                  const currentUserIsProvisorio = Boolean(
+                    studentToEdit.cpf?.toUpperCase().startsWith('INF-') ||
+                    studentToEdit.cpf?.toUpperCase().startsWith('IIP-') ||
+                    studentToEdit.isCpfProvisorio
+                  );
+                  let updatedIsProvisorio = Boolean(studentToEdit.isCpfProvisorio);
                   let updatedSubstitutedEm = studentToEdit.cpfProvisorioSubstituidoEm;
                   let updatedSubstitutedPor = studentToEdit.cpfProvisorioSubstituidoPor;
-                  let updatedAnterior = studentToEdit.cpfProvisorioAnterior || studentToEdit.cpf;
+                  let updatedAnterior = studentToEdit.cpfProvisorioAnterior;
 
-                  if (currentIsProvisorio && newCpfTrim && !newCpfTrim.toUpperCase().startsWith('INF-') && !newCpfTrim.toUpperCase().startsWith('IIP-') && cleanedNewCpf.length === 11) {
+                  if (currentUserIsProvisorio && newCpfTrim && !newCpfTrim.toUpperCase().startsWith('INF-') && !newCpfTrim.toUpperCase().startsWith('IIP-') && cleanedNewCpf.length === 11) {
                     updatedIsProvisorio = false;
                     updatedSubstitutedEm = new Date().toISOString();
                     updatedSubstitutedPor = 'Mestre/Admin';
@@ -1482,6 +1487,8 @@ export default function AlunosPane({
                         `Substituição do CPF Provisório (${studentToEdit.cpf}) pelo CPF Oficial (${editCpf}) do aluno ${studentToEdit.nome}`
                       );
                     }
+                  } else if (!currentUserIsProvisorio && cleanedNewCpf.length === 11) {
+                    updatedIsProvisorio = false;
                   }
 
                   const finalUpperNome = editNome.trim().toUpperCase();
@@ -1879,11 +1886,15 @@ export default function AlunosPane({
 
                   const finalUpperNome = editUserNome.trim().toUpperCase();
 
-                  const currentUserIsProvisorio = Boolean(userToEdit.cpf?.startsWith('INF-') || userToEdit.cpf?.startsWith('IIP-') || userToEdit.isCpfProvisorio);
-                  let updatedUserIsProvisorio = userToEdit.isCpfProvisorio;
+                  const currentUserIsProvisorio = Boolean(
+                    userToEdit.cpf?.toUpperCase().startsWith('INF-') ||
+                    userToEdit.cpf?.toUpperCase().startsWith('IIP-') ||
+                    userToEdit.isCpfProvisorio
+                  );
+                  let updatedUserIsProvisorio = Boolean(userToEdit.isCpfProvisorio);
                   let updatedUserSubstitutedEm = userToEdit.cpfProvisorioSubstituidoEm;
                   let updatedUserSubstitutedPor = userToEdit.cpfProvisorioSubstituidoPor;
-                  let updatedUserAnterior = userToEdit.cpfProvisorioAnterior || userToEdit.cpf;
+                  let updatedUserAnterior = userToEdit.cpfProvisorioAnterior;
 
                   const editUserCpfTrim = editUserCpf.trim();
                   if (currentUserIsProvisorio && editUserCpfTrim && !editUserCpfTrim.toUpperCase().startsWith('INF-') && !editUserCpfTrim.toUpperCase().startsWith('IIP-') && cleanedNewCpf.length === 11) {
@@ -1898,6 +1909,8 @@ export default function AlunosPane({
                         `Substituição do CPF Provisório (${userToEdit.cpf}) pelo CPF Oficial (${editUserCpf}) do usuário ${userToEdit.nome}`
                       );
                     }
+                  } else if (!currentUserIsProvisorio && cleanedNewCpf.length === 11) {
+                    updatedUserIsProvisorio = false;
                   }
 
                   const selectedTurmaObjs = turmas.filter(
