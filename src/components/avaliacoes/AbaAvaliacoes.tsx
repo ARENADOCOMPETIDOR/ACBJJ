@@ -145,11 +145,15 @@ export default function AbaAvaliacoes({
   const filteredAlunos = useMemo(() => {
     return scopedAlunos.filter((student) => {
       const rec = recordMap.get(student.id);
-      const studentTurma = ((student as any).turma || student.professorResponsavelNome || 'Geral').trim();
 
       // Filter by Turma
       if (selectedTurma !== 'todas') {
-        if (studentTurma.toLowerCase() !== selectedTurma.toLowerCase()) {
+        const selLower = selectedTurma.toLowerCase();
+        const matchesMulti = Array.isArray(student.turmaIds) && student.turmaIds.includes(selectedTurma);
+        const matchesName = Array.isArray(student.turmas) && student.turmas.some((t) => t.toLowerCase() === selLower);
+        const matchesLegacy = ((student as any).turma || '').toLowerCase().includes(selLower);
+        const matchesResp = (student.professorResponsavelNome || '').toLowerCase().includes(selLower);
+        if (!matchesMulti && !matchesName && !matchesLegacy && !matchesResp) {
           return false;
         }
       }
@@ -180,9 +184,23 @@ export default function AbaAvaliacoes({
   const groupedByTurma: Record<string, Student[]> = useMemo(() => {
     const groups: Record<string, Student[]> = {};
     filteredAlunos.forEach((a) => {
-      const turmaName = ((a as any).turma || a.professorResponsavelNome || 'Turma Principal').trim();
-      if (!groups[turmaName]) groups[turmaName] = [];
-      groups[turmaName].push(a);
+      const studentTurmas: string[] = [];
+      if (Array.isArray(a.turmas) && a.turmas.length > 0) {
+        a.turmas.forEach((tn) => { if (tn) studentTurmas.push(tn.trim()); });
+      }
+      if (studentTurmas.length === 0 && a.turma) {
+        studentTurmas.push(a.turma.trim());
+      }
+      if (studentTurmas.length === 0) {
+        studentTurmas.push(a.professorResponsavelNome || 'Turma Principal');
+      }
+
+      studentTurmas.forEach((turmaName) => {
+        if (!groups[turmaName]) groups[turmaName] = [];
+        if (!groups[turmaName].some((st) => st.id === a.id)) {
+          groups[turmaName].push(a);
+        }
+      });
     });
     return groups;
   }, [filteredAlunos]);

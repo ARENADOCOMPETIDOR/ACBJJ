@@ -90,6 +90,8 @@ export interface User {
   tituloExibicao?: string;
   turma?: string;
   turmaId?: string;
+  turmaIds?: string[];
+  turmas?: string[];
   horario?: string;
   statusAnuidade?: string;
   statusMensalidade?: string;
@@ -151,6 +153,8 @@ export interface Student {
   professorResponsavelNome?: string;
   turma?: string;
   turmaId?: string;
+  turmaIds?: string[];
+  turmas?: string[];
   horario?: string;
   dataInicioTreino?: string;
   contatoEmergenciaNome?: string;
@@ -165,6 +169,8 @@ export interface Student {
   dataAprovacao?: string;
   dataCadastro?: string;
   createdAt?: string;
+  uid?: string;
+  isHistorico?: boolean;
 }
 
 export interface Professor {
@@ -180,6 +186,10 @@ export interface Professor {
   tituloExibicao?: string;
   usuarioId?: number;
   turmasResponsaveis?: string[];
+  ativo?: boolean;
+  tipo?: UserRole | string;
+  uid?: string;
+  isHistorico?: boolean;
 }
 
 export interface CheckinRequest {
@@ -319,6 +329,13 @@ export interface ClassUnit {
 }
 
 export type Turma = ClassUnit;
+
+export interface UsuarioTurma {
+  id?: number;
+  usuarioId: string | number;
+  turmaId: string;
+  createdAt?: string;
+}
 
 export interface MensalidadeAluno {
   id: string;

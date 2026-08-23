@@ -758,12 +758,15 @@ export function getStudentClassesForToday(
   if (student) {
     addTurmaKey(student.turma);
     addTurmaKey(student.turmaId);
+    addTurmaKey(student.turmaIds);
+    addTurmaKey(student.turmas);
     if ((student as any).rawStudent) {
       const rawS = typeof (student as any).rawStudent === 'string'
         ? JSON.parse((student as any).rawStudent)
         : (student as any).rawStudent;
       addTurmaKey(rawS?.turma);
       addTurmaKey(rawS?.turmaId);
+      addTurmaKey(rawS?.turmaIds);
       addTurmaKey(rawS?.turmas);
       addTurmaKey(rawS?.turma_id);
 
@@ -807,12 +810,15 @@ export function getStudentClassesForToday(
   if (user) {
     addTurmaKey(user.turma);
     addTurmaKey(user.turmaId);
+    addTurmaKey(user.turmaIds);
+    addTurmaKey(user.turmas);
     if ((user as any).rawUser) {
       const rawU = typeof (user as any).rawUser === 'string'
         ? JSON.parse((user as any).rawUser)
         : (user as any).rawUser;
       addTurmaKey(rawU?.turma);
       addTurmaKey(rawU?.turmaId);
+      addTurmaKey(rawU?.turmaIds);
       addTurmaKey(rawU?.turmas);
     }
   }

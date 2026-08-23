@@ -430,10 +430,14 @@ export default function DashboardPane({
       if (currentStudent) {
         addTurmaRef(currentStudent.turma);
         addTurmaRef(currentStudent.turmaId);
+        if (Array.isArray(currentStudent.turmaIds)) currentStudent.turmaIds.forEach((id) => addTurmaRef(id));
+        if (Array.isArray(currentStudent.turmas)) currentStudent.turmas.forEach((t) => addTurmaRef(t));
       }
       if (user) {
         addTurmaRef((user as any).turma);
         addTurmaRef((user as any).turmaId);
+        if (Array.isArray(user.turmaIds)) user.turmaIds.forEach((id) => addTurmaRef(id));
+        if (Array.isArray(user.turmas)) user.turmas.forEach((t) => addTurmaRef(t));
         addTurmaRef(user.perfilLabel);
       }
 
@@ -549,8 +553,8 @@ export default function DashboardPane({
     return true;
   }).length;
   const hojeStr = getSaoPauloDateInfo().dateStr;
-  const presencasHoje = checkinsConfirmados.filter((c) => c.data === hojeStr && alunos.some((a) => a.id === c.alunoId)).length;
-  const pendentesCount = checkinsPendentes.filter((req) => alunos.some((a) => a.id === req.alunoId)).length;
+  const presencasHoje = checkinsConfirmados.filter((c) => c.data === hojeStr && operationalAlunos.some((a) => a.id === c.alunoId)).length;
+  const pendentesCount = checkinsPendentes.filter((req) => operationalAlunos.some((a) => a.id === req.alunoId)).length;
 
   // Aniversariantes de hoje
   const getAniversariantesHoje = () => {
@@ -558,7 +562,7 @@ export default function DashboardPane({
     const parts = spInfo.dateStr.split('-');
     const dh = parseInt(parts[2], 10);
     const mh = parseInt(parts[1], 10);
-    return alunos.filter((a) => {
+    return operationalAlunos.filter((a) => {
       if (!a.dataNascimento) return false;
       const partes = a.dataNascimento.split('-');
       if (partes.length < 3) return false;

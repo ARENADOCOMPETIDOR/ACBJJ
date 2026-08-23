@@ -353,8 +353,13 @@ export function calculateManagementIntelligence(params: {
 
   // Apply UI Filters
   if (filters.turmaId && filters.turmaId !== 'todas') {
+    const fTurmaLower = filters.turmaId.toLowerCase();
     scopedStudents = scopedStudents.filter(
-      (s) => s.turmaId === filters.turmaId || s.turma?.toLowerCase().includes(filters.turmaId.toLowerCase())
+      (s) =>
+        (Array.isArray(s.turmaIds) && s.turmaIds.includes(filters.turmaId!)) ||
+        (Array.isArray(s.turmas) && s.turmas.some((t) => t.toLowerCase().includes(fTurmaLower))) ||
+        s.turmaId === filters.turmaId ||
+        s.turma?.toLowerCase().includes(fTurmaLower)
     );
   }
 
@@ -727,6 +732,8 @@ export function calculateManagementIntelligence(params: {
   // 9. Ocupação de Turmas
   const turmasOcupacao: ClassOccupationStat[] = classes.map((c) => {
     const classAlunos = scopedStudents.filter((s) => {
+      if (Array.isArray(s.turmaIds) && s.turmaIds.includes(c.id)) return true;
+      if (Array.isArray(s.turmas) && s.turmas.some((t) => t.toLowerCase() === c.nome.toLowerCase())) return true;
       const sTurma = (s.turma || s.turmaId || '').toLowerCase();
       return sTurma.includes(c.nome.toLowerCase()) || s.turmaId === c.id;
     });

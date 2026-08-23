@@ -371,8 +371,16 @@ export function calculateRetentionRisks(
     const lastAction = studentRetentionRecords[0];
     const statusRetencao: StatusRetencao = lastAction?.statusFinal || (nivelRisco === 'alto' ? 'identificado' : 'acompanhamento');
 
-    const turmaName = student.turma || student.turmaId || 'Geral';
-    const matchedTurma = turmas.find((t) => t.id === student.turmaId || t.nome === student.turma);
+    const studentTurmasList = Array.isArray(student.turmas) && student.turmas.length > 0
+      ? student.turmas
+      : (student.turma ? [student.turma] : []);
+    const turmaName = studentTurmasList.length > 0 ? studentTurmasList.join(', ') : (student.turmaId || 'Geral');
+    const matchedTurma = turmas.find((t) =>
+      (Array.isArray(student.turmaIds) && student.turmaIds.includes(String(t.id))) ||
+      t.id === student.turmaId ||
+      studentTurmasList.some((st) => st.toLowerCase() === t.nome.toLowerCase()) ||
+      t.nome === student.turma
+    );
     const profName = formatProfessorDisplayName(student.professorResponsavelNome || matchedTurma?.professorNome, 'Professor Yuri Cruz');
 
     return {
@@ -526,8 +534,11 @@ export function filterStudentsBySegment(
 
       case 'turma':
         if (filtro.turma && filtro.turma !== 'Todas') {
-          const sTurma = student.turma || student.turmaId || '';
-          if (sTurma.toLowerCase() !== filtro.turma.toLowerCase()) return false;
+          const fTurmaLower = filtro.turma.toLowerCase();
+          const matchesMulti = (Array.isArray(student.turmaIds) && student.turmaIds.includes(filtro.turma)) ||
+            (Array.isArray(student.turmas) && student.turmas.some((tn) => tn.toLowerCase() === fTurmaLower));
+          const sTurma = (student.turma || student.turmaId || '').toLowerCase();
+          if (!matchesMulti && !sTurma.includes(fTurmaLower)) return false;
         }
         break;
 

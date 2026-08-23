@@ -84,6 +84,14 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       created_at TIMESTAMP DEFAULT NOW()
     );`,
 
+    `CREATE TABLE IF NOT EXISTS usuario_turmas (
+      id SERIAL PRIMARY KEY,
+      usuario_id TEXT NOT NULL,
+      turma_id TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_usuario_turmas_unique ON usuario_turmas (usuario_id, turma_id);`,
+
     `CREATE TABLE IF NOT EXISTS training_schedules (
       id TEXT PRIMARY KEY,
       turma_id TEXT,

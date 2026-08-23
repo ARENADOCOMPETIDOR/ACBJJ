@@ -97,6 +97,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       recompensasRows,
       resgatesRows,
       metasRows,
+      usuarioTurmasRows,
     ] = await Promise.all([
       db.select().from(schema.users).catch(() => []),
       db.select().from(schema.alunos).catch(() => []),
@@ -128,6 +129,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       db.select().from(schema.gratificacoesRecompensas).catch(() => []),
       db.select().from(schema.resgatesRecompensas).catch(() => []),
       db.select().from(schema.metasAlunos).catch(() => []),
+      db.select().from(schema.usuarioTurmas).catch(() => []),
     ]);
 
 
@@ -143,40 +145,63 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (usersRows && usersRows.length > 0) {
-      state.usuarios = usersRows.map((r: any) => r.rawUser || {
-        id: r.id,
-        nome: r.name,
-        email: r.email,
-        tipo: r.tipo,
-        cpf: r.cpf,
-        fotoPerfil: r.fotoPerfil,
+      state.usuarios = usersRows.map((r: any) => {
+        const raw = (r.rawUser && typeof r.rawUser === 'object') ? r.rawUser : {};
+        // CANÔNICO: As colunas relacionais do banco têm prioridade máxima sobre o JSON bruto
+        const canonicalTipo = r.tipo || raw.tipo || 'aluno';
+        const canonicalAprovado = r.aprovado !== undefined && r.aprovado !== null ? Boolean(r.aprovado) : (raw.aprovado !== undefined ? Boolean(raw.aprovado) : true);
+        const canonicalStatus = r.status || raw.status || (canonicalAprovado ? 'ativo' : 'pendente');
+
+        return {
+          ...raw,
+          id: r.id,
+          uid: r.uid || raw.uid || String(r.id),
+          nome: r.name || raw.nome || 'Usuário Arena',
+          email: r.email || raw.email || '',
+          cpf: r.cpf || raw.cpf || null,
+          fotoPerfil: r.fotoPerfil || raw.fotoPerfil || null,
+          tipo: canonicalTipo, // AUTORIDADE CANÔNICA
+          aprovado: canonicalAprovado,
+          status: canonicalStatus,
+          perfilLabel: r.perfilLabel || raw.perfilLabel || null,
+        };
       });
     }
 
     if (alunosRows && alunosRows.length > 0) {
-      state.alunos = alunosRows.map((r: any) => r.rawStudent || {
-        id: r.id,
-        nome: r.nome,
-        cpf: r.cpf,
-        email: r.email,
-        status: r.status,
-        faixa: r.faixa,
-        graus: r.graus,
+      state.alunos = alunosRows.map((r: any) => {
+        const raw = (r.rawStudent && typeof r.rawStudent === 'object') ? r.rawStudent : {};
+        return {
+          ...raw,
+          id: r.id,
+          userId: r.userId || raw.userId,
+          usuarioId: raw.usuarioId || (r.userId && !isNaN(Number(r.userId)) ? Number(r.userId) : (!isNaN(Number(r.id)) ? Number(r.id) : null)),
+          nome: r.nome || raw.nome || 'Aluno Arena',
+          cpf: r.cpf || raw.cpf || null,
+          email: r.email || raw.email || null,
+          telefone: r.telefone || raw.telefone || null,
+          faixa: r.faixa || raw.faixa || 'Branca',
+          graus: r.graus || raw.graus || 0,
+          status: r.status || raw.status || 'ativo',
+          professorResponsavelNome: r.professorResponsavel || raw.professorResponsavelNome || '',
+        };
       });
     }
 
-    // --- RECONCILIAÇÃO AUTOMÁTICA USERS × ALUNOS (AUTO-HEALING) ---
-    // Invariante: Todo usuário com tipo = 'aluno' DEVE possuir uma ficha correspondente em state.alunos
+    // --- RECONCILIAÇÃO BIDIRECIONAL CANÔNICA (users.tipo é a FONTE DE VERDADE) ---
     if (state.usuarios && state.usuarios.length > 0) {
       if (!state.alunos) state.alunos = [];
+      if (!state.professores) state.professores = [];
 
       for (const u of state.usuarios) {
-        if (u.tipo === 'aluno') {
-          const uId = u.id !== undefined && u.id !== null ? Number(u.id) : null;
-          const uUid = u.uid ? String(u.uid) : '';
-          const uCpfClean = u.cpf ? String(u.cpf).replace(/\D/g, '') : '';
-          const uEmailClean = u.email ? String(u.email).trim().toLowerCase() : '';
+        const uId = u.id !== undefined && u.id !== null ? Number(u.id) : null;
+        const uUid = u.uid ? String(u.uid) : '';
+        const uCpfClean = u.cpf ? String(u.cpf).replace(/\D/g, '') : '';
+        const uEmailClean = u.email ? String(u.email).trim().toLowerCase() : '';
+        const isUserActive = u.aprovado === true || u.status === 'ativo';
 
+        if (u.tipo === 'aluno') {
+          // --- 1. Usuário é ALUNO: Garantir ficha operacional em state.alunos ---
           let matchedStudentIndex = state.alunos.findIndex((a: any) => {
             if (uId !== null && a.usuarioId != null && Number(a.usuarioId) === uId) return true;
             if (uId !== null && (Number(a.id) === uId || String(a.id) === String(uId))) return true;
@@ -187,10 +212,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             return false;
           });
 
-          const isUserActive = u.aprovado === true || u.status === 'ativo';
-
           if (matchedStudentIndex >= 0) {
-            // Sincronizar dados essenciais
             const existingSt = state.alunos[matchedStudentIndex];
             state.alunos[matchedStudentIndex] = {
               ...existingSt,
@@ -209,6 +231,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
               tipo: 'aluno',
               ativo: existingSt.ativo !== undefined ? existingSt.ativo : isUserActive,
               status: existingSt.status || (isUserActive ? 'ativo' : 'pendente'),
+              isHistorico: false,
             };
           } else {
             // Criar ficha faltante para o usuário aluno (ex: Eduardo Felipe ID 378 migrado de perfil)
@@ -250,20 +273,20 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
               professorResponsavelNome: u.professorResponsavelNome || '',
               contatoEmergenciaNome: u.contatoEmergenciaNome || '',
               contatoEmergenciaTelefone: u.contatoEmergenciaTelefone || '',
+              isHistorico: false,
             };
 
             state.alunos.push(newStudentObj);
 
-            // Persistir de forma assíncrona na tabela schema.alunos para curar o banco de dados
             if (isDatabaseUrlConfigured) {
               const sId = String(syntheticStudentId);
-              const cleanCpfDigits = u.cpf ? String(u.cpf).replace(/\D/g, '') : null;
+              const cleanCpf = u.cpf ? String(u.cpf).replace(/\D/g, '') : null;
               db.insert(schema.alunos)
                 .values({
                   id: sId,
                   userId: uUid || String(syntheticStudentId),
                   nome: u.nome || 'Aluno Arena',
-                  cpf: cleanCpfDigits || u.cpf || null,
+                  cpf: cleanCpf || u.cpf || null,
                   email: u.email || null,
                   telefone: u.whatsapp || u.telefone || null,
                   faixa: u.faixa || 'Branca',
@@ -275,7 +298,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
                   target: schema.alunos.id,
                   set: {
                     nome: u.nome || 'Aluno Arena',
-                    cpf: cleanCpfDigits || u.cpf || null,
+                    cpf: cleanCpf || u.cpf || null,
                     email: u.email || null,
                     telefone: u.whatsapp || u.telefone || null,
                     faixa: u.faixa || 'Branca',
@@ -288,19 +311,107 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
                 .catch((err) => console.warn('[CloudSQL Auto-Healing Alunos Insert Warning]:', err));
             }
           }
+
+          // Se houver registro em state.professores para este usuário aluno, neutralizar como histórico
+          state.professores.forEach((p: any) => {
+            const isMatch = (uId !== null && (Number(p.id) === uId || String(p.id) === String(uId) || (p.userId && String(p.userId) === String(uId)))) ||
+              (uUid && (p.userId && String(p.userId) === uUid || String(p.id) === uUid)) ||
+              (uEmailClean && !uEmailClean.endsWith('@arena.com') && p.email && String(p.email).trim().toLowerCase() === uEmailClean);
+            if (isMatch) {
+              p.tipo = 'aluno';
+              p.isHistorico = true;
+              p.ativo = false;
+            }
+          });
+        } else if (u.tipo === 'professor' || u.tipo === 'instrutor') {
+          // --- 2. Usuário é PROFESSOR ou INSTRUTOR: Garantir registro em state.professores ---
+          // Se houver ficha em state.alunos para este usuário, marcar como histórico (NÃO operacional)
+          state.alunos.forEach((a: any) => {
+            const isMatch = (uId !== null && a.usuarioId != null && Number(a.usuarioId) === uId) ||
+              (uId !== null && (Number(a.id) === uId || String(a.id) === String(uId))) ||
+              (uUid && a.userId && String(a.userId) === uUid) ||
+              (uCpfClean && uCpfClean.length === 11 && a.cpf && String(a.cpf).replace(/\D/g, '') === uCpfClean);
+            if (isMatch) {
+              a.tipo = u.tipo;
+              a.isHistorico = true;
+            }
+          });
+
+          // Garantir em state.professores
+          const profIdStr = uId !== null ? String(uId) : (uUid || `prof-${u.email}`);
+          let existingProfIndex = state.professores.findIndex((p: any) => {
+            if (uId !== null && (Number(p.id) === uId || String(p.id) === String(uId) || (p.userId && String(p.userId) === String(uId)))) return true;
+            if (uUid && (p.userId && String(p.userId) === uUid || String(p.id) === uUid)) return true;
+            if (uEmailClean && p.email && String(p.email).trim().toLowerCase() === uEmailClean) return true;
+            return false;
+          });
+
+          const profObj = {
+            id: uId !== null ? uId : profIdStr,
+            userId: uUid || String(uId || profIdStr),
+            nome: u.nome || 'Professor Arena',
+            email: u.email || null,
+            telefone: u.whatsapp || u.telefone || null,
+            faixa: u.faixa || 'Preta',
+            grau: u.grau || 1,
+            tipo: u.tipo,
+            aprovado: isUserActive,
+            ativo: isUserActive,
+            status: isUserActive ? 'ativo' : 'pendente',
+            isHistorico: false,
+          };
+
+          if (existingProfIndex >= 0) {
+            state.professores[existingProfIndex] = {
+              ...state.professores[existingProfIndex],
+              ...profObj,
+            };
+          } else {
+            state.professores.push(profObj);
+          }
         }
       }
     }
 
     if (professoresRows && professoresRows.length > 0) {
-      state.professores = professoresRows.map((r: any) => r.rawProfessor || {
-        id: r.id,
-        nome: r.nome,
-        email: r.email,
-        telefone: r.telefone,
-        faixa: r.faixa,
-        grau: r.grau,
-      });
+      for (const r of professoresRows) {
+        const raw = (r.rawProfessor && typeof r.rawProfessor === 'object') ? r.rawProfessor : {};
+        const pId = r.id;
+        const pUserId = r.userId || raw.userId;
+        const pEmailClean = r.email ? String(r.email).trim().toLowerCase() : (raw.email ? String(raw.email).trim().toLowerCase() : '');
+
+        // Localizar o User canônico deste professor
+        const canonicalUser = state.usuarios?.find((u: any) => {
+          if (pId && (Number(u.id) === Number(pId) || String(u.id) === String(pId) || String(u.uid) === String(pId))) return true;
+          if (pUserId && (Number(u.id) === Number(pUserId) || String(u.id) === String(pUserId) || String(u.uid) === String(pUserId))) return true;
+          if (pEmailClean && !pEmailClean.endsWith('@arena.com') && u.email && String(u.email).trim().toLowerCase() === pEmailClean) return true;
+          return false;
+        });
+
+        // Se o usuário correspondente mudou para aluno ou admin, marcar este registro docente como histórico
+        const isHistorico = canonicalUser ? (canonicalUser.tipo !== 'professor' && canonicalUser.tipo !== 'instrutor') : false;
+
+        const profItem = {
+          ...raw,
+          id: pId,
+          userId: pUserId || pId,
+          nome: canonicalUser?.nome || r.nome || raw.nome || 'Professor Arena',
+          email: canonicalUser?.email || r.email || raw.email || null,
+          telefone: canonicalUser?.whatsapp || r.telefone || raw.telefone || null,
+          faixa: canonicalUser?.faixa || r.faixa || raw.faixa || 'Preta',
+          grau: typeof r.grau === 'number' ? r.grau : (raw.grau || 0),
+          tipo: canonicalUser?.tipo || raw.tipo || 'professor',
+          isHistorico,
+          ativo: !isHistorico && (canonicalUser ? (canonicalUser.aprovado === true || canonicalUser.status === 'ativo') : true),
+        };
+
+        const existingIdx = state.professores.findIndex((p: any) => String(p.id) === String(pId));
+        if (existingIdx >= 0) {
+          state.professores[existingIdx] = { ...state.professores[existingIdx], ...profItem };
+        } else {
+          state.professores.push(profItem);
+        }
+      }
     }
 
     if (turmasRows && turmasRows.length > 0) {
@@ -312,6 +423,150 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         dias: r.dias,
         professor: r.professor,
       });
+    }
+
+    // --- 4b. MULTI-TURMAS: HYDRATION & CANONICAL LINKING ---
+    const allUsuarioTurmas = (usuarioTurmasRows || []).map((ut: any) => ({
+      id: ut.id,
+      usuarioId: String(ut.usuarioId),
+      turmaId: String(ut.turmaId),
+      createdAt: ut.createdAt,
+    }));
+    state.usuarioTurmas = allUsuarioTurmas;
+
+    const turmaMapById = new Map<string, string>();
+    const turmaMapByName = new Map<string, string>();
+    if (state.turmas) {
+      state.turmas.forEach((t: any) => {
+        if (t.id) turmaMapById.set(String(t.id), t.nome || t.id);
+        if (t.nome) turmaMapByName.set(t.nome.trim().toLowerCase(), String(t.id));
+      });
+    }
+
+    // Hydrate multi-turmas for each user
+    if (state.usuarios) {
+      for (const u of state.usuarios) {
+        const uIdStr = u.id !== null && u.id !== undefined ? String(u.id) : '';
+        const uUidStr = u.uid ? String(u.uid) : '';
+
+        const userLinkedTurmaIds: string[] = [];
+        allUsuarioTurmas.forEach((ut: any) => {
+          if ((uIdStr && ut.usuarioId === uIdStr) || (uUidStr && ut.usuarioId === uUidStr)) {
+            if (!userLinkedTurmaIds.includes(ut.turmaId)) {
+              userLinkedTurmaIds.push(ut.turmaId);
+            }
+          }
+        });
+
+        if (Array.isArray(u.turmaIds)) {
+          u.turmaIds.forEach((tid: any) => {
+            if (tid && !userLinkedTurmaIds.includes(String(tid))) {
+              userLinkedTurmaIds.push(String(tid));
+            }
+          });
+        }
+
+        // Self-healing migration for users
+        if (userLinkedTurmaIds.length === 0) {
+          if (u.turmaId && turmaMapById.has(String(u.turmaId))) {
+            userLinkedTurmaIds.push(String(u.turmaId));
+          } else if (u.turma && turmaMapByName.has(String(u.turma).trim().toLowerCase())) {
+            userLinkedTurmaIds.push(turmaMapByName.get(String(u.turma).trim().toLowerCase())!);
+          } else if (u.turmaId) {
+            userLinkedTurmaIds.push(String(u.turmaId));
+          }
+
+          if (userLinkedTurmaIds.length > 0 && isDatabaseUrlConfigured) {
+            for (const tid of userLinkedTurmaIds) {
+              const targetKey = uUidStr || uIdStr;
+              if (targetKey) {
+                db.insert(schema.usuarioTurmas)
+                  .values({ usuarioId: targetKey, turmaId: tid })
+                  .catch(() => {});
+              }
+            }
+          }
+        }
+
+        const userTurmaNames = userLinkedTurmaIds.map((tid) => turmaMapById.get(tid) || tid);
+        u.turmaIds = userLinkedTurmaIds;
+        u.turmas = userTurmaNames;
+        if (userTurmaNames.length > 0 && !u.turma) {
+          u.turma = userTurmaNames.join(', ');
+        }
+        if (userLinkedTurmaIds.length > 0 && !u.turmaId) {
+          u.turmaId = userLinkedTurmaIds[0];
+        }
+      }
+    }
+
+    // Hydrate multi-turmas for each student
+    if (state.alunos) {
+      for (const a of state.alunos) {
+        const aIdStr = a.id !== null && a.id !== undefined ? String(a.id) : '';
+        const aUserIdStr = a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : '');
+
+        const studentLinkedTurmaIds: string[] = [];
+        allUsuarioTurmas.forEach((ut: any) => {
+          if ((aIdStr && ut.usuarioId === aIdStr) || (aUserIdStr && ut.usuarioId === aUserIdStr)) {
+            if (!studentLinkedTurmaIds.includes(ut.turmaId)) {
+              studentLinkedTurmaIds.push(ut.turmaId);
+            }
+          }
+        });
+
+        const matchedUser = state.usuarios?.find((u: any) => {
+          if (aUserIdStr && (String(u.id) === aUserIdStr || String(u.uid) === aUserIdStr)) return true;
+          if (aIdStr && (String(u.id) === aIdStr || String(u.uid) === aIdStr)) return true;
+          return false;
+        });
+
+        if (matchedUser && Array.isArray(matchedUser.turmaIds)) {
+          matchedUser.turmaIds.forEach((tid: string) => {
+            if (!studentLinkedTurmaIds.includes(tid)) studentLinkedTurmaIds.push(tid);
+          });
+        }
+
+        if (Array.isArray(a.turmaIds)) {
+          a.turmaIds.forEach((tid: any) => {
+            if (tid && !studentLinkedTurmaIds.includes(String(tid))) {
+              studentLinkedTurmaIds.push(String(tid));
+            }
+          });
+        }
+
+        // Self-healing migration for students
+        if (studentLinkedTurmaIds.length === 0) {
+          if (a.turmaId && turmaMapById.has(String(a.turmaId))) {
+            studentLinkedTurmaIds.push(String(a.turmaId));
+          } else if (a.turma && turmaMapByName.has(String(a.turma).trim().toLowerCase())) {
+            studentLinkedTurmaIds.push(turmaMapByName.get(String(a.turma).trim().toLowerCase())!);
+          } else if (a.turmaId) {
+            studentLinkedTurmaIds.push(String(a.turmaId));
+          }
+
+          if (studentLinkedTurmaIds.length > 0 && isDatabaseUrlConfigured) {
+            for (const tid of studentLinkedTurmaIds) {
+              const targetKey = aUserIdStr || aIdStr;
+              if (targetKey) {
+                db.insert(schema.usuarioTurmas)
+                  .values({ usuarioId: targetKey, turmaId: tid })
+                  .catch(() => {});
+              }
+            }
+          }
+        }
+
+        const studentTurmaNames = studentLinkedTurmaIds.map((tid) => turmaMapById.get(tid) || tid);
+        a.turmaIds = studentLinkedTurmaIds;
+        a.turmas = studentTurmaNames;
+        if (studentTurmaNames.length > 0 && !a.turma) {
+          a.turma = studentTurmaNames.join(', ');
+        }
+        if (studentLinkedTurmaIds.length > 0 && !a.turmaId) {
+          a.turmaId = studentLinkedTurmaIds[0];
+        }
+      }
     }
 
     if (schedulesRows && schedulesRows.length > 0) {

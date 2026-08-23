@@ -68,6 +68,14 @@ export const turmas = pgTable('turmas', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+// 4b. USUÁRIOS × TURMAS (RELAÇÃO N:N / 1:N MULTI-TURMA)
+export const usuarioTurmas = pgTable('usuario_turmas', {
+  id: serial('id').primaryKey(),
+  usuarioId: text('usuario_id').notNull(),
+  turmaId: text('turma_id').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
 // 5. AGENDA / TRAINING SCHEDULES
 export const trainingSchedules = pgTable('training_schedules', {
   id: text('id').primaryKey(),

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { maskPhone, formatDateBR } from '../utils/formatters';
 import { validarCPF, maskCPF } from './OConfrontoModule';
+import { isAlunoOperacional } from '../utils/operationalEligibility';
 
 interface AlunosPaneProps {
   currentUser?: User;
@@ -201,18 +202,10 @@ export default function AlunosPane({
   const isGlobalAdmin = isStrictAdmin(currentUser);
 
   // STRICT PROFILE DISTRIBUTION
-  // 1. Quadro de Alunos: ONLY show approved student records where the linked user profile is 'aluno' or unlinked
+  // 1. Quadro de Alunos: ONLY show approved operational student records (driven by canonical users.tipo)
   const competidoresAlunos = alunos.filter((a) => {
-    let matchedUser: User | undefined;
-    if (a.usuarioId != null) {
-      matchedUser = usuarios.find((u) => Number(u.id) === Number(a.usuarioId));
-    }
-
-    if (matchedUser) {
-      if (matchedUser.aprovado === false) return false; // REGRA 1: Pending (unapproved) users must NOT appear in Gestão de Cadastrados!
-      if (matchedUser.tipo === 'professor' || matchedUser.tipo === 'admin' || matchedUser.tipo === 'instrutor') {
-        return false; // User has teacher/instructor/admin profile, exclude from Alunos
-      }
+    if (!isAlunoOperacional(a, usuarios)) {
+      return false;
     }
 
     // For Professors and Instructors: only show their own linked students

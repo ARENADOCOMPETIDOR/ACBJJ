@@ -356,15 +356,28 @@ export default function TurmasPane({
             {visibleTurmas.length > 0 ? (
               visibleTurmas.map((t: ClassUnit) => {
                 const canDelete = canUserDeleteTurma(t, user);
+                const enrolledCount = (alunos || []).filter((a) => {
+                  if (Array.isArray(a.turmaIds) && a.turmaIds.includes(String(t.id))) return true;
+                  if (a.turmaId && String(a.turmaId) === String(t.id)) return true;
+                  if (Array.isArray(a.turmas) && a.turmas.some((tn) => tn.toLowerCase() === t.nome.toLowerCase())) return true;
+                  if (a.turma && a.turma.toLowerCase().includes(t.nome.toLowerCase())) return true;
+                  return false;
+                }).length;
+
                 return (
                   <div
                     key={t.id}
                     className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800/80 flex justify-between items-center text-left hover:border-neutral-700 transition"
                   >
                     <div className="space-y-1">
-                      <span className="font-extrabold text-white text-sm block">
-                        🥋 {t.nome}
-                      </span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-extrabold text-white text-sm block">
+                          🥋 {t.nome}
+                        </span>
+                        <span className="text-[10px] font-bold text-neutral-300 bg-neutral-800 px-2 py-0.5 rounded-full border border-neutral-700">
+                          {enrolledCount} {enrolledCount === 1 ? 'aluno matriculado' : 'alunos matriculados'}
+                        </span>
+                      </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-400">
                         <span className="flex items-center gap-1">
                           <Calendar className="w-3.5 h-3.5 text-neutral-500" />

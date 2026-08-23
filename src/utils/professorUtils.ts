@@ -129,11 +129,13 @@ export function resolveProfessorForStudent(
     return formatProfessorDisplayName(rawProfName, fallback);
   }
 
-  // 3. Class unit linked to student
-  if ((student.turma || student.turmaId) && turmas.length > 0) {
+  // 3. Class unit linked to student (multi-turmas or single turma)
+  if ((student.turma || student.turmaId || (Array.isArray(student.turmaIds) && student.turmaIds.length > 0) || (Array.isArray(student.turmas) && student.turmas.length > 0)) && turmas.length > 0) {
     const matchedTurma = turmas.find(
       (t) =>
+        (Array.isArray(student.turmaIds) && student.turmaIds.includes(String(t.id))) ||
         (student.turmaId && String(t.id) === String(student.turmaId)) ||
+        (Array.isArray(student.turmas) && student.turmas.some((tn) => tn.toLowerCase().trim() === t.nome?.toLowerCase().trim())) ||
         (student.turma && t.nome && t.nome.toLowerCase().trim() === student.turma.toLowerCase().trim())
     );
 

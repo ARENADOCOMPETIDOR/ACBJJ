@@ -105,7 +105,14 @@ import {
   getLightweightProfessoresCache,
   purgeAllBloatedStorageKeys,
 } from './utils/storageCache';
-import { isAlunoOperacional } from './utils/operationalEligibility';
+import {
+  isAlunoOperacional,
+  findCanonicalUser,
+  resolveCurrentUserRole,
+  isProfessorOperacional,
+  isInstrutorOperacional,
+  isDocenteOperacional,
+} from './utils/operationalEligibility';
 import { getSaoPauloDateInfo } from './utils/scheduleUtils';
 import { isStrictAdmin, isPendingRequestAssignedToProfessor } from './utils/authorizationUtils';
 
@@ -283,14 +290,17 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
   let userCpf = u.cpf ? String(u.cpf).trim() : '';
   let userWhatsapp = u.whatsapp || '';
 
-  // Cross-reference with alunos array if user is an aluno and missing turma/faixa/cpf
+  // Cross-reference with alunos array if user is an aluno and missing turma/faixa/cpf (CANONICAL IDENTITY ONLY)
   if (tipo === 'aluno' && Array.isArray(alunos) && alunos.length > 0) {
+    const cleanUserCpf = userCpf.replace(/\D/g, '');
+    const cleanUserEmail = u.email ? String(u.email).trim().toLowerCase() : '';
+
     const matchingStudent = alunos.find((a) => {
       if (!a) return false;
-      if (u.id && a.usuarioId && Number(a.usuarioId) === Number(u.id)) return true;
-      if (userCpf && a.cpf && userCpf.replace(/\D/g, '') === a.cpf.replace(/\D/g, '')) return true;
-      if (u.email && a.email && u.email.toLowerCase().trim() === a.email.toLowerCase().trim()) return true;
-      if (u.nome && a.nome && u.nome.toUpperCase().trim() === a.nome.toUpperCase().trim()) return true;
+      if (u.id != null && a.usuarioId != null && Number(a.usuarioId) === Number(u.id)) return true;
+      if (u.id != null && (Number(a.id) === Number(u.id) || String(a.id) === String(u.id))) return true;
+      if (cleanUserCpf && cleanUserCpf.length === 11 && a.cpf && a.cpf.replace(/\D/g, '') === cleanUserCpf) return true;
+      if (cleanUserEmail && !cleanUserEmail.endsWith('@arena.com') && a.email && a.email.trim().toLowerCase() === cleanUserEmail) return true;
       return false;
     });
 
@@ -383,15 +393,9 @@ export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
   let studentFaixa = a.faixa || a.graduacao || 'Branca';
   let studentWhatsapp = a.whatsapp || '';
 
+  // Canonical Identity Resolution (findCanonicalUser)
   if (Array.isArray(usuarios) && usuarios.length > 0) {
-    const matchingUser = usuarios.find((u) => {
-      if (!u) return false;
-      if (a.usuarioId && Number(u.id) === Number(a.usuarioId)) return true;
-      if (studentCpf && u.cpf && studentCpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, '')) return true;
-      if (a.email && u.email && a.email.toLowerCase().trim() === u.email.toLowerCase().trim()) return true;
-      if (a.nome && u.nome && a.nome.toUpperCase().trim() === u.nome.toUpperCase().trim()) return true;
-      return false;
-    });
+    const matchingUser = findCanonicalUser(a, usuarios);
 
     if (matchingUser) {
       if (!usuarioId) usuarioId = matchingUser.id;
@@ -463,18 +467,11 @@ export function ensureProfessorSchema(p: any, usuarios: User[] = []): Professor 
   let usuarioId = p.usuarioId;
   let profCpf = p.cpf || '';
   let profWhatsapp = p.whatsapp || '';
-
   let profTratamento = p.tratamento;
 
+  // Canonical Identity Resolution (findCanonicalUser)
   if (Array.isArray(usuarios) && usuarios.length > 0) {
-    const matchingUser = usuarios.find((u) => {
-      if (!u) return false;
-      if (p.usuarioId && Number(u.id) === Number(p.usuarioId)) return true;
-      if (profCpf && u.cpf && profCpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, '')) return true;
-      if (p.email && u.email && p.email.toLowerCase().trim() === u.email.toLowerCase().trim()) return true;
-      if (p.nome && u.nome && p.nome.toUpperCase().trim() === u.nome.toUpperCase().trim()) return true;
-      return false;
-    });
+    const matchingUser = findCanonicalUser(p, usuarios);
 
     if (matchingUser) {
       if (!usuarioId) usuarioId = matchingUser.id;
@@ -3639,15 +3636,19 @@ export default function App() {
       return next;
     });
 
-    // Atomic Student record migration & sync (preserve identity)
+    // Atomic Student record migration & sync (preserve identity and history)
     setAlunos((prev) => {
-      const existingStudentIndex = prev.findIndex((a) =>
-        (a.usuarioId != null && Number(a.usuarioId) === Number(id)) ||
-        Number(a.id) === Number(id) ||
-        (oldCpfClean && a.cpf && a.cpf.replace(/\D/g, '') === oldCpfClean) ||
-        (oldEmailClean && a.email && a.email.trim().toLowerCase() === oldEmailClean) ||
-        (oldNameClean && a.nome && a.nome.trim().toUpperCase() === oldNameClean)
-      );
+      const existingStudentIndex = prev.findIndex((a) => {
+        if (!a) return false;
+        if (a.usuarioId != null && (Number(a.usuarioId) === Number(id) || String(a.usuarioId) === String(id))) return true;
+        if (Number(a.id) === Number(id) || String(a.id) === String(id)) return true;
+        if (targetUser.uid && a.uid && String(a.uid) === String(targetUser.uid)) return true;
+        if (oldCpfClean && oldCpfClean.length === 11 && a.cpf && a.cpf.replace(/\D/g, '') === oldCpfClean) return true;
+        if (newCpfClean && newCpfClean.length === 11 && a.cpf && a.cpf.replace(/\D/g, '') === newCpfClean) return true;
+        if (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && a.email && a.email.trim().toLowerCase() === oldEmailClean) return true;
+        if (newEmailClean && !newEmailClean.endsWith('@arena.com') && a.email && a.email.trim().toLowerCase() === newEmailClean) return true;
+        return false;
+      });
 
       let next = [...prev];
 
@@ -3668,6 +3669,7 @@ export default function App() {
             turmaId: resolvedTurmaId,
             dataInicioTreino: finalDataInicio,
             tipo: 'aluno',
+            isHistorico: false,
             contatoEmergenciaNome: cleanedFields.contatoEmergenciaNome !== undefined ? cleanedFields.contatoEmergenciaNome : currentA.contatoEmergenciaNome,
             contatoEmergenciaTelefone: cleanedFields.contatoEmergenciaTelefone !== undefined ? cleanedFields.contatoEmergenciaTelefone : currentA.contatoEmergenciaTelefone,
             professorResponsavelId: resolvedProfId,
@@ -3700,6 +3702,7 @@ export default function App() {
             alergico: targetUser.alergico || 'Nenhum',
             fotoPerfil: targetUser.fotoPerfil || '',
             ativo: true,
+            isHistorico: false,
             checkins: [],
             pontosCompeticao: 0,
             notaAvaliacao: null,
@@ -3725,13 +3728,15 @@ export default function App() {
           }).catch((err) => console.warn('Cloud SQL student save notice:', err));
         }
       } else {
-        // Migrating away from aluno (staff role)
+        // Migrating away from aluno (professor, instrutor, admin)
+        // PRESERVE HISTORICAL RECORDS WITHOUT DELETION, BUT NEUTRALIZE OPERATIONALLY
         if (existingStudentIndex >= 0) {
           const currentA = next[existingStudentIndex];
           const updatedStudent: Student = {
             ...currentA,
             usuarioId: id,
             tipo: newTipo,
+            isHistorico: true,
             turma: '',
             turmaId: '',
             professorResponsavelId: resolvedProfId,
@@ -3750,13 +3755,15 @@ export default function App() {
       return next;
     });
 
-    // Update Professores list
+    // Update Professores list (No name matching; strictly canonical ID/UID/Email)
     setProfessores((prev) => {
       let next = prev.map((p) => {
         const matches =
+          (p.usuarioId != null && (Number(p.usuarioId) === Number(id) || String(p.usuarioId) === String(id))) ||
           Number(p.id) === Number(id) ||
-          (oldEmailClean && p.email && p.email.toLowerCase().trim() === oldEmailClean) ||
-          (oldNameClean && p.nome && p.nome.trim().toUpperCase() === oldNameClean);
+          String(p.id) === String(id) ||
+          (oldCpfClean && oldCpfClean.length === 11 && p.cpf && p.cpf.replace(/\D/g, '') === oldCpfClean) ||
+          (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean);
 
         if (matches) {
           return {
@@ -3766,25 +3773,38 @@ export default function App() {
             tipo: newTipo,
             faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : p.faixa,
             aprovado: cleanedFields.aprovado !== undefined ? cleanedFields.aprovado : p.aprovado,
+            isHistorico: !['professor', 'instrutor'].includes(newTipo),
           };
         }
         return p;
       });
 
       if (newTipo === 'professor' || newTipo === 'instrutor') {
-        const exists = next.some((p) => Number(p.id) === Number(id) || (oldEmailClean && p.email && p.email.toLowerCase().trim() === oldEmailClean));
+        const exists = next.some((p) =>
+          (p.usuarioId != null && (Number(p.usuarioId) === Number(id) || String(p.usuarioId) === String(id))) ||
+          Number(p.id) === Number(id) ||
+          String(p.id) === String(id) ||
+          (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean)
+        );
         if (!exists) {
           next.push({
             id,
+            usuarioId: id,
             nome: updatedUserData.nome,
             email: updatedUserData.email || '',
             tipo: newTipo,
             aprovado: true,
             faixa: updatedUserData.faixa,
+            isHistorico: false,
           });
         }
       } else if (newTipo === 'aluno' || (newTipo === 'admin' && Number(id) !== 349)) {
-        next = next.filter((p) => Number(p.id) !== Number(id) && (oldEmailClean ? p.email?.toLowerCase().trim() !== oldEmailClean : true));
+        next = next.filter((p) => {
+          if (p.usuarioId != null && Number(p.usuarioId) === Number(id)) return false;
+          if (Number(p.id) === Number(id)) return false;
+          if (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean) return false;
+          return true;
+        });
       }
 
       persistLightweightProfessoresCache(next);
