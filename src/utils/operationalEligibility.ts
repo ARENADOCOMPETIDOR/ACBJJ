@@ -148,25 +148,7 @@ export function resolveCurrentUserRole(entity?: any, usuarios?: User[]): UserRol
 export function isAlunoOperacional(aluno?: Student | null, usuarios?: User[]): boolean {
   if (!aluno) return false;
 
-  // 1. Verificação preliminar de flags booleanas do registro do aluno
-  if (aluno.ativo === false) return false;
-  if ((aluno as any).aprovado === false) return false;
-
-  // 2. Verificação de status textual do aluno
-  const statusAluno = normalizeText(aluno.status);
-  if (
-    statusAluno === 'pendente' ||
-    statusAluno === 'aguardando' ||
-    statusAluno === 'aguardando_aprovacao' ||
-    statusAluno === 'rejeitado' ||
-    statusAluno === 'inativo' ||
-    statusAluno === 'bloqueado' ||
-    statusAluno === 'desativado'
-  ) {
-    return false;
-  }
-
-  // 3. Verificação Canônica com o User em users
+  // 1. Verificação Canônica com o User em users (Prioridade Canônica Absoluta)
   if (usuarios && usuarios.length > 0) {
     const matchedUser = findCanonicalUser(aluno, usuarios);
 
@@ -193,17 +175,31 @@ export function isAlunoOperacional(aluno?: Student | null, usuarios?: User[]): b
       ) {
         return false;
       }
-    } else {
-      // Se não encontrou o user, verifica se a própria ficha do aluno indica outro cargo
-      if (aluno.tipo && aluno.tipo !== 'aluno') {
-        return false;
-      }
+
+      // Usuário canônico atual é aluno e está ativo/aprovado
+      return true;
     }
-  } else {
-    // Sem lista de usuários fornecida
-    if (aluno.tipo && aluno.tipo !== 'aluno') {
-      return false;
-    }
+  }
+
+  // 2. Fallback quando não há User no array users (ex: offline ou lista parcial)
+  if (aluno.ativo === false) return false;
+  if ((aluno as any).aprovado === false) return false;
+
+  const statusAluno = normalizeText(aluno.status);
+  if (
+    statusAluno === 'pendente' ||
+    statusAluno === 'aguardando' ||
+    statusAluno === 'aguardando_aprovacao' ||
+    statusAluno === 'rejeitado' ||
+    statusAluno === 'inativo' ||
+    statusAluno === 'bloqueado' ||
+    statusAluno === 'desativado'
+  ) {
+    return false;
+  }
+
+  if (aluno.tipo && aluno.tipo !== 'aluno') {
+    return false;
   }
 
   return true;
@@ -340,4 +336,278 @@ export function isAlunoInTurma(aluno: Student, turma: ClassUnit): boolean {
   }
 
   return false;
+}
+
+/**
+ * 5. NORMALIZADOR OPERACIONAL DE ALUNO (buildOperationalStudentView)
+ *
+ * Constrói a visão canônica unificada de um competidor/aluno combinando:
+ * - User: autoridade de identidade e dados cadastrais (nome, email, fotoPerfil, cpf, whatsapp, status, aprovado, tipo)
+ * - Student: dados esportivos (faixa, grau, idade, dataNascimento, checkins, presencas, pontos, medalhas, documentos, contatos de emergência)
+ * - usuario_turmas / turmasList: vínculos 1:N com turmas
+ */
+export function buildOperationalStudentView(
+  user?: User | null,
+  student?: Student | null,
+  turmasList: ClassUnit[] = []
+): Student {
+  const currentIso = new Date().toISOString();
+  const currentTodayStr = currentIso.slice(0, 10);
+  const rawU = (user || {}) as any;
+  const rawS = (student || {}) as any;
+
+  // 1. Identificadores Canônicos
+  const canonicalId = student?.id !== undefined && student?.id !== null
+    ? student.id
+    : (user?.id !== undefined && user?.id !== null ? Number(user.id) : Date.now());
+
+  const canonicalUsuarioId = user?.id !== undefined && user?.id !== null
+    ? Number(user.id)
+    : (rawS.usuarioId !== undefined && rawS.usuarioId !== null ? Number(rawS.usuarioId) : null);
+
+  const canonicalUserId = user?.uid ? String(user.uid) : (rawS.userId ? String(rawS.userId) : (canonicalUsuarioId ? String(canonicalUsuarioId) : undefined));
+
+  // 2. Dados de Identidade (Prioridade User)
+  const canonicalNome = (user?.nome || rawU.name || student?.nome || 'Aluno Arena').trim();
+  const canonicalEmail = (user?.email && !user.email.endsWith('@arena.com'))
+    ? user.email.trim().toLowerCase()
+    : (student?.email && !student.email.endsWith('@arena.com') ? student.email.trim().toLowerCase() : (user?.email || student?.email || ''));
+  const canonicalFotoPerfil = user?.fotoPerfil || rawU.foto || student?.fotoPerfil || '';
+  const canonicalCpf = user?.cpf || student?.cpf || '';
+  const canonicalIsCpfProvisorio = Boolean(
+    user?.isCpfProvisorio ??
+    student?.isCpfProvisorio ??
+    (canonicalCpf.startsWith('INF-') || canonicalCpf.startsWith('IIP-'))
+  );
+  const canonicalWhatsapp = user?.whatsapp || rawU.telefone || student?.whatsapp || student?.telefone || '';
+
+  // 3. Status Operacional (Prioridade User)
+  const isApproved = user ? (user.aprovado !== false) : ((student as any)?.aprovado !== false);
+  const isUserActive = user ? ((user as any).ativo !== false && user.status !== 'inativo' && user.status !== 'desativado' && user.status !== 'bloqueado') : true;
+  const isStudentActive = student ? (student.ativo !== false) : true;
+  const canonicalAtivo = user ? (isApproved && isUserActive) : isStudentActive;
+  const canonicalStatus = user?.status || student?.status || (canonicalAtivo ? 'ativo' : 'pendente');
+
+  // 4. Datas Canônicas (Prioridade: Cadastro vs Início Treino)
+  const isInvalidOrOldMock = (d?: string) => !d || d.startsWith('2025-01-01') || d.length < 8;
+
+  let canonicalDataCadastro = currentTodayStr;
+  if (user?.dataCadastro && !isInvalidOrOldMock(user.dataCadastro)) {
+    canonicalDataCadastro = user.dataCadastro.slice(0, 10);
+  } else if (user?.createdAt && !isInvalidOrOldMock(user.createdAt)) {
+    canonicalDataCadastro = user.createdAt.slice(0, 10);
+  } else if (student?.dataCadastro && !isInvalidOrOldMock(student.dataCadastro)) {
+    canonicalDataCadastro = student.dataCadastro.slice(0, 10);
+  } else if (student?.createdAt && !isInvalidOrOldMock(student.createdAt)) {
+    canonicalDataCadastro = student.createdAt.slice(0, 10);
+  }
+
+  let canonicalDataInicioTreino = canonicalDataCadastro;
+  if (student?.dataInicioTreino && !isInvalidOrOldMock(student.dataInicioTreino)) {
+    canonicalDataInicioTreino = student.dataInicioTreino.slice(0, 10);
+  } else if (user?.dataInicioTreino && !isInvalidOrOldMock(user.dataInicioTreino)) {
+    canonicalDataInicioTreino = user.dataInicioTreino.slice(0, 10);
+  }
+
+  const canonicalCreatedAt = (user?.createdAt && !isInvalidOrOldMock(user.createdAt))
+    ? user.createdAt
+    : ((student?.createdAt && !isInvalidOrOldMock(student.createdAt)) ? student.createdAt : currentIso);
+
+  // 5. Múltiplas Turmas (1:N)
+  const turmaIdsSet = new Set<string>();
+  const turmaNamesSet = new Set<string>();
+
+  const collectTurma = (tIdVal?: any, tNomeVal?: any) => {
+    if (tIdVal !== undefined && tIdVal !== null && String(tIdVal).trim() !== '') {
+      turmaIdsSet.add(String(tIdVal).trim());
+    }
+    if (tNomeVal !== undefined && tNomeVal !== null && String(tNomeVal).trim() !== '') {
+      turmaNamesSet.add(String(tNomeVal).trim());
+    }
+  };
+
+  if (Array.isArray(student?.turmaIds)) student!.turmaIds.forEach((id) => collectTurma(id, undefined));
+  if (Array.isArray(user?.turmaIds)) user!.turmaIds.forEach((id) => collectTurma(id, undefined));
+  if (Array.isArray(student?.turmas)) student!.turmas.forEach((n) => collectTurma(undefined, n));
+  if (Array.isArray(user?.turmas)) user!.turmas.forEach((n) => collectTurma(undefined, n));
+
+  if (student?.turmaId) collectTurma(student.turmaId, student.turma);
+  if (user?.turmaId) collectTurma(user.turmaId, user.turma);
+  if (student?.turma && !student.turmaId) collectTurma(undefined, student.turma);
+  if (user?.turma && !user.turmaId) collectTurma(undefined, user.turma);
+
+  // Se tivermos a lista de turmas completas, mapeia nomes ↔ IDs
+  if (turmasList && turmasList.length > 0) {
+    turmasList.forEach((t) => {
+      const tIdStr = String(t.id);
+      if (turmaIdsSet.has(tIdStr)) {
+        if (t.nome) turmaNamesSet.add(t.nome);
+      } else if (t.nome && (turmaNamesSet.has(t.nome) || turmaNamesSet.has(t.nome.toUpperCase()))) {
+        turmaIdsSet.add(tIdStr);
+      }
+    });
+  }
+
+  const finalTurmaIds = Array.from(turmaIdsSet);
+  const finalTurmaNames = Array.from(turmaNamesSet);
+  const primaryTurmaName = finalTurmaNames[0] || student?.turma || user?.turma || '';
+  const primaryTurmaId = finalTurmaIds[0] || (student?.turmaId ? String(student.turmaId) : (user?.turmaId ? String(user.turmaId) : ''));
+
+  // 6. Dados Esportivos / Técnicos
+  const finalFaixa = student?.faixa || (student as any)?.graduacao || user?.faixa || 'Branca';
+  const finalGrau = (student as any)?.grau || student?.graus || '';
+  const finalIdade = typeof student?.idade === 'number' ? student.idade : 18;
+  const finalDataNascimento = student?.dataNascimento || user?.dataNascimento || '';
+  const finalGenero = student?.genero || user?.genero || '';
+  const finalProfId = student?.professorResponsavelId ?? user?.professorResponsavelId;
+  const finalProfNome = student?.professorResponsavelNome || user?.professorResponsavelNome || '';
+
+  return {
+    ...(student || {}),
+    id: canonicalId,
+    usuarioId: canonicalUsuarioId,
+    userId: canonicalUserId,
+    nome: canonicalNome,
+    email: canonicalEmail,
+    fotoPerfil: canonicalFotoPerfil,
+    cpf: canonicalCpf,
+    isCpfProvisorio: canonicalIsCpfProvisorio,
+    whatsapp: canonicalWhatsapp,
+    faixa: finalFaixa,
+    graduacao: finalFaixa,
+    graus: finalGrau,
+    grau: finalGrau,
+    idade: finalIdade,
+    dataNascimento: finalDataNascimento,
+    genero: finalGenero,
+    ativo: canonicalAtivo,
+    status: canonicalStatus,
+    tipo: 'aluno',
+    turma: primaryTurmaName,
+    turmaId: primaryTurmaId,
+    turmaIds: finalTurmaIds,
+    turmas: finalTurmaNames,
+    dataCadastro: canonicalDataCadastro,
+    dataInicioTreino: canonicalDataInicioTreino,
+    createdAt: canonicalCreatedAt,
+    professorResponsavelId: finalProfId,
+    professorResponsavelNome: finalProfNome,
+    checkins: Array.isArray(student?.checkins) ? student!.checkins : [],
+    pontosCompeticao: typeof student?.pontosCompeticao === 'number' ? student.pontosCompeticao : 0,
+    presencas: typeof student?.presencas === 'number' ? student.presencas : 0,
+    medalhasOuro: typeof student?.medalhasOuro === 'number' ? student.medalhasOuro : 0,
+    medalhasPrata: typeof student?.medalhasPrata === 'number' ? student.medalhasPrata : 0,
+    medalhasBronze: typeof student?.medalhasBronze === 'number' ? student.medalhasBronze : 0,
+    mediaGeral: typeof student?.mediaGeral === 'number' ? student.mediaGeral : 0,
+    notaAvaliacao: student?.notaAvaliacao !== undefined ? student.notaAvaliacao : null,
+    historicoGraduacoes: Array.isArray(student?.historicoGraduacoes) ? student!.historicoGraduacoes : [],
+    documentos: Array.isArray((student as any)?.documentos) ? (student as any)!.documentos : [],
+    contatoEmergenciaNome: student?.contatoEmergenciaNome || user?.contatoEmergenciaNome || '',
+    contatoEmergenciaTelefone: student?.contatoEmergenciaTelefone || user?.contatoEmergenciaTelefone || '',
+    responsavelNome: student?.responsavelNome || user?.responsavelNome || '',
+    responsavelCpf: student?.responsavelCpf || user?.responsavelCpf || '',
+    responsavelTelefone: student?.responsavelTelefone || user?.responsavelTelefone || '',
+    responsavelEmail: student?.responsavelEmail || user?.responsavelEmail || '',
+    endereco: student?.endereco || user?.endereco || '',
+    tipoSangue: student?.tipoSangue || user?.tipoSangue || '',
+    alergico: student?.alergico || user?.alergico || 'Nenhum',
+    observacoesMedicas: (student as any)?.observacoesMedicas || '',
+    academia: student?.academia || user?.academia || '',
+  } as Student;
+}
+
+/**
+ * 6. CONSTRUTOR CANÔNICO DA LISTA DE ALUNOS OPERACIONAIS (buildOperationalStudentsList)
+ *
+ * Gera a lista de alunos para a Gestão de Alunos, Relatórios, Dashboard e Carteirinhas:
+ * - Itera por todos os usuários em `usuarios` com users.tipo === 'aluno'
+ * - Auto-cura fichas ausentes ou dessincronizadas em `alunos`
+ * - Inclui alunos legados que não possuem usuário correspondente
+ * - Exclui estritamente quem mudou de cargo (professor, instrutor, admin) ou foi excluído de users
+ */
+export function buildOperationalStudentsList(
+  usuarios: User[] = [],
+  alunos: Student[] = [],
+  turmasList: ClassUnit[] = []
+): Student[] {
+  const result: Student[] = [];
+  const processedUserIds = new Set<string>();
+  const processedStudentIds = new Set<string>();
+  const processedCpfs = new Set<string>();
+
+  // 1. Processa todos os Users cujo tipo canônico é 'aluno'
+  if (Array.isArray(usuarios) && usuarios.length > 0) {
+    usuarios.forEach((u) => {
+      if (!u || u.tipo !== 'aluno') return;
+
+      // Status/Aprovação: Se for rejeitado ou inativo/desativado estrito, ignora
+      const uStatus = normalizeText(u.status);
+      if (uStatus === 'rejeitado' || uStatus === 'desativado' || uStatus === 'bloqueado' || (u as any).ativo === false) {
+        return;
+      }
+
+      // Localiza ficha de aluno existente
+      const matchingStudent = (alunos || []).find((s) => {
+        if (!s) return false;
+        if (s.usuarioId && areIdsEqual(s.usuarioId, u.id)) return true;
+        const sRaw = s as any;
+        if (sRaw.userId && (sRaw.userId === String(u.uid) || areIdsEqual(sRaw.userId, u.id))) return true;
+        if (s.id && areIdsEqual(s.id, u.id)) return true;
+        const sCpf = cleanCpfDigits(s.cpf);
+        const uCpf = cleanCpfDigits(u.cpf);
+        if (sCpf && uCpf && sCpf.length === 11 && sCpf === uCpf) return true;
+        const sEmail = s.email ? String(s.email).trim().toLowerCase() : '';
+        const uEmail = u.email ? String(u.email).trim().toLowerCase() : '';
+        if (sEmail && uEmail && sEmail.includes('@') && !sEmail.endsWith('@arena.com') && sEmail === uEmail) return true;
+        return false;
+      });
+
+      const opStudent = buildOperationalStudentView(u, matchingStudent, turmasList);
+      result.push(opStudent);
+
+      if (u.id !== undefined && u.id !== null) processedUserIds.add(String(u.id));
+      if (u.uid) processedUserIds.add(String(u.uid));
+      if (matchingStudent && matchingStudent.id !== undefined) processedStudentIds.add(String(matchingStudent.id));
+      const cpfNorm = cleanCpfDigits(u.cpf || matchingStudent?.cpf);
+      if (cpfNorm && cpfNorm.length === 11) processedCpfs.add(cpfNorm);
+    });
+  }
+
+  // 2. Inclui alunos que ainda não possuem usuário correspondente (legado / standalone)
+  if (Array.isArray(alunos) && alunos.length > 0) {
+    alunos.forEach((s) => {
+      if (!s) return;
+      const sIdStr = String(s.id);
+      const sUsuarioIdStr = s.usuarioId !== undefined && s.usuarioId !== null ? String(s.usuarioId) : '';
+      const sCpfNorm = cleanCpfDigits(s.cpf);
+
+      if (processedStudentIds.has(sIdStr)) return;
+      if (sUsuarioIdStr && processedUserIds.has(sUsuarioIdStr)) return;
+      if (sCpfNorm && sCpfNorm.length === 11) {
+        if (processedCpfs.has(sCpfNorm)) return;
+        processedCpfs.add(sCpfNorm);
+      }
+
+      // Se existir um User correspondente mas com outro tipo (ex: professor), NÃO inclui como aluno!
+      if (usuarios && usuarios.length > 0) {
+        const canonicalUser = findCanonicalUser(s, usuarios);
+        if (canonicalUser && canonicalUser.tipo !== 'aluno') {
+          return;
+        }
+      }
+
+      // Se a própria ficha tiver tipo !== 'aluno'
+      if (s.tipo && s.tipo !== 'aluno') {
+        return;
+      }
+
+      if (s.ativo === false) return;
+
+      const opStudent = buildOperationalStudentView(null, s, turmasList);
+      result.push(opStudent);
+      processedStudentIds.add(sIdStr);
+    });
+  }
+
+  return result;
 }

@@ -399,6 +399,95 @@ router.post('/login', async (req: Request, res: Response) => {
   }
 });
 
+// --- HELPER: SYNCHRONIZE USUARIO_TURMAS FOR MULTI-TURMA ARCHITECTURE ---
+export async function syncUsuarioTurmasServer(
+  userKeys: (string | number | undefined | null)[],
+  turmaIdsInput?: (string | number | undefined | null)[] | string,
+  turmaNamesInput?: (string | undefined | null)[] | string
+) {
+  if (!isDatabaseUrlConfigured) return;
+
+  const validUserKeys = Array.from(
+    new Set(
+      userKeys
+        .filter((k) => k !== null && k !== undefined && String(k).trim() !== '')
+        .map((k) => String(k).trim())
+    )
+  );
+  if (validUserKeys.length === 0) return;
+
+  // Resolve turmaIds
+  const resolvedTurmaIds = new Set<string>();
+
+  if (Array.isArray(turmaIdsInput)) {
+    turmaIdsInput.forEach((tid) => {
+      if (tid !== null && tid !== undefined && String(tid).trim() !== '') {
+        resolvedTurmaIds.add(String(tid).trim());
+      }
+    });
+  } else if (typeof turmaIdsInput === 'string' && turmaIdsInput.trim() !== '') {
+    resolvedTurmaIds.add(turmaIdsInput.trim());
+  }
+
+  // If turmaIds are not provided or need resolving from names
+  if (turmaNamesInput) {
+    try {
+      const allTurmas = await db.select().from(schema.turmas).catch(() => []);
+      const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
+      const nameList = Array.isArray(turmaNamesInput)
+        ? turmaNamesInput
+        : String(turmaNamesInput).split(',').map((s) => s.trim());
+
+      nameList.forEach((rawName) => {
+        if (!rawName) return;
+        const norm = rawName.trim().toLowerCase();
+        const matchedTurma = allTurmas.find(
+          (t) => (t.nome && t.nome.trim().toLowerCase() === norm) || t.id === rawName
+        );
+        if (matchedTurma) {
+          resolvedTurmaIds.add(String(matchedTurma.id));
+        } else {
+          const matchedSchedule = allSchedules.find(
+            (s) => (s.disciplina && s.disciplina.trim().toLowerCase() === norm) || s.id === rawName
+          );
+          if (matchedSchedule) {
+            resolvedTurmaIds.add(String(matchedSchedule.turmaId || matchedSchedule.id));
+          }
+        }
+      });
+    } catch (err) {
+      console.warn('[syncUsuarioTurmasServer] Error resolving turma names:', err);
+    }
+  }
+
+  const finalTurmaIds = Array.from(resolvedTurmaIds);
+
+  try {
+    // Delete existing links for these user keys
+    await db.delete(schema.usuarioTurmas).where(
+      inArray(schema.usuarioTurmas.usuarioId, validUserKeys)
+    ).catch(() => {});
+
+    // Insert new links
+    if (finalTurmaIds.length > 0) {
+      for (const uKey of validUserKeys) {
+        for (const tid of finalTurmaIds) {
+          await db
+            .insert(schema.usuarioTurmas)
+            .values({
+              usuarioId: uKey,
+              turmaId: tid,
+            })
+            .onConflictDoNothing()
+            .catch(() => {});
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[syncUsuarioTurmasServer] Error updating usuario_turmas:', err);
+  }
+}
+
 export const inMemoryRegisteredUsers: any[] = [];
 
 router.post('/register', async (req: Request, res: Response) => {
@@ -482,6 +571,13 @@ router.post('/register', async (req: Request, res: Response) => {
     // Generate unique UIDs for new users to avoid primary key collisions with existing IDs
     const baseUid = (newUser.uid && String(newUser.uid).startsWith('usr-')) ? String(newUser.uid) : `usr-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
 
+    const regTurmaIds = Array.isArray(newUser.turmaIds)
+      ? newUser.turmaIds.map((t: any) => String(t))
+      : (Array.isArray(student?.turmaIds) ? student.turmaIds.map((t: any) => String(t)) : (newUser.turmaId ? [String(newUser.turmaId)] : (student?.turmaId ? [String(student.turmaId)] : [])));
+    const regTurmaNames = Array.isArray(newUser.turmas)
+      ? newUser.turmas.map((t: any) => String(t))
+      : (Array.isArray(student?.turmas) ? student.turmas.map((t: any) => String(t)) : (newUser.turma ? [String(newUser.turma)] : (student?.turma ? [String(student.turma)] : [])));
+
     const safeUserToInsert = {
       ...newUser,
       uid: baseUid,
@@ -490,6 +586,10 @@ router.post('/register', async (req: Request, res: Response) => {
       tipo: role,
       aprovado: false,
       status: 'pendente',
+      turmaIds: regTurmaIds,
+      turmas: regTurmaNames,
+      ...(regTurmaNames.length > 0 && !newUser.turma ? { turma: regTurmaNames.join(', ') } : {}),
+      ...(regTurmaIds.length > 0 && !newUser.turmaId ? { turmaId: regTurmaIds[0] } : {}),
     };
 
     if (isDatabaseUrlConfigured) {
@@ -515,6 +615,7 @@ router.post('/register', async (req: Request, res: Response) => {
             },
           });
 
+        let sId = baseUid;
         if (student || role === 'aluno') {
           const studentPayload = student ? {
             ...newUser,
@@ -525,6 +626,10 @@ router.post('/register', async (req: Request, res: Response) => {
             status: 'pendente',
             aprovado: false,
             ativo: false,
+            turmaIds: regTurmaIds,
+            turmas: regTurmaNames,
+            ...(regTurmaNames.length > 0 && !student.turma ? { turma: regTurmaNames.join(', ') } : {}),
+            ...(regTurmaIds.length > 0 && !student.turmaId ? { turmaId: regTurmaIds[0] } : {}),
           } : {
             ...newUser,
             id: String(newUser.id && String(newUser.id).startsWith('aluno-') ? newUser.id : `aluno-${Date.now()}-${Math.floor(Math.random() * 1000000)}`),
@@ -536,9 +641,13 @@ router.post('/register', async (req: Request, res: Response) => {
             status: 'pendente',
             aprovado: false,
             ativo: false,
+            turmaIds: regTurmaIds,
+            turmas: regTurmaNames,
+            ...(regTurmaNames.length > 0 && !newUser.turma ? { turma: regTurmaNames.join(', ') } : {}),
+            ...(regTurmaIds.length > 0 && !newUser.turmaId ? { turmaId: regTurmaIds[0] } : {}),
           };
 
-          const sId = String(studentPayload.id || baseUid);
+          sId = String(studentPayload.id || baseUid);
           await db.insert(schema.alunos)
             .values({
               id: sId,
@@ -569,6 +678,9 @@ router.post('/register', async (req: Request, res: Response) => {
               },
             });
         }
+
+        // Synchronize usuario_turmas
+        await syncUsuarioTurmasServer([baseUid, sId], regTurmaIds, regTurmaNames);
       } catch (dbErr: any) {
         console.error('[CloudSQL Register DB Error]:', {
           message: dbErr?.message,
@@ -823,6 +935,13 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       ? String(incomingSenha).trim()
       : (existingSenha ? String(existingSenha).trim() : undefined);
 
+    const userTurmaIds = Array.isArray(user.turmaIds)
+      ? user.turmaIds.map((t: any) => String(t))
+      : (Array.isArray(existingRawUser.turmaIds) ? existingRawUser.turmaIds.map((t: any) => String(t)) : (user.turmaId ? [String(user.turmaId)] : (existingRawUser.turmaId ? [String(existingRawUser.turmaId)] : [])));
+    const userTurmaNames = Array.isArray(user.turmas)
+      ? user.turmas.map((t: any) => String(t))
+      : (Array.isArray(existingRawUser.turmas) ? existingRawUser.turmas.map((t: any) => String(t)) : (user.turma ? [String(user.turma)] : (existingRawUser.turma ? [String(existingRawUser.turma)] : [])));
+
     const updatedRawUser = typeof user === 'object' ? {
       ...existingRawUser,
       ...user,
@@ -830,6 +949,10 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       ...(targetDbId !== undefined ? { id: targetDbId, rawId: targetDbId } : {}),
       aprovado: isApproved,
       status: userStatus,
+      turmaIds: userTurmaIds,
+      turmas: userTurmaNames,
+      ...(userTurmaNames.length > 0 && !user.turma ? { turma: userTurmaNames.join(', ') } : {}),
+      ...(userTurmaIds.length > 0 && !user.turmaId ? { turmaId: userTurmaIds[0] } : {}),
       ...(finalSenha ? { senha: finalSenha } : {}),
     } : user;
 
@@ -1168,8 +1291,10 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             telefone: user.whatsapp || user.telefone || prevRawStudent.telefone || null,
             faixa: user.faixa || prevRawStudent.faixa || 'Branca',
             graduacao: user.faixa || prevRawStudent.graduacao || prevRawStudent.faixa || 'Branca',
-            turma: user.turma !== undefined ? user.turma : (prevRawStudent.turma || ''),
-            turmaId: user.turmaId !== undefined ? (user.turmaId ? String(user.turmaId) : '') : (prevRawStudent.turmaId || ''),
+            turma: userTurmaNames.length > 0 ? userTurmaNames.join(', ') : (user.turma !== undefined ? user.turma : (prevRawStudent.turma || '')),
+            turmaId: userTurmaIds.length > 0 ? userTurmaIds[0] : (user.turmaId !== undefined ? (user.turmaId ? String(user.turmaId) : '') : (prevRawStudent.turmaId || '')),
+            turmaIds: userTurmaIds,
+            turmas: userTurmaNames,
             dataInicioTreino: user.dataInicioTreino || prevRawStudent.dataInicioTreino || user.dataCadastro || prevRawStudent.dataCadastro || new Date().toISOString().split('T')[0],
             dataCadastro: user.dataCadastro || prevRawStudent.dataCadastro || new Date().toISOString().split('T')[0],
             professorResponsavelId: user.professorResponsavelId !== undefined ? user.professorResponsavelId : prevRawStudent.professorResponsavelId,
@@ -1229,6 +1354,13 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
               })
               .catch((err) => console.warn('[CloudSQL Alunos Sync Insert Warning]:', err));
           }
+
+          // Synchronize usuario_turmas
+          await syncUsuarioTurmasServer(
+            [targetUid, incomingUid, incomingId, studentUserId, studentDbId, existingStudent?.id].filter(Boolean),
+            userTurmaIds,
+            userTurmaNames
+          );
         } else {
           // Se perfil alterado para outro (ex: instrutor, professor, admin), atualizar tipo na ficha para consistência
           const existingStudentRows = await db.select()
@@ -1516,6 +1648,16 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
           deletedCount.users = deleted.length;
         }
 
+        // 5.3b Usuario Turmas
+        const usuarioTurmasDeleteConds: any[] = [];
+        canonicalUserIds.forEach((id) => usuarioTurmasDeleteConds.push(eq(schema.usuarioTurmas.usuarioId, String(id))));
+        canonicalUserUids.forEach((u) => usuarioTurmasDeleteConds.push(eq(schema.usuarioTurmas.usuarioId, u)));
+        canonicalStudentIds.forEach((sid) => usuarioTurmasDeleteConds.push(eq(schema.usuarioTurmas.usuarioId, sid)));
+
+        if (usuarioTurmasDeleteConds.length > 0) {
+          await tx.delete(schema.usuarioTurmas).where(or(...usuarioTurmasDeleteConds)).catch(() => {});
+        }
+
         // 5.4 Auditoria
         try {
           await tx.insert(schema.auditLogs).values({
@@ -1656,12 +1798,23 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       ? String(incomingStudentSenha).trim()
       : (existingStudentSenha ? String(existingStudentSenha).trim() : undefined);
 
+    const studentTurmaIds = Array.isArray(a.turmaIds)
+      ? a.turmaIds.map((t: any) => String(t))
+      : (Array.isArray(existingRawStudent.turmaIds) ? existingRawStudent.turmaIds.map((t: any) => String(t)) : (a.turmaId ? [String(a.turmaId)] : (existingRawStudent.turmaId ? [String(existingRawStudent.turmaId)] : [])));
+    const studentTurmaNames = Array.isArray(a.turmas)
+      ? a.turmas.map((t: any) => String(t))
+      : (Array.isArray(existingRawStudent.turmas) ? existingRawStudent.turmas.map((t: any) => String(t)) : (a.turma ? [String(a.turma)] : (existingRawStudent.turma ? [String(existingRawStudent.turma)] : [])));
+
     const updatedRawStudent = typeof a === 'object' ? {
       ...existingRawStudent,
       ...a,
       cpf: cleanCpf || a.cpf,
       ativo: isActive,
       status: studentStatus,
+      turmaIds: studentTurmaIds,
+      turmas: studentTurmaNames,
+      ...(studentTurmaNames.length > 0 && !a.turma ? { turma: studentTurmaNames.join(', ') } : {}),
+      ...(studentTurmaIds.length > 0 && !a.turmaId ? { turmaId: studentTurmaIds[0] } : {}),
       ...(finalStudentSenha ? { senha: finalStudentSenha } : {}),
     } : a;
 
@@ -1911,8 +2064,10 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
               email: a.email || currentRawUser.email || uMatch.email,
               whatsapp: a.telefone || a.whatsapp || currentRawUser.whatsapp,
               faixa: a.faixa || currentRawUser.faixa,
-              turma: a.turma !== undefined ? a.turma : currentRawUser.turma,
-              turmaId: a.turmaId !== undefined ? a.turmaId : currentRawUser.turmaId,
+              turma: studentTurmaNames.length > 0 ? studentTurmaNames.join(', ') : (a.turma !== undefined ? a.turma : currentRawUser.turma),
+              turmaId: studentTurmaIds.length > 0 ? studentTurmaIds[0] : (a.turmaId !== undefined ? a.turmaId : currentRawUser.turmaId),
+              turmaIds: studentTurmaIds,
+              turmas: studentTurmaNames,
               dataInicioTreino: a.dataInicioTreino || currentRawUser.dataInicioTreino,
               professorResponsavelId: a.professorResponsavelId !== undefined ? a.professorResponsavelId : currentRawUser.professorResponsavelId,
               professorResponsavelNome: a.professorResponsavelNome || currentRawUser.professorResponsavelNome,
@@ -1937,6 +2092,18 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
               .catch(() => {});
           }
         }
+
+        // Synchronize usuario_turmas with all matching keys
+        const userSyncKeys = [
+          id,
+          a.id,
+          a.userId,
+          a.usuarioId,
+          ...userMatches.map((u) => u.uid),
+          ...userMatches.map((u) => String(u.id)),
+        ].filter(Boolean);
+
+        await syncUsuarioTurmasServer(userSyncKeys, studentTurmaIds, studentTurmaNames);
       } catch (userSyncErr) {
         console.warn('Non-blocking user sync from student save error:', userSyncErr);
       }
@@ -7736,6 +7903,7 @@ const handleDeleteSchedule = async (req: AuthRequest, res: Response) => {
 
       await db.delete(schema.trainingSchedules).where(eq(schema.trainingSchedules.id, idStr));
       await db.delete(schema.turmas).where(eq(schema.turmas.id, idStr));
+      await db.delete(schema.usuarioTurmas).where(eq(schema.usuarioTurmas.turmaId, idStr)).catch(() => {});
     }
     res.json({ success: true, id: idStr });
   } catch (error) {
@@ -7886,6 +8054,7 @@ const handleDeleteTurma = async (req: AuthRequest, res: Response) => {
 
       await db.delete(schema.turmas).where(eq(schema.turmas.id, idStr));
       await db.delete(schema.trainingSchedules).where(eq(schema.trainingSchedules.id, idStr));
+      await db.delete(schema.usuarioTurmas).where(eq(schema.usuarioTurmas.turmaId, idStr)).catch(() => {});
     }
     res.json({ success: true, id: idStr });
   } catch (error) {
@@ -7894,6 +8063,94 @@ const handleDeleteTurma = async (req: AuthRequest, res: Response) => {
 };
 
 router.delete(['/turmas/delete', '/turmas/:id'], requireAdmin, handleDeleteTurma);
+
+// --- USUARIO_TURMAS ENDPOINTS (N:M MULTI-TURMAS) ---
+
+router.get(['/usuario-turmas', '/usuario_turmas'], async (req: Request, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      const list = await db.select().from(schema.usuarioTurmas);
+      return res.json({ success: true, usuarioTurmas: list });
+    }
+    return res.json({ success: true, usuarioTurmas: [] });
+  } catch (error) {
+    return res.status(500).json({
+      error: 'Failed to fetch usuario_turmas',
+      details: error instanceof Error ? error.message : String(error),
+    });
+  }
+});
+
+router.post(['/usuario-turmas/sync', '/usuario_turmas/sync'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { usuarioId, turmaIds, turmas } = req.body;
+    if (!usuarioId) {
+      return res.status(400).json({ error: 'usuarioId is required' });
+    }
+    await syncUsuarioTurmasServer([usuarioId], turmaIds, turmas);
+    return res.json({ success: true, message: 'Usuario turmas synchronized successfully' });
+  } catch (error) {
+    return res.status(500).json({
+      error: 'Failed to sync usuario_turmas',
+      details: error instanceof Error ? error.message : String(error),
+    });
+  }
+});
+
+router.post(['/usuario-turmas/save', '/usuario_turmas/save'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { usuarioId, turmaId } = req.body;
+    if (!usuarioId || !turmaId) {
+      return res.status(400).json({ error: 'usuarioId and turmaId are required' });
+    }
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.usuarioTurmas)
+        .values({
+          usuarioId: String(usuarioId).trim(),
+          turmaId: String(turmaId).trim(),
+        })
+        .onConflictDoNothing();
+    }
+    return res.json({ success: true, message: 'Usuario turma relation created' });
+  } catch (error) {
+    return res.status(500).json({
+      error: 'Failed to save usuario_turma relation',
+      details: error instanceof Error ? error.message : String(error),
+    });
+  }
+});
+
+router.delete(['/usuario-turmas/delete', '/usuario_turmas/delete', '/usuario-turmas/:id', '/usuario_turmas/:id'], requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const usuarioId = req.body?.usuarioId || req.query?.usuarioId;
+    const turmaId = req.body?.turmaId || req.query?.turmaId;
+    const paramId = req.params?.id;
+
+    if (isDatabaseUrlConfigured) {
+      if (usuarioId && turmaId) {
+        await db.delete(schema.usuarioTurmas).where(
+          and(
+            eq(schema.usuarioTurmas.usuarioId, String(usuarioId).trim()),
+            eq(schema.usuarioTurmas.turmaId, String(turmaId).trim())
+          )
+        );
+      } else if (paramId) {
+        await db.delete(schema.usuarioTurmas).where(
+          or(
+            eq(schema.usuarioTurmas.usuarioId, String(paramId).trim()),
+            eq(schema.usuarioTurmas.turmaId, String(paramId).trim())
+          )
+        );
+      }
+    }
+    return res.json({ success: true, message: 'Usuario turma deleted' });
+  } catch (error) {
+    return res.status(500).json({
+      error: 'Failed to delete usuario_turma relation',
+      details: error instanceof Error ? error.message : String(error),
+    });
+  }
+});
 
 // --- NOTIFICAÇÕES (NOTIFICATIONS) ENDPOINTS WITH STRICT AUTHORIZATION ---
 

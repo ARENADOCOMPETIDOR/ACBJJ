@@ -402,18 +402,15 @@ export function calculateManagementIntelligence(params: {
   const getStudentCreationDate = (s: Student): string => {
     const isInvalidOrOldMock = (d?: string) => !d || d.startsWith('2025-01-01') || d.startsWith('2020-') || d.length < 8;
 
-    // 1. Check direct student properties - prioritize dataInicioTreino as configured by manager
-    if (s.dataInicioTreino && !isInvalidOrOldMock(s.dataInicioTreino)) {
-      return s.dataInicioTreino.slice(0, 10);
-    }
+    // 1. Check direct student properties - prioritize dataCadastro / createdAt over training start date
     if (s.dataCadastro && !isInvalidOrOldMock(s.dataCadastro)) {
       return s.dataCadastro.slice(0, 10);
     }
-    if (s.dataAprovacao && !isInvalidOrOldMock(s.dataAprovacao)) {
-      return s.dataAprovacao.slice(0, 10);
-    }
     if (s.createdAt && !isInvalidOrOldMock(s.createdAt)) {
       return s.createdAt.slice(0, 10);
+    }
+    if (s.dataAprovacao && !isInvalidOrOldMock(s.dataAprovacao)) {
+      return s.dataAprovacao.slice(0, 10);
     }
 
     // 2. Cross-reference with User if available
@@ -425,15 +422,20 @@ export function calculateManagementIntelligence(params: {
         (s.email && user.email && s.email.toLowerCase().trim() === user.email.toLowerCase().trim())
       );
       if (u) {
-        if ((u as any).dataInicioTreino && !isInvalidOrOldMock((u as any).dataInicioTreino)) return (u as any).dataInicioTreino.slice(0, 10);
         if (u.dataCadastro && !isInvalidOrOldMock(u.dataCadastro)) return u.dataCadastro.slice(0, 10);
+        if (u.createdAt && !isInvalidOrOldMock(u.createdAt)) return u.createdAt.slice(0, 10);
         if (u.dataAprovacao && !isInvalidOrOldMock(u.dataAprovacao)) return u.dataAprovacao.slice(0, 10);
         if (u.dataInscricao && !isInvalidOrOldMock(u.dataInscricao)) return u.dataInscricao.slice(0, 10);
-        if (u.createdAt && !isInvalidOrOldMock(u.createdAt)) return u.createdAt.slice(0, 10);
+        if ((u as any).dataInicioTreino && !isInvalidOrOldMock((u as any).dataInicioTreino)) return (u as any).dataInicioTreino.slice(0, 10);
       }
     }
 
-    // 3. If student has checkins recorded, use the date of the earliest check-in
+    // 3. Fallback to dataInicioTreino if registration date was not registered
+    if (s.dataInicioTreino && !isInvalidOrOldMock(s.dataInicioTreino)) {
+      return s.dataInicioTreino.slice(0, 10);
+    }
+
+    // 4. If student has checkins recorded, use the date of the earliest check-in
     if (Array.isArray(s.checkins) && s.checkins.length > 0) {
       const sorted = [...s.checkins].filter((d) => Boolean(d) && !isInvalidOrOldMock(d)).sort();
       if (sorted[0]) return sorted[0].slice(0, 10);
@@ -446,7 +448,7 @@ export function calculateManagementIntelligence(params: {
       if (sorted[0]) return sorted[0];
     }
 
-    // 4. Default to todayStr so recent registrations without historical dates count in the current cycle
+    // 5. Default to todayStr so recent registrations without historical dates count in the current cycle
     return todayStr;
   };
 
