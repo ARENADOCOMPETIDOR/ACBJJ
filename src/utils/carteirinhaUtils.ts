@@ -3,6 +3,11 @@ import { INITIAL_USERS, INITIAL_STUDENTS } from '../data';
 import { getAuthHeaders } from './authHeaders';
 import { getSaoPauloDateInfo } from './scheduleUtils';
 import { formatProfessorDisplayName } from './professorUtils';
+import {
+  purgeAllBloatedStorageKeys,
+  getLightweightUsersCache,
+  getLightweightAlunosCache,
+} from './storageCache';
 
 export const DEFAULT_CARTEIRINHA_CONFIG: CarteirinhaConfig = {
   corPrincipal: '#0f0f0f',
@@ -114,30 +119,7 @@ export function cleanCredentialForStorage(cred: CarteirinhaCredential): Carteiri
 }
 
 export function purgeExcessStorage(): void {
-  if (typeof localStorage === 'undefined') return;
-  const legacyBloatedKeys = [
-    'arena_carteirinha_credentials',
-    'arena_carteirinha_usuarios',
-    'arena_carteirinha_auth_logs',
-    'arena_usuarios',
-    'arena_alunos',
-    'arena_professores',
-    'arena_presencas',
-    'arena_checkinsConfirmados',
-    'arena_student_documents',
-    'arena_publicidades',
-    'arena_carousel',
-    'arena_logo',
-    'usuarios',
-    'alunos',
-    'turmas',
-    'trainingSchedules',
-  ];
-  for (const key of legacyBloatedKeys) {
-    try {
-      localStorage.removeItem(key);
-    } catch {}
-  }
+  purgeAllBloatedStorageKeys();
 }
 
 function safeGetItem(key: string): string | null {
@@ -1368,23 +1350,17 @@ export function getUserCarteirinhaData(holderKey: number | string, canonicalEnti
   const directExisting = map[rawKey] || map[`user-${cleanId}`] || map[`student-${cleanId}`] || map[cleanId];
 
   // Resolve canonicalEntity if not passed
-  let entity = canonicalEntity;
-  if (!entity && typeof localStorage !== 'undefined') {
+  let entity: any = canonicalEntity;
+  if (!entity) {
     try {
-      const storedUsers = localStorage.getItem('arena_users') || localStorage.getItem('arena_usuarios_master');
-      if (storedUsers) {
-        const uList = JSON.parse(storedUsers);
-        if (Array.isArray(uList)) {
-          entity = uList.find((u: any) => String(u.id) === cleanId || u.uid === cleanId || String(u.id) === rawKey);
-        }
+      const uList = getLightweightUsersCache();
+      if (uList && Array.isArray(uList)) {
+        entity = uList.find((u: any) => String(u.id) === cleanId || u.uid === cleanId || String(u.id) === rawKey);
       }
       if (!entity) {
-        const storedAlunos = localStorage.getItem('arena_alunos') || localStorage.getItem('arena_alunos_master');
-        if (storedAlunos) {
-          const aList = JSON.parse(storedAlunos);
-          if (Array.isArray(aList)) {
-            entity = aList.find((a: any) => String(a.id) === cleanId || String(a.id) === rawKey);
-          }
+        const aList = getLightweightAlunosCache();
+        if (aList && Array.isArray(aList)) {
+          entity = aList.find((a: any) => String(a.id) === cleanId || String(a.id) === rawKey);
         }
       }
     } catch {}

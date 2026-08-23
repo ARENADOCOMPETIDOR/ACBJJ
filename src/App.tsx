@@ -96,6 +96,15 @@ import FilaTarefasPane from './components/FilaTarefasPane';
 import CalendarioCompletoPane from './components/CalendarioCompletoPane';
 import GamificacaoPane from './components/GamificacaoPane';
 import { getCarteirinhaConfig, getUserCarteirinhaData, removeCarteirinhaFromLocalCache, updateUserCarteirinhaStatus, getOrCreateUserCredential, saveSingleCredentialCloudSQL } from './utils/carteirinhaUtils';
+import {
+  persistLightweightUsersCache,
+  persistLightweightAlunosCache,
+  persistLightweightProfessoresCache,
+  getLightweightUsersCache,
+  getLightweightAlunosCache,
+  getLightweightProfessoresCache,
+  purgeAllBloatedStorageKeys,
+} from './utils/storageCache';
 import { isAlunoOperacional } from './utils/operationalEligibility';
 import { getSaoPauloDateInfo } from './utils/scheduleUtils';
 import { isStrictAdmin, isPendingRequestAssignedToProfessor } from './utils/authorizationUtils';
@@ -211,60 +220,7 @@ export function getStoredSessionUser(): SessionUser | null {
 export function cleanupLegacyStorageCache(): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
-    const HEAVY_KEYS = [
-      'arena_carteirinha_credentials',
-      'arena_carteirinha_usuarios',
-      'arena_carteirinha_auth_logs',
-      'arena_usuarios',
-      'arena_alunos',
-      'arena_professores',
-      'arena_carousel',
-      'arena_publicidades',
-      'arena_noticias',
-      'arena_videos',
-      'arena_live_streams',
-      'arena_provas',
-      'arena_certificados',
-      'arena_student_documents',
-      'arena_contratos_oficiais',
-      'arena_contrato_aceites',
-      'arena_audit_logs',
-      'arena_health_records',
-      'arena_anti_evasion_alerts',
-      'arena_timeline_events',
-      'arena_teacher_ai_analyses',
-      'arena_student_goals',
-      'arena_student_achievements',
-      'arena_crm_interactions',
-      'arena_digital_contracts',
-      'arena_user_digital_documents',
-      'arena_backup_records',
-      'arena_mensalidades',
-      'arena_campanhas',
-      'arena_message_templates',
-      'arena_registros_renovacao',
-      'arena_registros_retencao',
-      'arena_aulas_experimentais',
-      'arena_confronto_inscricoes',
-      'arena_confronto_campeonatos',
-      'arena_checkinsPendentes',
-      'arena_checkinsConfirmados',
-      'arena_professorCheckins',
-      'usuarios',
-      'alunos',
-      'professores',
-      'contratosOficiais',
-      'contratoAceites',
-      'publicidades',
-      'carouselFotos',
-      'studentDocuments',
-    ];
-
-    for (const key of HEAVY_KEYS) {
-      try {
-        localStorage.removeItem(key);
-      } catch (e) {}
-    }
+    purgeAllBloatedStorageKeys();
 
     // Sanitize arena_session if it already contains legacy base64 or bloated fields
     try {
@@ -944,7 +900,8 @@ export default function App() {
 
   // --- CORE STORAGE LOADING ---
   const [usuarios, setUsuarios] = useState<User[]>(() => {
-    let list: User[] = safeStorageParse('arena_usuarios', INITIAL_USERS);
+    const cached = getLightweightUsersCache();
+    let list: User[] = (cached && cached.length > 0) ? (cached as any) : INITIAL_USERS;
     if (!Array.isArray(list) || list.length === 0) list = INITIAL_USERS;
 
     const isUriOrAdmin = (u: User) => {
@@ -998,29 +955,31 @@ export default function App() {
       });
     }
 
-    const rawAlunos = safeStorageParse<Student[]>('arena_alunos', INITIAL_STUDENTS);
+    const rawAlunos = (getLightweightAlunosCache() as any) || INITIAL_STUDENTS;
     return cleanList.map((u) => ensureUserSchema(u, rawAlunos, []));
   });
 
   const [alunos, setAlunos] = useState<Student[]>(() => {
-    const raw = safeStorageParse('arena_alunos', INITIAL_STUDENTS);
+    const cached = getLightweightAlunosCache();
+    const raw = (cached && cached.length > 0) ? (cached as any) : INITIAL_STUDENTS;
     if (!Array.isArray(raw)) return INITIAL_STUDENTS;
-    const rawUsers = safeStorageParse<User[]>('arena_usuarios', INITIAL_USERS);
+    const rawUsers = (getLightweightUsersCache() as any) || INITIAL_USERS;
     return raw
-      .filter((a) => {
+      .filter((a: any) => {
         const isUriOrAdmin =
           (a.nome && (a.nome.toUpperCase().includes('URI CRUZ') || a.nome.toUpperCase().includes('YURI CRUZ') || a.nome.toUpperCase().includes('ADMINISTRADOR'))) ||
           (a.email && (a.email.includes('admin') || a.email.includes('uricruz') || a.email.includes('yuricruz') || a.email.includes('acbjj')));
         return !isUriOrAdmin;
       })
-      .map((a) => ensureStudentSchema(a, rawUsers));
+      .map((a: any) => ensureStudentSchema(a, rawUsers));
   });
 
   const [professores, setProfessores] = useState<Professor[]>(() => {
-    const raw = safeStorageParse('arena_professores', INITIAL_PROFESSORS);
+    const cached = getLightweightProfessoresCache();
+    const raw = (cached && cached.length > 0) ? (cached as any) : INITIAL_PROFESSORS;
     if (!Array.isArray(raw)) return INITIAL_PROFESSORS;
-    const rawUsers = safeStorageParse<User[]>('arena_usuarios', INITIAL_USERS);
-    return raw.map((p) => ensureProfessorSchema(p, rawUsers));
+    const rawUsers = (getLightweightUsersCache() as any) || INITIAL_USERS;
+    return raw.map((p: any) => ensureProfessorSchema(p, rawUsers));
   });
 
   const usuariosRef = useRef(usuarios);
@@ -2331,11 +2290,7 @@ export default function App() {
       }
 
       if (modified) {
-        try {
-          localStorage.setItem('arena_alunos', JSON.stringify(nextAlunos));
-        } catch (e) {
-          console.warn('Erro ao salvar arena_alunos no localStorage:', e);
-        }
+        persistLightweightAlunosCache(nextAlunos);
         return nextAlunos;
       }
       return prevAlunos;
@@ -3323,9 +3278,9 @@ export default function App() {
       setAlunos(nextAlunos);
       setUsuarios(nextUsers);
 
-      // Update local storage caches
-      try { localStorage.setItem('arena_alunos', JSON.stringify(nextAlunos)); } catch {}
-      try { localStorage.setItem('arena_usuarios', JSON.stringify(nextUsers)); } catch {}
+      // Update local storage caches with lightweight DTOs
+      persistLightweightAlunosCache(nextAlunos);
+      persistLightweightUsersCache(nextUsers);
 
       // Purge carteirinha from local cache
       removeCarteirinhaFromLocalCache(linkedUser?.id || student.usuarioId, student.id, studentCpfClean);
@@ -3433,11 +3388,7 @@ export default function App() {
         }
         return aluno;
       });
-      try {
-        localStorage.setItem('arena_alunos', JSON.stringify(next));
-      } catch (e) {
-        console.warn('Erro ao salvar arena_alunos no localStorage:', e);
-      }
+      persistLightweightAlunosCache(next);
       return next;
     });
 
@@ -3487,11 +3438,7 @@ export default function App() {
           }
           return u;
         });
-        try {
-          localStorage.setItem('arena_users', JSON.stringify(next));
-        } catch (e) {
-          console.warn('Erro ao salvar arena_users no localStorage:', e);
-        }
+        persistLightweightUsersCache(next);
         return next;
       });
     } else {
@@ -3520,11 +3467,17 @@ export default function App() {
         professorResponsavelNome: resolvedProfNome,
       };
 
-      setAlunos((prev) =>
-        prev.map((a) => (Number(a.id) === Number(id) ? { ...a, usuarioId: newUserId } : a))
-      );
+      setAlunos((prev) => {
+        const nextAlunos = prev.map((a) => (Number(a.id) === Number(id) ? { ...a, usuarioId: newUserId } : a));
+        persistLightweightAlunosCache(nextAlunos);
+        return nextAlunos;
+      });
 
-      setUsuarios((prev) => [...prev, newUser]);
+      setUsuarios((prev) => {
+        const nextUsers = [...prev, newUser];
+        persistLightweightUsersCache(nextUsers);
+        return nextUsers;
+      });
 
       fetch('/api/cloudsql/users/save', {
         method: 'POST',
@@ -3570,11 +3523,7 @@ export default function App() {
         next = next.filter((p) => Number(p.id) !== Number(id) && (matchedUserId ? Number(p.id) !== Number(matchedUserId) : true));
       }
 
-      try {
-        localStorage.setItem('arena_professores', JSON.stringify(next));
-      } catch (e) {
-        console.warn('Erro ao salvar arena_professores no localStorage:', e);
-      }
+      persistLightweightProfessoresCache(next);
       return next;
     });
 
@@ -3686,11 +3635,7 @@ export default function App() {
         }
         return u;
       });
-      try {
-        localStorage.setItem('arena_users', JSON.stringify(next));
-      } catch (e) {
-        console.warn('Erro ao salvar arena_users no localStorage:', e);
-      }
+      persistLightweightUsersCache(next);
       return next;
     });
 
@@ -3801,11 +3746,7 @@ export default function App() {
         }
       }
 
-      try {
-        localStorage.setItem('arena_alunos', JSON.stringify(next));
-      } catch (err) {
-        console.warn('Erro ao salvar arena_alunos no localStorage:', err);
-      }
+      persistLightweightAlunosCache(next);
       return next;
     });
 
@@ -3846,11 +3787,7 @@ export default function App() {
         next = next.filter((p) => Number(p.id) !== Number(id) && (oldEmailClean ? p.email?.toLowerCase().trim() !== oldEmailClean : true));
       }
 
-      try {
-        localStorage.setItem('arena_professores', JSON.stringify(next));
-      } catch (err) {
-        console.warn('Erro ao salvar arena_professores no localStorage:', err);
-      }
+      persistLightweightProfessoresCache(next);
       return next;
     });
 

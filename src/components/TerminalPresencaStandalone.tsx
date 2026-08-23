@@ -40,6 +40,12 @@ import { getAuthHeaders } from '../utils/authHeaders';
 import { getContractLogoConfig } from '../utils/contractLogoUtils';
 import { getSaoPauloDateInfo, getStudentClassesForToday, validateStudentCheckinWindow, validateProfessorCheckinWindow } from '../utils/scheduleUtils';
 import {
+  persistLightweightUsersCache,
+  persistLightweightAlunosCache,
+  getLightweightUsersCache,
+  getLightweightAlunosCache,
+} from '../utils/storageCache';
+import {
   TerminalLayoutConfig,
   getTerminalLayoutFromLocalStorage,
   fetchTerminalLayoutFromApi,
@@ -243,19 +249,15 @@ export default function TerminalPresencaStandalone({
 
   const [localUsuarios, setLocalUsuarios] = useState<UserType[]>(() => {
     if (usuarios && usuarios.length > 0) return usuarios;
-    try {
-      const saved = localStorage.getItem('usuarios');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
+    const cached = getLightweightUsersCache();
+    if (cached && cached.length > 0) return cached as any;
     return [];
   });
 
   const [localAlunos, setLocalAlunos] = useState<Student[]>(() => {
     if (alunos && alunos.length > 0) return alunos;
-    try {
-      const saved = localStorage.getItem('alunos');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
+    const cached = getLightweightAlunosCache();
+    if (cached && cached.length > 0) return cached as any;
     return [];
   });
 
@@ -657,17 +659,13 @@ export default function TerminalPresencaStandalone({
           // 5. Update usuarios
           if (Array.isArray(data.usuarios) && data.usuarios.length > 0) {
             setLocalUsuarios(data.usuarios);
-            try {
-              localStorage.setItem('usuarios', JSON.stringify(data.usuarios));
-            } catch (e) {}
+            persistLightweightUsersCache(data.usuarios);
           }
 
           // 6. Update alunos
           if (Array.isArray(data.alunos) && data.alunos.length > 0) {
             setLocalAlunos(data.alunos);
-            try {
-              localStorage.setItem('alunos', JSON.stringify(data.alunos));
-            } catch (e) {}
+            persistLightweightAlunosCache(data.alunos);
           }
 
           // 7. Update turmas
