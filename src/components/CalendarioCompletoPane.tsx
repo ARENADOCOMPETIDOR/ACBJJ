@@ -35,6 +35,7 @@ import {
   Campeonato
 } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { getStudentAssignedTurmas, isAlunoOperacional, cleanCpfDigits, normalizeText } from '../utils/operationalEligibility';
 
 interface CalendarioCompletoPaneProps {
   currentUser: UserType;
@@ -62,7 +63,7 @@ const DIAS_SEMANA_MAP: Record<number, string> = {
   6: 'Sábado',
 };
 
-const CATEGORIAS_EVENTOS: { key: TipoEventoCalendario | 'todos'; label: string; color: string }[] = [
+const CATEGORIAS_EVENTOS_STAFF: { key: TipoEventoCalendario | 'todos'; label: string; color: string }[] = [
   { key: 'todos', label: 'Todos os Eventos', color: 'neutral' },
   { key: 'aula_regular', label: 'Treinos & Turmas', color: 'emerald' },
   { key: 'aula_experimental', label: 'Aulas Experimentais', color: 'amber' },
@@ -71,6 +72,15 @@ const CATEGORIAS_EVENTOS: { key: TipoEventoCalendario | 'todos'; label: string; 
   { key: 'prova_avaliacao', label: 'Avaliações & Provas', color: 'purple' },
   { key: 'campeonato', label: 'Campeonatos', color: 'orange' },
   { key: 'seminario', label: 'Seminários & Eventos', color: 'red' },
+];
+
+const CATEGORIAS_EVENTOS_ALUNO: { key: TipoEventoCalendario | 'todos'; label: string; color: string }[] = [
+  { key: 'todos', label: 'Todos os Meus Eventos', color: 'neutral' },
+  { key: 'aula_regular', label: 'Meus Treinos Regulares', color: 'emerald' },
+  { key: 'aniversariante', label: 'Aniversários da Equipe', color: 'pink' },
+  { key: 'prova_avaliacao', label: 'Avaliações & Graduações', color: 'purple' },
+  { key: 'campeonato', label: 'Campeonatos ACBJJ', color: 'orange' },
+  { key: 'seminario', label: 'Seminários & Workshops', color: 'red' },
 ];
 
 export default function CalendarioCompletoPane({
@@ -91,6 +101,29 @@ export default function CalendarioCompletoPane({
   const isAdmin = currentUser.tipo === 'admin';
   const isProfessor = currentUser.tipo === 'professor' || currentUser.tipo === 'instrutor';
   const isStaff = isAdmin || isProfessor;
+  const isAluno = currentUser.tipo === 'aluno' || isAlunoOperacional(currentUser as any);
+
+  // Student resolution & assigned turmas
+  const matchingStudent = useMemo(() => {
+    if (!isAluno) return null;
+    return (
+      alunos.find((a) => {
+        if (a.usuarioId != null && currentUser.id != null && (String(a.usuarioId) === String(currentUser.id) || Number(a.usuarioId) === Number(currentUser.id))) return true;
+        if (a.id != null && currentUser.id != null && (String(a.id) === String(currentUser.id) || Number(a.id) === Number(currentUser.id))) return true;
+        const aCpf = cleanCpfDigits(a.cpf);
+        const uCpf = cleanCpfDigits(currentUser.cpf);
+        if (aCpf && uCpf && aCpf.length === 11 && aCpf === uCpf) return true;
+        return false;
+      }) || null
+    );
+  }, [isAluno, alunos, currentUser]);
+
+  const studentAssignedTurmas = useMemo(() => {
+    if (!isAluno) {
+      return { turmaIds: turmas.map((t) => String(t.id)), turmaNames: turmas.map((t) => t.nome), turmas };
+    }
+    return getStudentAssignedTurmas(matchingStudent, currentUser, turmas);
+  }, [isAluno, matchingStudent, currentUser, turmas]);
 
   // Current calendar navigation date based on America/Sao_Paulo timezone
   const [currentDate, setCurrentDate] = useState(() => {
@@ -144,69 +177,118 @@ export default function CalendarioCompletoPane({
     // 1. Regular Training Schedules & Classes for the selected month days
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
 
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dayDate = new Date(currentYear, currentMonth, day);
-      const dayOfWeekIdx = dayDate.getDay();
-      const dateStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const dayName = DIAS_SEMANA_MAP[dayOfWeekIdx]?.toLowerCase();
+    const allowedTurmaIds = new Set(studentAssignedTurmas.turmaIds.map((id) => String(id).trim().toLowerCase()));
+    const allowedTurmaNames = new Set(studentAssignedTurmas.turmaNames.map((n) => normalizeText(n)));
+    const hasAssignedTurmas = studentAssignedTurmas.turmaIds.length > 0 || studentAssignedTurmas.turmaNames.length > 0;
 
-      // Check trainingSchedules
-      trainingSchedules.forEach((sch) => {
-        const schDay = sch.diaSemana?.toLowerCase() || '';
-        if (schDay.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && schDay.includes('segunda a sexta'))) {
-          const matchedTurma = turmas.find((t) => t.id === sch.turmaId);
-          const turmaNome = sch.nomeTurma || matchedTurma?.nome || (sch as any).disciplina || 'Jiu-Jitsu';
-          const profNome = sch.professorNome || (sch as any).professor || 'Mestre';
-          const hInicio = (sch as any).horarioInicio || sch.horario?.split('-')?.[0]?.trim() || '19:00';
-          const hFim = (sch as any).horarioFim || sch.horario?.split('-')?.[1]?.trim() || '20:30';
+    // For students: if they are not assigned to any turma, do NOT add any regular classes
+    const shouldAddRegularClasses = !isAluno || hasAssignedTurmas;
 
-          events.push({
-            id: `sch-${sch.id}-${dateStr}`,
-            titulo: `Treino: ${turmaNome}`,
-            descricao: `Horário: ${hInicio} às ${hFim} • Prof. ${profNome}`,
-            tipo: 'aula_regular',
-            dataInicio: dateStr,
-            horarioInicio: hInicio,
-            horarioFim: hFim,
-            turmaId: sch.turmaId,
-            turmaNome,
-            professorNome: profNome,
-            local: 'Tatame Principal',
-            cor: 'emerald',
-          });
-        }
-      });
+    if (shouldAddRegularClasses) {
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dayDate = new Date(currentYear, currentMonth, day);
+        const dayOfWeekIdx = dayDate.getDay();
+        const dateStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const dayName = DIAS_SEMANA_MAP[dayOfWeekIdx]?.toLowerCase();
 
-      // Also check turmas if trainingSchedules is empty
-      if (trainingSchedules.length === 0) {
-        turmas.forEach((t) => {
-          const tDays = (t.diaSemana || (t as any).dias || '').toLowerCase();
-          const profNome = t.professorNome || (t as any).professor || 'Mestre';
-          if (tDays.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && tDays.includes('seg a sex'))) {
+        // Check trainingSchedules
+        trainingSchedules.forEach((sch) => {
+          if (!sch) return;
+          const schDay = sch.diaSemana?.toLowerCase() || '';
+          if (schDay.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && schDay.includes('segunda a sexta'))) {
+            const schTurmaId = String((sch as any).turmaId || sch.id || '').trim().toLowerCase();
+            const schTurmaNome = String(sch.nomeTurma || (sch as any).disciplina || (sch as any).nome || '').trim();
+            const schTurmaNomeNorm = normalizeText(schTurmaNome);
+
+            const matchedTurma = turmas.find(
+              (t) =>
+                String(t.id).trim().toLowerCase() === schTurmaId ||
+                (t.nome && schTurmaNome && normalizeText(t.nome) === schTurmaNomeNorm)
+            );
+            const mTurmaId = matchedTurma ? String(matchedTurma.id).trim().toLowerCase() : '';
+            const mTurmaNomeNorm = matchedTurma ? normalizeText(matchedTurma.nome || '') : '';
+
+            // Filter for student
+            if (isAluno) {
+              const isMatch =
+                (schTurmaId && allowedTurmaIds.has(schTurmaId)) ||
+                (schTurmaNome && allowedTurmaNames.has(schTurmaNomeNorm)) ||
+                (mTurmaId && allowedTurmaIds.has(mTurmaId)) ||
+                (mTurmaNomeNorm && allowedTurmaNames.has(mTurmaNomeNorm)) ||
+                Array.from(allowedTurmaNames).some((n: string) => schTurmaNomeNorm.includes(n) || n.includes(schTurmaNomeNorm));
+
+              if (!isMatch) return;
+            }
+
+            const turmaNome = sch.nomeTurma || matchedTurma?.nome || (sch as any).disciplina || 'Jiu-Jitsu';
+            const profNome = sch.professorNome || (sch as any).professor || matchedTurma?.professorNome || 'Mestre';
+            const hInicio = (sch as any).horarioInicio || sch.horario?.split('-')?.[0]?.trim() || '19:00';
+            const hFim = (sch as any).horarioFim || sch.horario?.split('-')?.[1]?.trim() || '20:30';
+
             events.push({
-              id: `turma-${t.id}-${dateStr}`,
-              titulo: `Treino: ${t.nome}`,
-              descricao: `Horário: ${t.horario || '—'} • Professor: ${profNome}`,
+              id: `sch-${sch.id}-${dateStr}`,
+              titulo: `Treino: ${turmaNome}`,
+              descricao: `Horário: ${hInicio} às ${hFim} • Prof. ${profNome}`,
               tipo: 'aula_regular',
               dataInicio: dateStr,
-              horarioInicio: t.horario?.split('-')?.[0]?.trim() || '19:00',
-              horarioFim: t.horario?.split('-')?.[1]?.trim() || '20:30',
-              turmaId: t.id,
-              turmaNome: t.nome,
+              horarioInicio: hInicio,
+              horarioFim: hFim,
+              turmaId: sch.turmaId || matchedTurma?.id,
+              turmaNome,
               professorNome: profNome,
+              local: 'Tatame Principal',
               cor: 'emerald',
             });
           }
         });
-      }
 
-      // 2. Birthdays for this day
+        // Also check turmas if trainingSchedules is empty
+        if (trainingSchedules.length === 0) {
+          turmas.forEach((t) => {
+            if (!t) return;
+            const tIdStr = String(t.id).trim().toLowerCase();
+            const tNomeNorm = normalizeText(t.nome || '');
+
+            if (isAluno) {
+              const isMatch =
+                allowedTurmaIds.has(tIdStr) ||
+                allowedTurmaNames.has(tNomeNorm) ||
+                Array.from(allowedTurmaNames).some((n: string) => tNomeNorm.includes(n) || n.includes(tNomeNorm));
+
+              if (!isMatch) return;
+            }
+
+            const tDays = (t.diaSemana || (t as any).dias || '').toLowerCase();
+            const profNome = t.professorNome || (t as any).professor || 'Mestre';
+            if (tDays.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && tDays.includes('seg a sex'))) {
+              events.push({
+                id: `turma-${t.id}-${dateStr}`,
+                titulo: `Treino: ${t.nome}`,
+                descricao: `Horário: ${t.horario || '—'} • Professor: ${profNome}`,
+                tipo: 'aula_regular',
+                dataInicio: dateStr,
+                horarioInicio: t.horario?.split('-')?.[0]?.trim() || '19:00',
+                horarioFim: t.horario?.split('-')?.[1]?.trim() || '20:30',
+                turmaId: t.id,
+                turmaNome: t.nome,
+                professorNome: profNome,
+                cor: 'emerald',
+              });
+            }
+          });
+        }
+      }
+    }
+
+    // 2. Birthdays for this day
+    const daysInMonthTotal = new Date(currentYear, currentMonth + 1, 0).getDate();
+    for (let day = 1; day <= daysInMonthTotal; day++) {
       const monthStr = String(currentMonth + 1).padStart(2, '0');
       const dayStr = String(day).padStart(2, '0');
+      const dateStr = `${currentYear}-${monthStr}-${dayStr}`;
 
       alunos.forEach((a) => {
         if (a.dataNascimento) {
-          // Format could be YYYY-MM-DD or DD/MM/YYYY
           const parts = a.dataNascimento.includes('-') ? a.dataNascimento.split('-') : a.dataNascimento.split('/');
           let birthMonth = '';
           let birthDay = '';
@@ -235,40 +317,44 @@ export default function CalendarioCompletoPane({
       });
     }
 
-    // 3. Aulas Experimentais
-    aulasExperimentais.forEach((exp) => {
-      if (exp.dataAula) {
-        events.push({
-          id: `exp-${exp.id}`,
-          titulo: `🎯 Experimental: ${exp.nome}`,
-          descricao: `Turma: ${exp.turma} • Horário: ${exp.horario} • WhatsApp: ${exp.whatsapp} (${exp.status})`,
-          tipo: 'aula_experimental',
-          dataInicio: exp.dataAula,
-          horarioInicio: exp.horario?.split('-')?.[0]?.trim(),
-          horarioFim: exp.horario?.split('-')?.[1]?.trim(),
-          turmaNome: exp.turma,
-          status: exp.status,
-          cor: 'amber',
-        });
-      }
-    });
+    // 3. Aulas Experimentais (Staff only)
+    if (!isAluno) {
+      aulasExperimentais.forEach((exp) => {
+        if (exp.dataAula) {
+          events.push({
+            id: `exp-${exp.id}`,
+            titulo: `🎯 Experimental: ${exp.nome}`,
+            descricao: `Turma: ${exp.turma} • Horário: ${exp.horario} • WhatsApp: ${exp.whatsapp} (${exp.status})`,
+            tipo: 'aula_experimental',
+            dataInicio: exp.dataAula,
+            horarioInicio: exp.horario?.split('-')?.[0]?.trim(),
+            horarioFim: exp.horario?.split('-')?.[1]?.trim(),
+            turmaNome: exp.turma,
+            status: exp.status,
+            cor: 'amber',
+          });
+        }
+      });
+    }
 
-    // 4. Tasks with due dates
-    tasks.forEach((t) => {
-      if (t.dataVencimento) {
-        events.push({
-          id: `task-${t.id}`,
-          titulo: `📌 Tarefa: ${t.titulo}`,
-          descricao: `Prioridade: ${t.prioridade.toUpperCase()} • Responsável: ${t.responsavelNome || 'Equipe'} (${t.status.toUpperCase()})`,
-          tipo: 'tarefa',
-          dataInicio: t.dataVencimento,
-          status: t.status,
-          cor: t.prioridade === 'urgente' ? 'red' : 'blue',
-        });
-      }
-    });
+    // 4. Tasks with due dates (Staff only)
+    if (!isAluno) {
+      tasks.forEach((t) => {
+        if (t.dataVencimento) {
+          events.push({
+            id: `task-${t.id}`,
+            titulo: `📌 Tarefa: ${t.titulo}`,
+            descricao: `Prioridade: ${t.prioridade.toUpperCase()} • Responsável: ${t.responsavelNome || 'Equipe'} (${t.status.toUpperCase()})`,
+            tipo: 'tarefa',
+            dataInicio: t.dataVencimento,
+            status: t.status,
+            cor: t.prioridade === 'urgente' ? 'red' : 'blue',
+          });
+        }
+      });
+    }
 
-    // 5. Campeonatos
+    // 5. Campeonatos (Visible to all)
     campeonatos.forEach((camp) => {
       if (camp.data) {
         events.push({
@@ -284,7 +370,7 @@ export default function CalendarioCompletoPane({
       }
     });
 
-    // 6. Custom Events
+    // 6. Custom Events (Visible to all)
     customEvents.forEach((ce) => {
       events.push({
         ...ce,
@@ -293,7 +379,7 @@ export default function CalendarioCompletoPane({
     });
 
     return events;
-  }, [currentYear, currentMonth, trainingSchedules, turmas, alunos, aulasExperimentais, tasks, campeonatos, customEvents]);
+  }, [currentYear, currentMonth, trainingSchedules, turmas, alunos, aulasExperimentais, tasks, campeonatos, customEvents, isAluno, studentAssignedTurmas]);
 
   // Filtered Events
   const filteredEvents = useMemo(() => {
@@ -438,18 +524,33 @@ export default function CalendarioCompletoPane({
 
   return (
     <div id="calendario-completo-module" className="space-y-6 animate-fade-in">
+      {/* Student notice if no turmas assigned */}
+      {isAluno && studentAssignedTurmas.turmas.length === 0 && (
+        <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-start gap-3 text-left">
+          <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+          <div>
+            <h4 className="text-sm font-bold text-amber-400">Você ainda não possui turmas vinculadas</h4>
+            <p className="text-xs text-neutral-300 mt-1">
+              Os horários de treinos regulares serão liberados automaticamente assim que a administração vincular sua matrícula a uma turma oficial. Graduações, eventos e campeonatos continuam disponíveis abaixo.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Calendar Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 bg-[#141414] border border-neutral-800 rounded-2xl">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-orange-500/10 border border-orange-500/20 text-orange-500 rounded-xl">
             <CalendarIcon className="w-6 h-6" />
           </div>
-          <div>
+          <div className="text-left">
             <h2 className="text-xl font-bold text-white tracking-tight">
-              Calendário Completo & Cronograma
+              {isAluno ? 'Meu Calendário de Treinos & Eventos' : 'Calendário Completo & Cronograma'}
             </h2>
             <p className="text-xs text-neutral-400">
-              Grade de treinos, aulas experimentais, aniversariantes, provas e eventos da academia.
+              {isAluno
+                ? 'Sua agenda individual de treinos vinculados, graduações, aniversários e campeonatos ACBJJ.'
+                : 'Grade de treinos, aulas experimentais, aniversariantes, provas e eventos da academia.'}
             </p>
           </div>
         </div>
@@ -526,7 +627,7 @@ export default function CalendarioCompletoPane({
               onChange={(e) => setEventTypeFilter(e.target.value)}
               className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
             >
-              {CATEGORIAS_EVENTOS.map((c) => (
+              {(isAluno ? CATEGORIAS_EVENTOS_ALUNO : CATEGORIAS_EVENTOS_STAFF).map((c) => (
                 <option key={c.key} value={c.key}>
                   {c.label}
                 </option>
@@ -541,12 +642,29 @@ export default function CalendarioCompletoPane({
               onChange={(e) => setTurmaFilter(e.target.value)}
               className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
             >
-              <option value="todos">Todas as Turmas ({turmas.length})</option>
-              {turmas.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.nome}
-                </option>
-              ))}
+              {isAluno ? (
+                <>
+                  <option value="todos">
+                    {studentAssignedTurmas.turmas.length > 0
+                      ? `Minhas Turmas (${studentAssignedTurmas.turmas.length})`
+                      : 'Nenhuma turma vinculada'}
+                  </option>
+                  {studentAssignedTurmas.turmas.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nome}
+                    </option>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <option value="todos">Todas as Turmas ({turmas.length})</option>
+                  {turmas.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nome}
+                    </option>
+                  ))}
+                </>
+              )}
             </select>
           </div>
 
@@ -672,7 +790,7 @@ export default function CalendarioCompletoPane({
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-white text-sm truncate">{ev.titulo}</span>
                           <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border shrink-0 ${getEventBadgeColor(ev.tipo)}`}>
-                            {CATEGORIAS_EVENTOS.find((c) => c.key === ev.tipo)?.label || ev.tipo}
+                            {CATEGORIAS_EVENTOS_STAFF.find((c) => c.key === ev.tipo)?.label || ev.tipo}
                           </span>
                         </div>
                         {ev.descricao && <p className="text-xs text-neutral-400 truncate">{ev.descricao}</p>}
@@ -745,7 +863,7 @@ export default function CalendarioCompletoPane({
                         <div className="flex items-center gap-2">
                           <h4 className="font-bold text-white text-sm">{ev.titulo}</h4>
                           <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${getEventBadgeColor(ev.tipo)}`}>
-                            {CATEGORIAS_EVENTOS.find((c) => c.key === ev.tipo)?.label || ev.tipo}
+                            {CATEGORIAS_EVENTOS_STAFF.find((c) => c.key === ev.tipo)?.label || ev.tipo}
                           </span>
                         </div>
                         {ev.descricao && <p className="text-xs text-neutral-300">{ev.descricao}</p>}

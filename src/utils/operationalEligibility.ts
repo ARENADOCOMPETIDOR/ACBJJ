@@ -323,59 +323,228 @@ export function isDocenteOperacional(docente?: any | null, usuarios?: User[]): b
 
 /**
  * Vínculo Canônico Aluno ↔ Turma:
- * Prioriza o ID canônico da turma (turmaId) sobre o nome textual.
- * Se não houver ID, utiliza comparação normalizada e fallback de professor responsável.
+ * Prioriza o ID canônico da turma (turmaId / turmaIds) sobre o nome textual.
+ * NUNCA associa turmas aleatórias apenas porque o professor é o mesmo.
  */
-export function isAlunoInTurma(aluno: Student, turma: ClassUnit): boolean {
+export function isAlunoInTurma(aluno: Student, turma: ClassUnit, user?: User | null, allTurmas: ClassUnit[] = []): boolean {
   if (!aluno || !turma) return false;
+
+  const targetTurmaId = String(turma.id).trim().toLowerCase();
+  const targetTurmaNomeNorm = normalizeText(turma.nome);
 
   // 0. Prioridade Absoluta: Múltiplas Turmas (1:N)
   if (Array.isArray(aluno.turmaIds) && aluno.turmaIds.length > 0) {
-    if (aluno.turmaIds.some((tid) => String(tid) === String(turma.id))) {
+    if (aluno.turmaIds.some((tid) => String(tid).trim().toLowerCase() === targetTurmaId)) {
       return true;
     }
   }
   if (Array.isArray(aluno.turmas) && aluno.turmas.length > 0) {
-    const tNomeNorm = normalizeText(turma.nome);
-    if (aluno.turmas.some((tn) => normalizeText(tn) === tNomeNorm)) {
+    if (aluno.turmas.some((tn) => normalizeText(tn) === targetTurmaNomeNorm)) {
       return true;
+    }
+  }
+
+  if (user) {
+    if (Array.isArray(user.turmaIds) && user.turmaIds.length > 0) {
+      if (user.turmaIds.some((tid) => String(tid).trim().toLowerCase() === targetTurmaId)) {
+        return true;
+      }
+    }
+    if (Array.isArray(user.turmas) && user.turmas.length > 0) {
+      if (user.turmas.some((tn) => normalizeText(tn) === targetTurmaNomeNorm)) {
+        return true;
+      }
     }
   }
 
   // 1. Prioridade Canônica: ID Canônico da Turma (Legado / Unário)
-  if (aluno.turmaId && (String(aluno.turmaId) === String(turma.id) || Number(aluno.turmaId) === Number(turma.id))) {
+  if (aluno.turmaId && (String(aluno.turmaId).trim().toLowerCase() === targetTurmaId || Number(aluno.turmaId) === Number(turma.id))) {
+    return true;
+  }
+  if (user?.turmaId && (String(user.turmaId).trim().toLowerCase() === targetTurmaId || Number(user.turmaId) === Number(turma.id))) {
     return true;
   }
 
   // 2. Aluno possui o ID salvo no campo turma
-  if (aluno.turma && String(aluno.turma).trim() === String(turma.id).trim()) {
+  if (aluno.turma && String(aluno.turma).trim().toLowerCase() === targetTurmaId) {
     return true;
   }
 
-  // 3. Comparação de Nome Normalizado
+  // 3. Comparação de Nome Exato Normalizado
   if (aluno.turma && turma.nome) {
     const aTurmaNorm = normalizeText(aluno.turma);
-    const tNomeNorm = normalizeText(turma.nome);
-
-    if (aTurmaNorm === tNomeNorm) return true;
-    if (aTurmaNorm.length >= 3 && (aTurmaNorm.includes(tNomeNorm) || tNomeNorm.includes(aTurmaNorm))) {
-      return true;
-    }
+    if (aTurmaNorm === targetTurmaNomeNorm) return true;
+  }
+  if (user?.turma && turma.nome) {
+    const uTurmaNorm = normalizeText(user.turma);
+    if (uTurmaNorm === targetTurmaNomeNorm) return true;
   }
 
-  // 4. Fallback por Professor Responsável
-  if (
-    turma.professorId &&
-    aluno.professorResponsavelId &&
-    String(turma.professorId) === String(aluno.professorResponsavelId)
-  ) {
-    // Se a turma do aluno for genérica ou não preenchida
-    if (!aluno.turma || aluno.turma.toLowerCase().includes('geral') || aluno.turma.trim() === '') {
-      return true;
-    }
+  // 4. Verificação de Matrícula na própria Turma (alunos / alunoIds da turma)
+  const rawT = (turma as any).rawTurma
+    ? (typeof (turma as any).rawTurma === 'string' ? JSON.parse((turma as any).rawTurma) : (turma as any).rawTurma)
+    : {};
+  const enrolledAlunos = (turma as any).alunos || rawT.alunos || rawT.alunoIds || rawT.studentIds;
+  if (Array.isArray(enrolledAlunos)) {
+    const sId = String(aluno.id).trim().toLowerCase();
+    const uId = user?.id ? String(user.id).trim().toLowerCase() : '';
+    const sCpf = cleanCpfDigits(aluno.cpf);
+    const uCpf = cleanCpfDigits(user?.cpf);
+
+    const isEnrolled = enrolledAlunos.some((al: any) => {
+      if (!al) return false;
+      if (typeof al === 'string' || typeof al === 'number') {
+        const str = String(al).trim().toLowerCase();
+        return str === sId || (uId && str === uId);
+      }
+      if (typeof al === 'object') {
+        const alId = String(al.id || al.alunoId || al.userId || '').trim().toLowerCase();
+        const alCpf = cleanCpfDigits(al.cpf);
+        return (
+          (alId && (alId === sId || (uId && alId === uId))) ||
+          (alCpf && ((sCpf && alCpf === sCpf) || (uCpf && alCpf === uCpf)))
+        );
+      }
+      return false;
+    });
+
+    if (isEnrolled) return true;
   }
 
   return false;
+}
+
+export interface StudentAssignedTurmasResult {
+  turmaIds: string[];
+  turmaNames: string[];
+  turmas: ClassUnit[];
+}
+
+/**
+ * Resolução Central Canônica das Turmas do Aluno:
+ * Retorna as turmas às quais o aluno está efetivamente vinculado.
+ * Se o aluno não tiver nenhuma turma vinculada, retorna listas vazias.
+ * NUNCA herda todas as turmas de um professor.
+ */
+export function getStudentAssignedTurmas(
+  student?: Student | null,
+  user?: User | null,
+  allTurmas: ClassUnit[] = []
+): StudentAssignedTurmasResult {
+  const turmaIdsSet = new Set<string>();
+  const turmaNamesSet = new Set<string>();
+
+  if (!student && !user) {
+    return { turmaIds: [], turmaNames: [], turmas: [] };
+  }
+
+  const sRaw = (student as any)?.rawStudent
+    ? (typeof (student as any).rawStudent === 'string' ? JSON.parse((student as any).rawStudent) : (student as any).rawStudent)
+    : {};
+  const uRaw = (user as any)?.rawUser
+    ? (typeof (user as any).rawUser === 'string' ? JSON.parse((user as any).rawUser) : (user as any).rawUser)
+    : {};
+
+  const collectTurmaItem = (val: any) => {
+    if (!val) return;
+    if (typeof val === 'string' || typeof val === 'number') {
+      const str = String(val).trim();
+      if (!str) return;
+      // If it looks like an ID or digits
+      turmaIdsSet.add(str);
+      turmaNamesSet.add(str);
+    } else if (Array.isArray(val)) {
+      val.forEach((item) => collectTurmaItem(item));
+    } else if (typeof val === 'object') {
+      if (val.id) turmaIdsSet.add(String(val.id).trim());
+      if (val.turmaId) turmaIdsSet.add(String(val.turmaId).trim());
+      if (val.nome) turmaNamesSet.add(String(val.nome).trim());
+      if (val.turma) turmaNamesSet.add(String(val.turma).trim());
+    }
+  };
+
+  // 1. Coleta de turmaIds explícitos (Prioridade 1: usuario_turmas / turmaIds)
+  if (Array.isArray(student?.turmaIds)) student!.turmaIds.forEach(collectTurmaItem);
+  if (Array.isArray(user?.turmaIds)) user!.turmaIds.forEach(collectTurmaItem);
+  if (Array.isArray(sRaw?.turmaIds)) sRaw.turmaIds.forEach(collectTurmaItem);
+  if (Array.isArray(uRaw?.turmaIds)) uRaw.turmaIds.forEach(collectTurmaItem);
+
+  // 2. Coleta de turmas textuais (turmas array)
+  if (Array.isArray(student?.turmas)) student!.turmas.forEach(collectTurmaItem);
+  if (Array.isArray(user?.turmas)) user!.turmas.forEach(collectTurmaItem);
+  if (Array.isArray(sRaw?.turmas)) sRaw.turmas.forEach(collectTurmaItem);
+  if (Array.isArray(uRaw?.turmas)) uRaw.turmas.forEach(collectTurmaItem);
+
+  // 3. Coleta de turmaId unário (legado)
+  if (student?.turmaId) collectTurmaItem(student.turmaId);
+  if (user?.turmaId) collectTurmaItem(user.turmaId);
+  if (sRaw?.turmaId) collectTurmaItem(sRaw.turmaId);
+  if (uRaw?.turmaId) collectTurmaItem(uRaw.turmaId);
+
+  // 4. Coleta de turma textual unária (legado)
+  if (student?.turma) collectTurmaItem(student.turma);
+  if (user?.turma) collectTurmaItem(user.turma);
+  if (sRaw?.turma) collectTurmaItem(sRaw.turma);
+  if (uRaw?.turma) collectTurmaItem(uRaw.turma);
+
+  // 5. Coleta por matrícula direta na lista de alunos da turma
+  const studentIds = new Set<string>();
+  if (student?.id) studentIds.add(String(student.id).trim().toLowerCase());
+  if (user?.id) studentIds.add(String(user.id).trim().toLowerCase());
+  if ((user as any)?.uid) studentIds.add(String((user as any).uid).trim().toLowerCase());
+  const sCpf = cleanCpfDigits(student?.cpf);
+  const uCpf = cleanCpfDigits(user?.cpf);
+
+  const matchedTurmasMap = new Map<string, ClassUnit>();
+
+  (allTurmas || []).forEach((t) => {
+    if (!t) return;
+    const tId = String(t.id).trim();
+    const tIdLower = tId.toLowerCase();
+    const tNome = String(t.nome || '').trim();
+    const tNomeNorm = normalizeText(tNome);
+
+    const rawT = (t as any).rawTurma
+      ? (typeof (t as any).rawTurma === 'string' ? JSON.parse((t as any).rawTurma) : (t as any).rawTurma)
+      : {};
+    const enrolledAlunos = (t as any).alunos || rawT.alunos || rawT.alunoIds || rawT.studentIds;
+
+    let isEnrolledInTurma = false;
+    if (Array.isArray(enrolledAlunos)) {
+      isEnrolledInTurma = enrolledAlunos.some((al: any) => {
+        if (!al) return false;
+        if (typeof al === 'string' || typeof al === 'number') {
+          const str = String(al).trim().toLowerCase();
+          return studentIds.has(str);
+        }
+        if (typeof al === 'object') {
+          const alId = String(al.id || al.alunoId || al.userId || '').trim().toLowerCase();
+          const alCpf = cleanCpfDigits(al.cpf);
+          return (alId && studentIds.has(alId)) || (alCpf && ((sCpf && alCpf === sCpf) || (uCpf && alCpf === uCpf)));
+        }
+        return false;
+      });
+    }
+
+    const isMatchById = turmaIdsSet.has(tId) || Array.from(turmaIdsSet).some((k) => k.toLowerCase() === tIdLower);
+    const isMatchByName = turmaNamesSet.has(tNome) || Array.from(turmaNamesSet).some((k) => normalizeText(k) === tNomeNorm);
+
+    if (isEnrolledInTurma || isMatchById || isMatchByName) {
+      turmaIdsSet.add(tId);
+      if (tNome) turmaNamesSet.add(tNome);
+      matchedTurmasMap.set(tId, t);
+    }
+  });
+
+  const finalTurmaIds = Array.from(turmaIdsSet);
+  const finalTurmaNames = Array.from(turmaNamesSet);
+  const finalTurmas = Array.from(matchedTurmasMap.values());
+
+  return {
+    turmaIds: finalTurmaIds,
+    turmaNames: finalTurmaNames,
+    turmas: finalTurmas,
+  };
 }
 
 /**

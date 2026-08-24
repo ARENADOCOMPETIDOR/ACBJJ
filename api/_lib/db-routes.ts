@@ -4933,6 +4933,7 @@ export interface ServerCheckinWindowResult {
   windowStartStr?: string;
   windowEndStr?: string;
   turmaInfo?: string;
+  turmaId?: string;
   professorNome?: string;
   message: string;
 }
@@ -5207,31 +5208,58 @@ async function checkClassScheduleAndWindowForToday(
     }
   };
 
+  // 1. Query usuario_turmas directly from database
+  if (studentIds.size > 0 && isDatabaseUrlConfigured) {
+    try {
+      const idArray = Array.from(studentIds);
+      const userTurmasRows = await db
+        .select()
+        .from(schema.usuarioTurmas)
+        .where(inArray(schema.usuarioTurmas.usuarioId, idArray))
+        .catch(() => []);
+      for (const row of userTurmasRows) {
+        if (row.turmaId) extractTurmaKeys(row.turmaId);
+      }
+    } catch (utErr) {
+      console.warn('[checkClassScheduleAndWindowForToday] usuarioTurmas query error:', utErr);
+    }
+  }
+
   if (matchedStudent) {
     extractTurmaKeys(matchedStudent.turma);
+    extractTurmaKeys((matchedStudent as any).turmaId);
+    extractTurmaKeys((matchedStudent as any).turmaIds);
+    extractTurmaKeys((matchedStudent as any).turmas);
     if (matchedStudent.rawStudent) {
       const rawS = typeof matchedStudent.rawStudent === 'string' ? JSON.parse(matchedStudent.rawStudent) : matchedStudent.rawStudent;
       extractTurmaKeys(rawS.turma);
       extractTurmaKeys(rawS.turmaId);
+      extractTurmaKeys(rawS.turmaIds);
       extractTurmaKeys(rawS.turmas);
       extractTurmaKeys(rawS.turma_id);
     }
   }
 
   if (matchedUser) {
+    extractTurmaKeys((matchedUser as any).turma);
+    extractTurmaKeys((matchedUser as any).turmaId);
+    extractTurmaKeys((matchedUser as any).turmaIds);
+    extractTurmaKeys((matchedUser as any).turmas);
     if (matchedUser.rawUser) {
       const rawU = typeof matchedUser.rawUser === 'string' ? JSON.parse(matchedUser.rawUser) : matchedUser.rawUser;
       extractTurmaKeys(rawU.turma);
       extractTurmaKeys(rawU.turmaId);
+      extractTurmaKeys(rawU.turmaIds);
       extractTurmaKeys(rawU.turmas);
     }
   }
 
   if (item.turma) extractTurmaKeys(item.turma);
   if (item.turmaId) extractTurmaKeys(item.turmaId);
+  if (item.turmaIds) extractTurmaKeys(item.turmaIds);
 
   // Check enrollment in turmas table
-  const allTurmas = await db.select().from(schema.turmas);
+  const allTurmas = await db.select().from(schema.turmas).catch(() => []);
   for (const t of allTurmas) {
     const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
     const enrolledAlunos = (t as any).alunos || rawT.alunos || rawT.alunoIds || rawT.studentIds;
@@ -5256,11 +5284,21 @@ async function checkClassScheduleAndWindowForToday(
     }
   }
 
+  // If student has NO assigned turmas at all, strictly DENY checkin
+  if (studentTurmaKeys.size === 0) {
+    return {
+      allowed: false,
+      status: 'NO_CLASS',
+      businessDate: todayDateStr,
+      message: 'Você não possui turmas vinculadas ao seu cadastro. Procure a recepção para vincular sua turma.',
+    };
+  }
+
   // Collect candidate classes for today and yesterday
-  const allSchedules = await db.select().from(schema.trainingSchedules);
+  const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
 
   const resolveClassesForDay = (targetDayName: string) => {
-    const matched: { horario: string; turmaInfo: string; professorNome?: string }[] = [];
+    const matched: { horario: string; turmaInfo: string; professorNome?: string; turmaId?: string }[] = [];
 
     for (const sched of allSchedules) {
       const rawSch = typeof sched.rawSchedule === 'string' ? JSON.parse(sched.rawSchedule) : (sched.rawSchedule || {});
@@ -5268,10 +5306,9 @@ async function checkClassScheduleAndWindowForToday(
       const schedTurmaName = String(rawSch.nomeTurma || rawSch.disciplina || sched.disciplina || '').trim().toLowerCase();
 
       const isTurmaMatch =
-        studentTurmaKeys.size === 0 ||
         (schedTurmaId && studentTurmaKeys.has(schedTurmaId)) ||
         (schedTurmaName && studentTurmaKeys.has(schedTurmaName)) ||
-        Array.from(studentTurmaKeys).some((k) => schedTurmaName.includes(k) || k.includes(schedTurmaName));
+        Array.from(studentTurmaKeys).some((k) => k && (schedTurmaName === k || schedTurmaName.includes(k) || k.includes(schedTurmaName)));
 
       if (isTurmaMatch) {
         const schedDay = sched.diaSemana || rawSch.diaSemana || rawSch.dias;
@@ -5279,6 +5316,7 @@ async function checkClassScheduleAndWindowForToday(
           matched.push({
             horario: sched.horarioInicio || (sched as any).horario || rawSch.horarioInicio || rawSch.horario || '18:00',
             turmaInfo: sched.turmaId || rawSch.nomeTurma || 'Turma do Aluno',
+            turmaId: sched.turmaId || rawSch.turmaId || '',
             professorNome: sched.professor || rawSch.professorNome || '',
           });
         }
@@ -5291,10 +5329,9 @@ async function checkClassScheduleAndWindowForToday(
       const tNome = String(t.nome || rawT.nome || '').trim().toLowerCase();
 
       const isTurmaMatch =
-        studentTurmaKeys.size === 0 ||
         (tId && studentTurmaKeys.has(tId)) ||
         (tNome && studentTurmaKeys.has(tNome)) ||
-        Array.from(studentTurmaKeys).some((k) => tNome.includes(k) || k.includes(tNome));
+        Array.from(studentTurmaKeys).some((k) => k && (tNome === k || tNome.includes(k) || k.includes(tNome)));
 
       if (isTurmaMatch && t.status !== 'inativa' && t.status !== 'cancelada') {
         const tDay = t.dias || rawT.dias || rawT.diaSemana;
@@ -5302,22 +5339,10 @@ async function checkClassScheduleAndWindowForToday(
           matched.push({
             horario: t.horario || rawT.horario || '18:00',
             turmaInfo: t.nome || t.id,
+            turmaId: String(t.id),
             professorNome: t.professor || '',
           });
         }
-      }
-    }
-
-    // Direct student registration fallback
-    if (matched.length === 0 && matchedStudent) {
-      const rawS = typeof matchedStudent.rawStudent === 'string' ? JSON.parse(matchedStudent.rawStudent) : (matchedStudent.rawStudent || {});
-      const sDay = matchedStudent.diasAula || rawS.diasAula || rawS.dias || rawS.diaSemana;
-      if (sDay && isDayMatching(sDay, targetDayName)) {
-        matched.push({
-          horario: matchedStudent.horario || rawS.horario || '18:00',
-          turmaInfo: matchedStudent.turma || rawS.turma || 'Turma Cadastrada',
-          professorNome: matchedStudent.professorResponsavelNome || rawS.professor || '',
-        });
       }
     }
 
@@ -5341,6 +5366,7 @@ async function checkClassScheduleAndWindowForToday(
         windowStartStr: win.windowStartStr,
         windowEndStr: win.windowEndStr,
         turmaInfo: c.turmaInfo,
+        turmaId: c.turmaId,
         professorNome: c.professorNome,
         message: 'Janela de presença aberta.',
       };
@@ -5360,6 +5386,7 @@ async function checkClassScheduleAndWindowForToday(
         windowStartStr: win.windowStartStr,
         windowEndStr: win.windowEndStr,
         turmaInfo: c.turmaInfo,
+        turmaId: c.turmaId,
         professorNome: c.professorNome,
         message: 'Janela de presença aberta.',
       };
@@ -5384,6 +5411,7 @@ async function checkClassScheduleAndWindowForToday(
         windowStartStr: earliest.win.windowStartStr,
         windowEndStr: earliest.win.windowEndStr,
         turmaInfo: earliest.classItem.turmaInfo,
+        turmaId: earliest.classItem.turmaId,
         professorNome: earliest.classItem.professorNome,
         message: `CHECK-IN AINDA NÃO LIBERADO. O registro inicia às ${earliest.win.windowStartStr} (15 min antes da aula das ${earliest.win.classTimeStr}).`,
       };
@@ -5401,6 +5429,7 @@ async function checkClassScheduleAndWindowForToday(
         windowStartStr: latest.win.windowStartStr,
         windowEndStr: latest.win.windowEndStr,
         turmaInfo: latest.classItem.turmaInfo,
+        turmaId: latest.classItem.turmaId,
         professorNome: latest.classItem.professorNome,
         message: `CHECK-IN ENCERRADO PARA ESTA AULA. O período de registro para a aula das ${latest.win.classTimeStr} encerrou às ${latest.win.windowEndStr}.`,
       };
@@ -5412,7 +5441,7 @@ async function checkClassScheduleAndWindowForToday(
     allowed: false,
     status: 'NO_CLASS',
     businessDate: todayDateStr,
-    message: 'Sem aula cadastrada para você hoje.',
+    message: 'Sem aula cadastrada para sua turma hoje.',
   };
 }
 
@@ -5459,7 +5488,7 @@ async function checkClassScheduleForToday(
         conds.push(eq(schema.professores.id, pId));
         conds.push(eq(schema.professores.userId, pId));
       }
-      const pFound = await db.select().from(schema.professores).where(or(...conds)).limit(1);
+      const pFound = await db.select().from(schema.professores).where(or(...conds)).limit(1).catch(() => []);
       if (pFound.length > 0) professorRec = pFound[0];
     }
 
@@ -5473,7 +5502,7 @@ async function checkClassScheduleForToday(
     }
 
     // 1. Check training_schedules table
-    const allSchedules = await db.select().from(schema.trainingSchedules);
+    const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
     for (const sched of allSchedules) {
       const rawSch = typeof sched.rawSchedule === 'string' ? JSON.parse(sched.rawSchedule) : (sched.rawSchedule || {});
       const schedProf = String(sched.professor || rawSch.professor || rawSch.professorNome || '').trim().toLowerCase();
@@ -5494,7 +5523,7 @@ async function checkClassScheduleForToday(
     }
 
     // 2. Check turmas table
-    const allTurmas = await db.select().from(schema.turmas);
+    const allTurmas = await db.select().from(schema.turmas).catch(() => []);
     for (const t of allTurmas) {
       const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
       const tProf = String(t.professor || rawT.professor || rawT.professorNome || '').trim().toLowerCase();
@@ -5547,45 +5576,58 @@ async function checkClassScheduleForToday(
       }
     };
 
+    // Query usuario_turmas directly
+    if (studentIds.size > 0 && isDatabaseUrlConfigured) {
+      try {
+        const idArray = Array.from(studentIds);
+        const userTurmasRows = await db
+          .select()
+          .from(schema.usuarioTurmas)
+          .where(inArray(schema.usuarioTurmas.usuarioId, idArray))
+          .catch(() => []);
+        for (const row of userTurmasRows) {
+          if (row.turmaId) extractTurmaKeys(row.turmaId);
+        }
+      } catch (utErr) {
+        console.warn('[checkClassScheduleForToday] usuarioTurmas query error:', utErr);
+      }
+    }
+
     if (matchedStudent) {
       extractTurmaKeys(matchedStudent.turma);
+      extractTurmaKeys((matchedStudent as any).turmaId);
+      extractTurmaKeys((matchedStudent as any).turmaIds);
+      extractTurmaKeys((matchedStudent as any).turmas);
       if (matchedStudent.rawStudent) {
         const rawS = typeof matchedStudent.rawStudent === 'string' ? JSON.parse(matchedStudent.rawStudent) : matchedStudent.rawStudent;
         extractTurmaKeys(rawS.turma);
         extractTurmaKeys(rawS.turmaId);
+        extractTurmaKeys(rawS.turmaIds);
         extractTurmaKeys(rawS.turmas);
         extractTurmaKeys(rawS.turma_id);
-
-        if (rawS.dias || rawS.diasAula || rawS.diaSemana) {
-          if (isDayMatching(rawS.dias || rawS.diasAula || rawS.diaSemana, targetDay)) {
-            return { hasClassToday: true, turmaInfo: String(matchedStudent.turma || rawS.turma || 'Turma Cadastrada') };
-          }
-        }
-      }
-      if ((matchedStudent as any).diasAula && isDayMatching((matchedStudent as any).diasAula, targetDay)) {
-        return { hasClassToday: true, turmaInfo: String(matchedStudent.turma || 'Turma Cadastrada') };
       }
     }
 
     if (matchedUser) {
+      extractTurmaKeys((matchedUser as any).turma);
+      extractTurmaKeys((matchedUser as any).turmaId);
+      extractTurmaKeys((matchedUser as any).turmaIds);
+      extractTurmaKeys((matchedUser as any).turmas);
       if (matchedUser.rawUser) {
         const rawU = typeof matchedUser.rawUser === 'string' ? JSON.parse(matchedUser.rawUser) : matchedUser.rawUser;
         extractTurmaKeys(rawU.turma);
         extractTurmaKeys(rawU.turmaId);
+        extractTurmaKeys(rawU.turmaIds);
         extractTurmaKeys(rawU.turmas);
-        if (rawU.dias || rawU.diasAula || rawU.diaSemana) {
-          if (isDayMatching(rawU.dias || rawU.diasAula || rawU.diaSemana, targetDay)) {
-            return { hasClassToday: true, turmaInfo: String(rawU.turma || 'Turma Cadastrada') };
-          }
-        }
       }
     }
 
     if (item.turma) extractTurmaKeys(item.turma);
     if (item.turmaId) extractTurmaKeys(item.turmaId);
+    if (item.turmaIds) extractTurmaKeys(item.turmaIds);
 
     // Also check if student is enrolled in any Turmas in DB
-    const allTurmas = await db.select().from(schema.turmas);
+    const allTurmas = await db.select().from(schema.turmas).catch(() => []);
     for (const t of allTurmas) {
       const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
       const enrolledAlunos = (t as any).alunos || rawT.alunos || rawT.alunoIds || rawT.studentIds;
@@ -5610,18 +5652,22 @@ async function checkClassScheduleForToday(
       }
     }
 
+    // If student has NO assigned turmas, no class is available
+    if (studentTurmaKeys.size === 0) {
+      return { hasClassToday: false };
+    }
+
     // 1. Query training_schedules table
-    const allSchedules = await db.select().from(schema.trainingSchedules);
+    const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
     for (const sched of allSchedules) {
       const rawSch = typeof sched.rawSchedule === 'string' ? JSON.parse(sched.rawSchedule) : (sched.rawSchedule || {});
       const schedTurmaId = String(sched.turmaId || rawSch.turmaId || '').trim().toLowerCase();
       const schedTurmaName = String(rawSch.nomeTurma || rawSch.disciplina || sched.disciplina || '').trim().toLowerCase();
 
       const isTurmaMatch =
-        studentTurmaKeys.size === 0 ||
         (schedTurmaId && studentTurmaKeys.has(schedTurmaId)) ||
         (schedTurmaName && studentTurmaKeys.has(schedTurmaName)) ||
-        Array.from(studentTurmaKeys).some((k) => schedTurmaName.includes(k) || k.includes(schedTurmaName));
+        Array.from(studentTurmaKeys).some((k) => k && (schedTurmaName === k || schedTurmaName.includes(k) || k.includes(schedTurmaName)));
 
       if (isTurmaMatch) {
         const schedDay = sched.diaSemana || rawSch.diaSemana || rawSch.dias;
@@ -5638,10 +5684,9 @@ async function checkClassScheduleForToday(
       const tNome = String(t.nome || rawT.nome || '').trim().toLowerCase();
 
       const isTurmaMatch =
-        studentTurmaKeys.size === 0 ||
         (tId && studentTurmaKeys.has(tId)) ||
         (tNome && studentTurmaKeys.has(tNome)) ||
-        Array.from(studentTurmaKeys).some((k) => tNome.includes(k) || k.includes(tNome));
+        Array.from(studentTurmaKeys).some((k) => k && (tNome === k || tNome.includes(k) || k.includes(tNome)));
 
       if (isTurmaMatch && t.status !== 'inativa' && t.status !== 'cancelada') {
         const tDay = t.dias || rawT.dias || rawT.diaSemana;

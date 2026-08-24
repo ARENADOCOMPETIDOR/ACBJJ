@@ -1,4 +1,5 @@
-import { Student, User, TrainingSchedule, Professor } from '../types';
+import { Student, User, TrainingSchedule, Professor, ClassUnit } from '../types';
+import { getStudentAssignedTurmas, normalizeText } from './operationalEligibility';
 
 export interface SaoPauloDayInfo {
   dateStr: string; // YYYY-MM-DD
@@ -377,6 +378,7 @@ export interface CheckinWindowStatus {
   windowStartStr?: string; // "17:45"
   windowEndStr?: string; // "21:00"
   businessDate: string; // "YYYY-MM-DD"
+  turmaId?: string;
   turmaNome?: string;
   professorNome?: string;
   message: string;
@@ -462,6 +464,7 @@ export function validateStudentCheckinWindow(
     const win = calculateClassWindow(c.horario, todayDateStr);
     if (!win) continue;
     if (nowMs >= win.windowStartMs && nowMs <= win.windowEndMs) {
+      const cTurmaId = String(c.turmaId || (c as any).turma_id || (c as any).id || '').trim();
       return {
         allowed: true,
         status: 'OPEN',
@@ -470,6 +473,7 @@ export function validateStudentCheckinWindow(
         windowStartStr: win.windowStartStr,
         windowEndStr: win.windowEndStr,
         businessDate: todayDateStr,
+        turmaId: cTurmaId,
         turmaNome: c.nomeTurma || (c as any).turmaNome || (c as any).turma || '',
         professorNome: c.professorNome || (c as any).professor || '',
         message: 'Janela de presença aberta.',
@@ -482,6 +486,7 @@ export function validateStudentCheckinWindow(
     const win = calculateClassWindow(c.horario, yesterdayDateStr);
     if (!win) continue;
     if (nowMs >= win.windowStartMs && nowMs <= win.windowEndMs) {
+      const cTurmaId = String(c.turmaId || (c as any).turma_id || (c as any).id || '').trim();
       return {
         allowed: true,
         status: 'OPEN',
@@ -490,6 +495,7 @@ export function validateStudentCheckinWindow(
         windowStartStr: win.windowStartStr,
         windowEndStr: win.windowEndStr,
         businessDate: yesterdayDateStr, // Link presence to the original business date of the class!
+        turmaId: cTurmaId,
         turmaNome: c.nomeTurma || (c as any).turmaNome || (c as any).turma || '',
         professorNome: c.professorNome || (c as any).professor || '',
         message: 'Janela de presença aberta.',
@@ -508,6 +514,7 @@ export function validateStudentCheckinWindow(
     if (upcoming.length > 0) {
       upcoming.sort((a, b) => a.win.windowStartMs - b.win.windowStartMs);
       const earliest = upcoming[0];
+      const earliestTurmaId = String(earliest.sched.turmaId || (earliest.sched as any).turma_id || (earliest.sched as any).id || '').trim();
       return {
         allowed: false,
         status: 'BEFORE_WINDOW',
@@ -516,6 +523,7 @@ export function validateStudentCheckinWindow(
         windowStartStr: earliest.win.windowStartStr,
         windowEndStr: earliest.win.windowEndStr,
         businessDate: todayDateStr,
+        turmaId: earliestTurmaId,
         turmaNome: earliest.sched.nomeTurma || (earliest.sched as any).turmaNome || (earliest.sched as any).turma || '',
         professorNome: earliest.sched.professorNome || (earliest.sched as any).professor || '',
         message: `CHECK-IN AINDA NÃO LIBERADO. O registro inicia às ${earliest.win.windowStartStr} (15 min antes da aula das ${earliest.win.classTimeStr}).`,
@@ -527,6 +535,7 @@ export function validateStudentCheckinWindow(
     if (past.length > 0) {
       past.sort((a, b) => b.win.windowEndMs - a.win.windowEndMs);
       const latest = past[0];
+      const latestTurmaId = String(latest.sched.turmaId || (latest.sched as any).turma_id || (latest.sched as any).id || '').trim();
       return {
         allowed: false,
         status: 'AFTER_WINDOW',
@@ -535,6 +544,7 @@ export function validateStudentCheckinWindow(
         windowStartStr: latest.win.windowStartStr,
         windowEndStr: latest.win.windowEndStr,
         businessDate: todayDateStr,
+        turmaId: latestTurmaId,
         turmaNome: latest.sched.nomeTurma || (latest.sched as any).turmaNome || (latest.sched as any).turma || '',
         professorNome: latest.sched.professorNome || (latest.sched as any).professor || '',
         message: `CHECK-IN ENCERRADO PARA ESTA AULA. O período de registro para a aula das ${latest.win.classTimeStr} encerrou às ${latest.win.windowEndStr}.`,
@@ -689,6 +699,8 @@ export function parseStartTime(horario?: string): { hour: number; minute: number
 
 /**
  * Checks if a Student has class scheduled for target date (in America/Sao_Paulo).
+ * Strictly filters by the student's assigned turmas. If the student has no assigned turmas,
+ * returns { hasClassToday: false, classesToday: [] } and NEVER falls back to academy-wide classes.
  */
 export function getStudentClassesForToday(
   student: Student | null | undefined,
@@ -727,131 +739,24 @@ export function getStudentClassesForToday(
     );
   }
 
-  // 1. Gather all student turma identifiers
-  const studentTurmaKeys = new Set<string>();
-  const studentIds = new Set<string>();
+  // 1. Resolve strictly assigned turmas using canonical hierarchy
+  const assigned = getStudentAssignedTurmas(student, user, turmas);
 
-  if (student?.id) studentIds.add(String(student.id).trim().toLowerCase());
-  if (student?.cpf) studentIds.add(String(student.cpf).replace(/\D/g, ''));
-  if (user?.id) studentIds.add(String(user.id).trim().toLowerCase());
-  if ((user as any)?.uid) studentIds.add(String((user as any).uid).trim().toLowerCase());
-  if (user?.cpf) studentIds.add(String(user.cpf).replace(/\D/g, ''));
-
-  const addTurmaKey = (val: any) => {
-    if (!val) return;
-    if (typeof val === 'string') {
-      const parts = val.split(/[,;/+&|]+/);
-      parts.forEach((p) => {
-        const trimmed = p.trim().toLowerCase();
-        if (trimmed) studentTurmaKeys.add(trimmed);
-      });
-    } else if (Array.isArray(val)) {
-      val.forEach((item) => addTurmaKey(item));
-    } else if (typeof val === 'object') {
-      if (val.id) studentTurmaKeys.add(String(val.id).trim().toLowerCase());
-      if (val.nome) studentTurmaKeys.add(String(val.nome).trim().toLowerCase());
-      if (val.turmaId) studentTurmaKeys.add(String(val.turmaId).trim().toLowerCase());
-      if (val.turma) studentTurmaKeys.add(String(val.turma).trim().toLowerCase());
-    }
-  };
-
-  if (student) {
-    addTurmaKey(student.turma);
-    addTurmaKey(student.turmaId);
-    addTurmaKey(student.turmaIds);
-    addTurmaKey(student.turmas);
-    if ((student as any).rawStudent) {
-      const rawS = typeof (student as any).rawStudent === 'string'
-        ? JSON.parse((student as any).rawStudent)
-        : (student as any).rawStudent;
-      addTurmaKey(rawS?.turma);
-      addTurmaKey(rawS?.turmaId);
-      addTurmaKey(rawS?.turmaIds);
-      addTurmaKey(rawS?.turmas);
-      addTurmaKey(rawS?.turma_id);
-
-      // Explicit student class days directly on student record
-      const directDays = rawS?.dias || rawS?.diasAula || rawS?.diaSemana || (student as any).diasAula;
-      if (directDays && isDayMatching(directDays, targetDay)) {
-        return {
-          hasClassToday: true,
-          classesToday: [
-            {
-              id: 'direct-student-class',
-              diaSemana: directDays,
-              horario: (student as any).horario || rawS?.horario || 'Horário da Turma',
-              status: 'confirmado',
-              nomeTurma: student.turma || rawS?.turma || 'Turma Cadastrada',
-              professorNome: (student as any).professor || rawS?.professor || '',
-            },
-          ],
-          turmaInfo: student.turma || rawS?.turma || 'Turma Cadastrada',
-        };
-      }
-    }
-    if ((student as any).diasAula && isDayMatching((student as any).diasAula, targetDay)) {
-      return {
-        hasClassToday: true,
-        classesToday: [
-          {
-            id: 'direct-student-class-legacy',
-            diaSemana: (student as any).diasAula,
-            horario: (student as any).horario || 'Horário da Turma',
-            status: 'confirmado',
-            nomeTurma: student.turma || 'Turma Cadastrada',
-            professorNome: (student as any).professor || '',
-          },
-        ],
-        turmaInfo: student.turma || 'Turma Cadastrada',
-      };
-    }
+  // If student is not assigned to any turma, strictly DENY check-in and return empty classes
+  if (assigned.turmaIds.length === 0 && assigned.turmaNames.length === 0) {
+    return {
+      hasClassToday: false,
+      classesToday: [],
+      turmaInfo: undefined,
+    };
   }
 
-  if (user) {
-    addTurmaKey(user.turma);
-    addTurmaKey(user.turmaId);
-    addTurmaKey(user.turmaIds);
-    addTurmaKey(user.turmas);
-    if ((user as any).rawUser) {
-      const rawU = typeof (user as any).rawUser === 'string'
-        ? JSON.parse((user as any).rawUser)
-        : (user as any).rawUser;
-      addTurmaKey(rawU?.turma);
-      addTurmaKey(rawU?.turmaId);
-      addTurmaKey(rawU?.turmaIds);
-      addTurmaKey(rawU?.turmas);
-    }
-  }
-
-  // Also check if student is explicitly listed in any Turma's enrolled student list
-  const safeTurmas = Array.isArray(turmas) ? turmas : [];
-  for (const t of safeTurmas) {
-    if (!t) continue;
-    const rawT = typeof t.rawTurma === 'string' ? JSON.parse(t.rawTurma) : (t.rawTurma || {});
-    const enrolledAlunos = t.alunos || rawT.alunos || rawT.alunoIds || rawT.studentIds;
-    if (Array.isArray(enrolledAlunos)) {
-      const isEnrolled = enrolledAlunos.some((al: any) => {
-        if (!al) return false;
-        if (typeof al === 'string' || typeof al === 'number') {
-          const s = String(al).trim().toLowerCase();
-          return studentIds.has(s);
-        }
-        if (typeof al === 'object') {
-          const alId = String(al.id || al.alunoId || al.userId || '').trim().toLowerCase();
-          const alCpf = String(al.cpf || '').replace(/\D/g, '');
-          return (alId && studentIds.has(alId)) || (alCpf && studentIds.has(alCpf));
-        }
-        return false;
-      });
-      if (isEnrolled) {
-        if (t.id) studentTurmaKeys.add(String(t.id).trim().toLowerCase());
-        if (t.nome) studentTurmaKeys.add(String(t.nome).trim().toLowerCase());
-      }
-    }
-  }
+  const assignedIdSet = new Set(assigned.turmaIds.map((id) => String(id).trim().toLowerCase()));
+  const assignedNameSet = new Set(assigned.turmaNames.map((n) => normalizeText(n)));
 
   // 2. Filter matching training schedules
   const matchedClasses: TrainingSchedule[] = [];
+  const addedScheduleIds = new Set<string>();
 
   for (const sched of trainingSchedules) {
     if (!sched || sched.status === 'cancelado') continue;
@@ -862,74 +767,62 @@ export function getStudentClassesForToday(
       ? (typeof (sched as any).rawSchedule === 'string' ? JSON.parse((sched as any).rawSchedule) : (sched as any).rawSchedule)
       : {};
 
-    const schedTurmaId = String((sched as any).turmaId || rawSch.turmaId || sched.nomeTurma || '').trim().toLowerCase();
-    const schedTurmaName = String(sched.nomeTurma || rawSch.nomeTurma || rawSch.disciplina || (sched as any).disciplina || '').trim().toLowerCase();
+    const schedTurmaId = String(sched.turmaId || (sched as any).turma_id || rawSch.turmaId || rawSch.turma_id || '').trim().toLowerCase();
+    const schedTurmaName = normalizeText(sched.nomeTurma || rawSch.nomeTurma || rawSch.disciplina || (sched as any).disciplina || '');
 
-    // If student has assigned turmas, match against student turmas
-    const linkedTurma = turmas.find(
-      (t) =>
-        (t && t.id && String(t.id).trim().toLowerCase() === schedTurmaId) ||
-        (t && t.nome && schedTurmaName && String(t.nome).trim().toLowerCase() === schedTurmaName)
-    );
+    // Match against assigned turmas
+    const isMatch =
+      (schedTurmaId && assignedIdSet.has(schedTurmaId)) ||
+      (schedTurmaName && assignedNameSet.has(schedTurmaName)) ||
+      (schedTurmaName && Array.from(assignedNameSet).some((an) => an && (schedTurmaName === an || schedTurmaName.includes(an) || an.includes(schedTurmaName))));
 
-    const enrichedSched: TrainingSchedule = {
-      ...sched,
-      nomeTurma: sched.nomeTurma || linkedTurma?.nome || (sched as any).nome,
-      professorNome: sched.professorNome || (sched as any).professor || (sched as any).professorResponsavelNome || linkedTurma?.professorNome || linkedTurma?.professorResponsavelNome || linkedTurma?.professor,
-      professorId: sched.professorId || (sched as any).professorResponsavelId || linkedTurma?.professorId || linkedTurma?.professorResponsavelId,
-      instrutorNome: sched.instrutorNome || (sched as any).instrutor || (sched as any).instrutorResponsavelNome || linkedTurma?.instrutorNome || linkedTurma?.instrutorResponsavelNome || linkedTurma?.instrutor,
-      instrutorId: sched.instrutorId || (sched as any).instrutorResponsavelId || linkedTurma?.instrutorId || linkedTurma?.instrutorResponsavelId,
-    };
+    if (isMatch) {
+      const linkedTurma = turmas.find(
+        (t) =>
+          (t && t.id && (String(t.id).trim().toLowerCase() === schedTurmaId || assignedIdSet.has(String(t.id).trim().toLowerCase()))) ||
+          (t && t.nome && (normalizeText(t.nome) === schedTurmaName || assignedNameSet.has(normalizeText(t.nome))))
+      );
 
-    if (studentTurmaKeys.size > 0) {
-      const isTurmaMatch =
-        (schedTurmaId && studentTurmaKeys.has(schedTurmaId)) ||
-        (schedTurmaName && studentTurmaKeys.has(schedTurmaName)) ||
-        Array.from(studentTurmaKeys).some((k) => (schedTurmaName && schedTurmaName.includes(k)) || (k && schedTurmaName.includes(k)));
+      const resolvedTurmaId = schedTurmaId || (linkedTurma ? String(linkedTurma.id) : '');
+      const enrichedSched: TrainingSchedule = {
+        ...sched,
+        turmaId: resolvedTurmaId || (sched as any).turmaId,
+        nomeTurma: sched.nomeTurma || linkedTurma?.nome || (sched as any).nome,
+        professorNome: sched.professorNome || (sched as any).professor || (sched as any).professorResponsavelNome || linkedTurma?.professorNome || linkedTurma?.professorResponsavelNome || linkedTurma?.professor,
+        professorId: sched.professorId || (sched as any).professorResponsavelId || linkedTurma?.professorId || linkedTurma?.professorResponsavelId,
+        instrutorNome: sched.instrutorNome || (sched as any).instrutor || (sched as any).instrutorResponsavelNome || linkedTurma?.instrutorNome || linkedTurma?.instrutorResponsavelNome || linkedTurma?.instrutor,
+        instrutorId: sched.instrutorId || (sched as any).instrutorResponsavelId || linkedTurma?.instrutorId || linkedTurma?.instrutorResponsavelId,
+      };
 
-      if (isTurmaMatch) {
+      const schedUniqueKey = `${enrichedSched.id || ''}_${enrichedSched.horario || ''}_${resolvedTurmaId}`;
+      if (!addedScheduleIds.has(schedUniqueKey)) {
+        addedScheduleIds.add(schedUniqueKey);
         matchedClasses.push(enrichedSched);
       }
-    } else {
-      // If student has no specific turma assigned, fallback to academy active schedules
-      matchedClasses.push(enrichedSched);
     }
   }
 
-  // 3. Also check turmas array
-  if (matchedClasses.length === 0 && turmas.length > 0) {
-    for (const t of turmas) {
-      if (!t || t.status === 'inativa' || t.status === 'cancelada') continue;
-      const tDay = t.dias || (t.rawTurma && t.rawTurma.dias) || t.diaSemana;
+  // 3. If no trainingSchedules matched, also inspect assigned turmas directly
+  if (matchedClasses.length === 0 && assigned.turmas.length > 0) {
+    for (const t of assigned.turmas) {
+      if (!t || (t as any).status === 'inativa' || (t as any).status === 'cancelada' || t.status === 'cancelado') continue;
+      const tDay = (t as any).dias || ((t as any).rawTurma && (t as any).rawTurma.dias) || t.diaSemana;
       if (!isDayMatching(tDay, targetDay)) continue;
-
-      const tId = String(t.id).trim().toLowerCase();
-      const tNome = String(t.nome || '').trim().toLowerCase();
 
       const itemFromTurma: TrainingSchedule = {
         id: String(t.id),
+        turmaId: String(t.id),
         diaSemana: tDay,
         horario: t.horario || 'Horário da Turma',
         status: t.status || 'confirmado',
-        nomeTurma: t.nome || t.id,
-        professorNome: t.professorNome || (t as any).professorResponsavelNome || t.professor,
+        nomeTurma: t.nome || String(t.id),
+        professorNome: t.professorNome || (t as any).professorResponsavelNome || (t as any).professor,
         professorId: t.professorId || (t as any).professorResponsavelId,
         instrutorNome: t.instrutorNome || (t as any).instrutorResponsavelNome || (t as any).instrutor,
         instrutorId: t.instrutorId || (t as any).instrutorResponsavelId,
       };
 
-      if (studentTurmaKeys.size > 0) {
-        const isTurmaMatch =
-          (tId && studentTurmaKeys.has(tId)) ||
-          (tNome && studentTurmaKeys.has(tNome)) ||
-          Array.from(studentTurmaKeys).some((k) => (tNome && tNome.includes(k)) || (k && tNome.includes(k)));
-
-        if (isTurmaMatch) {
-          matchedClasses.push(itemFromTurma);
-        }
-      } else {
-        matchedClasses.push(itemFromTurma);
-      }
+      matchedClasses.push(itemFromTurma);
     }
   }
 
@@ -952,7 +845,7 @@ export function getStudentClassesForToday(
     return {
       hasClassToday: true,
       classesToday: matchedClasses,
-      turmaInfo: matchedClasses[0]?.nomeTurma || Array.from(studentTurmaKeys)[0] || 'Turma Cadastrada',
+      turmaInfo: matchedClasses[0]?.nomeTurma || assigned.turmaNames[0] || 'Turma Cadastrada',
       earliestClassTime: earliestTimeStr || undefined,
       isBeforeStartTime,
     };
@@ -961,6 +854,7 @@ export function getStudentClassesForToday(
   return {
     hasClassToday: false,
     classesToday: [],
+    turmaInfo: assigned.turmaNames[0] || undefined,
   };
 }
 

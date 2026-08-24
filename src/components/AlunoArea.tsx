@@ -7,6 +7,7 @@ import VideosPane from './VideosPane';
 import CertificadosPane from './CertificadosPane';
 import GamificacaoPane from './GamificacaoPane';
 import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
+import CalendarioCompletoPane from './CalendarioCompletoPane';
 import { calculateGamificationProfile } from '../utils/gamificationEngine';
 import { getCarteirinhaConfig, getUserCarteirinhaData } from '../utils/carteirinhaUtils';
 import { getStudentClassesForToday, getSaoPauloDateInfo, parseScheduleDayIndices, validateStudentCheckinWindow } from '../utils/scheduleUtils';
@@ -25,7 +26,7 @@ import {
   isNotificationReadByUser,
   markNotificationAsReadRemotely,
 } from '../utils/notificationUtils';
-import { isAlunoOperacional } from '../utils/operationalEligibility';
+import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText } from '../utils/operationalEligibility';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 
@@ -149,7 +150,7 @@ export default function AlunoArea({
   onRegistrarCliquePublicidade,
   onRegistrarVisualizacaoPublicidade,
 }: AlunoAreaProps) {
-  const [activeTab, setActiveTab] = useState<'inicio' | 'documentos' | 'provas' | 'competicao' | 'gamificacao' | 'rankingPresenca' | 'aniversariantes' | 'noticias' | 'videos' | 'certificados' | 'notificacoes' | 'cadastro' | 'carteira' | 'historicoPresencas'>('inicio');
+  const [activeTab, setActiveTab] = useState<'inicio' | 'calendario' | 'documentos' | 'provas' | 'competicao' | 'gamificacao' | 'rankingPresenca' | 'aniversariantes' | 'noticias' | 'videos' | 'certificados' | 'notificacoes' | 'cadastro' | 'carteira' | 'historicoPresencas'>('inicio');
   const [minhasPresencas, setMinhasPresencas] = useState<any[]>([]);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -299,6 +300,42 @@ export default function AlunoArea({
   const [justifyingDate, setJustifyingDate] = useState<string | null>(null);
   const [blockingJustificationText, setBlockingJustificationText] = useState('');
 
+  // Resolved turmas strictly assigned to current student
+  const assignedTurmasData = useMemo(() => {
+    return getStudentAssignedTurmas(currentStudent, user, turmas || []);
+  }, [currentStudent, user, turmas]);
+
+  // Schedules strictly belonging to student's assigned turmas
+  const studentSchedules = useMemo(() => {
+    if (!assignedTurmasData || (assignedTurmasData.turmaIds.length === 0 && assignedTurmasData.turmaNames.length === 0)) {
+      return [];
+    }
+    const allowedIds = new Set(assignedTurmasData.turmaIds.map((id) => String(id).trim().toLowerCase()));
+    const allowedNames = new Set(assignedTurmasData.turmaNames.map((n) => normalizeText(n)));
+
+    return (trainingSchedules || []).filter((item) => {
+      if (!item) return false;
+      const schTurmaId = String((item as any).turmaId || item.id || '').trim().toLowerCase();
+      const schTurmaNome = String(item.nomeTurma || (item as any).disciplina || (item as any).nome || '').trim();
+      const schTurmaNomeNorm = normalizeText(schTurmaNome);
+
+      if (schTurmaId && allowedIds.has(schTurmaId)) return true;
+      if (schTurmaNome && (allowedNames.has(schTurmaNomeNorm) || Array.from(allowedNames).some((n: string) => schTurmaNomeNorm.includes(n) || n.includes(schTurmaNomeNorm)))) return true;
+
+      const linkedTurma = turmas?.find(
+        (t) =>
+          String(t.id).trim().toLowerCase() === schTurmaId ||
+          (t.nome && schTurmaNome && normalizeText(t.nome) === schTurmaNomeNorm)
+      );
+      if (linkedTurma) {
+        const lId = String(linkedTurma.id).trim().toLowerCase();
+        const lNomeNorm = normalizeText(linkedTurma.nome || '');
+        if (allowedIds.has(lId) || allowedNames.has(lNomeNorm)) return true;
+      }
+      return false;
+    });
+  }, [assignedTurmasData, trainingSchedules, turmas]);
+
   // Helper to format professor / instrutor names cleanly and ensure Administrador becomes PROFESSOR YURI CRUZ
   const formatProfName = (pName?: string) => {
     if (!pName || pName.trim() === '') return 'PROFESSOR YURI CRUZ';
@@ -346,57 +383,13 @@ export default function AlunoArea({
         }
       }
 
-      // 2. Student Turma Keys
-      const studentTurmaKeys = new Set<string>();
-      if (currentStudent.turmaId) studentTurmaKeys.add(String(currentStudent.turmaId).trim().toLowerCase());
-      if (currentStudent.turma) {
-        String(currentStudent.turma)
-          .split(/[,;/+&|]+/)
-          .forEach((p) => {
-            const trimmed = p.trim().toLowerCase();
-            if (trimmed) studentTurmaKeys.add(trimmed);
-          });
-      }
-      if (user.turmaId) studentTurmaKeys.add(String(user.turmaId).trim().toLowerCase());
-      if (user.turma) {
-        String(user.turma)
-          .split(/[,;/+&|]+/)
-          .forEach((p) => {
-            const trimmed = p.trim().toLowerCase();
-            if (trimmed) studentTurmaKeys.add(trimmed);
-          });
-      }
-
-      // Check if student is listed in any turma's enrolled student list
-      for (const t of turmas) {
-        if (!t) continue;
-        const enrolled = (t as any).alunos || (t as any).studentIds || (t as any).alunoIds;
-        if (Array.isArray(enrolled)) {
-          const isEnrolled = enrolled.some((al: any) => {
-            if (!al) return false;
-            const alId = String(
-              typeof al === 'object' ? al.id || al.alunoId || al.userId || '' : al
-            )
-              .trim()
-              .toLowerCase();
-            const sId = String(currentStudent.id).trim().toLowerCase();
-            const uId = String(user.id).trim().toLowerCase();
-            return alId && (alId === sId || alId === uId);
-          });
-          if (isEnrolled) {
-            if (t.id) studentTurmaKeys.add(String(t.id).trim().toLowerCase());
-            if (t.nome) studentTurmaKeys.add(String(t.nome).trim().toLowerCase());
-          }
-        }
-      }
-
       // If no turma is associated with the student, they do not have unassigned mandatory class days
-      if (studentTurmaKeys.size === 0) {
+      if (!assignedTurmasData || (assignedTurmasData.turmaIds.length === 0 && assignedTurmasData.turmaNames.length === 0)) {
         return { hasClass: false, turmaName: '', horario: '', professor: '' };
       }
 
-      // 3. Match against training schedules belonging to the student's turma(s)
-      for (const sched of trainingSchedules) {
+      // 2. Match against student's schedules
+      for (const sched of studentSchedules) {
         if (!sched || sched.status === 'cancelado') continue;
         const schedDayIndices = parseScheduleDayIndices(sched.diaSemana);
         const dayMatches =
@@ -404,66 +397,45 @@ export default function AlunoArea({
         if (!dayMatches) continue;
 
         const schedTurmaId = String((sched as any).turmaId || sched.nomeTurma || '').trim().toLowerCase();
-        const schedTurmaName = String(sched.nomeTurma || (sched as any).disciplina || '').trim().toLowerCase();
+        const schedTurmaName = String(sched.nomeTurma || (sched as any).disciplina || '').trim();
 
-        const isTurmaMatch =
-          (schedTurmaId && studentTurmaKeys.has(schedTurmaId)) ||
-          (schedTurmaName && studentTurmaKeys.has(schedTurmaName)) ||
-          Array.from(studentTurmaKeys).some(
-            (k) => (schedTurmaName && schedTurmaName.includes(k)) || (k && schedTurmaName.includes(k))
-          );
-
-        const linkedTurma = turmas.find(
+        const linkedTurma = turmas?.find(
           (t) =>
             (t && t.id && String(t.id).trim().toLowerCase() === schedTurmaId) ||
-            (t && t.nome && schedTurmaName && String(t.nome).trim().toLowerCase() === schedTurmaName)
+            (t && t.nome && schedTurmaName && normalizeText(t.nome) === normalizeText(schedTurmaName))
         );
         const resolvedInstrutor = sched.instrutorNome || (sched as any).instrutor || (sched as any).instrutorResponsavelNome || linkedTurma?.instrutorNome || linkedTurma?.instrutorResponsavelNome || '';
         const resolvedProf = sched.professorNome || (sched as any).professor || (sched as any).professorResponsavelNome || linkedTurma?.professorNome || linkedTurma?.professorResponsavelNome || currentStudent.professorResponsavelNome || '';
 
-        if (isTurmaMatch) {
-          return {
-            hasClass: true,
-            turmaName: sched.nomeTurma || currentStudent.turma || 'Turma Cadastrada',
-            horario: sched.horario || 'Horário Oficial',
-            professor: resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || ''),
-          };
-        }
+        return {
+          hasClass: true,
+          turmaName: sched.nomeTurma || currentStudent.turma || 'Turma Cadastrada',
+          horario: sched.horario || 'Horário Oficial',
+          professor: resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || ''),
+        };
       }
 
-      // 4. Match against turmas list
-      for (const t of turmas) {
+      // 3. Match against student's assigned turmas directly
+      for (const t of assignedTurmasData.turmas) {
         if (!t || t.status === 'cancelado' || (t as any).status === 'inativa') continue;
         const tDayIndices = parseScheduleDayIndices(t.diaSemana || (t as any).dias);
         const dayMatches = tDayIndices.has(dayOfWeek) || (t.diaSemana && t.diaSemana.includes(dayName));
         if (!dayMatches) continue;
 
-        const tId = String(t.id).trim().toLowerCase();
-        const tNome = String(t.nome || '').trim().toLowerCase();
-
         const resolvedInstrutor = t.instrutorNome || t.instrutorResponsavelNome || (t as any).instrutor || '';
         const resolvedProf = t.professorNome || (t as any).professor || currentStudent.professorResponsavelNome || '';
 
-        const isTurmaMatch =
-          (tId && studentTurmaKeys.has(tId)) ||
-          (tNome && studentTurmaKeys.has(tNome)) ||
-          Array.from(studentTurmaKeys).some(
-            (k) => (tNome && tNome.includes(k)) || (k && tNome.includes(k))
-          );
-
-        if (isTurmaMatch) {
-          return {
-            hasClass: true,
-            turmaName: t.nome || currentStudent.turma || 'Turma Cadastrada',
-            horario: t.horario || 'Horário Oficial',
-            professor: resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || ''),
-          };
-        }
+        return {
+          hasClass: true,
+          turmaName: t.nome || currentStudent.turma || 'Turma Cadastrada',
+          horario: t.horario || 'Horário Oficial',
+          professor: resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || ''),
+        };
       }
 
       return { hasClass: false, turmaName: '', horario: '', professor: '' };
     },
-    [currentStudent, user, trainingSchedules, turmas]
+    [currentStudent, user, assignedTurmasData, studentSchedules, turmas]
   );
 
   // Identify all past unconfirmed class dates for current student (Pending Absences)
@@ -1779,6 +1751,7 @@ export default function AlunoArea({
           <span className="text-sm font-black uppercase tracking-wider text-center flex-1">
             {[
               { id: 'inicio', label: 'Início' },
+              { id: 'calendario', label: 'Meu Calendário' },
               { id: 'documentos', label: 'Meus Documentos' },
               { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas' },
               { id: 'carteira', label: 'Carteira Virtual' },
@@ -1814,6 +1787,7 @@ export default function AlunoArea({
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-w-lg mx-auto w-full pt-4 pb-12">
             {[
               { id: 'inicio', label: 'Início', icon: Home },
+              { id: 'calendario', label: 'Meu Calendário', icon: Calendar },
               { id: 'documentos', label: 'Meus Documentos', icon: FileText },
               { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas', icon: Trophy },
               { id: 'carteira', label: 'Carteira Virtual', icon: Wallet },
@@ -2224,22 +2198,30 @@ export default function AlunoArea({
                     <Calendar className="w-5.5 h-5.5 text-orange-500 shrink-0" />
                     <div>
                       <h3 className="text-base font-bold text-white uppercase tracking-wider">Cronograma de Treinos da Semana</h3>
-                      <p className="text-xs text-neutral-400 mt-0.5 font-medium">Confira a agenda e a confirmação de treinos definidos pelos mestres</p>
+                      <p className="text-xs text-neutral-400 mt-0.5 font-medium">Confira a agenda e a confirmação de treinos da sua grade oficial</p>
                     </div>
                   </div>
                   <span className="text-[10px] text-neutral-400 font-semibold bg-neutral-900/80 px-2.5 py-1 rounded-full border border-neutral-800 shrink-0">
-                    {trainingSchedules ? trainingSchedules.length : 0} {trainingSchedules?.length === 1 ? 'aula' : 'aulas'}
+                    {studentSchedules ? studentSchedules.length : 0} {studentSchedules?.length === 1 ? 'aula' : 'aulas'}
                   </span>
                 </div>
 
                 <div className="flex-1 overflow-y-auto max-h-[500px] pr-1">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {trainingSchedules && trainingSchedules.length > 0 ? (
-                      trainingSchedules.map((item) => {
+                    {assignedTurmasData.turmas.length === 0 ? (
+                      <div className="col-span-full text-center py-10 px-4 bg-neutral-900/50 border border-neutral-800 rounded-xl space-y-2">
+                        <AlertTriangle className="w-8 h-8 text-yellow-500 mx-auto" />
+                        <h4 className="text-sm font-bold text-neutral-300 uppercase tracking-wider">Nenhuma Turma Vinculada</h4>
+                        <p className="text-xs text-neutral-500 max-w-md mx-auto">
+                          Você ainda não está matriculado em nenhuma turma no sistema. Entre em contato com a recepção ou com seu professor para regularizar sua matrícula e visualizar sua grade de treinos.
+                        </p>
+                      </div>
+                    ) : studentSchedules && studentSchedules.length > 0 ? (
+                      studentSchedules.map((item) => {
                         const linkedTurma = turmas?.find(
                           (t) =>
                             String(t.id).trim().toLowerCase() === String((item as any).turmaId || item.id).trim().toLowerCase() ||
-                            (t.nome && item.nomeTurma && t.nome.trim().toLowerCase() === item.nomeTurma.trim().toLowerCase())
+                            (t.nome && item.nomeTurma && normalizeText(t.nome) === normalizeText(item.nomeTurma))
                         );
 
                         const rawTurmaNome =
@@ -2342,12 +2324,25 @@ export default function AlunoArea({
                       })
                     ) : (
                       <div className="col-span-full text-center py-8 text-xs text-neutral-500">
-                        Nenhum treino agendado para esta semana.
+                        Nenhum treino agendado para as suas turmas nesta semana.
                       </div>
                     )}
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* MEU CALENDÁRIO TAB (CALENDÁRIO DO ALUNO) */}
+          {activeTab === 'calendario' && (
+            <div className="space-y-6 animate-fade-in text-left">
+              <CalendarioCompletoPane
+                currentUser={user}
+                turmas={turmas}
+                trainingSchedules={trainingSchedules}
+                alunos={alunos}
+                themeKey="orange"
+              />
             </div>
           )}
 
