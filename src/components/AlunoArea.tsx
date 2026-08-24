@@ -212,36 +212,47 @@ export default function AlunoArea({
     if (a.email && user.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
     return false;
   });
-  const currentStudent: Student = foundStudent || {
-    id: user.id || 0,
-    usuarioId: user.id || null,
-    nome: user.nome || 'Aluno',
-    email: user.email || '',
-    whatsapp: user.whatsapp || '',
-    faixa: user.faixa || 'Faixa Branca',
-    graus: 0,
-    checkins: [],
-    pontosCompeticao: 0,
-    notaAvaliacao: null,
-    mediaGeral: 10,
-    medalhasOuro: 0,
-    medalhasPrata: 0,
-    medalhasBronze: 0,
-    ativo: true,
-    idade: 20,
-    dataNascimento: user.dataNascimento || '',
-    cpf: user.cpf || '',
-    endereco: user.endereco || '',
-    tipoSangue: user.tipoSangue || 'A+',
-    alergico: user.alergico || 'Não',
-    contatoEmergenciaNome: user.contatoEmergenciaNome || '',
-    contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || '',
-    fotoPerfil: user.fotoPerfil || '',
-    professorResponsavelNome: user.professorResponsavelNome || '',
-    dataInicioTreino: user.dataInicioTreino || '',
-    historicoProvas: [],
-    historicoGraduacoes: [],
-  };
+  const currentStudent: Student = foundStudent
+    ? {
+        ...foundStudent,
+        checkins: Array.isArray(foundStudent.checkins) ? foundStudent.checkins : [],
+        turmaIds: Array.isArray(foundStudent.turmaIds) ? foundStudent.turmaIds : [],
+        turmas: Array.isArray(foundStudent.turmas) ? foundStudent.turmas : [],
+        historicoProvas: Array.isArray(foundStudent.historicoProvas) ? foundStudent.historicoProvas : [],
+        historicoGraduacoes: Array.isArray(foundStudent.historicoGraduacoes) ? foundStudent.historicoGraduacoes : [],
+      }
+    : {
+        id: user.id || 0,
+        usuarioId: user.id || null,
+        nome: user.nome || 'Aluno',
+        email: user.email || '',
+        whatsapp: user.whatsapp || '',
+        faixa: user.faixa || 'Faixa Branca',
+        graus: 0,
+        checkins: [],
+        turmaIds: Array.isArray(user.turmaIds) ? user.turmaIds : [],
+        turmas: Array.isArray(user.turmas) ? user.turmas : [],
+        pontosCompeticao: 0,
+        notaAvaliacao: null,
+        mediaGeral: 10,
+        medalhasOuro: 0,
+        medalhasPrata: 0,
+        medalhasBronze: 0,
+        ativo: true,
+        idade: 20,
+        dataNascimento: user.dataNascimento || '',
+        cpf: user.cpf || '',
+        endereco: user.endereco || '',
+        tipoSangue: user.tipoSangue || 'A+',
+        alergico: user.alergico || 'Não',
+        contatoEmergenciaNome: user.contatoEmergenciaNome || '',
+        contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || '',
+        fotoPerfil: user.fotoPerfil || '',
+        professorResponsavelNome: user.professorResponsavelNome || '',
+        dataInicioTreino: user.dataInicioTreino || '',
+        historicoProvas: [],
+        historicoGraduacoes: [],
+      };
 
   useEffect(() => {
     const fetchMinhasPresencas = async () => {
@@ -1265,7 +1276,7 @@ export default function AlunoArea({
   };
 
   // Helper Stats
-  const totalTreinos = currentStudent?.checkins.length || 0;
+  const totalTreinos = currentStudent?.checkins?.length || 0;
   const pontosCompeticao = currentStudent?.pontosCompeticao || 0;
   const mediaAvaliacao = currentStudent?.notaAvaliacao !== null && currentStudent?.notaAvaliacao !== undefined
     ? currentStudent.notaAvaliacao.toFixed(1)

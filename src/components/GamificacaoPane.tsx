@@ -2033,7 +2033,7 @@ export default function GamificacaoPane({
                     {aluno.nome} {aluno.id === inspectedStudent?.id && <span className="text-[10px] text-orange-400 block">(Você)</span>}
                   </strong>
                   <span className="text-[9px] text-neutral-400 font-bold uppercase block mt-1">{aluno.faixa}</span>
-                  <p className="text-orange-500 text-sm font-black mt-3">{aluno.checkins.length} treinos</p>
+                  <p className="text-orange-500 text-sm font-black mt-3">{aluno.checkins?.length || 0} treinos</p>
                 </div>
               ))}
             </div>
@@ -2094,7 +2094,7 @@ export default function GamificacaoPane({
                         </div>
                       </div>
                     </div>
-                    <span className="font-extrabold text-orange-500 text-sm">{aluno.checkins.length} treinos</span>
+                    <span className="font-extrabold text-orange-500 text-sm">{aluno.checkins?.length || 0} treinos</span>
                   </div>
                 );
               })}

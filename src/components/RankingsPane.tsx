@@ -297,7 +297,7 @@ export default function RankingsPane({ alunos, currentUser, onAdicionarMedalha }
                   <Flame className="w-8 h-8 text-orange-500 mx-auto mb-2 opacity-80 group-hover:scale-110 transition-transform" />
                   <strong className="text-white text-xs block truncate mt-1">{aluno.nome}</strong>
                   <span className="text-[9px] text-neutral-400 font-bold uppercase block mt-1">{aluno.faixa}</span>
-                  <p className="text-orange-500 text-sm font-black mt-3">{aluno.checkins.length} treinos</p>
+                  <p className="text-orange-500 text-sm font-black mt-3">{aluno.checkins?.length || 0} treinos</p>
                 </div>
               ))}
             </div>
@@ -314,7 +314,7 @@ export default function RankingsPane({ alunos, currentUser, onAdicionarMedalha }
           </div>
           <div className="space-y-2 max-w-xl mx-auto">
             {[...alunos]
-              .sort((a, b) => b.checkins.length - a.checkins.length)
+              .sort((a, b) => (b.checkins?.length || 0) - (a.checkins?.length || 0))
               .map((a, idx) => (
                 <div key={a.id} className="bg-[#1a1a1a] p-3.5 rounded-xl border border-neutral-850 flex justify-between items-center text-left">
                   <div className="flex items-center gap-3">
@@ -341,7 +341,7 @@ export default function RankingsPane({ alunos, currentUser, onAdicionarMedalha }
                       </div>
                     </div>
                   </div>
-                  <span className="font-extrabold text-orange-500 text-sm">{a.checkins.length} treinos</span>
+                  <span className="font-extrabold text-orange-500 text-sm">{a.checkins?.length || 0} treinos</span>
                 </div>
               ))}
           </div>

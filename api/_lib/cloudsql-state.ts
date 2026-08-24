@@ -164,6 +164,9 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           aprovado: canonicalAprovado,
           status: canonicalStatus,
           perfilLabel: r.perfilLabel || raw.perfilLabel || null,
+          turmaIds: Array.isArray(raw.turmaIds) ? raw.turmaIds : [],
+          turmas: Array.isArray(raw.turmas) ? raw.turmas : [],
+          notificacoes: Array.isArray(raw.notificacoes) ? raw.notificacoes : [],
         };
       });
     }
@@ -184,6 +187,11 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           graus: r.graus || raw.graus || 0,
           status: r.status || raw.status || 'ativo',
           professorResponsavelNome: r.professorResponsavel || raw.professorResponsavelNome || '',
+          checkins: Array.isArray(raw.checkins) ? raw.checkins : [],
+          turmaIds: Array.isArray(raw.turmaIds) ? raw.turmaIds : [],
+          turmas: Array.isArray(raw.turmas) ? raw.turmas : [],
+          historicoGraduacoes: Array.isArray(raw.historicoGraduacoes) ? raw.historicoGraduacoes : [],
+          historicoProvas: Array.isArray(raw.historicoProvas) ? raw.historicoProvas : [],
         };
       });
     }
@@ -232,6 +240,11 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
               ativo: existingSt.ativo !== undefined ? existingSt.ativo : isUserActive,
               status: existingSt.status || (isUserActive ? 'ativo' : 'pendente'),
               isHistorico: false,
+              checkins: Array.isArray(existingSt.checkins) ? existingSt.checkins : [],
+              turmaIds: Array.isArray(existingSt.turmaIds) ? existingSt.turmaIds : [],
+              turmas: Array.isArray(existingSt.turmas) ? existingSt.turmas : [],
+              historicoGraduacoes: Array.isArray(existingSt.historicoGraduacoes) ? existingSt.historicoGraduacoes : [],
+              historicoProvas: Array.isArray(existingSt.historicoProvas) ? existingSt.historicoProvas : [],
             };
           } else {
             // Criar ficha faltante para o usuário aluno (ex: Eduardo Felipe ID 378 migrado de perfil)
