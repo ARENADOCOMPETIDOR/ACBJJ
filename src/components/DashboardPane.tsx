@@ -595,13 +595,13 @@ export default function DashboardPane({
         </div>
 
         {/* Switcher de Visão: Inteligência Executiva vs Operação Diária */}
-        <div className="flex bg-[#0c0c0c] p-1 rounded-2xl border border-neutral-800 self-start md:self-auto">
+        <div className="flex bg-[#0c0c0c] p-1 rounded-2xl border border-neutral-800 self-stretch md:self-auto shrink-0">
           <button
             onClick={() => setDashboardMode('inteligencia')}
-            className={`flex items-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
+            className={`flex-1 md:flex-initial flex items-center justify-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               dashboardMode === 'inteligencia'
-                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
-                : 'text-neutral-400 hover:text-white'
+                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md font-extrabold'
+                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
@@ -609,10 +609,10 @@ export default function DashboardPane({
           </button>
           <button
             onClick={() => setDashboardMode('operacional')}
-            className={`flex items-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
+            className={`flex-1 md:flex-initial flex items-center justify-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               dashboardMode === 'operacional'
-                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
-                : 'text-neutral-400 hover:text-white'
+                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md font-extrabold'
+                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
             }`}
           >
             <Clock className="w-3.5 h-3.5" />

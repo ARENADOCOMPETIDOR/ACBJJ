@@ -19,6 +19,7 @@ import {
   Shield,
   Layers,
   ChevronRight,
+  ChevronDown,
   Info,
   Filter,
   RefreshCw,
@@ -136,23 +137,23 @@ export default function ManagementIntelligenceView({
   return (
     <div className="space-y-6 text-left animate-fade-in font-sans">
       {/* 1. TOP BAR: FILTROS MULTIDIMENSIONAIS */}
-      <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 shadow-md">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-[#141414] p-4 sm:p-5 rounded-2xl border border-neutral-800 shadow-md">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           {/* Período Selector */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0 scrollbar-none">
-            <div className="flex items-center gap-1.5 text-xs text-neutral-400 font-bold uppercase tracking-wider mr-1">
+          <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
+            <div className="flex items-center gap-1.5 text-xs text-neutral-400 font-bold uppercase tracking-wider shrink-0">
               <Calendar className="w-4 h-4 text-orange-500" />
               <span>Período:</span>
             </div>
-            <div className="flex bg-[#0c0c0c] p-1 rounded-xl border border-neutral-850">
+            <div className="flex items-center bg-[#0c0c0c] p-1 rounded-xl border border-neutral-850 overflow-x-auto scrollbar-none w-full sm:w-auto">
               {periodOptions.map((opt) => (
                 <button
                   key={opt.id}
                   onClick={() => onFilterChange({ periodo: opt.id })}
-                  className={`py-1.5 px-3 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                  className={`flex-1 sm:flex-initial py-1.5 px-3 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer text-center ${
                     filters.periodo === opt.id
-                      ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-sm'
-                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800'
+                      ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-sm font-black'
+                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800/60'
                   }`}
                 >
                   {opt.label}
@@ -162,15 +163,15 @@ export default function ManagementIntelligenceView({
           </div>
 
           {/* Secondary Select Filters */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:flex xl:items-center gap-2">
             {/* Turma Filter */}
-            <div className="flex items-center gap-1.5 bg-[#0c0c0c] px-3 py-1.5 rounded-xl border border-neutral-850">
-              <Layers className="w-3.5 h-3.5 text-neutral-400" />
+            <div className="relative flex items-center bg-[#0c0c0c] px-3 py-2 rounded-xl border border-neutral-850 hover:border-neutral-700 focus-within:border-orange-500/50 transition min-w-[150px]">
+              <Layers className="w-3.5 h-3.5 text-neutral-400 shrink-0 mr-2" />
               <select
                 value={filters.turmaId || 'todas'}
                 onChange={(e) => onFilterChange({ turmaId: e.target.value })}
                 aria-label="Filtrar por Turma"
-                className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer pr-2"
+                className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer w-full pr-5 appearance-none"
               >
                 <option value="todas" className="bg-[#141414] text-white">Todas as Turmas</option>
                 {turmas.map((t) => (
@@ -179,17 +180,18 @@ export default function ManagementIntelligenceView({
                   </option>
                 ))}
               </select>
+              <ChevronDown className="w-3.5 h-3.5 text-neutral-500 absolute right-2.5 pointer-events-none" />
             </div>
 
             {/* Professor Filter (Admins only) */}
             {!isTeacher && professores.length > 0 && (
-              <div className="flex items-center gap-1.5 bg-[#0c0c0c] px-3 py-1.5 rounded-xl border border-neutral-850">
-                <Users className="w-3.5 h-3.5 text-neutral-400" />
+              <div className="relative flex items-center bg-[#0c0c0c] px-3 py-2 rounded-xl border border-neutral-850 hover:border-neutral-700 focus-within:border-orange-500/50 transition min-w-[150px]">
+                <Users className="w-3.5 h-3.5 text-neutral-400 shrink-0 mr-2" />
                 <select
                   value={filters.professorId || 'todos'}
                   onChange={(e) => onFilterChange({ professorId: e.target.value })}
                   aria-label="Filtrar por Professor"
-                  className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer pr-2"
+                  className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer w-full pr-5 appearance-none"
                 >
                   <option value="todos" className="bg-[#141414] text-white">Todos os Mestres</option>
                   {professores.map((p) => (
@@ -198,17 +200,18 @@ export default function ManagementIntelligenceView({
                     </option>
                   ))}
                 </select>
+                <ChevronDown className="w-3.5 h-3.5 text-neutral-500 absolute right-2.5 pointer-events-none" />
               </div>
             )}
 
             {/* Faixa Filter */}
-            <div className="flex items-center gap-1.5 bg-[#0c0c0c] px-3 py-1.5 rounded-xl border border-neutral-850">
-              <Shield className="w-3.5 h-3.5 text-neutral-400" />
+            <div className="relative flex items-center bg-[#0c0c0c] px-3 py-2 rounded-xl border border-neutral-850 hover:border-neutral-700 focus-within:border-orange-500/50 transition min-w-[150px]">
+              <Shield className="w-3.5 h-3.5 text-neutral-400 shrink-0 mr-2" />
               <select
                 value={filters.faixa || 'todas'}
                 onChange={(e) => onFilterChange({ faixa: e.target.value })}
                 aria-label="Filtrar por Graduação"
-                className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer pr-2"
+                className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer w-full pr-5 appearance-none"
               >
                 <option value="todas" className="bg-[#141414] text-white">Todas Graduações</option>
                 <option value="branca" className="bg-[#141414] text-white">Faixa Branca</option>
@@ -221,16 +224,17 @@ export default function ManagementIntelligenceView({
                 <option value="marrom" className="bg-[#141414] text-white">Faixa Marrom</option>
                 <option value="preta" className="bg-[#141414] text-white">Faixa Preta</option>
               </select>
+              <ChevronDown className="w-3.5 h-3.5 text-neutral-500 absolute right-2.5 pointer-events-none" />
             </div>
 
             {/* Reset Filters */}
             {(filters.turmaId !== 'todas' || filters.professorId !== 'todos' || filters.faixa !== 'todas') && (
               <button
                 onClick={() => onFilterChange({ turmaId: 'todas', professorId: 'todos', faixa: 'todas', statusAluno: 'todos' })}
-                className="flex items-center gap-1 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs px-2.5 py-1.5 rounded-xl transition cursor-pointer"
+                className="flex items-center justify-center gap-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer shrink-0"
                 title="Limpar filtros"
               >
-                <RefreshCw className="w-3 h-3" />
+                <RefreshCw className="w-3.5 h-3.5" />
                 <span>Limpar</span>
               </button>
             )}
@@ -294,16 +298,22 @@ export default function ManagementIntelligenceView({
 
       {/* 3. INSIGHTS DE GESTÃO AUTOMATIZADOS (Baseados em dados reais) */}
       {analytics.insightsGestao.length > 0 && (
-        <div className="bg-gradient-to-r from-orange-950/30 via-neutral-900/60 to-neutral-900/40 p-4 rounded-2xl border border-orange-900/30">
-          <div className="flex items-center gap-2 text-xs font-bold text-orange-400 uppercase tracking-wider mb-2.5">
-            <Sparkles className="w-4 h-4 text-orange-500" />
+        <div className="bg-gradient-to-r from-orange-950/30 via-neutral-900/60 to-neutral-900/40 p-4 sm:p-5 rounded-2xl border border-orange-900/30 shadow-md">
+          <div className="flex items-center gap-2 text-xs font-bold text-orange-400 uppercase tracking-wider mb-3">
+            <Sparkles className="w-4 h-4 text-orange-500 shrink-0" />
             <span>Inteligência & Diagnóstico do Tatame</span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className={`grid gap-2.5 ${
+            analytics.insightsGestao.length === 1
+              ? 'grid-cols-1'
+              : analytics.insightsGestao.length === 2
+              ? 'grid-cols-1 md:grid-cols-2'
+              : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+          }`}>
             {analytics.insightsGestao.map((insight, idx) => (
-              <div key={idx} className="flex items-start gap-2 bg-[#0c0c0c]/80 p-3 rounded-xl border border-neutral-850 text-xs text-neutral-300">
-                <span className="text-orange-500 font-bold">•</span>
-                <span className="leading-relaxed">{insight}</span>
+              <div key={idx} className="flex items-start gap-2.5 bg-[#0c0c0c]/90 p-3.5 rounded-xl border border-neutral-850 text-xs text-neutral-300 leading-relaxed shadow-sm">
+                <span className="text-orange-500 font-black text-sm leading-none mt-0.5">•</span>
+                <span className="flex-1">{insight}</span>
               </div>
             ))}
           </div>
@@ -311,33 +321,36 @@ export default function ManagementIntelligenceView({
       )}
 
       {/* 4. SUB-TAB SWITCHER DA INTELIGÊNCIA */}
-      <div className="flex flex-wrap gap-2 bg-[#141414] p-1.5 rounded-2xl border border-neutral-800">
-        {[
-          { id: 'visaoGeral', label: 'Visão Executiva 360°', icon: Target },
-          { id: 'alunos', label: 'Alunos & Crescimento', icon: Users },
-          { id: 'frequencia', label: 'Frequência & Presença', icon: Clock },
-          { id: 'retencao', label: 'Retenção & Renovações', icon: Shield },
-          { id: 'operacao', label: 'Operação & Documentos', icon: FileText },
-          { id: 'turmas', label: 'Turmas & Ocupação', icon: Layers },
-          { id: 'gamificacao', label: 'Engajamento & Gamificação', icon: Flame },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = activeAnalyticsSubTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveAnalyticsSubTab(tab.id as any)}
-              className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                active
-                  ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
-                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/50'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      <div className="bg-[#141414] p-1.5 rounded-2xl border border-neutral-800 shadow-md">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 gap-1.5">
+          {[
+            { id: 'visaoGeral', label: 'Visão Executiva 360°', icon: Target },
+            { id: 'alunos', label: 'Alunos & Crescimento', icon: Users },
+            { id: 'frequencia', label: 'Frequência & Presença', icon: Clock },
+            { id: 'retencao', label: 'Retenção & Renovações', icon: Shield },
+            { id: 'operacao', label: 'Operação & Documentos', icon: FileText },
+            { id: 'turmas', label: 'Turmas & Ocupação', icon: Layers },
+            { id: 'gamificacao', label: 'Engajamento & Gamificação', icon: Flame },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeAnalyticsSubTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveAnalyticsSubTab(tab.id as any)}
+                title={tab.label}
+                className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs transition-all cursor-pointer text-center min-w-0 w-full ${
+                  active
+                    ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md font-extrabold'
+                    : 'text-neutral-400 hover:text-white hover:bg-neutral-800/60 font-medium'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* 5. CONTEÚDO DINÂMICO CONFORME SUB-TAB */}
