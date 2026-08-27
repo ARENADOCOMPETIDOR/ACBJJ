@@ -1,6 +1,7 @@
 import { db, ensureSchema, isDatabaseUrlConfigured } from '../api/_lib/db.js';
 import * as schema from '../api/_lib/schema.js';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, or } from 'drizzle-orm';
+import { isStrictAdmin } from '../api/_lib/auth.js';
 import {
   findCanonicalUser,
   resolveCurrentUserRole,
@@ -575,6 +576,343 @@ async function runAllTests() {
     );
   } catch (err: any) {
     assert(false, 'LoginAuth', `5.6: Falha ao testar IIP atual: ${err?.message}`);
+  }
+
+  // =========================================================
+  // SUITE 6: MASTER ADMIN (ID 349 / UID 1) IMMUTABILITY & SEGREGATION
+  // =========================================================
+  console.log(`\n[SUITE 6] MASTER ADMIN IMMUTABILITY & CANONICAL SEGREGATION`);
+
+  if (isDatabaseUrlConfigured) {
+    const apiBase = 'http://localhost:3000/api/cloudsql';
+
+    // 6.1: Canonical state of Master Admin in database
+    try {
+      const u349 = await db.select().from(schema.users).where(eq(schema.users.id, 349));
+      assert(
+        u349.length > 0 &&
+        u349[0].name === 'YURI CRUZ' &&
+        u349[0].email === 'admin@admin.com' &&
+        u349[0].tipo === 'admin' &&
+        u349[0].uid === '1',
+        'MasterAdmin',
+        `6.1: users.id = 349 possui identidade canônica (YURI CRUZ, admin@admin.com, tipo=admin, uid=1)`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.1: Falha ao checar users.id=349: ${err?.message}`);
+    }
+
+    // 6.2: Preserved state of Leonardo Corrêa (users.id = 377)
+    try {
+      const u377 = await db.select().from(schema.users).where(eq(schema.users.id, 377));
+      assert(
+        u377.length > 0 &&
+        u377[0].name.includes('LEONARDO') &&
+        u377[0].tipo === 'aluno',
+        'MasterAdmin',
+        `6.2: users.id = 377 preservado como aluno Leonardo Corrêa`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.2: Falha ao checar users.id=377: ${err?.message}`);
+    }
+
+    // 6.3: Student record alunos.id = '1' does NOT point to Master Admin
+    try {
+      const a1 = await db.select().from(schema.alunos).where(eq(schema.alunos.id, '1'));
+      assert(
+        a1.length === 0 || (a1[0].userId !== '1' && (a1[0].rawStudent as any)?.usuarioId !== 349),
+        'MasterAdmin',
+        `6.3: alunos.id = '1' não referencia users.id = 349 ou uid = '1'`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.3: Falha ao checar alunos.id='1': ${err?.message}`);
+    }
+
+    // 6.4: Attempt to corrupt Master Admin via POST /users/save with id: 349
+    try {
+      const resSave349 = await fetch(`${apiBase}/users/save`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer token-1',
+        },
+        body: JSON.stringify({
+          id: 349,
+          nome: 'CORRUPTED NAME',
+          email: 'corrupted@email.com',
+          tipo: 'aluno',
+        }),
+      });
+      const dataSave349: any = await resSave349.json().catch(() => ({}));
+      assert(
+        resSave349.status === 403 && dataSave349.code === 'MASTER_ADMIN_MUTATION_FORBIDDEN',
+        'MasterAdmin',
+        `6.4: POST /users/save com id: 349 bloqueado com HTTP 403 MASTER_ADMIN_MUTATION_FORBIDDEN`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.4: Falha ao testar bloqueio /users/save id: 349: ${err?.message}`);
+    }
+
+    // 6.5: Attempt to corrupt Master Admin via POST /users/save with uid: '1'
+    try {
+      const resSaveUid1 = await fetch(`${apiBase}/users/save`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer token-1',
+        },
+        body: JSON.stringify({
+          uid: '1',
+          nome: 'CORRUPTED NAME UID1',
+          email: 'uid1@arena.com',
+          tipo: 'aluno',
+        }),
+      });
+      const dataSaveUid1: any = await resSaveUid1.json().catch(() => ({}));
+      assert(
+        resSaveUid1.status === 403 && dataSaveUid1.code === 'MASTER_ADMIN_MUTATION_FORBIDDEN',
+        'MasterAdmin',
+        `6.5: POST /users/save com uid: '1' bloqueado com HTTP 403 MASTER_ADMIN_MUTATION_FORBIDDEN`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.5: Falha ao testar bloqueio /users/save uid: 1: ${err?.message}`);
+    }
+
+    // 6.6: Attempt to corrupt Master Admin via POST /users/save with email: admin@admin.com
+    try {
+      const resSaveEmail = await fetch(`${apiBase}/users/save`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer token-1',
+        },
+        body: JSON.stringify({
+          id: 99999,
+          email: 'admin@admin.com',
+          nome: 'IMPOSTOR ADMIN',
+          tipo: 'aluno',
+        }),
+      });
+      const dataSaveEmail: any = await resSaveEmail.json().catch(() => ({}));
+      assert(
+        resSaveEmail.status === 403 && dataSaveEmail.code === 'MASTER_ADMIN_MUTATION_FORBIDDEN',
+        'MasterAdmin',
+        `6.6: POST /users/save com email: admin@admin.com bloqueado com HTTP 403 MASTER_ADMIN_MUTATION_FORBIDDEN`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.6: Falha ao testar bloqueio /users/save email admin: ${err?.message}`);
+    }
+
+    // 6.7: Attempt to DELETE /users/349
+    try {
+      const resDel349 = await fetch(`${apiBase}/users/349`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer token-1',
+        },
+      });
+      const dataDel349: any = await resDel349.json().catch(() => ({}));
+      assert(
+        resDel349.status === 403 && dataDel349.code === 'MASTER_ADMIN_DELETE_BLOCKED',
+        'MasterAdmin',
+        `6.7: DELETE /users/349 bloqueado com HTTP 403 MASTER_ADMIN_DELETE_BLOCKED`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.7: Falha ao testar DELETE /users/349: ${err?.message}`);
+    }
+
+    // 6.8: Attempt to DELETE /users/1
+    try {
+      const resDel1 = await fetch(`${apiBase}/users/1`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer token-1',
+        },
+      });
+      const dataDel1: any = await resDel1.json().catch(() => ({}));
+      assert(
+        resDel1.status === 403 && dataDel1.code === 'MASTER_ADMIN_DELETE_BLOCKED',
+        'MasterAdmin',
+        `6.8: DELETE /users/1 bloqueado com HTTP 403 MASTER_ADMIN_DELETE_BLOCKED`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.8: Falha ao testar DELETE /users/1: ${err?.message}`);
+    }
+
+    // 6.9: Attempt to DELETE /users/admin@admin.com
+    try {
+      const resDelEmail = await fetch(`${apiBase}/users/admin@admin.com`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer token-1',
+        },
+      });
+      const dataDelEmail: any = await resDelEmail.json().catch(() => ({}));
+      assert(
+        resDelEmail.status === 403 && dataDelEmail.code === 'MASTER_ADMIN_DELETE_BLOCKED',
+        'MasterAdmin',
+        `6.9: DELETE /users/admin@admin.com bloqueado com HTTP 403 MASTER_ADMIN_DELETE_BLOCKED`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.9: Falha ao testar DELETE /users/admin@admin.com: ${err?.message}`);
+    }
+
+    // 6.10: Student save with usuarioId: 349 does NOT mutate user 349 in database
+    try {
+      await fetch(`${apiBase}/students/save`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer token-1',
+        },
+        body: JSON.stringify({
+          id: 'test-student-protect-349',
+          nome: 'TESTE PROTEÇÃO ALUNO 349',
+          cpf: '11122233344',
+          email: 'aluno349test@arena.com',
+          usuarioId: 349,
+          userId: '1',
+          status: 'ativo',
+        }),
+      });
+
+      // Verify user 349 is still pristine Yuri Cruz
+      const check349 = await db.select().from(schema.users).where(eq(schema.users.id, 349));
+      assert(
+        check349.length > 0 &&
+        check349[0].name === 'YURI CRUZ' &&
+        check349[0].email === 'admin@admin.com' &&
+        check349[0].tipo === 'admin',
+        'MasterAdmin',
+        `6.10: /students/save com usuarioId=349 e userId='1' NÃO sobrescreve users.id=349 (YURI CRUZ mantido intocado)`
+      );
+
+      // Clean up test student
+      await db.delete(schema.alunos).where(eq(schema.alunos.id, 'test-student-protect-349')).catch(() => {});
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.10: Falha no teste de isolamento student->user 349: ${err?.message}`);
+    }
+
+    // 6.11: PostgreSQL Trigger protects users.id = 349 from direct SQL deletion
+    try {
+      let triggerBlocked = false;
+      try {
+        await db.execute(sql`DELETE FROM users WHERE id = 349`);
+      } catch (triggerErr: any) {
+        triggerBlocked = true;
+      }
+      const checkStillExists = await db.select().from(schema.users).where(eq(schema.users.id, 349));
+      assert(
+        triggerBlocked === true && checkStillExists.length > 0 && checkStillExists[0].name === 'YURI CRUZ',
+        'MasterAdmin',
+        `6.11: Trigger PostgreSQL impede DELETE direto em users.id = 349 com exceção`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.11: Falha ao testar trigger de deleção: ${err?.message}`);
+    }
+
+    // 6.12: PostgreSQL Trigger forces canonical values on direct SQL update to users.id = 349
+    try {
+      await db.execute(sql`UPDATE users SET name = 'CORRUPT TRIGGER TEST', email = 'fake@fake.com', tipo = 'aluno' WHERE id = 349`);
+      const afterTriggerUpdate = await db.select().from(schema.users).where(eq(schema.users.id, 349));
+      assert(
+        afterTriggerUpdate.length > 0 &&
+        afterTriggerUpdate[0].name === 'YURI CRUZ' &&
+        afterTriggerUpdate[0].email === 'admin@admin.com' &&
+        afterTriggerUpdate[0].tipo === 'admin',
+        'MasterAdmin',
+        `6.12: Trigger PostgreSQL força valores canônicos em qualquer UPDATE direto em users.id = 349`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.12: Falha ao testar trigger de update: ${err?.message}`);
+    }
+
+    // 6.13: Audit log records master admin protection events
+    try {
+      const logs = await db.select().from(schema.auditLogs).where(
+        or(
+          eq(schema.auditLogs.acao, 'MASTER_ADMIN_MUTATION_BLOCKED'),
+          eq(schema.auditLogs.acao, 'MASTER_ADMIN_DELETE_BLOCKED'),
+          eq(schema.auditLogs.acao, 'MASTER_ADMIN_IDENTITY_REPAIRED')
+        )
+      );
+      assert(
+        logs.length > 0,
+        'MasterAdmin',
+        `6.13: Eventos de proteção e reparo do Master Admin são auditados em audit_logs (Encontrados: ${logs.length} registros)`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.13: Falha ao consultar audit_logs: ${err?.message}`);
+    }
+
+    // 6.14: Carteirinha for ID 349 is strictly entity_type='user', tipo='admin', name='YURI CRUZ'
+    try {
+      const carts349 = await db.select().from(schema.carteirinhas).where(
+        or(
+          eq(schema.carteirinhas.userId, '349'),
+          eq(schema.carteirinhas.entityId, '349')
+        )
+      );
+      assert(
+        carts349.length > 0 &&
+        (carts349[0].userTipo === 'admin' || (carts349[0].rawCarteirinha as any)?.tipo === 'admin') &&
+        (carts349[0].userNome === 'YURI CRUZ' || (carts349[0].rawCarteirinha as any)?.nome === 'YURI CRUZ'),
+        'MasterAdmin',
+        `6.14: Carteirinha para ID 349 possui tipo=admin e nome='YURI CRUZ'`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.14: Falha ao verificar carteirinha 349: ${err?.message}`);
+    }
+
+    // 6.15: Strict Admin check for Yuri Cruz vs Leonardo Corrêa
+    const adminObj = { id: 349, uid: '1', email: 'admin@admin.com', tipo: 'admin', nome: 'YURI CRUZ' };
+    const leoObj = { id: 377, uid: 'usr-1787272655974-577682', email: 'smerelatorios@gmail.com', tipo: 'aluno', nome: 'LEONARDO CORRÊA' };
+
+    assert(
+      isStrictAdmin(adminObj as any) === true,
+      'MasterAdmin',
+      `6.15: isStrictAdmin identifica Yuri Cruz (ID 349) como administrador estrito`
+    );
+    assert(
+      isStrictAdmin(leoObj as any) === false,
+      'MasterAdmin',
+      `6.16: isStrictAdmin rejeita Leonardo Corrêa (ID 377 / aluno) como administrador`
+    );
+
+    // 6.17: Identity resolution ignores name matching
+    const mockStudentWithAdminName = {
+      id: 8888,
+      nome: 'YURI CRUZ',
+      cpf: '99988877766',
+      email: 'aluno.yuri@arena.com',
+      tipo: 'aluno',
+    };
+    const resolvedUser = findCanonicalUser(mockStudentWithAdminName as any, [adminObj as any, leoObj as any]);
+    assert(
+      resolvedUser === null,
+      'MasterAdmin',
+      `6.17: Resolução de identidade NÃO vincula aluno homônimo ('YURI CRUZ') ao Master Admin por nome`
+    );
+
+    // 6.18: Total isolation between Master Admin and Student Enrollments
+    try {
+      const enrollments349 = await db.select().from(schema.usuarioTurmas).where(
+        or(
+          eq(schema.usuarioTurmas.usuarioId, '349'),
+          eq(schema.usuarioTurmas.usuarioId, '1')
+        )
+      );
+      assert(
+        enrollments349.length === 0,
+        'MasterAdmin',
+        `6.18: usuario_turmas não possui matrículas de alunos atribuídas indevidamente a '349' ou '1'`
+      );
+    } catch (err: any) {
+      assert(false, 'MasterAdmin', `6.18: Falha ao checar usuario_turmas: ${err?.message}`);
+    }
   }
 
   // =========================================================

@@ -1,4 +1,16 @@
 import { User, Student, ClassUnit, Turma } from '../types';
+export {
+  MASTER_ADMIN_USER_ID,
+  MASTER_ADMIN_UID,
+  MASTER_ADMIN_EMAIL,
+  MASTER_ADMIN_NAME,
+  MASTER_ADMIN_CANONICAL_DATA,
+  isMasterAdminIdentifier,
+  isProtectedMasterAdminUser,
+  getCanonicalMasterAdmin,
+  validateNotOverwritingMasterAdmin,
+} from './masterAdminConstants';
+import { isProtectedMasterAdminUser, MASTER_ADMIN_EMAIL } from './masterAdminConstants';
 
 /**
  * Normalizes text for robust comparison (removes accents, trims, lowercases).
@@ -20,9 +32,14 @@ export function isStrictAdmin(user?: Partial<User> | null): boolean {
   if (!user) return false;
   if (user.tipo === 'admin') return true;
 
+  // Protected Master Admin account
+  if (isProtectedMasterAdminUser(user)) {
+    return true;
+  }
+
   const email = (user.email || '').trim().toLowerCase();
   if (
-    email === 'admin@admin.com' ||
+    email === MASTER_ADMIN_EMAIL.toLowerCase() ||
     email === 'uricruz@gmail.com' ||
     email === 'smerelatorios@gmail.com'
   ) {
@@ -30,7 +47,7 @@ export function isStrictAdmin(user?: Partial<User> | null): boolean {
   }
 
   const idStr = String(user.id || '').trim();
-  if (idStr === '1' || idStr === '349' || idStr === 'usr-admin' || idStr === 'admin') {
+  if (idStr === 'usr-admin' || idStr === 'admin') {
     return true;
   }
 

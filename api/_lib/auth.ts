@@ -2,6 +2,12 @@ import { Request, Response, NextFunction } from 'express';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq } from 'drizzle-orm';
+import {
+  MASTER_ADMIN_USER_ID,
+  MASTER_ADMIN_UID,
+  MASTER_ADMIN_EMAIL,
+  isProtectedMasterAdminUser,
+} from './master-admin-guard.js';
 
 export interface DecodedIdToken {
   uid: string;
@@ -121,17 +127,20 @@ export const requireAuth = async (
 
 export const isStrictAdmin = (user: any): boolean => {
   if (!user) return false;
+  if (isProtectedMasterAdminUser(user)) return true;
   if (user.tipo === 'admin') return true;
   const email = String(user.email || '').trim().toLowerCase();
   if (
-    email === 'admin@admin.com' ||
+    email === MASTER_ADMIN_EMAIL.toLowerCase() ||
     email === 'uricruz@gmail.com' ||
-    email === 'smerelatorios@gmail.com'
+    email === 'yuricruz@gmail.com' ||
+    email === 'acbjj@acbjj.com.br'
   ) {
     return true;
   }
-  const uid = String(user.uid || user.id || '').trim();
-  if (uid === '1' || uid === '349' || uid === 'usr-admin' || uid === 'admin') {
+  const uid = String(user.uid || '').trim();
+  const idNum = Number(user.id);
+  if (uid === MASTER_ADMIN_UID || idNum === MASTER_ADMIN_USER_ID || uid === 'usr-admin' || uid === 'admin') {
     return true;
   }
   if (user.isAdmin === true && user.tipo !== 'professor' && user.tipo !== 'instrutor' && user.tipo !== 'aluno') {

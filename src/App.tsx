@@ -115,6 +115,17 @@ import {
 } from './utils/operationalEligibility';
 import { getSaoPauloDateInfo } from './utils/scheduleUtils';
 import { isStrictAdmin, isPendingRequestAssignedToProfessor } from './utils/authorizationUtils';
+import {
+  MASTER_ADMIN_USER_ID,
+  MASTER_ADMIN_UID,
+  MASTER_ADMIN_EMAIL,
+  MASTER_ADMIN_NAME,
+  MASTER_ADMIN_CANONICAL_DATA,
+  isMasterAdminIdentifier,
+  isProtectedMasterAdminUser,
+  getCanonicalMasterAdmin,
+  validateNotOverwritingMasterAdmin,
+} from './utils/masterAdminConstants';
 
 import { fetchSystemState, subscribeToSystemState, updateSystemStateKey } from './lib/systemState';
 import {
@@ -269,24 +280,60 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
   }
 
   const isMasterAdmin =
+    isProtectedMasterAdminUser(u) ||
     u.tipo === 'admin' ||
-    u.id === 349 ||
-    String(u.id) === '349' ||
-    u.email === 'admin@admin.com' ||
+    u.id === MASTER_ADMIN_USER_ID ||
+    String(u.id) === String(MASTER_ADMIN_USER_ID) ||
+    u.uid === MASTER_ADMIN_UID ||
+    u.email === MASTER_ADMIN_EMAIL ||
     u.email === 'acbjj@acbjj.com.br' ||
     u.email === 'uricruz@gmail.com' ||
     u.email === 'yuricruz@gmail.com' ||
     (u.nome && (u.nome.toUpperCase().includes('ADMINISTRADOR') || u.nome.toUpperCase().includes('URI CRUZ') || u.nome.toUpperCase().includes('YURI CRUZ')));
 
-  const tipo: UserRole = isMasterAdmin
-    ? 'admin'
-    : (u.tipo || 'aluno');
+  if (isMasterAdmin) {
+    return {
+      ...u,
+      id: MASTER_ADMIN_USER_ID,
+      uid: MASTER_ADMIN_UID,
+      nome: MASTER_ADMIN_NAME,
+      name: MASTER_ADMIN_NAME,
+      email: MASTER_ADMIN_EMAIL,
+      senha: u.senha || '123456',
+      tipo: 'admin' as UserRole,
+      aprovado: true,
+      status: 'ativo',
+      fotoPerfil: u.fotoPerfil || '',
+      whatsapp: u.whatsapp || '(11) 99999-9999',
+      endereco: u.endereco || '',
+      tipoSangue: u.tipoSangue || '',
+      alergico: u.alergico || 'Nenhum',
+      dataNascimento: u.dataNascimento || '',
+      cpf: '00000000000',
+      rg: u.rg || '',
+      turma: '',
+      turmaId: '',
+      graduacao: 'Faixa Preta',
+      faixa: 'Faixa Preta',
+      tratamento: 'Professor',
+      perfilLabel: 'Administrador',
+      statusAnuidade: 'Em Dia',
+      statusMensalidade: 'Em Dia',
+      exameSaudeData: u.exameSaudeData || '',
+      peso: u.peso || '',
+      altura: u.altura || '',
+      observacoesMedicas: u.observacoesMedicas || '',
+      dataInscricao: u.dataInscricao || '2025-01-01T00:00:00.000Z',
+    };
+  }
+
+  const tipo: UserRole = u.tipo || 'aluno';
 
   // If approved is undefined or null, default to true for existing accounts so they are never locked out!
-  const aprovado = isMasterAdmin ? true : (u.aprovado !== undefined && u.aprovado !== null ? Boolean(u.aprovado) : true);
+  const aprovado = u.aprovado !== undefined && u.aprovado !== null ? Boolean(u.aprovado) : true;
 
   let userTurma = u.turma || u.turmaId || '';
-  let userFaixa = u.faixa || u.graduacao || (isMasterAdmin || tipo === 'professor' ? 'Faixa Preta' : '');
+  let userFaixa = u.faixa || u.graduacao || (tipo === 'professor' ? 'Faixa Preta' : '');
   let userCpf = u.cpf ? String(u.cpf).trim() : '';
   let userWhatsapp = u.whatsapp || '';
 
@@ -298,7 +345,6 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
     const matchingStudent = alunos.find((a) => {
       if (!a) return false;
       if (u.id != null && a.usuarioId != null && Number(a.usuarioId) === Number(u.id)) return true;
-      if (u.id != null && (Number(a.id) === Number(u.id) || String(a.id) === String(u.id))) return true;
       if (cleanUserCpf && cleanUserCpf.length === 11 && a.cpf && a.cpf.replace(/\D/g, '') === cleanUserCpf) return true;
       if (cleanUserEmail && !cleanUserEmail.endsWith('@arena.com') && a.email && a.email.trim().toLowerCase() === cleanUserEmail) return true;
       return false;
@@ -312,13 +358,13 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
     }
   }
 
-  const finalCpf = userCpf || (isMasterAdmin ? '00000000000' : '');
+  const finalCpf = userCpf || '';
 
   const resUser = {
     ...u,
-    id: isMasterAdmin && (u.id === 349 || String(u.id) === '349') ? 349 : getStableNumericId(u, 1000),
-    nome: isMasterAdmin ? (u.nome || 'YURI CRUZ') : (u.nome || 'Usuário'),
-    email: u.email || (isMasterAdmin ? 'admin@admin.com' : ''),
+    id: getStableNumericId(u, 1000),
+    nome: u.nome || 'Usuário',
+    email: u.email || '',
     senha: u.senha || '123456',
     tipo,
     aprovado,
@@ -332,9 +378,9 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
     rg: u.rg || '',
     turma: userTurma,
     turmaId: u.turmaId || userTurma,
-    graduacao: userFaixa || (isMasterAdmin || tipo === 'professor' ? 'Faixa Preta' : 'Faixa Branca'),
-    faixa: userFaixa || (isMasterAdmin || tipo === 'professor' ? 'Faixa Preta' : 'Faixa Branca'),
-    tratamento: u.tratamento || (isMasterAdmin ? 'Professor' : (tipo === 'instrutor' ? 'Instrutor' : (tipo === 'professor' ? 'Professor' : undefined))),
+    graduacao: userFaixa || (tipo === 'professor' ? 'Faixa Preta' : 'Faixa Branca'),
+    faixa: userFaixa || (tipo === 'professor' ? 'Faixa Preta' : 'Faixa Branca'),
+    tratamento: u.tratamento || (tipo === 'instrutor' ? 'Instrutor' : (tipo === 'professor' ? 'Professor' : undefined)),
     perfilLabel: u.perfilLabel || '',
     statusAnuidade: u.statusAnuidade || 'Em Dia',
     statusMensalidade: u.statusMensalidade || 'Em Dia',
@@ -3315,20 +3361,22 @@ export default function App() {
       body: JSON.stringify(updatedStudentData),
     }).catch((err) => console.warn('Cloud SQL student update save notice:', err));
 
-    const studentUsuarioId = targetStudent.usuarioId;
+    const studentUsuarioId = targetStudent.usuarioId && Number(targetStudent.usuarioId) !== MASTER_ADMIN_USER_ID ? targetStudent.usuarioId : null;
     const oldCpfClean = targetStudent.cpf ? targetStudent.cpf.replace(/\D/g, '') : '';
     const newCpfClean = cleanedFields.cpf ? cleanedFields.cpf.replace(/\D/g, '') : oldCpfClean;
     const oldEmailClean = targetStudent.email ? targetStudent.email.trim().toLowerCase() : '';
     const newEmailClean = cleanedFields.email ? cleanedFields.email.trim().toLowerCase() : oldEmailClean;
-    const oldNameClean = targetStudent.nome ? targetStudent.nome.trim().toUpperCase() : '';
 
-    // Find if a user already exists for this student using robust matching fallbacks
+    // Find if a user already exists for this student using strict canonical matching (NEVER match Master Admin or use student ID/name)
     const existingUser = usuarios.find((u) => {
+      if (isProtectedMasterAdminUser(u) || u.id === MASTER_ADMIN_USER_ID || u.uid === MASTER_ADMIN_UID || u.tipo === 'admin') {
+        return false;
+      }
       if (studentUsuarioId != null && Number(u.id) === Number(studentUsuarioId)) return true;
-      if (Number(u.id) === Number(id)) return true;
-      if (oldCpfClean && u.cpf && u.cpf.replace(/\D/g, '') === oldCpfClean) return true;
-      if (oldEmailClean && u.email && u.email.trim().toLowerCase() === oldEmailClean) return true;
-      if (oldNameClean && u.nome && u.nome.trim().toUpperCase() === oldNameClean) return true;
+      if (oldCpfClean && oldCpfClean.length === 11 && oldCpfClean !== '00000000000' && u.cpf && u.cpf.replace(/\D/g, '') === oldCpfClean) return true;
+      if (newCpfClean && newCpfClean.length === 11 && newCpfClean !== '00000000000' && u.cpf && u.cpf.replace(/\D/g, '') === newCpfClean) return true;
+      if (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && oldEmailClean !== MASTER_ADMIN_EMAIL.toLowerCase() && u.email && u.email.trim().toLowerCase() === oldEmailClean) return true;
+      if (newEmailClean && !newEmailClean.endsWith('@arena.com') && newEmailClean !== MASTER_ADMIN_EMAIL.toLowerCase() && u.email && u.email.trim().toLowerCase() === newEmailClean) return true;
       return false;
     });
 
@@ -3360,8 +3408,8 @@ export default function App() {
     } else if (isInstrutor) {
       resolvedTurmaNome = '';
       resolvedTurmaId = '';
-      resolvedProfId = 349;
-      resolvedProfNome = 'PROFESSOR YURI CRUZ';
+      resolvedProfId = MASTER_ADMIN_USER_ID;
+      resolvedProfNome = MASTER_ADMIN_NAME;
     } else {
       resolvedTurmaNome = '';
       resolvedTurmaId = '';
@@ -3381,7 +3429,7 @@ export default function App() {
             dataInicioTreino: finalDataInicio,
             professorResponsavelId: resolvedProfId,
             professorResponsavelNome: resolvedProfNome,
-            usuarioId: matchedUserId || aluno.usuarioId || null,
+            usuarioId: matchedUserId || (aluno.usuarioId && Number(aluno.usuarioId) !== MASTER_ADMIN_USER_ID ? aluno.usuarioId : null),
             ativo: cleanedFields.ativo !== undefined ? cleanedFields.ativo : (aluno.ativo ?? true),
           };
           return updated;
@@ -3392,7 +3440,7 @@ export default function App() {
       return next;
     });
 
-    if (existingUser) {
+    if (existingUser && !isProtectedMasterAdminUser(existingUser) && existingUser.id !== MASTER_ADMIN_USER_ID) {
       setUsuarios((currentUsers) => {
         const next = currentUsers.map((u) => {
           if (Number(u.id) === Number(existingUser.id)) {
@@ -3442,7 +3490,9 @@ export default function App() {
         return next;
       });
     } else {
-      const newUserId = Math.max(...usuarios.map((u) => u.id), 0) + 1;
+      let candidateId = Math.max(...usuarios.map((u) => u.id), 1000) + 1;
+      if (candidateId === MASTER_ADMIN_USER_ID) candidateId = MASTER_ADMIN_USER_ID + 1;
+      const newUserId = candidateId;
       const newUser: User = {
         id: newUserId,
         senha: '1234567',
@@ -3491,9 +3541,7 @@ export default function App() {
       let next = prev.map((p) => {
         const matches =
           (matchedUserId && Number(p.id) === Number(matchedUserId)) ||
-          Number(p.id) === Number(id) ||
-          (oldEmailClean && p.email && p.email.toLowerCase().trim() === oldEmailClean) ||
-          (oldNameClean && p.nome && p.nome.trim().toUpperCase() === oldNameClean);
+          Number(p.id) === Number(id);
 
         if (matches) {
           return {

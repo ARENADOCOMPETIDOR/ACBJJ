@@ -3,6 +3,17 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { requireAuth, requireAdmin, requireStrictAdmin, requireProfessorOrAdmin, isStrictAdmin, AuthRequest } from './auth.js';
+import {
+  MASTER_ADMIN_USER_ID,
+  MASTER_ADMIN_UID,
+  MASTER_ADMIN_EMAIL,
+  MASTER_ADMIN_NAME,
+  MASTER_ADMIN_CANONICAL_DATA,
+  isMasterAdminIdentifier,
+  isProtectedMasterAdminUser,
+  getCanonicalMasterAdmin,
+  assertNotCorruptingMasterAdmin,
+} from './master-admin-guard.js';
 import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq, or, and, like, sql, ne, inArray } from 'drizzle-orm';
@@ -519,7 +530,13 @@ export async function syncUsuarioTurmasServer(
   const validUserKeys = Array.from(
     new Set(
       userKeys
-        .filter((k) => k !== null && k !== undefined && String(k).trim() !== '')
+        .filter((k) => {
+          if (k === null || k === undefined) return false;
+          const s = String(k).trim();
+          if (!s) return false;
+          if (s === '349' || s === '1' || s === MASTER_ADMIN_UID || Number(s) === MASTER_ADMIN_USER_ID) return false;
+          return true;
+        })
         .map((k) => String(k).trim())
     )
   );
@@ -936,6 +953,58 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
     const incomingId = user.id !== undefined && user.id !== null ? String(user.id) : '';
     const authenticatedUser = req.user;
 
+    // --- PROTEÇÃO ABSOLUTA DA CONTA ADMINISTRADORA GERAL (ID 349 / UID 1) ---
+    const isTargetingMasterAdmin =
+      incomingId === String(MASTER_ADMIN_USER_ID) ||
+      incomingUid === MASTER_ADMIN_UID ||
+      user.id === MASTER_ADMIN_USER_ID ||
+      (user.email && String(user.email).trim().toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase());
+
+    if (isTargetingMasterAdmin) {
+      // Bloquear qualquer tentativa de alterar o tipo/perfil da conta master admin
+      if (user.tipo && user.tipo !== 'admin') {
+        try {
+          await db.insert(schema.auditLogs).values({
+            id: `audit-block-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+            userId: authenticatedUser?.uid || incomingUid || 'unknown',
+            acao: 'MASTER_ADMIN_MUTATION_BLOCKED',
+            detalhe: `Tentativa de alterar tipo do Master Admin (ID 349) para '${user.tipo}' foi bloqueada.`,
+            rawLog: { targetId: MASTER_ADMIN_USER_ID, targetUid: MASTER_ADMIN_UID, attemptedTipo: user.tipo, user: authenticatedUser?.uid },
+          });
+        } catch (e) {}
+
+        return res.status(403).json({
+          success: false,
+          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) é sistêmica e imutável, e não pode ser sobrescrita ou alterada para outro perfil.',
+          code: 'MASTER_ADMIN_MUTATION_FORBIDDEN'
+        });
+      }
+
+      // Bloquear tentativa de sobrescrever conta master por cadastro de aluno/outro nome ou e-mail
+      const candidateName = user.nome || user.name;
+      const candidateEmail = user.email ? String(user.email).trim().toLowerCase() : '';
+      const isNameMismatch = candidateName && String(candidateName).trim().toUpperCase() !== MASTER_ADMIN_NAME;
+      const isEmailMismatch = candidateEmail && candidateEmail !== MASTER_ADMIN_EMAIL.toLowerCase();
+
+      if (isNameMismatch || isEmailMismatch || user.tipo === 'aluno' || user.alunoId || user.studentId) {
+        try {
+          await db.insert(schema.auditLogs).values({
+            id: `audit-block-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+            userId: authenticatedUser?.uid || incomingUid || 'unknown',
+            acao: 'MASTER_ADMIN_MUTATION_BLOCKED',
+            detalhe: `Tentativa de sobrescrever Master Admin (ID 349) com dados de '${candidateName || candidateEmail}' foi bloqueada.`,
+            rawLog: { targetId: MASTER_ADMIN_USER_ID, targetUid: MASTER_ADMIN_UID, attemptedName: candidateName, attemptedEmail: candidateEmail, user: authenticatedUser?.uid },
+          });
+        } catch (e) {}
+
+        return res.status(403).json({
+          success: false,
+          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) não pode ser sobrescrita por dados de outro usuário/aluno.',
+          code: 'MASTER_ADMIN_MUTATION_FORBIDDEN'
+        });
+      }
+    }
+
     // Privilege escalation check
     if (user.tipo === 'admin' && !authenticatedUser?.isAdmin) {
       return res.status(403).json({
@@ -953,13 +1022,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       });
     }
 
-    // 1. Look up existing user in DB (TARGET USER resolution)
-    // Order of resolution:
-    // 1) uid
-    // 2) users.id (numeric / text)
-    // 3) rawUser.id / rawId
-    // 4) CPF (clean digits) in users.cpf or users.rawUser->>'cpf'
-    // 5) Email
+    // 1. Look up existing user in DB (TARGET USER resolution - ESTRITAMENTE POR IDENTIFICADOR CANÔNICO)
     let existingRawUser: any = {};
     let existingUserRecord: any = null;
 
@@ -985,26 +1048,10 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
           userLookupConds.push(eq(schema.users.uid, String(user.rawUser.id)));
         }
 
-        const userCpfRaw = user.cpf || user.rawUser?.cpf || user.loginCpf || '';
-        const cleanCpfDigits = String(userCpfRaw).replace(/\D/g, '');
-        if (cleanCpfDigits && cleanCpfDigits.length === 11) {
-          userLookupConds.push(sql`REGEXP_REPLACE(${schema.users.cpf}, '[^0-9]', '', 'g') = ${cleanCpfDigits}`);
-          userLookupConds.push(sql`REGEXP_REPLACE(${schema.users.rawUser}->>'cpf', '[^0-9]', '', 'g') = ${cleanCpfDigits}`);
-        }
-
-        const userEmail = user.email || user.rawUser?.email;
-        if (userEmail) {
-          const cleanEmailStr = String(userEmail).trim().toLowerCase();
-          if (cleanEmailStr && !cleanEmailStr.endsWith('@arena.com')) {
-            userLookupConds.push(sql`LOWER(${schema.users.email}) = ${cleanEmailStr}`);
-            userLookupConds.push(sql`LOWER(${schema.users.rawUser}->>'email') = ${cleanEmailStr}`);
-          }
-        }
-
         if (userLookupConds.length > 0) {
           const existingUsers = await db.select().from(schema.users).where(or(...userLookupConds));
           if (existingUsers.length > 0) {
-            // Prioritize match by uid, then by db id, then by rawId, then first result
+            // Prioritize match by uid, then by db id, then by rawId
             const exactUidMatch = incomingUid ? existingUsers.find(u => u.uid === incomingUid) : null;
             const exactIdMatch = incomingId && !isNaN(parseInt(incomingId, 10)) ? existingUsers.find(u => u.id === parseInt(incomingId, 10)) : null;
             existingUserRecord = exactUidMatch || exactIdMatch || existingUsers[0];
@@ -1019,15 +1066,31 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
         console.warn('Could not lookup existing user in DB for merge:', lookupErr);
       }
     } else {
-      const userCpfRaw = user.cpf || user.rawUser?.cpf || user.loginCpf || '';
-      const cleanCpfDigits = String(userCpfRaw).replace(/\D/g, '');
       const memIndex = inMemoryRegisteredUsers.findIndex(u =>
         (u.uid && incomingUid && u.uid === incomingUid) ||
-        (u.id && incomingId && String(u.id) === incomingId) ||
-        (cleanCpfDigits && u.cpf && String(u.cpf).replace(/\D/g, '') === cleanCpfDigits)
+        (u.id && incomingId && String(u.id) === incomingId)
       );
       if (memIndex >= 0) {
         existingRawUser = { ...inMemoryRegisteredUsers[memIndex] };
+      }
+    }
+
+    // Se o registro localizado no banco for o Master Admin, re-verificar proteção
+    if (existingUserRecord && isProtectedMasterAdminUser(existingUserRecord)) {
+      if (user.tipo && user.tipo !== 'admin') {
+        return res.status(403).json({
+          success: false,
+          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) é sistêmica e imutável, e não pode ser alterada para outro perfil.',
+          code: 'MASTER_ADMIN_UPDATE_BLOCKED'
+        });
+      }
+      const candidateName = user.nome || user.name;
+      if (candidateName && String(candidateName).trim().toUpperCase() !== MASTER_ADMIN_NAME && (user.tipo === 'aluno' || user.alunoId)) {
+        return res.status(403).json({
+          success: false,
+          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) não pode ser sobrescrita por dados de aluno.',
+          code: 'MASTER_ADMIN_UPDATE_BLOCKED'
+        });
       }
     }
 
@@ -1538,6 +1601,26 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
     const numId = parseInt(cleanParam, 10);
     const isNum = !isNaN(numId) && String(numId) === cleanParam;
 
+    // --- PROTEÇÃO IMEDIATA DO MASTER ADMIN (ID 349 / UID 1) ---
+    if (isMasterAdminIdentifier(cleanParam) || cleanParam === '349' || cleanParam === '1') {
+      try {
+        if (isDatabaseUrlConfigured) {
+          await db.insert(schema.auditLogs).values({
+            id: `audit-delblock-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+            userId: req.user?.uid || 'unknown',
+            acao: 'MASTER_ADMIN_DELETE_BLOCKED',
+            detalhe: `Tentativa de exclusão da conta Master Admin (ID 349 / UID 1) bloqueada via DELETE /users/${cleanParam}`,
+            rawLog: { targetParam: cleanParam, user: req.user?.uid }
+          });
+        }
+      } catch (e) {}
+      return res.status(403).json({
+        success: false,
+        error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) é imutável e não pode ser excluída.',
+        code: 'MASTER_ADMIN_DELETE_BLOCKED'
+      });
+    }
+
     let deletedCount = { users: 0, alunos: 0, carteirinhas: 0 };
 
     if (isDatabaseUrlConfigured) {
@@ -1624,16 +1707,19 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
         for (const u of targetUsers) {
           const raw = u.rawUser as any;
           if (
+            isProtectedMasterAdminUser(u) ||
+            u.id === MASTER_ADMIN_USER_ID ||
+            u.uid === MASTER_ADMIN_UID ||
             u.tipo === 'admin' ||
-            u.email === 'admin@admin.com' ||
+            u.email === MASTER_ADMIN_EMAIL ||
             raw?.tipo === 'admin' ||
-            raw?.email === 'admin@admin.com'
+            raw?.email === MASTER_ADMIN_EMAIL
           ) {
             isAdminAttempt = true;
             return;
           }
         }
-        if (cleanParam.toLowerCase() === 'admin@admin.com' || cleanParam === 'admin') {
+        if (cleanParam.toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase() || cleanParam === 'admin') {
           isAdminAttempt = true;
           return;
         }
@@ -2148,20 +2234,37 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
 
       // --- SINCRONIZAR USUÁRIO CORRESPONDENTE EM schema.users ---
       try {
-        const uId = a.usuarioId != null ? Number(a.usuarioId) : (typeof id === 'number' ? id : null);
-        const uUid = a.userId ? String(a.userId) : (id ? String(id) : null);
+        // Alunos nunca devem ter vínculo com a conta Master Admin (ID 349 / UID 1)
+        const rawUsuarioId = a.usuarioId != null ? Number(a.usuarioId) : null;
+        const validUsuarioId = (rawUsuarioId && rawUsuarioId !== MASTER_ADMIN_USER_ID) ? rawUsuarioId : null;
+        
+        const rawUserUid = a.userId ? String(a.userId).trim() : null;
+        const validUserUid = (rawUserUid && rawUserUid !== MASTER_ADMIN_UID && rawUserUid !== String(MASTER_ADMIN_USER_ID)) ? rawUserUid : null;
 
-        const userMatches = await db.select()
-          .from(schema.users)
-          .where(
-            or(
-              uId ? eq(schema.users.id, uId) : undefined,
-              uUid ? eq(schema.users.uid, uUid) : undefined,
-              cleanCpf ? eq(schema.users.cpf, cleanCpf) : undefined,
-              a.email && !a.email.endsWith('@arena.com') ? eq(schema.users.email, a.email.toLowerCase().trim()) : undefined
-            )
-          )
-          .catch(() => []);
+        const userLookupConditions = [];
+        if (validUsuarioId) userLookupConditions.push(eq(schema.users.id, validUsuarioId));
+        if (validUserUid) userLookupConditions.push(eq(schema.users.uid, validUserUid));
+        if (cleanCpf && cleanCpf !== '00000000000') userLookupConditions.push(eq(schema.users.cpf, cleanCpf));
+        if (a.email && !a.email.endsWith('@arena.com') && a.email.toLowerCase().trim() !== MASTER_ADMIN_EMAIL.toLowerCase()) {
+          userLookupConditions.push(eq(schema.users.email, a.email.toLowerCase().trim()));
+        }
+
+        let userMatches: any[] = [];
+        if (userLookupConditions.length > 0) {
+          const rawMatches = await db.select()
+            .from(schema.users)
+            .where(or(...userLookupConditions))
+            .catch(() => []);
+
+          // FILTRAR ESTRITAMENTE: NUNCA permitir que o Master Admin seja atualizado via sincronização de aluno
+          userMatches = rawMatches.filter(u =>
+            !isProtectedMasterAdminUser(u) &&
+            u.id !== MASTER_ADMIN_USER_ID &&
+            u.uid !== MASTER_ADMIN_UID &&
+            u.tipo !== 'admin' &&
+            String(u.email || '').toLowerCase() !== MASTER_ADMIN_EMAIL.toLowerCase()
+          );
+        }
 
         if (userMatches.length > 0) {
           for (const uMatch of userMatches) {
@@ -2202,15 +2305,15 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
           }
         }
 
-        // Synchronize usuario_turmas with all matching keys
+        // Synchronize usuario_turmas with all matching keys (exceto chaves do Master Admin)
         const userSyncKeys = [
           id,
           a.id,
-          a.userId,
-          a.usuarioId,
+          validUserUid,
+          validUsuarioId ? String(validUsuarioId) : null,
           ...userMatches.map((u) => u.uid),
           ...userMatches.map((u) => String(u.id)),
-        ].filter(Boolean);
+        ].filter((k): k is string => Boolean(k) && k !== MASTER_ADMIN_UID && k !== String(MASTER_ADMIN_USER_ID));
 
         await syncUsuarioTurmasServer(userSyncKeys, studentTurmaIds, studentTurmaNames);
       } catch (userSyncErr) {

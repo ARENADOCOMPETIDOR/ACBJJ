@@ -593,6 +593,76 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS professor_id TEXT;`,
     `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS instrutor_id TEXT;`,
     `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS instrutor_nome TEXT;`,
+
+    `CREATE OR REPLACE FUNCTION protect_master_admin_users_trigger()
+    RETURNS TRIGGER AS $$
+    BEGIN
+      -- 1. DELETE Protection
+      IF TG_OP = 'DELETE' THEN
+        IF OLD.id = 349 OR OLD.uid = '1' OR LOWER(COALESCE(OLD.email, '')) = 'admin@admin.com' THEN
+          RAISE EXCEPTION 'DELETE_BLOCKED: Master Administrator account (id 349, uid 1, admin@admin.com) cannot be deleted.';
+        END IF;
+        RETURN OLD;
+      END IF;
+
+      -- 2. UPDATE Protection
+      IF TG_OP = 'UPDATE' THEN
+        -- If modifying row 349 or uid 1:
+        IF OLD.id = 349 OR OLD.uid = '1' THEN
+          NEW.id := 349;
+          NEW.uid := '1';
+          NEW.tipo := 'admin';
+          NEW.name := 'YURI CRUZ';
+          NEW.email := 'admin@admin.com';
+          NEW.cpf := '00000000000';
+          NEW.status := 'ativo';
+          NEW.perfil_label := 'Administrador';
+          
+          IF NEW.raw_user IS NOT NULL THEN
+            NEW.raw_user := NEW.raw_user || jsonb_build_object(
+              'id', 349,
+              'uid', '1',
+              'email', 'admin@admin.com',
+              'nome', 'YURI CRUZ',
+              'name', 'YURI CRUZ',
+              'tipo', 'admin',
+              'status', 'ativo',
+              'aprovado', true,
+              'cpf', '00000000000',
+              'faixa', 'Faixa Preta',
+              'graduacao', 'Faixa Preta',
+              'perfilLabel', 'Administrador'
+            );
+          END IF;
+          RETURN NEW;
+        END IF;
+
+        -- If another row attempts to hijack id 349 or uid 1 or email admin@admin.com:
+        IF (NEW.id = 349 AND OLD.id <> 349) OR (NEW.uid = '1' AND OLD.uid <> '1') OR (LOWER(COALESCE(NEW.email, '')) = 'admin@admin.com' AND LOWER(COALESCE(OLD.email, '')) <> 'admin@admin.com') THEN
+          RAISE EXCEPTION 'UPDATE_BLOCKED: ID 349, UID 1, and admin@admin.com are reserved exclusively for the Master Administrator.';
+        END IF;
+        RETURN NEW;
+      END IF;
+
+      -- 3. INSERT Protection
+      IF TG_OP = 'INSERT' THEN
+        IF (NEW.id = 349 OR NEW.uid = '1' OR LOWER(COALESCE(NEW.email, '')) = 'admin@admin.com') THEN
+          IF NEW.tipo <> 'admin' OR (NEW.name <> 'YURI CRUZ' AND NEW.name <> 'Administrador') THEN
+            RAISE EXCEPTION 'INSERT_BLOCKED: ID 349 and UID 1 are reserved exclusively for Master Administrator Yuri Cruz.';
+          END IF;
+        END IF;
+        RETURN NEW;
+      END IF;
+
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;`,
+
+    `DROP TRIGGER IF EXISTS trg_protect_master_admin_users ON users;`,
+    `CREATE TRIGGER trg_protect_master_admin_users
+    BEFORE INSERT OR UPDATE OR DELETE ON users
+    FOR EACH ROW
+    EXECUTE FUNCTION protect_master_admin_users_trigger();`,
   ];
 
   try {
