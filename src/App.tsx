@@ -630,11 +630,8 @@ export function formatDiasSemana(diasStr: string): string {
 }
 
 export function sanitizeProfName(pName?: string): string {
-  if (!pName) return 'PROFESSOR YURI CRUZ';
-  let clean = pName.replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI');
-  if (clean.toUpperCase().includes('ADMINISTRADOR') || clean.toUpperCase() === 'ADMIN') {
-    return 'PROFESSOR YURI CRUZ';
-  }
+  if (!pName || typeof pName !== 'string') return '';
+  let clean = pName.replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI').trim();
   return clean;
 }
 
@@ -6791,9 +6788,9 @@ export default function App() {
                 docenteDisplay = `Instrutor: ${cleanInst}`;
               } else if (rawProf && rawProf.trim()) {
                 const profFormatted = sanitizeProfName(rawProf);
-                docenteDisplay = `Docente Responsável: ${profFormatted}`;
-              } else {
-                docenteDisplay = `Docente Responsável: PROFESSOR YURI CRUZ`;
+                if (profFormatted) {
+                  docenteDisplay = `Docente Responsável: ${profFormatted}`;
+                }
               }
 
               return (

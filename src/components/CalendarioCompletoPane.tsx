@@ -37,7 +37,7 @@ import {
 } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { getStudentAssignedTurmas, isAlunoOperacional, cleanCpfDigits, normalizeText } from '../utils/operationalEligibility';
-import { formatProfessorDisplayName, cleanProfessorBaseName } from '../utils/professorUtils';
+import { formatProfessorDisplayName, cleanProfessorBaseName, getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
 
 interface CalendarioCompletoPaneProps {
@@ -185,12 +185,25 @@ export default function CalendarioCompletoPane({
       usuarios.forEach((u) => {
         if (u.aprovado === false) return;
         const uidStr = String(u.id).trim().toLowerCase();
+        const uCleanName = cleanProfessorBaseName(u.nome).toLowerCase();
         const isDirect = u.tipo === 'professor' || u.tipo === 'instrutor';
         const isMaster = isProtectedMasterAdminUser(u) || Number(u.id) === 349 || normalizeAuthText(u.nome).includes('yuri cruz');
-        const hasTurma = turmas.some((t) => String(t.professorId).trim().toLowerCase() === uidStr || String(t.instrutorId).trim().toLowerCase() === uidStr || normalizeAuthText(t.professorNome).includes('yuri'));
-        const hasSchedule = trainingSchedules.some((s) => String(s.professorId).trim().toLowerCase() === uidStr || String(s.instrutorId).trim().toLowerCase() === uidStr || normalizeAuthText(s.professorNome).includes('yuri'));
 
-        if (isDirect || ((u.tipo === 'admin' || isMaster) && (isMaster || hasTurma || hasSchedule))) {
+        const hasTurma = turmas.some((t) => {
+          const resp = getTurmaOperationalResponsible(t, usuarios);
+          if (!resp) return false;
+          if (resp.user && String(resp.user.id).trim().toLowerCase() === uidStr) return true;
+          return cleanProfessorBaseName(resp.nome).toLowerCase() === uCleanName;
+        });
+
+        const hasSchedule = trainingSchedules.some((s) => {
+          const resp = getTurmaOperationalResponsible(s, usuarios);
+          if (!resp) return false;
+          if (resp.user && String(resp.user.id).trim().toLowerCase() === uidStr) return true;
+          return cleanProfessorBaseName(resp.nome).toLowerCase() === uCleanName;
+        });
+
+        if (isDirect || isMaster || hasTurma || hasSchedule) {
           if (!seen.has(uidStr)) {
             seen.add(uidStr);
             list.push(u);
@@ -265,22 +278,36 @@ export default function CalendarioCompletoPane({
               if (!isMatch) return;
             }
 
+            const opResp = getTurmaOperationalResponsible(
+              {
+                ...matchedTurma,
+                ...sch,
+                instrutorId: sch.instrutorId || matchedTurma?.instrutorId,
+                instrutorNome: sch.instrutorNome || matchedTurma?.instrutorNome,
+                professorId: sch.professorId || matchedTurma?.professorId,
+                professorNome: sch.professorNome || matchedTurma?.professorNome,
+              },
+              usuarios
+            );
+
             const turmaNome = sch.nomeTurma || matchedTurma?.nome || (sch as any).disciplina || 'Jiu-Jitsu';
-            const profNome = sch.professorNome || (sch as any).professor || matchedTurma?.professorNome || 'Mestre';
+            const profLabel = opResp?.label || (sch.instrutorNome ? `Instrutor ${cleanProfessorBaseName(sch.instrutorNome)}` : (sch.professorNome ? formatProfessorDisplayName(sch.professorNome) : 'Mestre'));
+            const profBaseName = opResp?.nome || cleanProfessorBaseName(sch.instrutorNome || matchedTurma?.instrutorNome || sch.professorNome || matchedTurma?.professorNome || '');
+
             const hInicio = (sch as any).horarioInicio || sch.horario?.split('-')?.[0]?.trim() || '19:00';
             const hFim = (sch as any).horarioFim || sch.horario?.split('-')?.[1]?.trim() || '20:30';
 
             events.push({
               id: `sch-${sch.id}-${dateStr}`,
               titulo: `Treino: ${turmaNome}`,
-              descricao: `Horário: ${hInicio} às ${hFim} • Prof. ${profNome}`,
+              descricao: `Horário: ${hInicio} às ${hFim} • ${opResp?.titulo || 'Prof.'} ${opResp?.nome || profBaseName || 'Equipe'}`,
               tipo: 'aula_regular',
               dataInicio: dateStr,
               horarioInicio: hInicio,
               horarioFim: hFim,
               turmaId: sch.turmaId || matchedTurma?.id,
               turmaNome,
-              professorNome: profNome,
+              professorNome: profBaseName || profLabel,
               local: 'Tatame Principal',
               cor: 'emerald',
             });
@@ -303,19 +330,22 @@ export default function CalendarioCompletoPane({
             }
 
             const tDays = (t.diaSemana || (t as any).dias || '').toLowerCase();
-            const profNome = t.professorNome || (t as any).professor || 'Mestre';
+            const opResp = getTurmaOperationalResponsible(t, usuarios);
+            const profLabel = opResp?.label || (t.instrutorNome ? `Instrutor ${cleanProfessorBaseName(t.instrutorNome)}` : (t.professorNome ? formatProfessorDisplayName(t.professorNome) : 'Mestre'));
+            const profBaseName = opResp?.nome || cleanProfessorBaseName(t.instrutorNome || t.professorNome || '');
+
             if (tDays.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && tDays.includes('seg a sex'))) {
               events.push({
                 id: `turma-${t.id}-${dateStr}`,
                 titulo: `Treino: ${t.nome}`,
-                descricao: `Horário: ${t.horario || '—'} • Professor: ${profNome}`,
+                descricao: `Horário: ${t.horario || '—'} • ${opResp?.titulo || 'Professor'}: ${opResp?.nome || profBaseName || 'Equipe'}`,
                 tipo: 'aula_regular',
                 dataInicio: dateStr,
                 horarioInicio: t.horario?.split('-')?.[0]?.trim() || '19:00',
                 horarioFim: t.horario?.split('-')?.[1]?.trim() || '20:30',
                 turmaId: t.id,
                 turmaNome: t.nome,
-                professorNome: profNome,
+                professorNome: profBaseName || profLabel,
                 cor: 'emerald',
               });
             }
@@ -485,7 +515,7 @@ export default function CalendarioCompletoPane({
     });
 
     return events;
-  }, [currentYear, currentMonth, trainingSchedules, turmas, alunos, provasEnviadas, aulasExperimentais, tasks, campeonatos, customEvents, isAluno, studentAssignedTurmas, matchingStudent, currentUser]);
+  }, [currentYear, currentMonth, trainingSchedules, turmas, alunos, provasEnviadas, aulasExperimentais, tasks, campeonatos, customEvents, isAluno, studentAssignedTurmas, matchingStudent, currentUser, usuarios]);
 
   const filteredEvents = useMemo(() => {
     const pFilterClean = professorFilter !== 'todos' ? cleanProfessorBaseName(professorFilter).toLowerCase() : '';

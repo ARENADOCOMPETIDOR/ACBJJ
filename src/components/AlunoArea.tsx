@@ -337,18 +337,11 @@ export default function AlunoArea({
     });
   }, [assignedTurmasData, trainingSchedules, turmas]);
 
-  // Helper to format professor / instrutor names cleanly and ensure Administrador becomes PROFESSOR YURI CRUZ
+  // Helper to format professor / instrutor names cleanly
   const formatProfName = (pName?: string) => {
-    if (!pName || pName.trim() === '') return 'PROFESSOR YURI CRUZ';
-    let clean = pName.trim().toUpperCase();
-    clean = clean.replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI');
-    if (clean.includes('ADMINISTRADOR') || clean === 'ADMIN') {
-      return 'PROFESSOR YURI CRUZ';
-    }
-    if (clean === 'YURI' || clean === 'YURI CRUZ') {
-      return 'PROFESSOR YURI CRUZ';
-    }
-    return formatProfessorDisplayName(clean, 'PROFESSOR YURI CRUZ').toUpperCase();
+    if (!pName || pName.trim() === '') return '';
+    let clean = pName.trim();
+    return formatProfessorDisplayName(clean, '').toUpperCase();
   };
 
   // Helper to check if a specific day is an eligible class day for the current student
@@ -1576,9 +1569,9 @@ export default function AlunoArea({
                   docenteDisplay = `Instrutor: ${cleanInst}`;
                 } else if (rawProf && rawProf.trim()) {
                   const profFormatted = formatProfName(rawProf);
-                  docenteDisplay = `Docente Responsável: ${profFormatted}`;
-                } else {
-                  docenteDisplay = `Docente Responsável: PROFESSOR YURI CRUZ`;
+                  if (profFormatted) {
+                    docenteDisplay = `Docente Responsável: ${profFormatted}`;
+                  }
                 }
 
                 return (

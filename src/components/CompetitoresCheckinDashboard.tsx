@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { User, Student, CheckinRequest, ClassUnit, Professor, JustificativaFalta } from '../types';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
-import { formatProfessorDisplayName, cleanProfessorBaseName } from '../utils/professorUtils';
+import { formatProfessorDisplayName, cleanProfessorBaseName, getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 import {
@@ -105,11 +105,18 @@ export default function CompetitoresCheckinDashboard({
       usuarios.forEach((u) => {
         if (u.aprovado === false) return;
         const uidStr = String(u.id).trim().toLowerCase();
+        const uCleanName = cleanProfessorBaseName(u.nome).toLowerCase();
         const isDirect = u.tipo === 'professor' || u.tipo === 'instrutor';
         const isMaster = isProtectedMasterAdminUser(u) || Number(u.id) === 349 || normalizeAuthText(u.nome).includes('yuri cruz');
-        const hasTurma = turmas.some((t) => String(t.professorId).trim().toLowerCase() === uidStr || String(t.instrutorId).trim().toLowerCase() === uidStr || normalizeAuthText(t.professorNome).includes('yuri'));
 
-        if (isDirect || ((u.tipo === 'admin' || isMaster) && (isMaster || hasTurma))) {
+        const hasTurma = turmas.some((t) => {
+          const resp = getTurmaOperationalResponsible(t, usuarios);
+          if (!resp) return false;
+          if (resp.user && String(resp.user.id).trim().toLowerCase() === uidStr) return true;
+          return cleanProfessorBaseName(resp.nome).toLowerCase() === uCleanName;
+        });
+
+        if (isDirect || isMaster || hasTurma) {
           if (!seen.has(uidStr)) {
             seen.add(uidStr);
             list.push(u);
@@ -948,7 +955,9 @@ export default function CompetitoresCheckinDashboard({
                   return false;
                 }
                 if (justFilterProfessor !== 'todos') {
-                  const justProf = cleanProfessorBaseName(just.professorNome || '').toLowerCase();
+                  const matchedTurma = turmas?.find((t) => t.nome === just.turma || String((t as any).id) === String((just as any).turmaId));
+                  const opResp = matchedTurma ? getTurmaOperationalResponsible(matchedTurma, usuarios) : null;
+                  const justProf = cleanProfessorBaseName(opResp?.nome || just.professorNome || '').toLowerCase();
                   const filterProf = cleanProfessorBaseName(justFilterProfessor).toLowerCase();
                   if (!justProf.includes(filterProf) && !filterProf.includes(justProf)) {
                     return false;
@@ -1009,7 +1018,17 @@ export default function CompetitoresCheckinDashboard({
                         <span>Aula: <strong className="text-white">{dateFormatted}</strong></span>
                         {just.turma && <span>Turma: <strong className="text-orange-400">{just.turma}</strong></span>}
                         {just.horario && <span>Horário: <strong className="text-neutral-300">{just.horario}</strong></span>}
-                        {just.professorNome && <span>Prof: <strong className="text-neutral-300">{just.professorNome}</strong></span>}
+                        {(() => {
+                          const matchedTurma = turmas?.find((t) => t.nome === just.turma || String((t as any).id) === String((just as any).turmaId));
+                          const opResp = matchedTurma ? getTurmaOperationalResponsible(matchedTurma, usuarios) : null;
+                          const displayProf = opResp?.label || just.professorNome;
+                          if (!displayProf) return null;
+                          return (
+                            <span>
+                              {opResp?.cargo === 'instrutor' ? 'Instrutor' : 'Prof'}: <strong className="text-neutral-300">{displayProf}</strong>
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <p className="text-xs text-neutral-300 line-clamp-1 italic bg-[#1a1a1a] p-2 rounded-lg border border-neutral-850 mt-1">

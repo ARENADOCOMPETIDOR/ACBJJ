@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { PresencaRecord, User as UserType, Student, ProfessorCheckinRecord } from '../types';
 import { verifyCredentialQuery, getCarteirinhaCredentialsMap, formatFaixaDisplay } from '../utils/carteirinhaUtils';
+import { getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { getContractLogoConfig } from '../utils/contractLogoUtils';
 import { getSaoPauloDateInfo, getStudentClassesForToday, validateStudentCheckinWindow, validateProfessorCheckinWindow } from '../utils/scheduleUtils';
@@ -705,11 +706,17 @@ export default function RegistroPresencaPane({
     if (!resolvedProfessor) {
       resolvedProfessor = studentObj?.professorResponsavelNome || studentObj?.professorResponsavel || studentObj?.professor || (cred as any).professor || '';
       if (!resolvedProfessor && resolvedTurma) {
-        const matchProf = usuarios.find((u) => u.tipo === 'professor' && ((u as any).turmas?.includes(resolvedTurma) || (u as any).turma === resolvedTurma));
-        if (matchProf) resolvedProfessor = matchProf.nome;
+        const matchedTurma = cachedTurmas.find((t) => t.nome === resolvedTurma || String(t.id) === String(resolvedTurma));
+        const opResp = matchedTurma ? getTurmaOperationalResponsible(matchedTurma, usuarios) : null;
+        if (opResp) {
+          resolvedProfessor = opResp.label || opResp.nome;
+        } else {
+          const matchProf = usuarios.find((u) => (u.tipo === 'professor' || u.tipo === 'instrutor') && ((u as any).turmas?.includes(resolvedTurma) || (u as any).turma === resolvedTurma));
+          if (matchProf) resolvedProfessor = matchProf.nome;
+        }
       }
       if (!resolvedProfessor) {
-        resolvedProfessor = isStudent ? 'PROFESSOR YURI CRUZ' : resolvedHolderNome;
+        resolvedProfessor = isStudent ? '' : resolvedHolderNome;
       }
     }
 
