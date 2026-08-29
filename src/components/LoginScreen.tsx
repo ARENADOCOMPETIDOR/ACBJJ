@@ -8,6 +8,7 @@ import { ContractLogoHeader } from './ContractLogoHeader';
 import { updateSystemStateKey } from '../lib/systemState';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { resolveTurmasForCadastro } from '../utils/authorizationUtils';
+import { EmailInputWithSuggestions, normalizeEmail } from './EmailInputWithSuggestions';
 
 interface LoginScreenProps {
   usuarios: User[];
@@ -480,7 +481,7 @@ export default function LoginScreen({
     // Compute final contact information
     const finalWhatsapp = (isMinor && cadMenorSemPhone) ? cadResponsavelTelefone.trim() : cadWhatsapp.trim();
     // E-mail de acesso do usuário. Se for menor sem e-mail próprio, fica vazio (não copia e-mail do responsável)
-    const finalEmail = (isMinor && cadMenorSemEmail) ? '' : cadEmail.trim().toLowerCase();
+    const finalEmail = (isMinor && cadMenorSemEmail) ? '' : normalizeEmail(cadEmail.trim());
     const finalEmergNome = isMinor ? cadResponsavelNome.trim() : cadContatoEmergenciaNome.trim();
     const finalEmergPhone = isMinor ? cadResponsavelTelefone.trim() : cadContatoEmergenciaTelefone.trim();
 
@@ -500,9 +501,19 @@ export default function LoginScreen({
       return;
     }
 
-    if (finalEmail && !finalEmail.includes('@')) {
-      alert('Por favor, digite um e-mail válido contendo @!');
-      return;
+    if (finalEmail) {
+      const emailParts = finalEmail.split('@');
+      const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+      if (
+        emailParts.length !== 2 ||
+        !emailParts[0] ||
+        !emailParts[1] ||
+        !emailParts[1].includes('.') ||
+        !emailRegex.test(finalEmail)
+      ) {
+        alert('Por favor, digite um e-mail válido contendo @ e um domínio válido (ex: seu.nome@gmail.com)!');
+        return;
+      }
     }
 
     // 2. CPF Processing (Rule 14: Provisional vs Official)
@@ -1099,18 +1110,13 @@ export default function LoginScreen({
                   <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">
                     E-mail de Acesso {cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemEmail ? '' : '*'}
                   </label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-3 text-neutral-500 w-4 h-4" />
-                    <input
-                      type="email"
-                      disabled={!!(cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemEmail)}
-                      required={!(cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemEmail)}
-                      placeholder={cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemEmail ? 'Utilizará E-mail do Responsável' : 'Ex: joao@email.com'}
-                      value={cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemEmail ? (cadResponsavelEmail ? `${cadResponsavelEmail} (Resp.)` : 'Utilizará E-mail do Responsável') : cadEmail}
-                      onChange={(e) => setCadEmail(e.target.value)}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-4 text-sm focus:border-orange-500 outline-none disabled:opacity-60 disabled:cursor-not-allowed"
-                    />
-                  </div>
+                  <EmailInputWithSuggestions
+                    disabled={!!(cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemEmail)}
+                    required={!(cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemEmail)}
+                    placeholder={cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemEmail ? 'Utilizará E-mail do Responsável' : 'Ex: joao@email.com'}
+                    value={cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemEmail ? (cadResponsavelEmail ? `${cadResponsavelEmail} (Resp.)` : 'Utilizará E-mail do Responsável') : cadEmail}
+                    onChange={(val) => setCadEmail(val)}
+                  />
                   {cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && (
                     <label className="flex items-center gap-2 cursor-pointer text-xs text-amber-300 font-bold select-none p-1.5 bg-amber-500/5 border border-amber-500/20 rounded-xl mt-1.5">
                       <input
