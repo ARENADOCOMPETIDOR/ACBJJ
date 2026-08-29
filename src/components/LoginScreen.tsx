@@ -7,6 +7,7 @@ import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
 import { ContractLogoHeader } from './ContractLogoHeader';
 import { updateSystemStateKey } from '../lib/systemState';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { resolveTurmasForCadastro } from '../utils/authorizationUtils';
 
 interface LoginScreenProps {
   usuarios: User[];
@@ -246,25 +247,9 @@ export default function LoginScreen({
     return turmas.filter((t) => t.horario === expHorario);
   }, [expHorario, turmas]);
 
-  // Turmas filtradas para o professor selecionado no cadastro de Competidor
+  // Turmas filtradas para o professor/instrutor selecionado no cadastro de Competidor
   const turmasForCadProfessor = React.useMemo(() => {
-    if (!turmas || turmas.length === 0) return [];
-    if (!cadProfessorId) return [];
-    const profIdStr = String(cadProfessorId);
-    const selectedUser = usuarios.find((u) => u.id === cadProfessorId);
-    const profNameUpper = selectedUser?.nome?.trim().toUpperCase() || '';
-
-    const directMatches = turmas.filter((t) => {
-      const pIdMatch = t.professorId != null && String(t.professorId) === profIdStr;
-      const pRespMatch = t.professorResponsavelId != null && String(t.professorResponsavelId) === profIdStr;
-      const instMatch = t.instrutorId != null && String(t.instrutorId) === profIdStr;
-      const instRespMatch = t.instrutorResponsavelId != null && String(t.instrutorResponsavelId) === profIdStr;
-      const nameMatch = profNameUpper && t.professorNome && t.professorNome.trim().toUpperCase().includes(profNameUpper);
-      return pIdMatch || pRespMatch || instMatch || instRespMatch || nameMatch;
-    });
-
-    // Se o professor selecionado ainda não tiver turmas vinculadas especificamente, exibe todas as turmas ativas para não travar o cadastro
-    return directMatches.length > 0 ? directMatches : turmas;
+    return resolveTurmasForCadastro(cadProfessorId, turmas, usuarios);
   }, [turmas, cadProfessorId, usuarios]);
 
   // Se o professor mudar e as turmas previamente selecionadas não pertencerem à lista, filtrar

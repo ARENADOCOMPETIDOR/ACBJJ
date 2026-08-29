@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { User, ClassUnit, Student, CheckinRequest, JustificativaFalta, TrainingSchedule } from '../types';
 import { isAlunoOperacional, isAlunoInTurma, normalizeText } from '../utils/operationalEligibility';
+import { isTurmaOwnedByProfessor } from '../utils/authorizationUtils';
 import {
   Users,
   UserCheck,
@@ -82,18 +83,10 @@ export default function ProfessorUriCruzPane({
   // FILTERING DATA SCOPED EXCLUSIVELY TO PROFESSOR YURI CRUZ
   // ---------------------------------------------------------------------------
 
-  // Helper to test if a turma belongs to Professor Yuri Cruz
+  // Helper to test if a turma belongs to Professor Yuri Cruz (strictly operational)
   const isUriCruzClass = (t: ClassUnit) => {
     if (!t) return false;
-    const profName = normalizeText(t.professorNome);
-    return (
-      (t.professorId !== undefined && (String(t.professorId) === String(currentUser.id) || Number(t.professorId) === Number(currentUser.id))) ||
-      profName.includes('yuri cruz') ||
-      profName.includes('uri cruz') ||
-      profName.includes('yuri') ||
-      profName.includes('uri') ||
-      (currentUser.email === 'admin@admin.com' && (profName.includes('yuri') || profName.includes('uri') || profName === '' || profName === 'administrador'))
-    );
+    return isTurmaOwnedByProfessor(t, currentUser);
   };
 
   const uriCruzTurmas = useMemo(() => turmas.filter(isUriCruzClass), [turmas, currentUser]);
@@ -105,20 +98,18 @@ export default function ProfessorUriCruzPane({
       // 1. Regra Canônica: Apenas alunos operacionais (aprovados + ativos)
       if (!isAlunoOperacional(a, usuarios)) return false;
 
-      // 2. Vínculo com turmas do professor Yuri Cruz
+      // 2. Vínculo com turmas operacionais do professor Yuri Cruz
       const isEnrolledInTurma = uriCruzTurmas.some((t) => isAlunoInTurma(a, t));
 
       // 3. Vínculo direto com o professor responsável
-      const profName = normalizeText(a.professorResponsavelNome || (a as any).professor);
-      const isDirect =
-        (a.professorResponsavelId !== undefined && (String(a.professorResponsavelId) === String(currentUser.id) || Number(a.professorResponsavelId) === Number(currentUser.id))) ||
-        ((a as any).professorId !== undefined && (String((a as any).professorId) === String(currentUser.id) || Number((a as any).professorId) === Number(currentUser.id))) ||
-        profName.includes('yuri cruz') ||
-        profName.includes('uri cruz') ||
-        profName.includes('yuri') ||
-        profName.includes('uri');
+      const profId = a.professorResponsavelId !== undefined && a.professorResponsavelId !== null ? Number(a.professorResponsavelId) : null;
+      const curId = Number(currentUser.id);
+      const isDirectId = profId !== null && profId === curId;
 
-      return isEnrolledInTurma || isDirect;
+      const profName = normalizeText(a.professorResponsavelNome || (a as any).professor);
+      const isDirectName = profName.includes('yuri cruz') || profName.includes('uri cruz');
+
+      return isEnrolledInTurma || isDirectId || isDirectName;
     });
   }, [alunos, usuarios, uriCruzTurmas, currentUser]);
 

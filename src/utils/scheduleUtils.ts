@@ -900,11 +900,22 @@ export function getProfessorClassesForToday(
     const schedInstr = String(sched.instrutorNome || (sched as any).instrutor || (sched as any).instrutorResponsavelNome || rawSch.instrutor || rawSch.instrutorNome || '').trim().toLowerCase();
     const schedInstrId = String(sched.instrutorId || (sched as any).instrutorResponsavelId || rawSch.instrutorId || '').trim().toLowerCase();
 
-    const isMatch =
-      (schedProfId && profIds.has(schedProfId)) ||
-      (schedInstrId && profIds.has(schedInstrId)) ||
-      (schedProf && Array.from(profNames).some((p) => schedProf.includes(p) || p.includes(schedProf))) ||
-      (schedInstr && Array.from(profNames).some((p) => schedInstr.includes(p) || p.includes(schedInstr)));
+    const isInstructorUser = professorUser?.tipo === 'instrutor';
+    const hasInstructor = Boolean(schedInstrId || schedInstr);
+
+    let isMatch = false;
+    if (isInstructorUser) {
+      isMatch =
+        (schedInstrId && profIds.has(schedInstrId)) ||
+        (schedInstr && Array.from(profNames).some((p) => schedInstr.includes(p) || p.includes(schedInstr)));
+    } else {
+      // For professor: if the schedule has an instructor, operational ownership belongs to the instructor, not the supervisor
+      if (!hasInstructor) {
+        isMatch =
+          (schedProfId && profIds.has(schedProfId)) ||
+          (schedProf && Array.from(profNames).some((p) => schedProf.includes(p) || p.includes(schedProf)));
+      }
+    }
 
     if (isMatch) {
       matchedClasses.push(sched);
@@ -924,11 +935,21 @@ export function getProfessorClassesForToday(
       const tInstr = String(t.instrutor || rawT.instrutor || (t as any).instrutorNome || rawT.instrutorNome || '').trim().toLowerCase();
       const tInstrId = String(t.instrutorId || rawT.instrutorId || (t as any).instrutorResponsavelId || '').trim().toLowerCase();
 
-      const isMatch =
-        (tProfId && profIds.has(tProfId)) ||
-        (tInstrId && profIds.has(tInstrId)) ||
-        (tProf && Array.from(profNames).some((p) => tProf.includes(p) || p.includes(tProf))) ||
-        (tInstr && Array.from(profNames).some((p) => tInstr.includes(p) || p.includes(tInstr)));
+      const isInstructorUser = professorUser?.tipo === 'instrutor';
+      const hasInstructor = Boolean(tInstrId || tInstr);
+
+      let isMatch = false;
+      if (isInstructorUser) {
+        isMatch =
+          (tInstrId && profIds.has(tInstrId)) ||
+          (tInstr && Array.from(profNames).some((p) => tInstr.includes(p) || p.includes(tInstr)));
+      } else {
+        if (!hasInstructor) {
+          isMatch =
+            (tProfId && profIds.has(tProfId)) ||
+            (tProf && Array.from(profNames).some((p) => tProf.includes(p) || p.includes(tProf)));
+        }
+      }
 
       if (isMatch) {
         matchedClasses.push({

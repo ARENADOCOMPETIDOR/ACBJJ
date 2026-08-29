@@ -150,16 +150,30 @@ export function isStudentAssignedToProfessor(
 
 /**
  * Checks if a class (turma) belongs to the given professor.
- * Strict admin owns and sees all classes.
- * Instructors DO NOT match this rule.
+ * CRITICAL BUSINESS RULE:
+ * If a class has an instructor assigned, operational ownership belongs to the Instructor,
+ * NOT the supervising professor (even if the professor is Yuri Cruz or Master Admin).
+ * A hierarchical or supervision relationship does NOT grant operational ownership.
  */
 export function isTurmaOwnedByProfessor(
   turma: ClassUnit | Turma | any,
   professor: User | any
 ): boolean {
   if (!turma || !professor) return false;
-  if (isStrictAdmin(professor)) return true;
-  if (professor.tipo !== 'professor') return false;
+
+  // 0. Check if turma has an operational instructor assigned
+  const raw = (turma.rawTurma as any) || (turma.rawSchedule as any) || {};
+  const hasInstructor =
+    (turma.instrutorId !== undefined && turma.instrutorId !== null && String(turma.instrutorId).trim() !== '') ||
+    (turma.instrutorResponsavelId !== undefined && turma.instrutorResponsavelId !== null && String(turma.instrutorResponsavelId).trim() !== '') ||
+    (turma.instrutorNome !== undefined && turma.instrutorNome !== null && String(turma.instrutorNome).trim() !== '') ||
+    (turma.instrutor !== undefined && turma.instrutor !== null && String(turma.instrutor).trim() !== '') ||
+    (raw.instrutorId !== undefined && raw.instrutorId !== null && String(raw.instrutorId).trim() !== '') ||
+    (raw.instrutorNome !== undefined && raw.instrutorNome !== null && String(raw.instrutorNome).trim() !== '');
+
+  if (hasInstructor) {
+    return false;
+  }
 
   const profId = professor.id !== undefined && professor.id !== null ? Number(professor.id) : null;
   const profUidStr = String(professor.uid || professor.id || '').trim().toLowerCase();
@@ -197,8 +211,17 @@ export function isTurmaOwnedByProfessor(
     }
   }
 
-  // 3. Normalized name fallback for legacy records
-  const turmaProfName = turma.professorNome || turma.professorResponsavelNome || turma.professor;
+  // 3. Raw turma check
+  const rawProfId = raw.professorId || raw.professorResponsavelId;
+  if (rawProfId !== undefined && rawProfId !== null) {
+    const rIdStr = String(rawProfId).trim().toLowerCase();
+    if (rIdStr && (rIdStr === profUidStr || rIdStr === String(profId))) {
+      return true;
+    }
+  }
+
+  // 4. Normalized name fallback for legacy records
+  const turmaProfName = turma.professorNome || turma.professorResponsavelNome || turma.professor || raw.professorNome || raw.professor;
   const turmaProfNameNorm = normalizeAuthText(turmaProfName);
   if (profNameNorm && turmaProfNameNorm) {
     if (turmaProfNameNorm === profNameNorm) return true;
@@ -209,21 +232,38 @@ export function isTurmaOwnedByProfessor(
     }
   }
 
+  // 5. Check for Yuri Cruz identity
+  const isYuri =
+    isProtectedMasterAdminUser(professor) ||
+    isStrictAdmin(professor) ||
+    profNameNorm.includes('yuri cruz') ||
+    profNameNorm.includes('uri cruz') ||
+    profId === 349 ||
+    profUidStr === '1';
+
+  if (isYuri) {
+    if (
+      turmaProfNameNorm.includes('yuri') ||
+      turmaProfNameNorm.includes('uri') ||
+      turmaProfId === 349 ||
+      turmaProfId === 1
+    ) {
+      return true;
+    }
+  }
+
   return false;
 }
 
 /**
  * Checks if a class (turma) belongs to the given instructor.
- * Strict admin owns and sees all classes.
- * Professors DO NOT match this rule.
+ * Instructors are the operational owners of classes assigned to them.
  */
 export function isTurmaOwnedByInstructor(
   turma: ClassUnit | Turma | any,
   instructor: User | any
 ): boolean {
   if (!turma || !instructor) return false;
-  if (isStrictAdmin(instructor)) return true;
-  if (instructor.tipo !== 'instrutor') return false;
 
   const instId = instructor.id !== undefined && instructor.id !== null ? Number(instructor.id) : null;
   const instUidStr = String(instructor.uid || instructor.id || '').trim().toLowerCase();
@@ -261,8 +301,18 @@ export function isTurmaOwnedByInstructor(
     }
   }
 
-  // 3. Normalized name fallback
-  const turmaInstName = turma.instrutorNome || turma.instrutorResponsavelNome || turma.instrutor;
+  // 3. Raw turma check
+  const raw = (turma.rawTurma as any) || (turma.rawSchedule as any) || {};
+  const rawInstId = raw.instrutorId || raw.instrutorResponsavelId;
+  if (rawInstId !== undefined && rawInstId !== null) {
+    const rIdStr = String(rawInstId).trim().toLowerCase();
+    if (rIdStr && (rIdStr === instUidStr || rIdStr === String(instId))) {
+      return true;
+    }
+  }
+
+  // 4. Normalized name fallback
+  const turmaInstName = turma.instrutorNome || turma.instrutorResponsavelNome || turma.instrutor || raw.instrutorNome || raw.instrutor;
   const turmaInstNameNorm = normalizeAuthText(turmaInstName);
   if (instNameNorm && turmaInstNameNorm) {
     if (turmaInstNameNorm === instNameNorm) return true;
@@ -274,6 +324,65 @@ export function isTurmaOwnedByInstructor(
   }
 
   return false;
+}
+
+/**
+ * Resolves the operational classes (turmas) for the selected responsible teacher or instructor during registration.
+ * CRITICAL RULE:
+ * - If selected user is an Instructor: returns ONLY classes operationally owned by that instructor.
+ * - If selected user is a Professor (including Yuri Cruz): returns ONLY classes operationally owned by that professor.
+ * - NEVER falls back to all classes if no match is found; returns empty array [] in that case.
+ */
+export function resolveTurmasForCadastro(
+  responsavelId: number | string | undefined | null,
+  turmas: (ClassUnit | Turma)[] = [],
+  usuarios: User[] = []
+): (ClassUnit | Turma)[] {
+  if (!responsavelId || !turmas || turmas.length === 0) {
+    return [];
+  }
+
+  const respIdStr = String(responsavelId).trim().toLowerCase();
+  const selectedUser = usuarios.find(
+    (u) =>
+      String(u.id).trim().toLowerCase() === respIdStr ||
+      String(u.uid || '').trim().toLowerCase() === respIdStr
+  );
+
+  const isInstructor = selectedUser?.tipo === 'instrutor';
+
+  const matches = turmas.filter((t) => {
+    if (isInstructor && selectedUser) {
+      return isTurmaOwnedByInstructor(t, selectedUser);
+    }
+    if (selectedUser) {
+      return isTurmaOwnedByProfessor(t, selectedUser);
+    }
+
+    // Direct fallback if selectedUser is not yet in array
+    const raw = ((t as any).rawTurma as any) || ((t as any).rawSchedule as any) || {};
+    const hasInst =
+      (t.instrutorId !== undefined && t.instrutorId !== null && String(t.instrutorId).trim() !== '') ||
+      (t.instrutorResponsavelId !== undefined && t.instrutorResponsavelId !== null && String(t.instrutorResponsavelId).trim() !== '') ||
+      (t.instrutorNome !== undefined && t.instrutorNome !== null && String(t.instrutorNome).trim() !== '') ||
+      (raw.instrutorId !== undefined && raw.instrutorId !== null && String(raw.instrutorId).trim() !== '');
+
+    if (hasInst) {
+      return (
+        (t.instrutorId !== undefined && String(t.instrutorId).trim().toLowerCase() === respIdStr) ||
+        (t.instrutorResponsavelId !== undefined && String(t.instrutorResponsavelId).trim().toLowerCase() === respIdStr) ||
+        (raw.instrutorId !== undefined && String(raw.instrutorId).trim().toLowerCase() === respIdStr)
+      );
+    }
+
+    return (
+      (t.professorId !== undefined && String(t.professorId).trim().toLowerCase() === respIdStr) ||
+      (t.professorResponsavelId !== undefined && String(t.professorResponsavelId).trim().toLowerCase() === respIdStr) ||
+      (raw.professorId !== undefined && String(raw.professorId).trim().toLowerCase() === respIdStr)
+    );
+  });
+
+  return matches;
 }
 
 /**

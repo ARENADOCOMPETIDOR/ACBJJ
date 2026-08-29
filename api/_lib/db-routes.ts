@@ -7969,10 +7969,21 @@ router.get(['/training-schedules', '/training_schedules'], async (req: Request, 
 
 export function isTurmaOwnedByProfessorServer(turmaRecord: any, user: any): boolean {
   if (!turmaRecord || !user) return false;
-  if (isStrictAdmin(user)) return true;
-  if (user.tipo !== 'professor') return false;
 
   const raw = (turmaRecord.rawTurma as any) || (turmaRecord.rawSchedule as any) || turmaRecord;
+
+  // CRITICAL: If turma has an instructor assigned, it belongs operationally to the instructor, not the supervisor professor
+  const hasInstructor =
+    (turmaRecord.instrutorId !== undefined && turmaRecord.instrutorId !== null && String(turmaRecord.instrutorId).trim() !== '') ||
+    (turmaRecord.instrutorResponsavelId !== undefined && turmaRecord.instrutorResponsavelId !== null && String(turmaRecord.instrutorResponsavelId).trim() !== '') ||
+    (turmaRecord.instrutorNome !== undefined && turmaRecord.instrutorNome !== null && String(turmaRecord.instrutorNome).trim() !== '') ||
+    (raw.instrutorId !== undefined && raw.instrutorId !== null && String(raw.instrutorId).trim() !== '') ||
+    (raw.instrutorNome !== undefined && raw.instrutorNome !== null && String(raw.instrutorNome).trim() !== '');
+
+  if (hasInstructor) {
+    return false;
+  }
+
   const userUid = String(user.uid || user.id || '').trim();
   const userNameNorm = String(user.name || (user as any)?.nome || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -7996,13 +8007,31 @@ export function isTurmaOwnedByProfessorServer(turmaRecord: any, user: any): bool
       return true;
     }
   }
+
+  // 3. Yuri Cruz identity check
+  const isYuri =
+    isStrictAdmin(user) ||
+    userNameNorm.includes('yuri cruz') ||
+    userNameNorm.includes('uri cruz') ||
+    String(user.id) === '349' ||
+    userUid === '1';
+
+  if (isYuri) {
+    if (
+      profNameNorm.includes('yuri') ||
+      profNameNorm.includes('uri') ||
+      String(profId) === '349' ||
+      String(profId) === '1'
+    ) {
+      return true;
+    }
+  }
+
   return false;
 }
 
 export function isTurmaOwnedByInstructorServer(turmaRecord: any, user: any): boolean {
   if (!turmaRecord || !user) return false;
-  if (isStrictAdmin(user)) return true;
-  if (user.tipo !== 'instrutor') return false;
 
   const raw = (turmaRecord.rawTurma as any) || (turmaRecord.rawSchedule as any) || turmaRecord;
   const userUid = String(user.uid || user.id || '').trim();
