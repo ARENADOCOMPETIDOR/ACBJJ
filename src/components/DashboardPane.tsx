@@ -21,6 +21,7 @@ import { Users, UserCheck, Clock, CheckCircle2, ChevronLeft, ChevronRight, Calen
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { canUserViewTurma, isStrictAdmin } from '../utils/authorizationUtils';
+import { getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import ManagementIntelligenceView from './ManagementIntelligenceView';
@@ -267,7 +268,7 @@ export default function DashboardPane({
   // Training Schedule States
   const [newDiaSemana, setNewDiaSemana] = useState('Segunda-feira');
   const [newHorario, setNewHorario] = useState('19:00');
-  const [newStatus, setNewStatus] = useState<'aguardando' | 'confirmado' | 'cancelado'>('aguardando');
+  const [newStatus, setNewStatus] = useState<'aguardando' | 'confirmado' | 'cancelado'>('confirmado');
   const [newProfId, setNewProfId] = useState<string>('');
 
   // Admin Profile States
@@ -1107,31 +1108,42 @@ export default function DashboardPane({
                   <div className={`grid grid-cols-1 ${!hasLeftColumnItems ? 'sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4' : 'sm:grid-cols-2'} gap-3`}>
                     {cronogramaFiltrado.length > 0 ? (
                       cronogramaFiltrado.map((item) => {
-                        const rawProf =
-                          item.professorNome ||
-                          (item as any).professor ||
-                          (item as any).professorResponsavelNome ||
-                          (user.tipo === 'professor' ? user.nome : 'Não informado');
+                        const resp = getTurmaOperationalResponsible(item, usuarios);
 
-                        const profDisplay = rawProf
-                          .replace(/Y+URI/gi, 'YURI')
-                          .replace(/\bURI\b/gi, 'YURI')
-                          .toUpperCase();
-
-                        const rawInstrutor =
+                        const hasInstrutor = resp ? resp.cargo === 'instrutor' : Boolean(
+                          item.instrutorId ||
                           item.instrutorNome ||
                           (item as any).instrutor ||
-                          (item as any).instrutorResponsavelNome ||
-                          (user.tipo === 'instrutor' ? user.nome : '');
+                          (item as any).instrutorResponsavelNome
+                        );
 
-                        const instrutorDisplay = rawInstrutor
-                          ? rawInstrutor
+                        const instrutorDisplay = resp?.cargo === 'instrutor'
+                          ? resp.nome.toUpperCase()
+                          : (
+                              item.instrutorNome ||
+                              (item as any).instrutor ||
+                              (item as any).instrutorResponsavelNome ||
+                              (user.tipo === 'instrutor' ? user.nome : '')
+                            )
                               .replace(/Y+URI/gi, 'YURI')
                               .replace(/\bURI\b/gi, 'YURI')
-                              .toUpperCase()
-                          : '';
+                              .toUpperCase();
+
+                        const profDisplay = resp?.cargo === 'professor'
+                          ? resp.nome.toUpperCase()
+                          : (
+                              item.professorNome ||
+                              (item as any).professor ||
+                              (item as any).professorResponsavelNome ||
+                              (user.tipo === 'professor' ? user.nome : 'Não informado')
+                            )
+                              .replace(/Y+URI/gi, 'YURI')
+                              .replace(/\bURI\b/gi, 'YURI')
+                              .toUpperCase();
 
                         const turmaNome = (item.nomeTurma || (item as any).nome || 'Turma Geral').toUpperCase();
+                        const isCanceled = item.status === 'cancelado';
+                        const statusDisplay = isCanceled ? 'cancelado' : 'confirmado';
 
                         return (
                           <div
@@ -1146,43 +1158,38 @@ export default function DashboardPane({
 
                               <span
                                 className={`text-[9px] font-extrabold uppercase py-1 px-2.5 rounded-lg border tracking-wide select-none shrink-0 ${
-                                  item.status === 'confirmado'
+                                  statusDisplay === 'confirmado'
                                     ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                                    : item.status === 'cancelado'
-                                    ? 'bg-red-500/15 text-red-400 border-red-500/30'
-                                    : 'bg-yellow-500/15 text-yellow-400 border-yellow-500/30'
+                                    : 'bg-red-500/15 text-red-400 border-red-500/30'
                                 }`}
                               >
-                                {item.status === 'confirmado'
-                                  ? 'Confirmado'
-                                  : item.status === 'cancelado'
-                                  ? 'Cancelado'
-                                  : 'Aguardando'}
+                                {statusDisplay === 'confirmado' ? 'Confirmado' : 'Cancelado'}
                               </span>
                             </div>
 
                             <div className="text-left space-y-1.5 pt-0.5">
-                              {/* 2. Nome do Professor Responsável */}
-                              <div className="text-xs text-orange-500 font-bold tracking-normal flex items-center gap-1.5 break-words">
-                                <span className="shrink-0 text-sm">🥋</span>
-                                <span className="break-words font-bold uppercase text-orange-500">Professor: {profDisplay}</span>
-                              </div>
-
-                              {/* 3. Nome do Instrutor se houver */}
-                              {instrutorDisplay && (
+                              {/* 2. Responsável Operacional: Se tem Instrutor, mostra APENAS Instrutor. Se não, mostra Professor */}
+                              {hasInstrutor && instrutorDisplay ? (
                                 <div className="text-xs text-sky-400 font-bold tracking-normal flex items-center gap-1.5 break-words">
                                   <span className="shrink-0 text-sm">🥋</span>
                                   <span className="break-words font-bold uppercase text-sky-400">Instrutor: {instrutorDisplay}</span>
                                 </div>
+                              ) : (
+                                <div className="text-xs text-orange-500 font-bold tracking-normal flex items-center gap-1.5 break-words">
+                                  <span className="shrink-0 text-sm">🥋</span>
+                                  <span className="break-words font-bold uppercase text-orange-500">
+                                    Professor: {profDisplay || 'Não informado'}
+                                  </span>
+                                </div>
                               )}
 
-                              {/* 4. Dia da Semana */}
+                              {/* 3. Dia da Semana */}
                               <div className="text-xs text-neutral-300 font-medium flex items-center gap-1.5 break-words">
                                 <span className="shrink-0 text-sm">🗓️</span>
                                 <span className="break-words">{formatDiasSemana(item.diaSemana)}</span>
                               </div>
 
-                              {/* 5. Horário da Aula */}
+                              {/* 4. Horário da Aula */}
                               <div className="text-xs text-neutral-400 font-medium flex items-center gap-1.5 break-words">
                                 <span className="shrink-0 text-sm">⏰</span>
                                 <span className="break-words">{item.horario}</span>

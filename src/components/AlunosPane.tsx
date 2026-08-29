@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Student, User, UserRole, isAdultPerson, ClassUnit } from '../types';
-import { isStrictAdmin, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
+import { isStrictAdmin, isStudentAssignedToProfessor, resolveTurmasForCadastro } from '../utils/authorizationUtils';
+import { getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
 import {
   Search,
   UserCheck,
@@ -246,16 +247,97 @@ export default function AlunosPane({
       initTurmas.push(String((matchedUser as any).turma));
     }
 
-    setEditTurma(aluno.turma || initTurmas[0] || '');
-    setEditTurmaId((aluno as any).turmaId ? String((aluno as any).turmaId) : (initTurmaIds[0] || ''));
-    setEditTurmas(initTurmas);
-    setEditTurmaIds(initTurmaIds);
+    let initialProfId: number | '' = aluno.professorResponsavelId ? Number(aluno.professorResponsavelId) : '';
+    let initialProfNome = aluno.professorResponsavelNome || '';
+
+    if (!initialProfId && matchedUser?.professorResponsavelId) {
+      initialProfId = Number(matchedUser.professorResponsavelId);
+    }
+    if (!initialProfNome && (matchedUser as any)?.professorResponsavelNome) {
+      initialProfNome = (matchedUser as any).professorResponsavelNome;
+    }
+
+    if (!initialProfId && initialProfNome) {
+      const cleanNome = cleanProfessorBaseName(initialProfNome).toLowerCase();
+      const foundU = usuarios.find((u) => cleanProfessorBaseName(u.nome).toLowerCase() === cleanNome);
+      if (foundU) {
+        initialProfId = foundU.id;
+        initialProfNome = foundU.nome;
+      }
+    }
+
+    if (!initialProfId && (initTurmaIds.length > 0 || initTurmas.length > 0)) {
+      const matchedT = turmas.find((t) => initTurmaIds.includes(String(t.id)) || initTurmas.includes(t.nome));
+      if (matchedT) {
+        const resp = getTurmaOperationalResponsible(matchedT, usuarios);
+        if (resp?.user) {
+          initialProfId = resp.user.id;
+          initialProfNome = resp.user.nome;
+        } else if (matchedT.instrutorId) {
+          initialProfId = Number(matchedT.instrutorId) || '';
+          initialProfNome = matchedT.instrutorNome || '';
+        } else if (matchedT.professorId) {
+          initialProfId = Number(matchedT.professorId) || '';
+          initialProfNome = matchedT.professorNome || '';
+        }
+      }
+    }
+
+    // Filter initial turmas by the responsible's allowed operational turmas
+    const initialAllowedTurmas = initialProfId ? resolveTurmasForCadastro(initialProfId, turmas, usuarios) : turmas;
+    const allowedIdSet = new Set(initialAllowedTurmas.map((t) => String(t.id)));
+    const allowedNameSet = new Set(initialAllowedTurmas.map((t) => t.nome));
+
+    const filteredInitIds = initTurmaIds.filter((id) => allowedIdSet.has(String(id)));
+    const filteredInitNomes = initTurmas.filter((name) => allowedNameSet.has(name));
+
+    setEditTurma(filteredInitNomes[0] || '');
+    setEditTurmaId(filteredInitIds[0] || '');
+    setEditTurmas(filteredInitNomes);
+    setEditTurmaIds(filteredInitIds);
     setEditContatoEmergenciaNome(aluno.contatoEmergenciaNome || '');
     setEditContatoEmergenciaTelefone(aluno.contatoEmergenciaTelefone || '');
-    setEditProfId(aluno.professorResponsavelId || '');
-    setEditProfNome(aluno.professorResponsavelNome || '');
+    setEditProfId(initialProfId);
+    setEditProfNome(initialProfNome);
 
     setEditStudentTipo((matchedUser?.tipo as UserRole) || (aluno as any).tipo || 'aluno');
+  };
+
+  // Reatividade total das turmas para o responsável selecionado na edição do aluno
+  const availableTurmasForEditProf = useMemo(() => {
+    if (!editProfId) return [];
+    return resolveTurmasForCadastro(editProfId, turmas, usuarios);
+  }, [editProfId, turmas, usuarios]);
+
+  const handleEditProfChange = (selectedId: number | '') => {
+    setEditProfId(selectedId);
+    if (!selectedId) {
+      setEditProfNome('');
+      setEditTurmaIds([]);
+      setEditTurmas([]);
+      setEditTurma('');
+      setEditTurmaId('');
+      return;
+    }
+
+    const selectedUser = usuarios.find((u) => u.id === selectedId);
+    setEditProfNome(selectedUser ? selectedUser.nome : '');
+
+    const validTurmas = resolveTurmasForCadastro(selectedId, turmas, usuarios);
+    const validTurmaIdStrs = new Set(validTurmas.map((t) => String(t.id)));
+    const validTurmaNames = new Set(validTurmas.map((t) => t.nome));
+
+    // Remove automatically incompatible turmas
+    setEditTurmaIds((prev) => {
+      const next = prev.filter((id) => validTurmaIdStrs.has(String(id)));
+      setEditTurmaId(next[0] || '');
+      return next;
+    });
+    setEditTurmas((prev) => {
+      const next = prev.filter((name) => validTurmaNames.has(name));
+      setEditTurma(next[0] || '');
+      return next;
+    });
   };
 
   // Independent Filters
@@ -1622,7 +1704,34 @@ export default function AlunosPane({
                     />
                   </div>
 
-                  {/* Turmas (Múltiplas Turmas via Checkboxes) */}
+                  {/* Professor Responsavel */}
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                      Professor / Instrutor Responsável
+                    </label>
+                    <select
+                      value={editProfId}
+                      onChange={(e) => {
+                        const selectedId = Number(e.target.value) || '';
+                        handleEditProfChange(selectedId);
+                      }}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none font-medium cursor-pointer"
+                    >
+                      <option value="">Nenhum (Escolher depois)</option>
+                      {usuarios
+                        .filter((u) => u.aprovado && (u.tipo === 'professor' || u.tipo === 'instrutor' || u.tipo === 'admin' || u.email === 'admin@admin.com'))
+                        .map((p) => {
+                          const isUri = p.tipo === 'admin' || p.email === 'admin@admin.com' || p.nome.toLowerCase().includes('admin') || p.nome.toLowerCase().includes('uri cruz') || p.nome.toLowerCase().includes('yuri cruz');
+                          return (
+                            <option key={p.id} value={p.id}>
+                              {isUri ? 'PROFESSOR YURI CRUZ' : `${p.nome} (${p.tipo === 'professor' ? 'Prof.' : 'Instr.'})`}
+                            </option>
+                          );
+                        })}
+                    </select>
+                  </div>
+
+                  {/* Turmas (Múltiplas Turmas via Checkboxes - Filtradas pelo Responsável) */}
                   <div className="space-y-1.5 sm:col-span-2">
                     <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
@@ -1636,15 +1745,30 @@ export default function AlunosPane({
                       )}
                     </label>
                     {editStudentTipo === 'aluno' ? (
-                      turmas.length === 0 ? (
+                      !editProfId ? (
                         <div className="p-3 bg-neutral-900/60 rounded-xl border border-neutral-800 text-neutral-400 text-[11px] text-center">
-                          Nenhuma turma cadastrada no sistema.
+                          Selecione o Professor ou Instrutor responsável acima para ver as turmas disponíveis.
+                        </div>
+                      ) : availableTurmasForEditProf.length === 0 ? (
+                        <div className="p-3 bg-neutral-900/60 rounded-xl border border-neutral-800 text-neutral-400 text-[11px] text-center">
+                          Nenhuma turma cadastrada operacionalmente para este responsável.
                         </div>
                       ) : (
                         <div className="p-2 bg-[#1a1a1a] rounded-xl border border-neutral-800 max-h-40 overflow-y-auto space-y-1.5">
-                          {turmas.map((t) => {
+                          {availableTurmasForEditProf.map((t) => {
                             const tIdStr = String(t.id);
                             const isSelected = editTurmaIds.includes(tIdStr) || editTurmas.includes(t.nome);
+
+                            const resp = getTurmaOperationalResponsible(t, usuarios);
+                            let respTag = '';
+                            if (resp) {
+                              respTag = resp.cargo === 'instrutor' ? ` - Instr. ${resp.nome}` : ` - Prof. ${resp.nome}`;
+                            } else if (t.instrutorNome || (t as any).instrutor) {
+                              respTag = ` - Instr. ${cleanProfessorBaseName(t.instrutorNome || (t as any).instrutor)}`;
+                            } else if (t.professorNome || (t as any).professor) {
+                              respTag = ` - Prof. ${cleanProfessorBaseName(t.professorNome || (t as any).professor)}`;
+                            }
+
                             return (
                               <label
                                 key={t.id}
@@ -1661,8 +1785,6 @@ export default function AlunosPane({
                                     if (e.target.checked) {
                                       setEditTurmaIds((prev) => Array.from(new Set([...prev, tIdStr])));
                                       setEditTurmas((prev) => Array.from(new Set([...prev, t.nome])));
-                                      if (!editProfId && t.professorId) setEditProfId(t.professorId);
-                                      if (!editProfNome && t.professorNome) setEditProfNome(t.professorNome);
                                     } else {
                                       setEditTurmaIds((prev) => prev.filter((id) => id !== tIdStr));
                                       setEditTurmas((prev) => prev.filter((nome) => nome !== t.nome));
@@ -1673,7 +1795,7 @@ export default function AlunosPane({
                                 <div className="min-w-0 flex-1 text-[11px]">
                                   <span className="font-bold text-white">{t.nome}</span>
                                   <span className="text-neutral-400 text-[10px] ml-2">
-                                    ({t.horario || 'Horário flexível'}{t.professorNome ? ` - Prof. ${t.professorNome}` : ''})
+                                    ({t.horario || 'Horário flexível'}{respTag})
                                   </span>
                                 </div>
                               </label>
@@ -1689,7 +1811,7 @@ export default function AlunosPane({
                   </div>
 
                   {/* Data Inicio */}
-                  <div className="space-y-1">
+                  <div className="space-y-1 sm:col-span-2">
                     <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
                       <Calendar className="w-3.5 h-3.5 text-orange-400" />
                       <span>Data de Início nos Treinos</span>
@@ -1700,33 +1822,6 @@ export default function AlunosPane({
                       onChange={(e) => setEditDataInicioTreino(e.target.value)}
                       className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none font-medium cursor-pointer"
                     />
-                  </div>
-
-                  {/* Professor Responsavel */}
-                  <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Professor / Instrutor Responsável</label>
-                    <select
-                      value={editProfId}
-                      onChange={(e) => {
-                        const selectedId = Number(e.target.value) || '';
-                        setEditProfId(selectedId);
-                        const selectedUser = usuarios.find((u) => u.id === selectedId);
-                        setEditProfNome(selectedUser ? selectedUser.nome : '');
-                      }}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none font-medium cursor-pointer"
-                    >
-                      <option value="">Nenhum (Escolher depois)</option>
-                      {usuarios
-                        .filter((u) => u.aprovado && (u.tipo === 'professor' || u.tipo === 'instrutor' || u.tipo === 'admin' || u.email === 'admin@admin.com'))
-                        .map((p) => {
-                          const isUri = p.tipo === 'admin' || p.email === 'admin@admin.com' || p.nome.toLowerCase().includes('admin') || p.nome.toLowerCase().includes('uri cruz') || p.nome.toLowerCase().includes('yuri cruz');
-                          return (
-                            <option key={p.id} value={p.id}>
-                              {isUri ? 'PROFESSOR YURI CRUZ' : `${p.nome} (${p.tipo === 'professor' ? 'Prof.' : 'Instr.'})`}
-                            </option>
-                          );
-                        })}
-                    </select>
                   </div>
 
                   {/* Emergência Nome */}
