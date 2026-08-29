@@ -91,7 +91,8 @@ export default function ProvasPane({
 
   const handleQuestaoChange = (index: number, key: keyof Omit<ExamQuestion, 'numero'>, value: any) => {
     const updated = [...questoes];
-    updated[index] = { ...updated[index], [key]: value };
+    const finalValue = key === 'pergunta' && typeof value === 'string' ? value.toUpperCase() : value;
+    updated[index] = { ...updated[index], [key]: finalValue };
     setQuestoes(updated);
   };
 
@@ -135,7 +136,7 @@ export default function ProvasPane({
     const compiledQuestoes: ExamQuestion[] = questoes.map((q, idx) => ({
       numero: idx + 1,
       tipo: q.tipo as 'objetiva' | 'discursiva',
-      pergunta: q.pergunta,
+      pergunta: (q.pergunta || '').toUpperCase().trim(),
       pontuacao: q.pontuacao,
       opcaoA: q.opcaoA,
       opcaoB: q.opcaoB,
@@ -246,10 +247,10 @@ export default function ProvasPane({
                       <input
                         type="text"
                         required
-                        placeholder="Ex: Qual é a pontuação correta para uma passagem de guarda?"
+                        placeholder="EX: QUAL É A PONTUAÇÃO CORRETA PARA UMA PASSAGEM DE GUARDA?"
                         value={q.pergunta}
-                        onChange={(e) => handleQuestaoChange(idx, 'pergunta', e.target.value)}
-                        className="w-full bg-[#141414] text-white border border-neutral-800 rounded-lg py-2 px-3 text-xs focus:border-orange-500 outline-none transition"
+                        onChange={(e) => handleQuestaoChange(idx, 'pergunta', e.target.value.toUpperCase())}
+                        className="w-full bg-[#141414] text-white border border-neutral-800 rounded-lg py-2 px-3 text-xs focus:border-orange-500 outline-none transition uppercase"
                       />
                     </div>
                     <div className="space-y-1">
