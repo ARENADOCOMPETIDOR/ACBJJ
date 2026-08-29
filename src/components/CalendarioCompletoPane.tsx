@@ -32,17 +32,22 @@ import {
   OperationalTask,
   CalendarEventItem,
   TipoEventoCalendario,
-  Campeonato
+  Campeonato,
+  SentExam
 } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { getStudentAssignedTurmas, isAlunoOperacional, cleanCpfDigits, normalizeText } from '../utils/operationalEligibility';
+import { formatProfessorDisplayName, cleanProfessorBaseName } from '../utils/professorUtils';
+import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
 
 interface CalendarioCompletoPaneProps {
   currentUser: UserType;
   turmas?: ClassUnit[];
   trainingSchedules?: TrainingSchedule[];
   professores?: Professor[];
+  usuarios?: UserType[];
   alunos?: Student[];
+  provasEnviadas?: SentExam[];
   aulasExperimentais?: AulaExperimental[];
   tasks?: OperationalTask[];
   campeonatos?: Campeonato[];
@@ -88,7 +93,9 @@ export default function CalendarioCompletoPane({
   turmas = [],
   trainingSchedules = [],
   professores = [],
+  usuarios = [],
   alunos = [],
+  provasEnviadas = [],
   aulasExperimentais = [],
   tasks = [],
   campeonatos = [],
@@ -170,18 +177,58 @@ export default function CalendarioCompletoPane({
     setCurrentDate(new Date(sp.year, sp.month - 1, sp.day));
   };
 
-  // Compile all system events into calendar item format
+  const availableTeachers = useMemo(() => {
+    const list: UserType[] = [];
+    const seen = new Set<string>();
+
+    if (usuarios && usuarios.length > 0) {
+      usuarios.forEach((u) => {
+        if (u.aprovado === false) return;
+        const uidStr = String(u.id).trim().toLowerCase();
+        const isDirect = u.tipo === 'professor' || u.tipo === 'instrutor';
+        const isMaster = isProtectedMasterAdminUser(u) || Number(u.id) === 349 || normalizeAuthText(u.nome).includes('yuri cruz');
+        const hasTurma = turmas.some((t) => String(t.professorId).trim().toLowerCase() === uidStr || String(t.instrutorId).trim().toLowerCase() === uidStr || normalizeAuthText(t.professorNome).includes('yuri'));
+        const hasSchedule = trainingSchedules.some((s) => String(s.professorId).trim().toLowerCase() === uidStr || String(s.instrutorId).trim().toLowerCase() === uidStr || normalizeAuthText(s.professorNome).includes('yuri'));
+
+        if (isDirect || ((u.tipo === 'admin' || isMaster) && (isMaster || hasTurma || hasSchedule))) {
+          if (!seen.has(uidStr)) {
+            seen.add(uidStr);
+            list.push(u);
+          }
+        }
+      });
+    }
+
+    if (list.length === 0 && professores && professores.length > 0) {
+      professores.forEach((p) => {
+        const pidStr = String(p.id).trim().toLowerCase();
+        if (!seen.has(pidStr)) {
+          seen.add(pidStr);
+          list.push({
+            id: p.id,
+            nome: p.nome,
+            email: p.email,
+            tipo: p.tipo || 'professor',
+            aprovado: p.aprovado !== false,
+            tratamento: p.tratamento,
+            tituloExibicao: p.tituloExibicao,
+          } as UserType);
+        }
+      });
+    }
+
+    return list.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+  }, [usuarios, professores, turmas, trainingSchedules]);
+
   const allCompiledEvents = useMemo<CalendarEventItem[]>(() => {
     const events: CalendarEventItem[] = [];
 
-    // 1. Regular Training Schedules & Classes for the selected month days
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
 
     const allowedTurmaIds = new Set(studentAssignedTurmas.turmaIds.map((id) => String(id).trim().toLowerCase()));
     const allowedTurmaNames = new Set(studentAssignedTurmas.turmaNames.map((n) => normalizeText(n)));
     const hasAssignedTurmas = studentAssignedTurmas.turmaIds.length > 0 || studentAssignedTurmas.turmaNames.length > 0;
 
-    // For students: if they are not assigned to any turma, do NOT add any regular classes
     const shouldAddRegularClasses = !isAluno || hasAssignedTurmas;
 
     if (shouldAddRegularClasses) {
@@ -191,7 +238,6 @@ export default function CalendarioCompletoPane({
         const dateStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         const dayName = DIAS_SEMANA_MAP[dayOfWeekIdx]?.toLowerCase();
 
-        // Check trainingSchedules
         trainingSchedules.forEach((sch) => {
           if (!sch) return;
           const schDay = sch.diaSemana?.toLowerCase() || '';
@@ -208,7 +254,6 @@ export default function CalendarioCompletoPane({
             const mTurmaId = matchedTurma ? String(matchedTurma.id).trim().toLowerCase() : '';
             const mTurmaNomeNorm = matchedTurma ? normalizeText(matchedTurma.nome || '') : '';
 
-            // Filter for student
             if (isAluno) {
               const isMatch =
                 (schTurmaId && allowedTurmaIds.has(schTurmaId)) ||
@@ -242,7 +287,6 @@ export default function CalendarioCompletoPane({
           }
         });
 
-        // Also check turmas if trainingSchedules is empty
         if (trainingSchedules.length === 0) {
           turmas.forEach((t) => {
             if (!t) return;
@@ -280,7 +324,6 @@ export default function CalendarioCompletoPane({
       }
     }
 
-    // 2. Birthdays for this day
     const daysInMonthTotal = new Date(currentYear, currentMonth + 1, 0).getDate();
     for (let day = 1; day <= daysInMonthTotal; day++) {
       const monthStr = String(currentMonth + 1).padStart(2, '0');
@@ -317,7 +360,6 @@ export default function CalendarioCompletoPane({
       });
     }
 
-    // 3. Aulas Experimentais (Staff only)
     if (!isAluno) {
       aulasExperimentais.forEach((exp) => {
         if (exp.dataAula) {
@@ -337,7 +379,6 @@ export default function CalendarioCompletoPane({
       });
     }
 
-    // 4. Tasks with due dates (Staff only)
     if (!isAluno) {
       tasks.forEach((t) => {
         if (t.dataVencimento) {
@@ -354,7 +395,73 @@ export default function CalendarioCompletoPane({
       });
     }
 
-    // 5. Campeonatos (Visible to all)
+    provasEnviadas.forEach((p) => {
+      if (!p) return;
+      const pData = p.data || (p as any).dataLiberacao || (p as any).dataEnvio;
+      if (!pData) return;
+
+      let dateStr = pData;
+      if (pData.includes('/')) {
+        const parts = pData.split('/');
+        if (parts.length === 3) {
+          dateStr = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+        }
+      }
+
+      if (isAluno) {
+        const isForStudent =
+          p.alunoId === 'todos' ||
+          (matchingStudent && (String(p.alunoId) === String(matchingStudent.id) || Number(p.alunoId) === Number(matchingStudent.id))) ||
+          (currentUser.id != null && (String(p.alunoId) === String(currentUser.id) || Number(p.alunoId) === Number(currentUser.id)));
+        if (!isForStudent) return;
+      }
+
+      const profNome = p.enviadoPor || (p as any).professorNome || 'Professor';
+      events.push({
+        id: `prova-${p.id}-${dateStr}`,
+        titulo: `📝 Prova: ${p.tituloProva || 'Avaliação Teórica'}`,
+        descricao: `Avaliação (${p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}) • Total: ${p.pontuacaoTotal || 10} pts • Prof. ${profNome}`,
+        tipo: 'prova_avaliacao',
+        dataInicio: dateStr,
+        professorNome: profNome,
+        status: (p as any).status || 'ativo',
+        cor: 'purple',
+      });
+    });
+
+    alunos.forEach((a) => {
+      const gradData = (a as any).dataGraduacaoSugerida;
+      if (gradData) {
+        let dateStr = gradData;
+        if (dateStr.includes('/')) {
+          const parts = dateStr.split('/');
+          if (parts.length === 3) {
+            dateStr = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+          }
+        }
+
+        if (isAluno) {
+          const isSelf =
+            (matchingStudent && (String(a.id) === String(matchingStudent.id) || Number(a.id) === Number(matchingStudent.id))) ||
+            (currentUser.id != null && (String(a.id) === String(currentUser.id) || Number(a.id) === Number(currentUser.id)));
+          if (!isSelf) return;
+        }
+
+        const profNome = a.professorResponsavelNome || 'Mestre';
+        events.push({
+          id: `grad-${a.id}-${dateStr}`,
+          titulo: `🥋 Exame de Graduação: ${a.nome}`,
+          descricao: `Avaliação técnica para promoção de faixa (${a.faixa || 'Faixa Seguinte'})`,
+          tipo: 'prova_avaliacao',
+          dataInicio: dateStr,
+          alunoId: Number(a.id),
+          alunoNome: a.nome,
+          professorNome: profNome,
+          cor: 'purple',
+        });
+      }
+    });
+
     campeonatos.forEach((camp) => {
       if (camp.data) {
         events.push({
@@ -370,7 +477,6 @@ export default function CalendarioCompletoPane({
       }
     });
 
-    // 6. Custom Events (Visible to all)
     customEvents.forEach((ce) => {
       events.push({
         ...ce,
@@ -379,14 +485,18 @@ export default function CalendarioCompletoPane({
     });
 
     return events;
-  }, [currentYear, currentMonth, trainingSchedules, turmas, alunos, aulasExperimentais, tasks, campeonatos, customEvents, isAluno, studentAssignedTurmas]);
+  }, [currentYear, currentMonth, trainingSchedules, turmas, alunos, provasEnviadas, aulasExperimentais, tasks, campeonatos, customEvents, isAluno, studentAssignedTurmas, matchingStudent, currentUser]);
 
-  // Filtered Events
   const filteredEvents = useMemo(() => {
+    const pFilterClean = professorFilter !== 'todos' ? cleanProfessorBaseName(professorFilter).toLowerCase() : '';
+
     return allCompiledEvents.filter((ev) => {
       if (eventTypeFilter !== 'todos' && ev.tipo !== eventTypeFilter) return false;
       if (turmaFilter !== 'todos' && ev.turmaId !== turmaFilter && ev.turmaNome !== turmaFilter) return false;
-      if (professorFilter !== 'todos' && ev.professorNome !== professorFilter) return false;
+      if (pFilterClean) {
+        const evProfClean = cleanProfessorBaseName(ev.professorNome || '').toLowerCase();
+        if (!evProfClean.includes(pFilterClean) && !pFilterClean.includes(evProfClean)) return false;
+      }
       return true;
     });
   }, [allCompiledEvents, eventTypeFilter, turmaFilter, professorFilter]);
@@ -668,19 +778,22 @@ export default function CalendarioCompletoPane({
             </select>
           </div>
 
-          {/* Professor Filter */}
           <div>
             <select
               value={professorFilter}
               onChange={(e) => setProfessorFilter(e.target.value)}
-              className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
+              className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500 cursor-pointer"
             >
               <option value="todos">Todos os Professores</option>
-              {professores.map((p) => (
-                <option key={p.id} value={p.nome}>
-                  Prof. {p.nome}
-                </option>
-              ))}
+              {availableTeachers.map((p) => {
+                const displayName = formatProfessorDisplayName(p);
+                const cleanValue = cleanProfessorBaseName(p.nome);
+                return (
+                  <option key={p.id} value={cleanValue}>
+                    {displayName}
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>

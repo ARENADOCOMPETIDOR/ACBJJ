@@ -2,6 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { User, Student, CheckinRequest, ClassUnit, Professor, JustificativaFalta } from '../types';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { formatProfessorDisplayName, cleanProfessorBaseName } from '../utils/professorUtils';
+import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 import {
   Users,
@@ -95,14 +97,53 @@ export default function CompetitoresCheckinDashboard({
   const [studentCalendarModal, setStudentCalendarModal] = useState<Student | null>(null);
   const [calendarSelectedMonth, setCalendarSelectedMonth] = useState<number>(new Date().getMonth());
 
-  // Regra Canônica: Filtrar apenas Alunos Operacionais (Aprovados + Ativos)
+  const availableTeachers = useMemo(() => {
+    const list: User[] = [];
+    const seen = new Set<string>();
+
+    if (usuarios && usuarios.length > 0) {
+      usuarios.forEach((u) => {
+        if (u.aprovado === false) return;
+        const uidStr = String(u.id).trim().toLowerCase();
+        const isDirect = u.tipo === 'professor' || u.tipo === 'instrutor';
+        const isMaster = isProtectedMasterAdminUser(u) || Number(u.id) === 349 || normalizeAuthText(u.nome).includes('yuri cruz');
+        const hasTurma = turmas.some((t) => String(t.professorId).trim().toLowerCase() === uidStr || String(t.instrutorId).trim().toLowerCase() === uidStr || normalizeAuthText(t.professorNome).includes('yuri'));
+
+        if (isDirect || ((u.tipo === 'admin' || isMaster) && (isMaster || hasTurma))) {
+          if (!seen.has(uidStr)) {
+            seen.add(uidStr);
+            list.push(u);
+          }
+        }
+      });
+    }
+
+    if (list.length === 0 && professores && professores.length > 0) {
+      professores.forEach((p) => {
+        const pidStr = String(p.id).trim().toLowerCase();
+        if (!seen.has(pidStr)) {
+          seen.add(pidStr);
+          list.push({
+            id: Number(p.id) || p.id,
+            nome: p.nome,
+            email: p.email,
+            tipo: p.tipo || 'professor',
+            aprovado: p.aprovado !== false,
+            tratamento: p.tratamento,
+            tituloExibicao: p.tituloExibicao,
+          } as User);
+        }
+      });
+    }
+
+    return list.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+  }, [usuarios, professores, turmas]);
+
   const operationalAlunos = useMemo(() => {
     return alunos.filter((aluno) => isAlunoOperacional(aluno, usuarios));
   }, [alunos, usuarios]);
 
-  // Filtered Students List according to controls (ONLY APPROVED/ACTIVE)
   const filteredAlunos = operationalAlunos.filter((aluno) => {
-    // Search Name / CPF
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase().trim();
       const matchNome = aluno.nome.toLowerCase().includes(q);
@@ -110,12 +151,17 @@ export default function CompetitoresCheckinDashboard({
       if (!matchNome && !matchCpf) return false;
     }
 
-    // Filter Professor
     if (isAdmin && filterProfessor !== 'todos') {
       if (filterProfessor === 'sem_professor') {
         if (aluno.professorResponsavelId) return false;
       } else {
-        if (String(aluno.professorResponsavelId) !== String(filterProfessor)) return false;
+        const selectedProf = availableTeachers.find((p) => String(p.id) === String(filterProfessor));
+        const profBaseName = selectedProf ? cleanProfessorBaseName(selectedProf.nome).toLowerCase() : '';
+        const alunoProfName = cleanProfessorBaseName(aluno.professorResponsavelNome || '').toLowerCase();
+
+        const matchId = String(aluno.professorResponsavelId) === String(filterProfessor);
+        const matchName = profBaseName && alunoProfName && (alunoProfName.includes(profBaseName) || profBaseName.includes(alunoProfName));
+        if (!matchId && !matchName) return false;
       }
     }
 
@@ -352,7 +398,6 @@ export default function CompetitoresCheckinDashboard({
             />
           </div>
 
-          {/* Filter Professor (Admin Only) */}
           {isAdmin ? (
             <select
               value={filterProfessor}
@@ -360,9 +405,9 @@ export default function CompetitoresCheckinDashboard({
               className="bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3 py-2 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
             >
               <option value="todos">Todos os Professores</option>
-              {professores.map((prof) => (
+              {availableTeachers.map((prof) => (
                 <option key={prof.id} value={prof.id}>
-                  {prof.nome}
+                  {formatProfessorDisplayName(prof)}
                 </option>
               ))}
               <option value="sem_professor">Sem Professor Vinculado</option>
@@ -841,7 +886,6 @@ export default function CompetitoresCheckinDashboard({
                 </select>
               </div>
 
-              {/* Professor */}
               <div>
                 <label className="block text-[10px] font-bold text-neutral-400 uppercase tracking-wider mb-1">
                   Professor
@@ -849,12 +893,12 @@ export default function CompetitoresCheckinDashboard({
                 <select
                   value={justFilterProfessor}
                   onChange={(e) => setJustFilterProfessor(e.target.value)}
-                  className="w-full bg-[#1a1a1a] border border-neutral-800 focus:border-orange-500 rounded-xl px-3 py-2 text-white focus:outline-none"
+                  className="w-full bg-[#1a1a1a] border border-neutral-800 focus:border-orange-500 rounded-xl px-3 py-2 text-white focus:outline-none cursor-pointer"
                 >
                   <option value="todos">Todos os Professores</option>
-                  {professores.map((p) => (
-                    <option key={p.id} value={p.nome}>
-                      {p.nome}
+                  {availableTeachers.map((p) => (
+                    <option key={p.id} value={cleanProfessorBaseName(p.nome)}>
+                      {formatProfessorDisplayName(p)}
                     </option>
                   ))}
                 </select>
@@ -903,8 +947,12 @@ export default function CompetitoresCheckinDashboard({
                 if (justFilterTurma !== 'todas' && just.turma !== justFilterTurma) {
                   return false;
                 }
-                if (justFilterProfessor !== 'todos' && just.professorNome !== justFilterProfessor) {
-                  return false;
+                if (justFilterProfessor !== 'todos') {
+                  const justProf = cleanProfessorBaseName(just.professorNome || '').toLowerCase();
+                  const filterProf = cleanProfessorBaseName(justFilterProfessor).toLowerCase();
+                  if (!justProf.includes(filterProf) && !filterProf.includes(justProf)) {
+                    return false;
+                  }
                 }
                 if (justDataInicio && just.data < justDataInicio) {
                   return false;

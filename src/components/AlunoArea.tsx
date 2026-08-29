@@ -2387,7 +2387,6 @@ export default function AlunoArea({
             </div>
           )}
 
-          {/* MEU CALENDÁRIO TAB (CALENDÁRIO DO ALUNO) */}
           {activeTab === 'calendario' && (
             <div className="space-y-6 animate-fade-in text-left">
               <CalendarioCompletoPane
@@ -2395,6 +2394,8 @@ export default function AlunoArea({
                 turmas={turmas}
                 trainingSchedules={trainingSchedules}
                 alunos={alunos}
+                provasEnviadas={provasEnviadas}
+                usuarios={usuarios}
                 themeKey="orange"
               />
             </div>

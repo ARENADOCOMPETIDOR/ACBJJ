@@ -4514,7 +4514,6 @@ export default function App() {
     }).catch((err) => console.info('Local reset synchronized:', err));
   };
 
-  // Admin / Professor / Instrutor: Turmas management
   const handleAddTurma = (
     nome: string,
     horario: string,
@@ -4536,7 +4535,19 @@ export default function App() {
       instrutorNome: instrutorNome || undefined,
       nomeTurma: nome,
     };
+    const novaTurma: ClassUnit = {
+      id: novaSchedule.id,
+      nome: novaSchedule.nomeTurma,
+      horario: novaSchedule.horario,
+      diaSemana: novaSchedule.diaSemana,
+      status: novaSchedule.status,
+      professorId: novaSchedule.professorId,
+      professorNome: novaSchedule.professorNome,
+      instrutorId: novaSchedule.instrutorId,
+      instrutorNome: novaSchedule.instrutorNome,
+    };
     setTrainingSchedules((prev) => [...prev, novaSchedule]);
+    setTurmas((prev) => [...prev, novaTurma]);
 
     getFreshAuthHeaders().then((headers) => {
       fetch('/api/cloudsql/training-schedules/save', {
@@ -4549,17 +4560,7 @@ export default function App() {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          turma: {
-            id: novaSchedule.id,
-            nome: novaSchedule.nomeTurma,
-            horario: novaSchedule.horario,
-            diaSemana: novaSchedule.diaSemana,
-            status: novaSchedule.status,
-            professorId: novaSchedule.professorId,
-            professorNome: novaSchedule.professorNome,
-            instrutorId: novaSchedule.instrutorId,
-            instrutorNome: novaSchedule.instrutorNome,
-          },
+          turma: novaTurma,
         }),
       }).catch((e) => console.warn('Error saving turma:', e));
     });
@@ -4592,6 +4593,36 @@ export default function App() {
     setTrainingSchedules((prev) =>
       prev.map((t) => (t.id === id ? { ...t, locked: !t.locked } : t))
     );
+    setTurmas((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, locked: !t.locked } : t))
+    );
+  };
+
+  const handleAprovarTurma = async (id: string) => {
+    const idStr = String(id).trim();
+    setTrainingSchedules((prev) =>
+      prev.map((t) => (String(t.id).trim() === idStr ? { ...t, status: 'confirmado' } : t))
+    );
+    setTurmas((prev) =>
+      prev.map((t) => (String(t.id).trim() === idStr ? { ...t, status: 'confirmado' } : t))
+    );
+
+    try {
+      const headers = await getFreshAuthHeaders();
+      fetch('/api/cloudsql/turmas/approve', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: idStr }),
+      }).catch((e) => console.warn('Error approving turma in Cloud SQL:', e));
+
+      fetch('/api/cloudsql/training-schedules/approve', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: idStr }),
+      }).catch((e) => console.warn('Error approving training schedule in Cloud SQL:', e));
+    } catch (err) {
+      console.warn('Notice approving turma:', err);
+    }
   };
 
   // Admin: Graduation Belt promotion helper
@@ -5805,6 +5836,7 @@ export default function App() {
             onAddTurma={handleAddTurma}
             onRemoveTurma={handleRemoveTurma}
             onToggleLockTurma={handleToggleLockTurma}
+            onAprovarTurma={handleAprovarTurma}
             onAddAluno={handleAddAluno}
             onToggleStatus={handleToggleStatus}
             onDeletarAluno={handleDeletarAluno}
@@ -5997,6 +6029,7 @@ export default function App() {
                 onAddTurma={handleAddTurma}
                 onRemoveTurma={handleRemoveTurma}
                 onToggleLockTurma={handleToggleLockTurma}
+                onAprovarTurma={handleAprovarTurma}
                 onAddAluno={handleAddAluno}
                 onToggleStatus={handleToggleStatus}
                 onDeletarAluno={handleDeletarAluno}
@@ -6466,6 +6499,8 @@ export default function App() {
             trainingSchedules={trainingSchedules}
             professores={professores}
             alunos={visibleAlunos}
+            provasEnviadas={provasEnviadas}
+            usuarios={usuarios}
             aulasExperimentais={aulasExperimentais}
             tasks={operationalTasks}
             campeonatos={confrontoCampeonatos}

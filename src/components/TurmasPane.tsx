@@ -28,6 +28,7 @@ interface TurmasPaneProps {
   ) => void;
   onRemoveTurma: (id: string) => void;
   onToggleLockTurma?: (id: string) => void;
+  onAprovarTurma?: (id: string) => void;
   onAddAluno: (
     aluno: Omit<
       Student,
@@ -61,6 +62,7 @@ export default function TurmasPane({
   onAddTurma,
   onRemoveTurma,
   onToggleLockTurma,
+  onAprovarTurma,
   onAddAluno,
   onToggleStatus,
   onDeletarAluno,
@@ -374,6 +376,12 @@ export default function TurmasPane({
                         <span className="font-extrabold text-white text-sm block">
                           🥋 {t.nome}
                         </span>
+                        {t.status === 'aguardando' && (
+                          <span className="text-[10px] font-bold text-amber-300 bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-amber-400" />
+                            Aguardando Aprovação
+                          </span>
+                        )}
                         <span className="text-[10px] font-bold text-neutral-300 bg-neutral-800 px-2 py-0.5 rounded-full border border-neutral-700">
                           {enrolledCount} {enrolledCount === 1 ? 'aluno matriculado' : 'alunos matriculados'}
                         </span>
@@ -402,6 +410,18 @@ export default function TurmasPane({
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
+                      {t.status === 'aguardando' && isGlobalAdmin && onAprovarTurma && (
+                        <button
+                          type="button"
+                          onClick={() => onAprovarTurma(t.id)}
+                          className="p-2 rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 border border-emerald-500/40 transition active:scale-95 cursor-pointer flex items-center gap-1 text-xs font-bold mr-1"
+                          title="Aprovar Turma"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Aprovar</span>
+                        </button>
+                      )}
+
                       <button
                         onClick={() => onToggleLockTurma?.(t.id)}
                         className={`p-2 rounded-lg transition active:scale-95 cursor-pointer ${
