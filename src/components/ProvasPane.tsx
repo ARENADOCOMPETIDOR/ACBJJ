@@ -61,6 +61,28 @@ export default function ProvasPane({
     student: Student;
   } | null>(null);
 
+  const [retakeSuccessData, setRetakeSuccessData] = useState<{
+    studentName: string;
+    examTitle: string;
+    timeLeft: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!retakeSuccessData) return;
+
+    const interval = setInterval(() => {
+      setRetakeSuccessData((prev) => {
+        if (!prev) return null;
+        if (prev.timeLeft <= 1) {
+          return null;
+        }
+        return { ...prev, timeLeft: prev.timeLeft - 1 };
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [retakeSuccessData]);
+
   const handleConfirmDeleteExam = () => {
     if (!examToDelete) return;
     if (deleteConfirmText.trim() !== 'EXCLUIR') return;
@@ -1081,8 +1103,13 @@ export default function ProvasPane({
                       setSelectedExamIdForChecklist(null);
                     }
                     const stuName = examToRetakeModal.student.nome;
+                    const exTitle = examToRetakeModal.exam.tituloProva;
                     setExamToRetakeModal(null);
-                    alert(`✅ Prova liberada com sucesso! O atleta ${stuName} já pode refazer o desafio do zero na Área do Aluno.`);
+                    setRetakeSuccessData({
+                      studentName: stuName,
+                      examTitle: exTitle,
+                      timeLeft: 4,
+                    });
                   }}
                   className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white text-xs font-black uppercase tracking-wider transition shadow-lg shadow-orange-500/20 cursor-pointer flex items-center justify-center gap-2"
                 >
@@ -1090,6 +1117,65 @@ export default function ProvasPane({
                   <span>Confirmar e Liberar (1/1)</span>
                 </button>
               </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* MODAL DE SUCESSO PERSONALIZADO COM AUTO-FECHAMENTO EM 4 SEGUNDOS */}
+      {retakeSuccessData &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[999999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in select-none"
+            onClick={() => setRetakeSuccessData(null)}
+          >
+            <div
+              className="bg-gradient-to-b from-[#1c1410] via-[#141414] to-[#0f0f0f] border-2 border-emerald-500/50 rounded-3xl w-full max-w-md p-6 sm:p-7 space-y-5 shadow-2xl text-left animate-scale-up relative overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="absolute top-0 left-0 right-0 h-1.5 bg-neutral-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-400 transition-all duration-1000 ease-linear"
+                  style={{ width: `${(retakeSuccessData.timeLeft / 4) * 100}%` }}
+                />
+              </div>
+
+              <div className="flex items-start gap-3.5 pt-1">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0 shadow-lg shadow-emerald-950/50">
+                  <CheckCircle className="w-7 h-7" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-widest bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded">
+                      LIBERAÇÃO CONFIRMADA
+                    </span>
+                    <span className="text-[10px] text-neutral-400 font-mono bg-neutral-900 px-2 py-0.5 rounded border border-neutral-800">
+                      Fecha em {retakeSuccessData.timeLeft}s
+                    </span>
+                  </div>
+                  <h3 className="text-base font-black text-white uppercase tracking-tight">
+                    Prova Liberada com Sucesso!
+                  </h3>
+                </div>
+              </div>
+
+              <div className="p-4 bg-black/60 border border-neutral-800/90 rounded-2xl space-y-2 text-xs">
+                <p className="text-neutral-200 leading-relaxed font-medium">
+                  O atleta <strong className="text-emerald-400 font-bold">{retakeSuccessData.studentName}</strong> já pode refazer o desafio <strong className="text-white">"{retakeSuccessData.examTitle}"</strong> do zero na Área do Aluno.
+                </p>
+                <p className="text-[11px] text-neutral-400">
+                  ✓ Respostas, notas e bloqueios anteriores foram reiniciados com sucesso.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setRetakeSuccessData(null)}
+                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-black uppercase tracking-wider transition shadow-lg shadow-emerald-950/60 cursor-pointer flex items-center justify-center gap-2"
+              >
+                <CheckCircle className="w-4 h-4" />
+                <span>OK, ENTENDI ({retakeSuccessData.timeLeft}s)</span>
+              </button>
             </div>
           </div>,
           document.body
