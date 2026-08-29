@@ -557,6 +557,7 @@ import {
   Grid,
   Heart,
   AlertCircle,
+  AlertTriangle,
   X,
   Plus,
   Trophy,
@@ -7971,27 +7972,127 @@ export default function App() {
         </div>
       ); })()}
 
-      {alertQueue.length > 0 && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
-          <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
-            <h3 className={`text-lg font-bold mb-2 flex items-center gap-2 ${getThemeClasses().text}`}>
-              <AlertCircle className="w-5 h-5 animate-pulse" />
-              Arena do Competidor
-            </h3>
-            <p className="text-neutral-300 text-xs leading-relaxed mb-6 whitespace-pre-wrap">
-              {alertQueue[0].message}
-            </p>
-            <div className="flex justify-end">
-              <button
-                onClick={() => setAlertQueue((prev) => prev.slice(1))}
-                className={`${getThemeClasses().bgBtn} ${getThemeClasses().shadow} hover:brightness-110 text-white font-extrabold text-xs py-2 px-5 rounded-xl shadow-lg transition cursor-pointer`}
-              >
-                OK
-              </button>
+      {alertQueue.length > 0 && (() => {
+        const currentAlert = alertQueue[0];
+        const isFraudAlert = currentAlert.message.includes('COLA OU FRAUDE') || currentAlert.message.includes('VIOLAÇÃO DETECTADA') || currentAlert.message.includes('antifraude') || currentAlert.message.includes('Antifraude');
+
+        if (isFraudAlert) {
+          return (
+            <div className="fixed inset-0 bg-black/95 backdrop-blur-xl z-[99999] flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-fade-in select-none">
+              <div className="bg-gradient-to-b from-[#220707] via-[#140404] to-[#0a0202] border-2 border-red-500 rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-[0_0_90px_rgba(239,68,68,0.55)] relative text-left space-y-6 animate-scale-in">
+                {/* Efeito Glow Sirene */}
+                <div className="absolute -top-12 left-1/2 -translate-x-1/2 w-48 h-24 bg-red-600/35 blur-3xl pointer-events-none rounded-full" />
+
+                {/* Top Bar Militar de Segurança */}
+                <div className="flex items-center justify-between border-b border-red-900/60 pb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-3 w-3 relative">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-3 w-3 bg-red-600"></span>
+                    </span>
+                    <span className="text-[11px] font-black uppercase tracking-widest text-red-400">
+                      SISTEMA DE SEGURANÇA & AUDITORIA • ACBJJ PRO
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono font-bold bg-red-950/90 text-red-300 border border-red-800 px-2.5 py-0.5 rounded-full">
+                    HORÁRIO: {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  </span>
+                </div>
+
+                {/* Cabeçalho de Impacto Visual */}
+                <div className="flex items-start sm:items-center gap-4">
+                  <div className="w-16 h-16 rounded-2xl bg-red-600/25 border-2 border-red-500 flex items-center justify-center text-red-500 shrink-0 shadow-lg shadow-red-900/60">
+                    <ShieldAlert className="w-10 h-10 animate-bounce text-red-500" />
+                  </div>
+                  <div className="space-y-1 text-left">
+                    <h2 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight leading-tight">
+                      VIOLAÇÃO DE CONDUTA DETECTADA!
+                    </h2>
+                    <p className="text-xs sm:text-sm font-bold text-red-400 uppercase tracking-wide">
+                      Tentativa de consulta externa ou saída da prova registrada
+                    </p>
+                  </div>
+                </div>
+
+                {/* Painel com Dados e Diagnóstico da Ocorrência */}
+                <div className="bg-[#1a0606]/95 border border-red-800/80 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-inner">
+                  <div className="flex items-center justify-between text-xs border-b border-red-950/80 pb-2.5">
+                    <span className="text-neutral-400 font-semibold">Status do Exame:</span>
+                    <span className="font-black text-red-400 uppercase tracking-tight flex items-center gap-1">
+                      <XCircle className="w-3.5 h-3.5 text-red-500" /> Bloqueio e Encerramento Imediato
+                    </span>
+                  </div>
+
+                  {/* Motivo Detalhado */}
+                  <div className="p-3 bg-red-950/60 border border-red-700/50 rounded-xl space-y-1">
+                    <p className="text-red-300 font-bold flex items-center gap-1.5 text-xs">
+                      <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                      MOTIVO DO ACIONAMENTO DE SEGURANÇA:
+                    </p>
+                    <p className="text-[11.5px] text-neutral-300 leading-relaxed">
+                      Você saiu do aplicativo, alternou de aba no navegador, minimizou a janela ou alterou o foco da tela durante a realização da prova oficial.
+                    </p>
+                  </div>
+
+                  <ul className="space-y-2 text-[11px] text-neutral-300 list-disc pl-4 pt-1">
+                    <li>
+                      <strong className="text-white">Envio Compulsório:</strong> Todas as respostas preenchidas até o milissegundo da saída foram congeladas e encaminhadas diretamente para o painel de auditoria do seu Professor / Mestre.
+                    </li>
+                    <li>
+                      <strong className="text-white">Questões Restantes:</strong> Ficaram automaticamente bloqueadas com a marcação <span className="text-red-400 font-bold">"Sem Resposta por Antifraude"</span>.
+                    </li>
+                    <li>
+                      <strong className="text-white">Registro em Histórico:</strong> O log de data, hora e IP do evento de segurança foi anexado ao seu prontuário acadêmico.
+                    </li>
+                  </ul>
+                </div>
+
+                {/* Código de Honra */}
+                <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3 text-center">
+                  <p className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">
+                    🥋 Código de Honra & Disciplina no Jiu-Jitsu
+                  </p>
+                  <p className="text-[10.5px] text-neutral-400 italic mt-0.5">
+                    "A graduação representa o seu caráter, integridade e dedicação real nos tatames e nos estudos."
+                  </p>
+                </div>
+
+                {/* Botão de Fechamento de Alto Impacto */}
+                <button
+                  type="button"
+                  onClick={() => setAlertQueue((prev) => prev.slice(1))}
+                  className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-red-600 via-red-700 to-orange-700 hover:from-red-500 hover:to-orange-600 text-white font-black text-sm uppercase tracking-widest shadow-xl shadow-red-950/70 border border-red-400/50 hover:brightness-110 transition active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2.5"
+                >
+                  <CheckCircle className="w-5 h-5" />
+                  <span>COMPREENDI E ESTOU CIENTE DA INFRAÇÃO</span>
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
+            <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
+              <h3 className={`text-lg font-bold mb-2 flex items-center gap-2 ${getThemeClasses().text}`}>
+                <AlertCircle className="w-5 h-5 animate-pulse" />
+                Arena do Competidor
+              </h3>
+              <p className="text-neutral-300 text-xs leading-relaxed mb-6 whitespace-pre-wrap">
+                {currentAlert.message}
+              </p>
+              <div className="flex justify-end">
+                <button
+                  onClick={() => setAlertQueue((prev) => prev.slice(1))}
+                  className={`${getThemeClasses().bgBtn} ${getThemeClasses().shadow} hover:brightness-110 text-white font-extrabold text-xs py-2 px-5 rounded-xl shadow-lg transition cursor-pointer`}
+                >
+                  OK
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {showInternalAiCentral && (
         <AiCentralModal
