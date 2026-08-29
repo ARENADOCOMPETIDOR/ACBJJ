@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { User, Student, UserRole, ClassUnit, OfficialContract, ContractAcceptanceRecord, isAdultPerson } from '../types';
-import { Shield, UserPlus, Calendar, Mail, Lock, Phone, User as UserIcon, CalendarDays, Clipboard, Eye, EyeOff, KeyRound, Trophy, Bot, FileText, CheckCircle2, ShieldCheck, Printer, X, Copy, Check, Download, Smartphone } from 'lucide-react';
+import { Shield, UserPlus, Calendar, Mail, Lock, Phone, User as UserIcon, CalendarDays, Clipboard, Eye, EyeOff, KeyRound, Trophy, Bot, FileText, CheckCircle2, ShieldCheck, Printer, X, Copy, Check, Download, Smartphone, GraduationCap } from 'lucide-react';
 import AiCentralModal from './AiCentralModal';
 import { maskPhone } from '../utils/formatters';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
@@ -9,6 +9,7 @@ import { updateSystemStateKey } from '../lib/systemState';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { resolveTurmasForCadastro } from '../utils/authorizationUtils';
 import { EmailInputWithSuggestions, normalizeEmail } from './EmailInputWithSuggestions';
+import { getTurmaOperationalResponsible } from '../utils/professorUtils';
 
 interface LoginScreenProps {
   usuarios: User[];
@@ -247,6 +248,60 @@ export default function LoginScreen({
     if (!expHorario || !turmas) return [];
     return turmas.filter((t) => t.horario === expHorario);
   }, [expHorario, turmas]);
+
+  // Objeto Turma selecionado ou determinado para o agendamento experimental
+  const selectedExpTurmaObj = React.useMemo(() => {
+    if (!expHorario || !turmas || turmas.length === 0) return null;
+    const matching = turmas.filter((t) => t.horario === expHorario);
+    if (matching.length === 0) return null;
+    if (expTurma) {
+      return matching.find((t) => t.nome === expTurma) || null;
+    }
+    if (matching.length === 1) {
+      return matching[0];
+    }
+    return null;
+  }, [expHorario, expTurma, turmas]);
+
+  // Responsável operacional identificado (Instrutor ou Professor)
+  const expTurmaResponsible = React.useMemo(() => {
+    if (!selectedExpTurmaObj) return null;
+    return getTurmaOperationalResponsible(selectedExpTurmaObj, usuarios);
+  }, [selectedExpTurmaObj, usuarios]);
+
+  // Handler para troca de horário com auto-seleção inteligente
+  const handleExpHorarioChange = (novoHorario: string) => {
+    setExpHorario(novoHorario);
+    if (!novoHorario) {
+      setExpTurma('');
+      return;
+    }
+    const matching = (turmas || []).filter((t) => t.horario === novoHorario);
+    if (matching.length === 1) {
+      setExpTurma(matching[0].nome);
+    } else {
+      const stillValid = matching.some((t) => t.nome === expTurma);
+      if (!stillValid) {
+        setExpTurma('');
+      }
+    }
+  };
+
+  const handleOpenExperimental = () => {
+    setExpNome('');
+    setExpWhatsapp('');
+    setExpHorario('');
+    setExpTurma('');
+    setShowExperimental(true);
+  };
+
+  const handleCloseExperimental = () => {
+    setShowExperimental(false);
+    setExpNome('');
+    setExpWhatsapp('');
+    setExpHorario('');
+    setExpTurma('');
+  };
 
   // Turmas filtradas para o professor/instrutor selecionado no cadastro de Competidor
   const turmasForCadProfessor = React.useMemo(() => {
@@ -726,14 +781,16 @@ export default function LoginScreen({
 
   const handleExperimental = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!expNome.trim() || !expWhatsapp.trim() || !expHorario || !expTurma) {
+    const finalTurmaNome = expTurma || selectedExpTurmaObj?.nome || '';
+    if (!expNome.trim() || !expWhatsapp.trim() || !expHorario || !finalTurmaNome) {
       alert('Por favor, preencha o Nome Completo, WhatsApp, Horário Desejado e selecione a Turma!');
       return;
     }
     
     const formattedName = expNome.trim().toUpperCase();
     const formattedPhone = maskPhone(expWhatsapp.trim());
-    const msg = `📅 NOVA AULA EXPERIMENTAL\nNome: ${formattedName}\nWhatsApp: ${formattedPhone}\nHorário Desejado: ${expHorario}\nTurma: ${expTurma}`;
+    const responsavelInfo = expTurmaResponsible?.label ? `\nResponsável: ${expTurmaResponsible.label}` : '';
+    const msg = `📅 NOVA AULA EXPERIMENTAL\nNome: ${formattedName}\nWhatsApp: ${formattedPhone}\nHorário Desejado: ${expHorario}\nTurma: ${finalTurmaNome}${responsavelInfo}`;
 
     const newNotif = {
       id: Date.now().toString(),
@@ -747,8 +804,9 @@ export default function LoginScreen({
       id: 'exp_' + Date.now().toString(),
       nome: formattedName,
       whatsapp: formattedPhone,
-      turma: expTurma,
+      turma: finalTurmaNome,
       horario: expHorario,
+      responsavel: expTurmaResponsible?.label || '',
       dataAula: getSaoPauloDateInfo().dateStr,
       status: 'Pendente',
       createdAt: new Date().toISOString(),
@@ -775,12 +833,8 @@ export default function LoginScreen({
     }
 
     
-    alert(`Sua aula experimental para a turma "${expTurma}" às ${expHorario} foi agendada com sucesso! O professor entrará em contato via WhatsApp (${formattedPhone}).`);
-    setShowExperimental(false);
-    setExpNome('');
-    setExpWhatsapp('');
-    setExpHorario('');
-    setExpTurma('');
+    alert(`Sua aula experimental para a turma "${finalTurmaNome}" às ${expHorario} foi agendada com sucesso! O professor ou instrutor responsável entrará em contato via WhatsApp (${formattedPhone}).`);
+    handleCloseExperimental();
   };
 
   return (
@@ -874,7 +928,7 @@ export default function LoginScreen({
             Criar Conta
           </button>
           <button
-            onClick={() => setShowExperimental(true)}
+            onClick={handleOpenExperimental}
             className="flex items-center justify-center gap-2 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-3 rounded-xl text-xs font-semibold transition cursor-pointer"
           >
             <Calendar className="w-4 h-4" />
@@ -1731,9 +1785,19 @@ export default function LoginScreen({
       {showExperimental && (
         <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative animate-scale-in">
-            <div className="flex items-center gap-3 text-orange-500 mb-6 pb-2 border-b border-neutral-900">
-              <CalendarDays className="w-6 h-6" />
-              <h2 className="text-xl font-bold text-white">Agendar Aula Experimental</h2>
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-900 mb-5">
+              <div className="flex items-center gap-3 text-orange-500">
+                <CalendarDays className="w-6 h-6" />
+                <h2 className="text-xl font-bold text-white">Agendar Aula Experimental</h2>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseExperimental}
+                className="text-neutral-500 hover:text-white p-1 rounded-lg hover:bg-neutral-800 transition cursor-pointer"
+                title="Fechar"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
             <form onSubmit={handleExperimental} className="space-y-4">
@@ -1773,7 +1837,7 @@ export default function LoginScreen({
                   <select
                     required
                     value={expHorario}
-                    onChange={(e) => setExpHorario(e.target.value)}
+                    onChange={(e) => handleExpHorarioChange(e.target.value)}
                     className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-sm focus:border-orange-500 outline-none cursor-pointer"
                   >
                     <option value="">Selecione o Horário...</option>
@@ -1809,6 +1873,34 @@ export default function LoginScreen({
                 </div>
               </div>
 
+              {/* DESTAQUE VISUAL CENTRALIZADO: PROFESSOR OU INSTRUTOR RESPONSÁVEL */}
+              {selectedExpTurmaObj && (
+                <div 
+                  id="card-responsavel-aula-experimental"
+                  className="p-3.5 sm:p-4 bg-gradient-to-b from-[#1c1c1c] via-[#161616] to-[#121212] border border-orange-500/30 rounded-2xl text-center shadow-lg transition-all duration-300 relative overflow-hidden animate-fade-in"
+                >
+                  <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-[1px] bg-gradient-to-r from-transparent via-orange-500/60 to-transparent" />
+                  
+                  <div className="flex flex-col items-center justify-center gap-1">
+                    <div className="flex items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-widest text-orange-400">
+                      <GraduationCap className="w-3.5 h-3.5 text-orange-500" />
+                      <span>AULA COM</span>
+                    </div>
+
+                    <div className="text-sm sm:text-base font-bold text-white tracking-wide break-words max-w-full px-2">
+                      {expTurmaResponsible?.label || 'Responsável da aula não informado'}
+                    </div>
+
+                    {selectedExpTurmaObj.nome && (
+                      <div className="text-[11px] text-neutral-400 font-medium mt-0.5">
+                        Turma: <span className="text-neutral-300 font-semibold">{selectedExpTurmaObj.nome}</span>
+                        {expHorario ? ` • ${expHorario}` : ''}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {availableHorarios.length === 0 && (
                 <div className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 p-2.5 rounded-xl text-left font-medium">
                   ⚠️ Nenhuma turma/horário cadastrado pelo administrador no momento.
@@ -1818,8 +1910,8 @@ export default function LoginScreen({
               <div className="flex gap-3 pt-4 border-t border-neutral-900">
                 <button
                   type="button"
-                  onClick={() => setShowExperimental(false)}
-                  className="flex-1 border border-neutral-800 text-neutral-400 py-3 rounded-xl hover:text-white hover:border-neutral-700 transition font-semibold"
+                  onClick={handleCloseExperimental}
+                  className="flex-1 border border-neutral-800 text-neutral-400 py-3 rounded-xl hover:text-white hover:border-neutral-700 transition font-semibold cursor-pointer"
                 >
                   Cancelar
                 </button>

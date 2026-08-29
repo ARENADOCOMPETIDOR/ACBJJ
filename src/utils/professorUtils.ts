@@ -100,6 +100,226 @@ export function formatProfessorDisplayName(
 }
 
 /**
+ * Converte um nome para Title Case elegante preservando conectivos comuns ('de', 'da', 'do', etc.)
+ */
+export function formatPersonName(rawName?: string | null): string {
+  if (!rawName || typeof rawName !== 'string') return '';
+  const trimmed = rawName.trim();
+  if (!trimmed) return '';
+
+  const words = trimmed.split(/\s+/);
+  const lowerPrepositions = new Set(['de', 'da', 'do', 'dos', 'das', 'e']);
+
+  return words
+    .map((w, idx) => {
+      const lower = w.toLowerCase();
+      if (idx > 0 && lowerPrepositions.has(lower)) {
+        return lower;
+      }
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
+/**
+ * Identifica se um nome ou perfil possui traço feminino para ajuste fino de título caso gênero/tratamento não esteja explícito.
+ */
+function isLikelyFemale(name?: string | null, genero?: string | null): boolean {
+  if (genero) {
+    const g = genero.trim().toLowerCase();
+    if (g === 'f' || g === 'feminino' || g.startsWith('fem')) return true;
+    if (g === 'm' || g === 'masculino' || g.startsWith('masc')) return false;
+  }
+  if (!name) return false;
+  const firstName = name.trim().split(/\s+/)[0]?.toLowerCase() || '';
+  const femaleNames = new Set([
+    'paula', 'maria', 'ana', 'patricia', 'camila', 'carolina', 'carol', 'mariana',
+    'aline', 'juliana', 'fernanda', 'gabriela', 'beatriz', 'leticia', 'larissa',
+    'amanda', 'bruna', 'luana', 'jessica', 'claudia', 'renata', 'vanessa', 'daniela',
+    'debora', 'marina', 'marine', 'isabela', 'isabella', 'thais', 'tais', 'luciana',
+    'priscila', 'carla', 'bianca', 'roberta', 'cristina', 'helena', 'clara', 'alice',
+    'sophia', 'sofia', 'laura', 'manuela', 'valentina', 'giovanna'
+  ]);
+  return femaleNames.has(firstName);
+}
+
+export interface TurmaResponsibleInfo {
+  nome: string;
+  titulo: string;
+  cargo: 'instrutor' | 'professor';
+  label: string;
+  user?: User;
+}
+
+/**
+ * Determina automaticamente o Professor ou Instrutor responsável operacional pela turma.
+ * REGRA DE PRIORIDADE:
+ * 1. Se a turma possuir instrutor responsável operacional (instrutorId / instrutorNome / etc.) -> retorna o instrutor.
+ * 2. Se não houver instrutor e a turma possuir professor responsável operacional -> retorna o professor.
+ * 3. Nunca utiliza regras fixas ou hardcoded; determina 100% pelos dados reais do sistema.
+ */
+export function getTurmaOperationalResponsible(
+  turma?: ClassUnit | Partial<ClassUnit> | any | null,
+  usuarios: User[] = []
+): TurmaResponsibleInfo | null {
+  if (!turma) return null;
+
+  const raw = ((turma as any).rawTurma as any) || ((turma as any).rawSchedule as any) || {};
+
+  // 1. CHECAGEM DE INSTRUTOR OPERACIONAL (PRIORIDADE MÁXIMA)
+  const rawInstId = turma.instrutorId || turma.instrutorResponsavelId || raw.instrutorId || raw.instrutorResponsavelId;
+  const rawInstNome =
+    turma.instrutorNome ||
+    turma.instrutorResponsavelNome ||
+    turma.instrutor ||
+    raw.instrutorNome ||
+    raw.instrutorResponsavelNome ||
+    raw.instrutor;
+
+  const hasInstructor =
+    (rawInstId !== undefined && rawInstId !== null && String(rawInstId).trim() !== '') ||
+    (rawInstNome !== undefined && rawInstNome !== null && String(rawInstNome).trim() !== '');
+
+  if (hasInstructor) {
+    let matchedUser: User | undefined;
+    const instIdStr = rawInstId !== undefined && rawInstId !== null ? String(rawInstId).trim().toLowerCase() : '';
+
+    if (instIdStr && usuarios.length > 0) {
+      matchedUser = usuarios.find(
+        (u) =>
+          String(u.id).trim().toLowerCase() === instIdStr ||
+          String(u.uid || '').trim().toLowerCase() === instIdStr
+      );
+    }
+
+    if (!matchedUser && rawInstNome && usuarios.length > 0) {
+      const cleanRaw = cleanProfessorBaseName(String(rawInstNome)).toLowerCase();
+      matchedUser = usuarios.find((u) => cleanProfessorBaseName(u.nome).toLowerCase() === cleanRaw);
+    }
+
+    if (matchedUser) {
+      const baseName = formatPersonName(cleanProfessorBaseName(matchedUser.nome));
+      let titulo = matchedUser.tratamento || matchedUser.tituloExibicao;
+      if (!titulo) {
+        titulo = isLikelyFemale(matchedUser.nome, matchedUser.genero) ? 'Instrutora' : 'Instrutor';
+      }
+      return {
+        nome: baseName,
+        titulo: String(titulo).trim(),
+        cargo: 'instrutor',
+        label: `${String(titulo).trim()} ${baseName}`,
+        user: matchedUser,
+      };
+    }
+
+    // Se não encontrou o objeto User completo, formata a partir do rawInstNome
+    if (rawInstNome && typeof rawInstNome === 'string') {
+      const str = rawInstNome.trim();
+      const matchPrefix = str.match(/^(instrutora|instrutor|professora|professor)\s+(.+)$/i);
+      let titulo = 'Instrutor';
+      let cleanName = str;
+
+      if (matchPrefix) {
+        titulo = matchPrefix[1].charAt(0).toUpperCase() + matchPrefix[1].slice(1).toLowerCase();
+        cleanName = matchPrefix[2];
+      } else {
+        const base = cleanProfessorBaseName(str);
+        titulo = isLikelyFemale(base) ? 'Instrutora' : 'Instrutor';
+        cleanName = base;
+      }
+
+      const formattedName = formatPersonName(cleanName);
+      if (formattedName) {
+        return {
+          nome: formattedName,
+          titulo,
+          cargo: 'instrutor',
+          label: `${titulo} ${formattedName}`,
+        };
+      }
+    }
+  }
+
+  // 2. CHECAGEM DE PROFESSOR OPERACIONAL
+  const rawProfId = turma.professorId || turma.professorResponsavelId || raw.professorId || raw.professorResponsavelId;
+  const rawProfNome =
+    turma.professorNome ||
+    turma.professorResponsavelNome ||
+    turma.professor ||
+    raw.professorNome ||
+    raw.professorResponsavelNome ||
+    raw.professor;
+
+  const hasProfessor =
+    (rawProfId !== undefined && rawProfId !== null && String(rawProfId).trim() !== '') ||
+    (rawProfNome !== undefined && rawProfNome !== null && String(rawProfNome).trim() !== '');
+
+  if (hasProfessor) {
+    let matchedUser: User | undefined;
+    const profIdStr = rawProfId !== undefined && rawProfId !== null ? String(rawProfId).trim().toLowerCase() : '';
+
+    if (profIdStr && usuarios.length > 0) {
+      matchedUser = usuarios.find(
+        (u) =>
+          String(u.id).trim().toLowerCase() === profIdStr ||
+          String(u.uid || '').trim().toLowerCase() === profIdStr
+      );
+    }
+
+    if (!matchedUser && rawProfNome && usuarios.length > 0) {
+      const cleanRaw = cleanProfessorBaseName(String(rawProfNome)).toLowerCase();
+      matchedUser = usuarios.find((u) => cleanProfessorBaseName(u.nome).toLowerCase() === cleanRaw);
+    }
+
+    if (matchedUser) {
+      const baseName = formatPersonName(cleanProfessorBaseName(matchedUser.nome));
+      let titulo = matchedUser.tratamento || matchedUser.tituloExibicao;
+      if (!titulo) {
+        titulo = isLikelyFemale(matchedUser.nome, matchedUser.genero) ? 'Professora' : 'Professor';
+      }
+      return {
+        nome: baseName,
+        titulo: String(titulo).trim(),
+        cargo: 'professor',
+        label: `${String(titulo).trim()} ${baseName}`,
+        user: matchedUser,
+      };
+    }
+
+    // Se não encontrou o objeto User completo, formata a partir do rawProfNome
+    if (rawProfNome && typeof rawProfNome === 'string') {
+      const str = rawProfNome.trim();
+      const matchPrefix = str.match(/^(professora|professor|mestre|mestra|sensei|treinador|treinadora)\s+(.+)$/i);
+      let titulo = 'Professor';
+      let cleanName = str;
+
+      if (matchPrefix) {
+        titulo = matchPrefix[1].charAt(0).toUpperCase() + matchPrefix[1].slice(1).toLowerCase();
+        if (titulo === 'Mestre') titulo = 'Professor';
+        if (titulo === 'Mestra') titulo = 'Professora';
+        cleanName = matchPrefix[2];
+      } else {
+        const base = cleanProfessorBaseName(str);
+        titulo = isLikelyFemale(base) ? 'Professora' : 'Professor';
+        cleanName = base;
+      }
+
+      const formattedName = formatPersonName(cleanName);
+      if (formattedName) {
+        return {
+          nome: formattedName,
+          titulo,
+          cargo: 'professor',
+          label: `${titulo} ${formattedName}`,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Resolves the assigned professor for a student, cross-referencing user and class units.
  */
 export function resolveProfessorForStudent(
