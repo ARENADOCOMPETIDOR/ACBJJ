@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { User, UserRole, isAdultPerson, TituloTratamento, ClassUnit, Student } from '../types';
 import { Users, Search, Phone, Mail, MessageCircle, Key, Trash2, CheckCircle, Edit, Shield, Award, Calendar, BookOpen } from 'lucide-react';
 import { maskPhone } from '../utils/formatters';
@@ -448,8 +449,8 @@ export default function ProfessoresPane({
       </div>
 
       {/* CONFIRM DELETE MODAL */}
-      {profToDelete !== null && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[1200] flex items-center justify-center p-4">
+      {profToDelete !== null && createPortal(
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
             <h3 className="text-lg font-bold text-white mb-2 text-red-500 flex items-center gap-2">
               <Trash2 className="w-5 h-5" />
@@ -488,12 +489,13 @@ export default function ProfessoresPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* CHANGE PASSWORD MODAL */}
-      {profToChangePassword !== null && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[1200] flex items-center justify-center p-4">
+      {profToChangePassword !== null && createPortal(
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
             <h3 className="text-lg font-bold text-white mb-2 text-orange-500 flex items-center gap-2">
               <Key className="w-5 h-5" />
@@ -548,29 +550,46 @@ export default function ProfessoresPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL EDITAR PERFIL DO USUÁRIO/PROFESSOR/INSTRUTOR */}
       {userToEdit !== null && (() => {
+        const isEditingAdminAccount =
+          userToEdit.tipo === 'admin' ||
+          userToEdit.email === 'admin@admin.com' ||
+          userToEdit.id === 349 ||
+          String(userToEdit.id) === '349' ||
+          userToEdit.nome.toUpperCase().includes('ADMINISTRADOR');
+
         const cleanedNewCpf = editUserCpf.trim().replace(/\D/g, '');
         let userCpfError = '';
-        if (cleanedNewCpf.length > 0) {
+
+        // Administrator account is exempted from personal CPF validation rules
+        if (!isEditingAdminAccount && cleanedNewCpf.length > 0) {
           if (cleanedNewCpf.length < 11) {
             userCpfError = 'CPF incompleto! Digite os 11 dígitos do CPF.';
           } else if (!validarCPF(cleanedNewCpf)) {
             userCpfError = 'CPF inválido! Digite um CPF válido com 11 dígitos e verificadores corretos.';
           } else {
-            const duplicateCpf = usuarios.some((u) => Number(u.id) !== Number(userToEdit.id) && isAdultPerson(u) && u.cpf && !u.cpf.startsWith('INF-') && u.cpf.replace(/\D/g, '') === cleanedNewCpf);
+            const duplicateCpf = usuarios.some(
+              (u) =>
+                Number(u.id) !== Number(userToEdit.id) &&
+                isAdultPerson(u) &&
+                u.cpf &&
+                !u.cpf.startsWith('INF-') &&
+                u.cpf.replace(/\D/g, '') === cleanedNewCpf
+            );
             if (duplicateCpf) {
               userCpfError = 'Este CPF já está cadastrado para outro usuário!';
             }
           }
         }
 
-        return (
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1200] flex items-center justify-center p-4 overflow-y-auto">
-            <div className="bg-[#141414] rounded-3xl p-6 max-w-lg w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left my-8">
+        return createPortal(
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99999] flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-[#141414] rounded-3xl p-6 max-w-lg w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left my-8 max-h-[90vh] overflow-y-auto">
               <h3 className="text-base font-bold text-white mb-1 uppercase tracking-wider text-orange-500 flex items-center gap-2">
                 <Shield className="w-5.5 h-5.5 text-orange-500" />
                 Editar Cadastro ({userToEdit.tipo.toUpperCase()})
@@ -587,12 +606,12 @@ export default function ProfessoresPane({
                     return;
                   }
 
-                  if (userCpfError) {
+                  if (userCpfError && !isEditingAdminAccount) {
                     return;
                   }
 
                   // Strict validation: if role is 'aluno', turma is mandatory!
-                  if (editUserTipo === 'aluno' && !editUserTurma.trim() && !editUserTurmaId) {
+                  if (!isEditingAdminAccount && editUserTipo === 'aluno' && !editUserTurma.trim() && !editUserTurmaId) {
                     alert('Para cadastrar ou migrar este usuário para o perfil de Aluno / Competidor, é obrigatório selecionar uma Turma real.');
                     return;
                   }
@@ -607,18 +626,24 @@ export default function ProfessoresPane({
                     selectedTurmaObj?.professorNome ||
                     (editUserTipo === 'instrutor' ? 'PROFESSOR YURI CRUZ' : undefined);
 
+                  const finalCpf = isEditingAdminAccount
+                    ? (userToEdit.cpf || editUserCpf.trim() || '00000000000')
+                    : editUserCpf.trim();
+
+                  const finalTipo = isEditingAdminAccount ? 'admin' : editUserTipo;
+
                   if (onUpdateUsuario) {
                     onUpdateUsuario(Number(userToEdit.id), {
                       nome: finalUpperNome,
                       email: editUserEmail.trim().toLowerCase(),
-                      cpf: editUserCpf.trim(),
+                      cpf: finalCpf,
                       dataNascimento: editUserDataNascimento,
                       whatsapp: editUserWhatsapp.trim(),
                       faixa: editUserFaixa,
-                      tipo: editUserTipo,
+                      tipo: finalTipo,
                       tratamento: editUserTratamento,
-                      turma: editUserTipo === 'aluno' ? (selectedTurmaObj?.nome || editUserTurma.trim()) : '',
-                      turmaId: editUserTipo === 'aluno' ? (selectedTurmaObj?.id ? String(selectedTurmaObj.id) : editUserTurmaId) : undefined,
+                      turma: finalTipo === 'aluno' ? (selectedTurmaObj?.nome || editUserTurma.trim()) : '',
+                      turmaId: finalTipo === 'aluno' ? (selectedTurmaObj?.id ? String(selectedTurmaObj.id) : editUserTurmaId) : undefined,
                       dataInicioTreino: editUserDataInicioTreino || undefined,
                       professorResponsavelId: profId ? Number(profId) : undefined,
                       professorResponsavelNome: profNome,
@@ -652,17 +677,28 @@ export default function ProfessoresPane({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">CPF</label>
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                      CPF {isEditingAdminAccount && <span className="text-orange-400 font-normal lowercase">(identificador fixo protegido)</span>}
+                    </label>
                     <input
                       type="text"
+                      disabled={isEditingAdminAccount}
                       value={editUserCpf}
-                      onChange={(e) => setEditUserCpf(maskCPF(e.target.value))}
+                      onChange={(e) => {
+                        if (!isEditingAdminAccount) {
+                          setEditUserCpf(maskCPF(e.target.value));
+                        }
+                      }}
                       placeholder="000.000.000-00"
-                      className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-medium font-mono ${
-                        userCpfError ? 'border-red-500 bg-red-500/10' : 'border-neutral-800'
+                      className={`w-full border rounded-xl py-2.5 px-3 text-xs outline-none font-medium font-mono ${
+                        isEditingAdminAccount
+                          ? 'bg-[#151515] text-neutral-400 border-neutral-800 cursor-not-allowed opacity-75'
+                          : userCpfError
+                          ? 'border-red-500 bg-red-500/10 text-white focus:border-orange-500'
+                          : 'bg-[#1a1a1a] text-white border-neutral-800 focus:border-orange-500'
                       }`}
                     />
-                    {userCpfError && (
+                    {userCpfError && !isEditingAdminAccount && (
                       <p className="text-[11px] text-red-500 font-bold mt-1 bg-red-500/10 border border-red-500/30 p-1.5 rounded-lg leading-snug">
                         {userCpfError}
                       </p>
@@ -717,11 +753,22 @@ export default function ProfessoresPane({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Perfil de Acesso / Cargo</label>
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                      Perfil de Acesso / Cargo {isEditingAdminAccount && <span className="text-orange-400 font-normal lowercase">(protegido)</span>}
+                    </label>
                     <select
+                      disabled={isEditingAdminAccount}
                       value={editUserTipo}
-                      onChange={(e) => setEditUserTipo(e.target.value as UserRole)}
-                      className="w-full bg-[#1a1a1a] text-white border border-orange-500/40 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-bold text-orange-400 cursor-pointer"
+                      onChange={(e) => {
+                        if (!isEditingAdminAccount) {
+                          setEditUserTipo(e.target.value as UserRole);
+                        }
+                      }}
+                      className={`w-full border rounded-xl py-2.5 px-3 text-xs outline-none font-bold ${
+                        isEditingAdminAccount
+                          ? 'bg-[#151515] text-red-400 border-neutral-800 cursor-not-allowed opacity-80'
+                          : 'bg-[#1a1a1a] text-orange-400 border-orange-500/40 focus:border-orange-500 cursor-pointer'
+                      }`}
                     >
                       <option value="aluno">Aluno / Competidor</option>
                       <option value="professor">Professor / Mestre</option>
@@ -824,9 +871,9 @@ export default function ProfessoresPane({
                   </button>
                   <button
                     type="submit"
-                    disabled={Boolean(userCpfError)}
+                    disabled={Boolean(userCpfError && !isEditingAdminAccount)}
                     className={`px-5 py-2.5 rounded-xl font-extrabold text-xs transition cursor-pointer ${
-                      userCpfError
+                      userCpfError && !isEditingAdminAccount
                         ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed border border-neutral-700'
                         : 'bg-orange-600 hover:bg-orange-500 text-white shadow-lg shadow-orange-600/20'
                     }`}
@@ -836,7 +883,8 @@ export default function ProfessoresPane({
                 </div>
               </form>
             </div>
-          </div>
+          </div>,
+          document.body
         );
       })()}
     </div>

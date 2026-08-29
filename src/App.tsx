@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Zap } from 'lucide-react';
 import {
   User,
@@ -7977,83 +7978,89 @@ export default function App() {
         const isFraudAlert = currentAlert.message.includes('COLA OU FRAUDE') || currentAlert.message.includes('VIOLAÇÃO DETECTADA') || currentAlert.message.includes('antifraude') || currentAlert.message.includes('Antifraude');
 
         if (isFraudAlert) {
-          return (
-            <div className="fixed inset-0 bg-black/95 backdrop-blur-xl z-[99999] flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-fade-in select-none">
-              <div className="bg-gradient-to-b from-[#220707] via-[#140404] to-[#0a0202] border-2 border-red-500 rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-[0_0_90px_rgba(239,68,68,0.55)] relative text-left space-y-6 animate-scale-in">
+          return createPortal(
+            <div className="fixed inset-0 bg-black/95 backdrop-blur-2xl z-[999999] flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-fade-in select-none">
+              <div className="bg-gradient-to-b from-[#2a0707] via-[#160404] to-[#0d0202] border-2 border-red-500 rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-[0_0_120px_rgba(239,68,68,0.7)] relative text-left space-y-6 animate-scale-in">
                 {/* Efeito Glow Sirene */}
-                <div className="absolute -top-12 left-1/2 -translate-x-1/2 w-48 h-24 bg-red-600/35 blur-3xl pointer-events-none rounded-full" />
+                <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-64 h-32 bg-red-600/40 blur-3xl pointer-events-none rounded-full animate-pulse" />
 
                 {/* Top Bar Militar de Segurança */}
-                <div className="flex items-center justify-between border-b border-red-900/60 pb-3">
+                <div className="flex items-center justify-between border-b border-red-800/80 pb-3 flex-wrap gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="flex h-3 w-3 relative">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-3 w-3 bg-red-600"></span>
+                    <span className="flex h-3.5 w-3.5 relative">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-80"></span>
+                      <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-red-600 shadow-[0_0_10px_#ef4444]"></span>
                     </span>
-                    <span className="text-[11px] font-black uppercase tracking-widest text-red-400">
-                      SISTEMA DE SEGURANÇA & AUDITORIA • ACBJJ PRO
+                    <span className="text-[11px] font-black uppercase tracking-widest text-red-400 font-mono">
+                      🚨 SISTEMA DE AUDITORIA & ANTIFRAUDE • ACBJJ PRO
                     </span>
                   </div>
-                  <span className="text-[10px] font-mono font-bold bg-red-950/90 text-red-300 border border-red-800 px-2.5 py-0.5 rounded-full">
+                  <span className="text-[10px] font-mono font-bold bg-red-950 text-red-300 border border-red-700 px-3 py-1 rounded-full shadow-inner">
                     HORÁRIO: {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                   </span>
                 </div>
 
                 {/* Cabeçalho de Impacto Visual */}
                 <div className="flex items-start sm:items-center gap-4">
-                  <div className="w-16 h-16 rounded-2xl bg-red-600/25 border-2 border-red-500 flex items-center justify-center text-red-500 shrink-0 shadow-lg shadow-red-900/60">
-                    <ShieldAlert className="w-10 h-10 animate-bounce text-red-500" />
+                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-red-600/40 to-red-950/80 border-2 border-red-500 flex items-center justify-center text-red-400 shrink-0 shadow-[0_0_30px_rgba(239,68,68,0.5)]">
+                    <ShieldAlert className="w-10 h-10 sm:w-12 sm:h-12 animate-bounce text-red-400" />
                   </div>
-                  <div className="space-y-1 text-left">
+                  <div className="space-y-1 text-left flex-1">
+                    <div className="inline-block bg-red-600 text-white font-black text-[10px] uppercase px-2.5 py-0.5 rounded tracking-wider mb-0.5">
+                      OCORRÊNCIA DISCIPLINAR CRÍTICA
+                    </div>
                     <h2 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight leading-tight">
                       VIOLAÇÃO DE CONDUTA DETECTADA!
                     </h2>
                     <p className="text-xs sm:text-sm font-bold text-red-400 uppercase tracking-wide">
-                      Tentativa de consulta externa ou saída da prova registrada
+                      Tentativa de consulta externa ou saída da tela registrada
                     </p>
                   </div>
                 </div>
 
                 {/* Painel com Dados e Diagnóstico da Ocorrência */}
-                <div className="bg-[#1a0606]/95 border border-red-800/80 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-inner">
-                  <div className="flex items-center justify-between text-xs border-b border-red-950/80 pb-2.5">
-                    <span className="text-neutral-400 font-semibold">Status do Exame:</span>
+                <div className="bg-[#1b0505]/95 border border-red-700/80 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-inner">
+                  <div className="flex items-center justify-between text-xs border-b border-red-900/60 pb-2.5">
+                    <span className="text-neutral-400 font-semibold">Status da Avaliação:</span>
                     <span className="font-black text-red-400 uppercase tracking-tight flex items-center gap-1">
-                      <XCircle className="w-3.5 h-3.5 text-red-500" /> Bloqueio e Encerramento Imediato
+                      <XCircle className="w-4 h-4 text-red-500 shrink-0" /> Bloqueio e Encerramento Compulsório
                     </span>
                   </div>
 
                   {/* Motivo Detalhado */}
-                  <div className="p-3 bg-red-950/60 border border-red-700/50 rounded-xl space-y-1">
-                    <p className="text-red-300 font-bold flex items-center gap-1.5 text-xs">
+                  <div className="p-3 bg-red-950/80 border border-red-600/60 rounded-xl space-y-1 shadow-md">
+                    <p className="text-red-300 font-extrabold flex items-center gap-1.5 text-xs uppercase tracking-wide">
                       <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
                       MOTIVO DO ACIONAMENTO DE SEGURANÇA:
                     </p>
-                    <p className="text-[11.5px] text-neutral-300 leading-relaxed">
+                    <p className="text-[11.5px] text-neutral-200 leading-relaxed">
                       Você saiu do aplicativo, alternou de aba no navegador, minimizou a janela ou alterou o foco da tela durante a realização da prova oficial.
                     </p>
                   </div>
 
-                  <ul className="space-y-2 text-[11px] text-neutral-300 list-disc pl-4 pt-1">
-                    <li>
-                      <strong className="text-white">Envio Compulsório:</strong> Todas as respostas preenchidas até o milissegundo da saída foram congeladas e encaminhadas diretamente para o painel de auditoria do seu Professor / Mestre.
-                    </li>
-                    <li>
-                      <strong className="text-white">Questões Restantes:</strong> Ficaram automaticamente bloqueadas com a marcação <span className="text-red-400 font-bold">"Sem Resposta por Antifraude"</span>.
-                    </li>
-                    <li>
-                      <strong className="text-white">Registro em Histórico:</strong> O log de data, hora e IP do evento de segurança foi anexado ao seu prontuário acadêmico.
-                    </li>
-                  </ul>
+                  <div className="space-y-1.5 pt-1 text-[11px] text-neutral-300">
+                    <p className="font-bold text-white uppercase text-[10.5px]">Consequências Imediatas:</p>
+                    <ul className="space-y-1.5 list-disc pl-4">
+                      <li>
+                        <strong className="text-white">Envio Compulsório:</strong> Todas as respostas preenchidas até o milissegundo da saída foram congeladas e encaminhadas diretamente para o painel de auditoria do seu Professor / Mestre.
+                      </li>
+                      <li>
+                        <strong className="text-white">Questões Restantes:</strong> Ficaram automaticamente bloqueadas com a marcação <span className="text-red-400 font-bold">"Sem Resposta por Violação Antifraude"</span>.
+                      </li>
+                      <li>
+                        <strong className="text-white">Registro em Prontuário:</strong> O log de data, hora e dados do evento de segurança foi anexado ao seu histórico.
+                      </li>
+                    </ul>
+                  </div>
                 </div>
 
                 {/* Código de Honra */}
-                <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3 text-center">
-                  <p className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">
-                    🥋 Código de Honra & Disciplina no Jiu-Jitsu
+                <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3.5 text-center space-y-1">
+                  <p className="text-[11px] font-black text-amber-400 uppercase tracking-widest flex items-center justify-center gap-1.5">
+                    🥋 Código de Honra & Conduta no Jiu-Jitsu (Bushido)
                   </p>
-                  <p className="text-[10.5px] text-neutral-400 italic mt-0.5">
-                    "A graduação representa o seu caráter, integridade e dedicação real nos tatames e nos estudos."
+                  <p className="text-[11px] text-neutral-300 italic leading-relaxed">
+                    "A verdadeira graduação reflete a integridade moral do atleta. No tatame ou na teoria, a honra é o alicerce de todo campeão."
                   </p>
                 </div>
 
@@ -8061,17 +8068,18 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setAlertQueue((prev) => prev.slice(1))}
-                  className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-red-600 via-red-700 to-orange-700 hover:from-red-500 hover:to-orange-600 text-white font-black text-sm uppercase tracking-widest shadow-xl shadow-red-950/70 border border-red-400/50 hover:brightness-110 transition active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2.5"
+                  className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-red-600 via-red-700 to-orange-700 hover:from-red-500 hover:to-orange-600 text-white font-black text-sm uppercase tracking-widest shadow-2xl shadow-red-950/80 border border-red-400/60 hover:brightness-110 transition active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2.5"
                 >
                   <CheckCircle className="w-5 h-5" />
-                  <span>COMPREENDI E ESTOU CIENTE DA INFRAÇÃO</span>
+                  <span>ESTOU CIENTE DA OCORRÊNCIA E DAS CONSEQUÊNCIAS</span>
                 </button>
               </div>
-            </div>
+            </div>,
+            document.body
           );
         }
 
-        return (
+        return createPortal(
           <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
             <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
               <h3 className={`text-lg font-bold mb-2 flex items-center gap-2 ${getThemeClasses().text}`}>
@@ -8090,7 +8098,8 @@ export default function App() {
                 </button>
               </div>
             </div>
-          </div>
+          </div>,
+          document.body
         );
       })()}
 

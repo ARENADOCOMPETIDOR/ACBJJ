@@ -453,6 +453,7 @@ export default function ProvasPane({
                 // Find exams assigned to this student
                 const assignedExams = provasEnviadas.filter((p) => p.alunoId === 'todos' || p.alunoId === a.id);
                 const answeredCount = assignedExams.filter((p) => p.respostas && p.respostas[a.id]).length;
+                const hasFraudExam = assignedExams.some((p) => p.antifraudeFlags && p.antifraudeFlags[a.id]);
                 
                 return (
                   <button
@@ -475,7 +476,15 @@ export default function ProvasPane({
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-extrabold truncate text-white">{a.nome}</p>
+                      <div className="flex items-center justify-between gap-1">
+                        <p className="text-xs font-extrabold truncate text-white">{a.nome}</p>
+                        {hasFraudExam && (
+                          <span className="text-[8px] font-black uppercase tracking-wider bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded border border-red-500/30 shrink-0 flex items-center gap-0.5">
+                            <ShieldAlert className="w-2.5 h-2.5 text-red-400" />
+                            Antifraude
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[10px] text-neutral-400 mt-0.5 flex items-center gap-1">
                         <span className="bg-neutral-850 px-1.5 py-0.5 rounded text-[9px] uppercase font-black tracking-wider text-orange-400">{a.faixa}</span>
                         <span>•</span>
@@ -610,20 +619,27 @@ export default function ProvasPane({
 
                           {/* Banner explicativo de Antifraude */}
                           {isAntifraude && (
-                            <div className="p-3 bg-red-950/40 border border-red-500/30 rounded-xl flex items-start gap-2.5 text-xs text-red-200">
-                              <ShieldAlert className="w-4 h-4 text-red-400 shrink-0 mt-0.5 animate-pulse" />
-                              <div className="space-y-0.5 text-left">
-                                <p className="font-bold text-red-400 uppercase text-[11px] tracking-wide">
-                                  ⚠️ Prova Encerrada pelo Sistema Antifraude
-                                </p>
-                                <p className="text-[11px] text-neutral-300 leading-relaxed">
-                                  O atleta saiu do aplicativo, minimizou a janela ou alternou de tela durante o exame. As questões sem resposta foram interrompidas compulsoriamente pela detecção de segurança.
+                            <div className="p-4 bg-gradient-to-r from-red-950/70 via-red-900/40 to-neutral-950 border-2 border-red-500/50 rounded-2xl flex items-start gap-3.5 text-xs text-red-200 shadow-lg shadow-red-950/50">
+                              <div className="p-2 rounded-xl bg-red-600/20 border border-red-500/40 shrink-0 mt-0.5">
+                                <ShieldAlert className="w-5 h-5 text-red-400 animate-bounce" />
+                              </div>
+                              <div className="space-y-1 text-left flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-black text-white uppercase text-xs tracking-wider bg-red-600 px-2 py-0.5 rounded">
+                                    VIOLAÇÃO DE SEGURANÇA DETECTADA
+                                  </span>
+                                  <span className="text-[10px] text-red-300 font-mono font-bold">
+                                    • Prova Interrompida Compulsoriamente
+                                  </span>
+                                </div>
+                                <p className="text-[11.5px] text-neutral-200 leading-relaxed pt-0.5">
+                                  O aluno saiu da tela da avaliação, alternou de aba ou minimizou a janela. <strong className="text-white">Veja a distinção abaixo:</strong> as questões respondidas antes do incidente foram salvas normalmente; as questões posteriores estão sinalizadas como <span className="text-red-400 font-bold">"Bloqueada por Antifraude"</span> (diferente de questões que o aluno apenas optou por não assinalar).
                                 </p>
                               </div>
                             </div>
                           )}
 
-                          <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+                          <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1">
                             {exam.questoes.map((q, qidx) => {
                               const answer = studentAnswersForExam[qidx];
                               const hasAnswer = answer !== undefined && answer !== null && String(answer).trim() !== '';
@@ -631,42 +647,68 @@ export default function ProvasPane({
                               const isUnansweredByFraud = !hasAnswer && isAntifraude;
 
                               return (
-                                <div key={qidx} className="bg-neutral-900/60 p-3 rounded-lg border border-neutral-850 text-xs space-y-2">
-                                  <div className="flex items-start gap-2">
-                                    <span className="bg-neutral-800 text-neutral-300 font-bold text-[9px] py-0.5 px-1.5 rounded h-fit block shrink-0">
-                                      Questão {qidx + 1}
-                                    </span>
-                                    <p className="font-semibold text-neutral-200 flex-1 leading-relaxed">{q.pergunta}</p>
+                                <div
+                                  key={qidx}
+                                  className={`p-3.5 rounded-xl border text-xs space-y-2.5 transition ${
+                                    isUnansweredByFraud
+                                      ? 'bg-red-950/20 border-red-500/30'
+                                      : 'bg-neutral-900/60 border-neutral-850'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="flex items-start gap-2 flex-1">
+                                      <span className={`font-bold text-[9px] py-0.5 px-2 rounded h-fit block shrink-0 ${
+                                        isUnansweredByFraud ? 'bg-red-900/60 text-red-200 border border-red-700/50' : 'bg-neutral-800 text-neutral-300'
+                                      }`}>
+                                        Questão {qidx + 1}
+                                      </span>
+                                      <p className="font-semibold text-neutral-200 flex-1 leading-relaxed">{q.pergunta}</p>
+                                    </div>
+                                    {isUnansweredByFraud && (
+                                      <span className="text-[9px] font-black uppercase tracking-wider bg-red-600/30 text-red-300 px-2 py-0.5 rounded border border-red-500/50 shrink-0 flex items-center gap-1">
+                                        <ShieldAlert className="w-3 h-3 text-red-400" />
+                                        Interrompida por Antifraude
+                                      </span>
+                                    )}
                                   </div>
 
                                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pl-2 pt-1">
-                                    <div className="p-2 bg-neutral-950/50 rounded border border-neutral-900">
-                                      <span className="text-[9px] font-black text-neutral-400 uppercase tracking-widest block mb-1">Resposta do Atleta:</span>
+                                    <div className={`p-2.5 rounded-xl border ${
+                                      isUnansweredByFraud ? 'bg-red-950/40 border-red-900/60' : 'bg-neutral-950/50 border-neutral-900'
+                                    }`}>
+                                      <span className="text-[9px] font-black text-neutral-400 uppercase tracking-widest block mb-1">
+                                        Resposta do Atleta:
+                                      </span>
                                       {exam.tipo === 'objetiva' ? (
                                         <div className="flex items-center gap-1.5 flex-wrap">
                                           {hasAnswer ? (
                                             <>
-                                              <span className={`font-black uppercase text-xs px-1.5 py-0.5 rounded ${
-                                                isCorrect ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'
+                                              <span className={`font-black uppercase text-xs px-2 py-0.5 rounded ${
+                                                isCorrect ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-red-500/15 text-red-400 border border-red-500/30'
                                               }`}>
-                                                {answer}
+                                                Opção {answer}
                                               </span>
-                                              <span className="text-[11px] text-neutral-300">{(q as any)[`opcao${answer}`]}</span>
+                                              <span className="text-[11px] text-neutral-300 font-medium">{(q as any)[`opcao${answer}`]}</span>
                                             </>
                                           ) : isUnansweredByFraud ? (
-                                            <div className="space-y-1">
-                                              <span className="font-black uppercase text-[10px] px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/30 flex items-center gap-1 w-fit">
-                                                <ShieldAlert className="w-3 h-3 text-red-400 shrink-0" />
-                                                SEM RESPOSTA (Interrompido por Antifraude)
-                                              </span>
-                                              <span className="text-[10px] text-neutral-500 block italic">
-                                                Prova encerrada pelo sistema antes do atleta marcar esta questão.
-                                              </span>
+                                            <div className="space-y-1.5 py-0.5">
+                                              <div className="flex items-center gap-1.5 text-red-400 font-black text-[10px] uppercase bg-red-500/20 px-2.5 py-1 rounded-lg border border-red-500/40 w-fit">
+                                                <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                                                SEM RESPOSTA — BLOQUEIO POR ANTIFRAUDE
+                                              </div>
+                                              <p className="text-[10px] text-red-300/80 leading-snug">
+                                                ⚠️ O atleta não chegou a responder esta questão porque a prova foi travada imediatamente após ele sair da tela.
+                                              </p>
                                             </div>
                                           ) : (
-                                            <span className="font-black uppercase text-xs px-1.5 py-0.5 rounded bg-red-500/10 text-red-400">
-                                              SEM RESPOSTA (Não Marcada)
-                                            </span>
+                                            <div className="space-y-1">
+                                              <span className="font-black uppercase text-[10px] px-2 py-0.5 rounded bg-neutral-800 text-neutral-400 border border-neutral-700 block w-fit">
+                                                SEM RESPOSTA (Deixada em Branco)
+                                              </span>
+                                              <p className="text-[10px] text-neutral-500">
+                                                O aluno realizou a prova normalmente mas optou por não assinalar esta questão.
+                                              </p>
+                                            </div>
                                           )}
                                         </div>
                                       ) : (
@@ -675,31 +717,36 @@ export default function ProvasPane({
                                             {answer}
                                           </p>
                                         ) : isUnansweredByFraud ? (
-                                          <div className="space-y-1">
-                                            <span className="font-black uppercase text-[10px] px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/30 flex items-center gap-1 w-fit">
-                                              <ShieldAlert className="w-3 h-3 text-red-400 shrink-0" />
-                                              SEM RESPOSTA (Interrompido por Antifraude)
-                                            </span>
-                                            <span className="text-[10px] text-neutral-500 block italic">
-                                              Prova encerrada pelo sistema antes do atleta preencher esta questão.
-                                            </span>
+                                          <div className="space-y-1.5 py-0.5">
+                                            <div className="flex items-center gap-1.5 text-red-400 font-black text-[10px] uppercase bg-red-500/20 px-2.5 py-1 rounded-lg border border-red-500/40 w-fit">
+                                              <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                                              SEM RESPOSTA — BLOQUEIO POR ANTIFRAUDE
+                                            </div>
+                                            <p className="text-[10px] text-red-300/80 leading-snug">
+                                              ⚠️ Prova interrompida e congelada pelo sistema antes de o atleta preencher o texto desta questão.
+                                            </p>
                                           </div>
                                         ) : (
-                                          <span className="font-black uppercase text-xs px-1.5 py-0.5 rounded bg-red-500/10 text-red-400">
-                                            SEM RESPOSTA (Não Preenchida)
-                                          </span>
+                                          <div className="space-y-1">
+                                            <span className="font-black uppercase text-[10px] px-2 py-0.5 rounded bg-neutral-800 text-neutral-400 border border-neutral-700 block w-fit">
+                                              SEM RESPOSTA (Não Redigida)
+                                            </span>
+                                            <p className="text-[10px] text-neutral-500">
+                                              O aluno enviou a prova sem redigir texto para esta questão.
+                                            </p>
+                                          </div>
                                         )
                                       )}
                                     </div>
 
-                                    <div className="p-2 bg-neutral-950/50 rounded border border-neutral-900">
-                                      <span className="text-[9px] font-black text-neutral-400 uppercase tracking-widest block mb-1">Gabarito / Critério:</span>
+                                    <div className="p-2.5 bg-neutral-950/50 rounded-xl border border-neutral-900">
+                                      <span className="text-[9px] font-black text-neutral-400 uppercase tracking-widest block mb-1">Gabarito Oficial / Critério:</span>
                                       {exam.tipo === 'objetiva' ? (
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="bg-emerald-500/10 text-emerald-400 font-black uppercase text-xs px-1.5 py-0.5 rounded">
-                                            {q.respostaCorreta}
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span className="bg-emerald-500/15 text-emerald-400 font-black uppercase text-xs px-2 py-0.5 rounded border border-emerald-500/30">
+                                            Opção {q.respostaCorreta}
                                           </span>
-                                          <span className="text-[11px] text-neutral-300">{(q as any)[`opcao${q.respostaCorreta}`]}</span>
+                                          <span className="text-[11px] text-neutral-300 font-medium">{(q as any)[`opcao${q.respostaCorreta}`]}</span>
                                         </div>
                                       ) : (
                                         <p className="text-[11px] text-emerald-400 font-semibold whitespace-pre-wrap">
@@ -710,18 +757,22 @@ export default function ProvasPane({
                                   </div>
 
                                   {exam.tipo === 'objetiva' && (
-                                    <div className="pl-2 pt-1 flex items-center gap-1">
+                                    <div className="pl-2 pt-1 flex items-center gap-1.5 flex-wrap">
                                       {isCorrect ? (
-                                        <span className="inline-flex items-center gap-1 text-[9px] text-emerald-400 font-bold bg-emerald-500/10 py-0.5 px-2 rounded border border-emerald-500/20">
+                                        <span className="inline-flex items-center gap-1 text-[9px] text-emerald-400 font-black bg-emerald-500/10 py-1 px-2.5 rounded-lg border border-emerald-500/20">
                                           ✓ Resposta Correta (+{q.pontuacao} pts)
                                         </span>
                                       ) : isUnansweredByFraud ? (
-                                        <span className="inline-flex items-center gap-1 text-[9px] text-red-400 font-bold bg-red-500/10 py-0.5 px-2 rounded border border-red-500/20">
-                                          ✗ Sem Resposta — Antifraude (0 pts)
+                                        <span className="inline-flex items-center gap-1 text-[9px] text-red-400 font-black bg-red-500/20 py-1 px-2.5 rounded-lg border border-red-500/40">
+                                          🛑 0 pts — Bloqueado por Violação Antifraude (Interrompido)
+                                        </span>
+                                      ) : hasAnswer ? (
+                                        <span className="inline-flex items-center gap-1 text-[9px] text-red-400 font-black bg-red-500/10 py-1 px-2.5 rounded-lg border border-red-500/20">
+                                          ✗ Resposta Incorreta (0 pts)
                                         </span>
                                       ) : (
-                                        <span className="inline-flex items-center gap-1 text-[9px] text-red-400 font-bold bg-red-500/10 py-0.5 px-2 rounded border border-red-500/20">
-                                          ✗ Resposta Incorreta (0 pts)
+                                        <span className="inline-flex items-center gap-1 text-[9px] text-neutral-400 font-bold bg-neutral-800 py-1 px-2.5 rounded-lg border border-neutral-700">
+                                          ⚪ 0 pts — Questão Não Marcada / Em Branco
                                         </span>
                                       )}
                                     </div>

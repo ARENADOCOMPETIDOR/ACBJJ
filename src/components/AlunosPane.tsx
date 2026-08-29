@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Student, User, UserRole, isAdultPerson, ClassUnit } from '../types';
 import { isStrictAdmin, isStudentAssignedToProfessor, resolveTurmasForCadastro } from '../utils/authorizationUtils';
 import { getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
@@ -1287,8 +1288,8 @@ export default function AlunosPane({
       )}
 
       {/* MODAL CONFIRMAÇÃO DE EXCLUSÃO */}
-      {deleteTarget !== null && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1200] flex items-center justify-center p-4">
+      {deleteTarget !== null && createPortal(
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left space-y-4">
             <div className="flex items-center gap-2 text-red-500">
               <AlertTriangle className="w-6 h-6 shrink-0" />
@@ -1355,12 +1356,13 @@ export default function AlunosPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL RESET MANUAL DE SENHA */}
-      {resetTarget !== null && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1200] flex items-center justify-center p-4">
+      {resetTarget !== null && createPortal(
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left space-y-4">
             <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
               <div className="flex items-center gap-2 text-orange-500">
@@ -1458,7 +1460,8 @@ export default function AlunosPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL EDITAR PERFIL DO ATLETA (ADMIN ONLY) */}
@@ -1502,9 +1505,9 @@ export default function AlunosPane({
         const isPhoneEqual = Boolean(editWhatsapp && editContatoEmergenciaTelefone && editWhatsapp.replace(/\D/g, '') === editContatoEmergenciaTelefone.replace(/\D/g, ''));
         const showEmergencyError = !isMinorProvisorio && isPhoneEqual;
 
-        return (
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1200] flex items-center justify-center p-4 overflow-y-auto">
-            <div className="bg-[#141414] rounded-3xl p-6 max-w-xl w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left my-8">
+        return createPortal(
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-[#141414] rounded-3xl p-6 max-w-xl w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left my-8 max-h-[90vh] overflow-y-auto">
               <h3 className="text-base font-bold text-white mb-1 uppercase tracking-wider text-orange-500 flex items-center gap-2">
                 <Shield className="w-5.5 h-5.5 text-orange-500" />
                 Editar Ficha do Competidor
@@ -1905,12 +1908,20 @@ export default function AlunosPane({
                 </div>
               </form>
             </div>
-          </div>
+          </div>,
+          document.body
         );
       })()}
 
       {/* MODAL EDITAR PERFIL DO USUÁRIO/PROFESSOR/INSTRUTOR (ADMIN ONLY) */}
       {userToEdit !== null && (() => {
+        const isEditingAdminAccount =
+          userToEdit.tipo === 'admin' ||
+          userToEdit.email === 'admin@admin.com' ||
+          userToEdit.id === 349 ||
+          String(userToEdit.id) === '349' ||
+          userToEdit.nome.toUpperCase().includes('ADMINISTRADOR');
+
         const cleanedNewCpf = editUserCpf.trim().replace(/\D/g, '');
         const userToEditAge = (() => {
           if (!editUserDataNascimento) return 99;
@@ -1927,7 +1938,7 @@ export default function AlunosPane({
         const isUserMinorProvisorio = isUserMinor && isUserEditingWithProvisorio;
 
         let userCpfError = '';
-        if (cleanedNewCpf.length > 0 && !editUserCpf.trim().toUpperCase().startsWith('INF-')) {
+        if (!isEditingAdminAccount && cleanedNewCpf.length > 0 && !editUserCpf.trim().toUpperCase().startsWith('INF-')) {
           if (cleanedNewCpf.length < 11) {
             userCpfError = 'CPF incompleto! Digite os 11 dígitos do CPF.';
           } else if (!validarCPF(cleanedNewCpf)) {
@@ -1947,9 +1958,9 @@ export default function AlunosPane({
         );
         const showUserEmergencyError = !isUserMinorProvisorio && isUserPhoneEqual;
 
-        return (
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1200] flex items-center justify-center p-4 overflow-y-auto">
-            <div className="bg-[#141414] rounded-3xl p-6 max-w-lg w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left my-8">
+        return createPortal(
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-[#141414] rounded-3xl p-6 max-w-lg w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left my-8 max-h-[90vh] overflow-y-auto">
               <h3 className="text-base font-bold text-white mb-1 uppercase tracking-wider text-orange-500 flex items-center gap-2">
                 <Shield className="w-5.5 h-5.5 text-orange-500" />
                 Editar Cadastro ({userToEdit.tipo.toUpperCase()})
@@ -1966,11 +1977,11 @@ export default function AlunosPane({
                     return;
                   }
 
-                  if (userCpfError || showUserEmergencyError) {
+                  if ((userCpfError && !isEditingAdminAccount) || showUserEmergencyError) {
                     return;
                   }
 
-                  if (isUserMinor && !isUserEditingWithProvisorio) {
+                  if (!isEditingAdminAccount && isUserMinor && !isUserEditingWithProvisorio) {
                     if (!editUserContatoEmergenciaNome.trim() || !editUserContatoEmergenciaTelefone.trim()) {
                       alert('Para menores de idade com CPF oficial, o Contato de Emergência (Nome e Telefone) é obrigatório!');
                       return;
@@ -2013,11 +2024,16 @@ export default function AlunosPane({
                   const finalUserTurmas = selectedTurmaObjs.map((t) => t.nome);
                   const primaryUserTurma = selectedTurmaObjs[0];
 
+                  const finalCpf = isEditingAdminAccount
+                    ? (userToEdit.cpf || editUserCpf.trim() || '00000000000')
+                    : editUserCpf.trim();
+                  const finalTipo = isEditingAdminAccount ? 'admin' : editUserTipo;
+
                   if (onUpdateUsuario) {
                     onUpdateUsuario(Number(userToEdit.id), {
                       nome: finalUpperNome,
                       email: editUserEmail.trim().toLowerCase(),
-                      cpf: editUserCpf.trim(),
+                      cpf: finalCpf,
                       isCpfProvisorio: updatedUserIsProvisorio,
                       cpfProvisorioSubstituidoEm: updatedUserSubstitutedEm,
                       cpfProvisorioSubstituidoPor: updatedUserSubstitutedPor,
@@ -2025,11 +2041,11 @@ export default function AlunosPane({
                       dataNascimento: editUserDataNascimento,
                       whatsapp: editUserWhatsapp.trim(),
                       faixa: editUserFaixa,
-                      tipo: editUserTipo,
-                      turma: editUserTipo === 'aluno' ? (primaryUserTurma?.nome || editUserTurmas[0] || '') : '',
-                      turmaId: editUserTipo === 'aluno' ? (primaryUserTurma?.id ? String(primaryUserTurma.id) : (finalUserTurmaIds[0] || undefined)) : undefined,
-                      turmas: editUserTipo === 'aluno' ? finalUserTurmas : [],
-                      turmaIds: editUserTipo === 'aluno' ? finalUserTurmaIds : [],
+                      tipo: finalTipo,
+                      turma: finalTipo === 'aluno' ? (primaryUserTurma?.nome || editUserTurmas[0] || '') : '',
+                      turmaId: finalTipo === 'aluno' ? (primaryUserTurma?.id ? String(primaryUserTurma.id) : (finalUserTurmaIds[0] || undefined)) : undefined,
+                      turmas: finalTipo === 'aluno' ? finalUserTurmas : [],
+                      turmaIds: finalTipo === 'aluno' ? finalUserTurmaIds : [],
                       dataInicioTreino: editUserDataInicioTreino,
                       contatoEmergenciaNome: editUserContatoEmergenciaNome.trim().toUpperCase(),
                       contatoEmergenciaTelefone: editUserContatoEmergenciaTelefone.trim(),
@@ -2038,7 +2054,7 @@ export default function AlunosPane({
                     onUpdateAluno(userToEdit.id, {
                       nome: finalUpperNome,
                       email: editUserEmail.trim().toLowerCase(),
-                      cpf: editUserCpf.trim(),
+                      cpf: finalCpf,
                       isCpfProvisorio: updatedUserIsProvisorio,
                       cpfProvisorioSubstituidoEm: updatedUserSubstitutedEm,
                       cpfProvisorioSubstituidoPor: updatedUserSubstitutedPor,
@@ -2046,11 +2062,11 @@ export default function AlunosPane({
                       dataNascimento: editUserDataNascimento,
                       whatsapp: editUserWhatsapp.trim(),
                       faixa: editUserFaixa,
-                      tipo: editUserTipo,
-                      turma: editUserTipo === 'aluno' ? (primaryUserTurma?.nome || editUserTurmas[0] || '') : '',
-                      turmaId: editUserTipo === 'aluno' ? (primaryUserTurma?.id ? String(primaryUserTurma.id) : (finalUserTurmaIds[0] || undefined)) : undefined,
-                      turmas: editUserTipo === 'aluno' ? finalUserTurmas : [],
-                      turmaIds: editUserTipo === 'aluno' ? finalUserTurmaIds : [],
+                      tipo: finalTipo,
+                      turma: finalTipo === 'aluno' ? (primaryUserTurma?.nome || editUserTurmas[0] || '') : '',
+                      turmaId: finalTipo === 'aluno' ? (primaryUserTurma?.id ? String(primaryUserTurma.id) : (finalUserTurmaIds[0] || undefined)) : undefined,
+                      turmas: finalTipo === 'aluno' ? finalUserTurmas : [],
+                      turmaIds: finalTipo === 'aluno' ? finalUserTurmaIds : [],
                       dataInicioTreino: editUserDataInicioTreino,
                       contatoEmergenciaNome: editUserContatoEmergenciaNome.trim().toUpperCase(),
                       contatoEmergenciaTelefone: editUserContatoEmergenciaTelefone.trim(),
@@ -2084,17 +2100,28 @@ export default function AlunosPane({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">CPF</label>
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                      CPF {isEditingAdminAccount && <span className="text-orange-400 font-normal lowercase">(identificador fixo protegido)</span>}
+                    </label>
                     <input
                       type="text"
+                      disabled={isEditingAdminAccount}
                       value={editUserCpf}
-                      onChange={(e) => setEditUserCpf(maskCPF(e.target.value))}
+                      onChange={(e) => {
+                        if (!isEditingAdminAccount) {
+                          setEditUserCpf(maskCPF(e.target.value));
+                        }
+                      }}
                       placeholder="000.000.000-00"
-                      className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-medium font-mono ${
-                        userCpfError ? 'border-red-500 bg-red-500/10' : 'border-neutral-800'
+                      className={`w-full border rounded-xl py-2.5 px-3 text-xs outline-none font-medium font-mono ${
+                        isEditingAdminAccount
+                          ? 'bg-[#151515] text-neutral-400 border-neutral-800 cursor-not-allowed opacity-75'
+                          : userCpfError
+                          ? 'border-red-500 bg-red-500/10 text-white focus:border-orange-500'
+                          : 'bg-[#1a1a1a] text-white border-neutral-800 focus:border-orange-500'
                       }`}
                     />
-                    {userCpfError && (
+                    {userCpfError && !isEditingAdminAccount && (
                       <p className="text-[11px] text-red-500 font-bold mt-1 bg-red-500/10 border border-red-500/30 p-1.5 rounded-lg leading-snug">
                         {userCpfError}
                       </p>
@@ -2157,11 +2184,22 @@ export default function AlunosPane({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Perfil de Acesso</label>
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                      Perfil de Acesso {isEditingAdminAccount && <span className="text-orange-400 font-normal lowercase">(protegido)</span>}
+                    </label>
                     <select
+                      disabled={isEditingAdminAccount}
                       value={editUserTipo}
-                      onChange={(e) => setEditUserTipo(e.target.value as UserRole)}
-                      className="w-full bg-[#1a1a1a] text-white border border-orange-500/40 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-bold text-orange-400 cursor-pointer"
+                      onChange={(e) => {
+                        if (!isEditingAdminAccount) {
+                          setEditUserTipo(e.target.value as UserRole);
+                        }
+                      }}
+                      className={`w-full border rounded-xl py-2.5 px-3 text-xs outline-none font-bold ${
+                        isEditingAdminAccount
+                          ? 'bg-[#151515] text-red-400 border-neutral-800 cursor-not-allowed opacity-80'
+                          : 'bg-[#1a1a1a] text-orange-400 border-orange-500/40 focus:border-orange-500 cursor-pointer'
+                      }`}
                     >
                       <option value="aluno">Aluno / Competidor</option>
                       <option value="professor">Professor / Mestre</option>
@@ -2301,9 +2339,9 @@ export default function AlunosPane({
                   </button>
                   <button
                     type="submit"
-                    disabled={Boolean(userCpfError) || showUserEmergencyError}
+                    disabled={Boolean(userCpfError && !isEditingAdminAccount) || showUserEmergencyError}
                     className={`px-5 py-2.5 rounded-xl font-extrabold text-xs transition cursor-pointer ${
-                      userCpfError || showUserEmergencyError
+                      (userCpfError && !isEditingAdminAccount) || showUserEmergencyError
                         ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed border border-neutral-700'
                         : 'bg-orange-600 hover:bg-orange-500 text-white shadow-lg shadow-orange-600/20'
                     }`}
@@ -2313,7 +2351,8 @@ export default function AlunosPane({
                 </div>
               </form>
             </div>
-          </div>
+          </div>,
+          document.body
         );
       })()}
     </div>
