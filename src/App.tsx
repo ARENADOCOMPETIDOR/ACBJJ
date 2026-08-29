@@ -43,6 +43,7 @@ import {
   StudentDocumentItem,
   OperationalTask,
   CalendarEventItem,
+  getRandomHonorQuote,
 } from './types';
 import { sanitizeDocumentsForStorage, migrateLegacyDocuments, deleteDocumentFromServer, saveDocumentToServer } from './services/documentService';
 import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
@@ -4423,6 +4424,96 @@ export default function App() {
     }).catch((err) => console.error('Error grading exam in Cloud SQL:', err));
   };
 
+  const handleLiberarRefazerProva = (provaId: number, alunoId: number) => {
+    let examTitle = '';
+    const targetStudent = alunos.find((a) => a.id === alunoId);
+    const liberadoPorNome = usuarioLogado?.nome || 'Professor';
+
+    setProvasEnviadas((prev) =>
+      prev.map((p) => {
+        if (p.id === provaId) {
+          examTitle = p.tituloProva;
+          const existingFlag = p.refazerLiberadoFlags && p.refazerLiberadoFlags[alunoId];
+          if (existingFlag && (existingFlag.vezesLiberadas || 0) >= 1) {
+            return p;
+          }
+
+          // Clear student's answers, score, and antifraud flag for this exam
+          const updatedRespostas = { ...p.respostas };
+          delete updatedRespostas[alunoId];
+
+          const updatedNotas = { ...p.notas };
+          delete updatedNotas[alunoId];
+
+          const updatedAntifraudeFlags = { ...(p.antifraudeFlags || {}) };
+          delete updatedAntifraudeFlags[alunoId];
+
+          const updatedRefazerFlags = {
+            ...(p.refazerLiberadoFlags || {}),
+            [alunoId]: {
+              liberadoEm: new Date().toLocaleString('pt-BR'),
+              liberadoPor: liberadoPorNome,
+              vezesLiberadas: (existingFlag?.vezesLiberadas || 0) + 1,
+            },
+          };
+
+          return {
+            ...p,
+            respostas: updatedRespostas,
+            notas: updatedNotas,
+            antifraudeFlags: updatedAntifraudeFlags,
+            refazerLiberadoFlags: updatedRefazerFlags,
+          };
+        }
+        return p;
+      })
+    );
+
+    // Update aluno's grade record if applicable
+    setAlunos((currentAlunos) =>
+      currentAlunos.map((a) => {
+        if (a.id === alunoId) {
+          const otherSolvedExams = provasEnviadas.filter(
+            (p) => p.id !== provaId && (p.alunoId === 'todos' || p.alunoId === alunoId) && p.notas && p.notas[alunoId] !== undefined
+          );
+          let newMedia = 0;
+          if (otherSolvedExams.length > 0) {
+            const sum = otherSolvedExams.reduce((acc, curr) => acc + (curr.notas[alunoId] || 0), 0);
+            newMedia = parseFloat((sum / otherSolvedExams.length).toFixed(1));
+          }
+          const updatedStu = { ...a, notaAvaliacao: newMedia, mediaGeral: newMedia };
+          fetch('/api/cloudsql/students/save', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify(updatedStu),
+          }).catch((err) => console.error('Error saving student reset grade in Cloud SQL:', err));
+          return updatedStu;
+        }
+        return a;
+      })
+    );
+
+    // Send notification to the student
+    if (targetStudent) {
+      setNotificacoes((prev) => [
+        {
+          id: Date.now().toString(),
+          texto: `🔄 NOVA TENTATIVA LIBERADA: O Mestre ${liberadoPorNome} liberou uma 2ª e última oportunidade para você refazer o desafio teórico "${examTitle}" do zero!`,
+          data: new Date().toLocaleString('pt-BR'),
+          para: targetStudent.nome,
+          de: liberadoPorNome,
+        },
+        ...prev,
+      ]);
+    }
+
+    fetch('/api/cloudsql/exams/reset-attempt', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ examId: provaId, alunoId, liberadoPor: liberadoPorNome }),
+    }).catch((err) => console.info('Local reset synchronized:', err));
+  };
+
   // Admin / Professor / Instrutor: Turmas management
   const handleAddTurma = (
     nome: string,
@@ -5586,6 +5677,7 @@ export default function App() {
             onEnviarProva={handleEnviarProva}
             onRemoverProva={handleRemoverProva}
             onLancarNotaProva={handleLancarNotaProva}
+            onLiberarRefazerProva={handleLiberarRefazerProva}
           />
         );
       case 'aniversariantes':
@@ -8060,7 +8152,7 @@ export default function App() {
                     🥋 Código de Honra & Conduta no Jiu-Jitsu (Bushido)
                   </p>
                   <p className="text-[11px] text-neutral-300 italic leading-relaxed">
-                    "A verdadeira graduação reflete a integridade moral do atleta. No tatame ou na teoria, a honra é o alicerce de todo campeão."
+                    {getRandomHonorQuote()}
                   </p>
                 </div>
 

@@ -390,6 +390,13 @@ export interface SentExam {
   antifraudeFlags?: {
     [studentId: number]: boolean | { dataHora?: string; motivo?: string };
   };
+  refazerLiberadoFlags?: {
+    [studentId: number]: {
+      liberadoEm: string;
+      liberadoPor?: string;
+      vezesLiberadas: number;
+    };
+  };
 }
 
 export interface NewsItem {
@@ -1472,6 +1479,26 @@ export interface RewardRedemptionItem {
   createdAt?: string;
   updatedAt?: string;
 }
+
+export const CODIGO_HONRA_JIUJITSU_FRASES = [
+  '"A verdadeira graduação reflete a integridade moral do atleta. No tatame ou na teoria, a honra é o alicerce de todo campeão."',
+  '"O Jiu-Jitsu é uma arte de constante aperfeiçoamento pessoal. Vencer sem retidão e lealdade é a maior de todas as derrotas." — Grande Mestre Carlos Gracie',
+  '"A faixa preta é apenas a faixa branca que nunca desistiu e nunca traiu seus princípios de conduta." — Grande Mestre Hélio Gracie',
+  '"O tatame é o espelho da vida: o que você planta em disciplina, dedicação e honestidade, colhe em respeito e honra."',
+  '"Um guerreiro de verdade não busca atalhos. O valor supremo da sua jornada está na retidão do seu caminho."',
+  '"Honra, integridade e lealdade: os golpes mais nobres do Jiu-Jitsu são forjados primeiro no caráter."',
+  '"Quem tenta burlar as regras engana apenas a si mesmo. O tempo nos tatames sempre revela quem realmente somos."',
+  '"A técnica você desenvolve com o treino diário, mas a honra e o respeito vêm da sua postura e fidelidade às regras."',
+  '"A integridade não é negociável. Respeite as regras, honre o seu mestre, seus irmãos de treino e a si mesmo."',
+  '"No Jiu-Jitsu não existe vitória sem honra. O verdadeiro campeão é moldado pela verdade cristalina de suas ações."'
+];
+
+export function getRandomHonorQuote(): string {
+  const index = Math.floor(Math.random() * CODIGO_HONRA_JIUJITSU_FRASES.length);
+  return CODIGO_HONRA_JIUJITSU_FRASES[index];
+}
+
+
 
 
 

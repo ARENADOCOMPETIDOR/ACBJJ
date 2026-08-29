@@ -45,6 +45,7 @@ interface ProvasEAvaliacoesModuleProps {
   onEnviarProva?: (novaProva: SentExam) => void;
   onRemoverProva?: (id: number) => void;
   onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => void;
+  onLiberarRefazerProva?: (provaId: number, alunoId: number) => void;
 }
 
 export default function ProvasEAvaliacoesModule({
@@ -58,6 +59,7 @@ export default function ProvasEAvaliacoesModule({
   onEnviarProva,
   onRemoverProva,
   onLancarNotaProva,
+  onLiberarRefazerProva,
 }: ProvasEAvaliacoesModuleProps) {
   // Filter EXCLUSIVELY approved students (REGRA 3 & REGRA 5)
   const approvedAlunos = useMemo(() => {
@@ -392,6 +394,7 @@ export default function ProvasEAvaliacoesModule({
           onEnviarProva={onEnviarProva!}
           onRemoverProva={onRemoverProva!}
           onLancarNotaProva={onLancarNotaProva}
+          onLiberarRefazerProva={onLiberarRefazerProva}
           activeCycle={activeCycle}
           currentUser={currentUser}
         />

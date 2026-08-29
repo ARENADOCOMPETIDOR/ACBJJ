@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno } from '../types';
-import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, XCircle, Menu, X, Shield, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap } from 'lucide-react';
+import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote } from '../types';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, XCircle, Menu, X, Shield, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
 import VideosPane from './VideosPane';
@@ -1195,6 +1195,7 @@ export default function AlunoArea({
     totalCount: number;
     timestamp: string;
     professorNome?: string;
+    honorQuote?: string;
   } | null>(null);
 
   const studentAnswersRef = React.useRef(studentAnswers);
@@ -1225,6 +1226,7 @@ export default function AlunoArea({
           totalCount: currentExam.questoes.length,
           timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
           professorNome: currentStudent?.professorResponsavelNome || 'Mestre Responsável',
+          honorQuote: getRandomHonorQuote(),
         });
       }
     };
@@ -2662,17 +2664,26 @@ export default function AlunoArea({
                       personalExams.map((p) => {
                         const solved = p.respostas && p.respostas[currentStudent.id] !== undefined;
                         const score = p.notas && p.notas[currentStudent.id] !== undefined ? p.notas[currentStudent.id] : null;
+                        const retakeInfo = p.refazerLiberadoFlags && p.refazerLiberadoFlags[currentStudent.id];
+                        const isRetake = Boolean(retakeInfo && retakeInfo.vezesLiberadas >= 1);
 
                         return (
                           <div
                             key={p.id}
                             className={`p-5 rounded-2xl border bg-neutral-950/40 text-left space-y-3 relative ${
-                              solved ? 'border-neutral-850' : 'border-orange-500/20'
+                              solved ? 'border-neutral-850' : isRetake ? 'border-orange-500/50 bg-orange-500/5' : 'border-orange-500/20'
                             }`}
                           >
-                            <span className="text-[9px] font-extrabold uppercase tracking-widest bg-neutral-900 text-neutral-400 py-1 px-2.5 rounded-md">
-                              {p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}
-                            </span>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="text-[9px] font-extrabold uppercase tracking-widest bg-neutral-900 text-neutral-400 py-1 px-2.5 rounded-md">
+                                {p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}
+                              </span>
+                              {!solved && isRetake && (
+                                <span className="text-[9px] font-black uppercase tracking-wider bg-orange-500/20 text-orange-400 py-0.5 px-2 rounded-md border border-orange-500/40 flex items-center gap-1 animate-pulse">
+                                  <RotateCcw className="w-3 h-3" /> 2ª Tentativa Liberada
+                                </span>
+                              )}
+                            </div>
 
                             <h4 className="font-bold text-white text-sm pt-1">{p.tituloProva}</h4>
 
@@ -2694,14 +2705,20 @@ export default function AlunoArea({
                                   🎯 Sua Nota: <span className="text-white text-sm font-black">{score} / {p.pontuacaoTotal}</span> pontos
                                 </p>
                               )}
+                              {!solved && isRetake && (
+                                <p className="text-[11px] text-orange-300/90 font-medium">
+                                  O Mestre liberou uma nova oportunidade para você refazer o desafio do zero.
+                                </p>
+                              )}
                             </div>
 
                             {!solved ? (
                               <button
                                 onClick={() => handleStartExam(p)}
-                                className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2 px-4 rounded-xl shadow-md cursor-pointer transition mt-2"
+                                className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2 px-4 rounded-xl shadow-md cursor-pointer transition mt-2 flex items-center justify-center gap-1.5"
                               >
-                                Responder Desafio
+                                {isRetake && <RotateCcw className="w-3.5 h-3.5" />}
+                                <span>{isRetake ? 'Refazer Desafio do Zero' : 'Responder Desafio'}</span>
                               </button>
                             ) : (
                               <div className="pt-2 border-t border-neutral-900/60 mt-3 text-[10px] text-neutral-500">
@@ -4191,7 +4208,7 @@ export default function AlunoArea({
                 🥋 Código de Honra & Conduta no Jiu-Jitsu (Bushido)
               </p>
               <p className="text-[11px] text-neutral-300 italic leading-relaxed">
-                "A verdadeira graduação reflete a integridade moral do atleta. No tatame ou na teoria, a honra é o alicerce de todo campeão."
+                {fraudAlertData.honorQuote || getRandomHonorQuote()}
               </p>
             </div>
 

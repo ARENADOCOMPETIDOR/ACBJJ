@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Student, SentExam, ExamQuestion, User } from '../types';
 import { canAccessProvasTeoricas } from '../utils/authorizationUtils';
-import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert } from 'lucide-react';
+import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert, RotateCcw, Lock, AlertCircle, Info } from 'lucide-react';
 
 interface ProvasPaneProps {
   alunos: Student[];
@@ -9,6 +10,7 @@ interface ProvasPaneProps {
   onEnviarProva: (novaProva: SentExam) => void;
   onRemoverProva: (id: number) => void;
   onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => void;
+  onLiberarRefazerProva?: (provaId: number, alunoId: number) => void;
   activeCycle?: { id: string; nome: string };
   currentUser?: User;
 }
@@ -19,6 +21,7 @@ export default function ProvasPane({
   onEnviarProva,
   onRemoverProva,
   onLancarNotaProva,
+  onLiberarRefazerProva,
   activeCycle,
   currentUser,
 }: ProvasPaneProps) {
@@ -51,6 +54,12 @@ export default function ProvasPane({
   // Deleting exam confirmation modal state
   const [examToDelete, setExamToDelete] = useState<SentExam | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState<string>('');
+
+  // Retake exam confirmation modal state
+  const [examToRetakeModal, setExamToRetakeModal] = useState<{
+    exam: SentExam;
+    student: Student;
+  } | null>(null);
 
   const handleConfirmDeleteExam = () => {
     if (!examToDelete) return;
@@ -573,16 +582,68 @@ export default function ProvasPane({
                               )}
 
                               {hasAnswered ? (
-                                <button
-                                  onClick={() => setSelectedExamIdForChecklist(p.id)}
-                                  className="w-full text-center bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-neutral-300 font-bold text-[10px] py-1.5 rounded-lg transition"
-                                >
-                                  {selectedExamIdForChecklist === p.id ? 'Visualizando Respostas 👁️' : 'Ver Respostas do Atleta 🔍'}
-                                </button>
-                              ) : (
-                                <div className="text-center py-2 text-[10px] text-neutral-500 italic">
-                                  Atleta ainda não iniciou este desafio.
+                                <div className="space-y-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedExamIdForChecklist(p.id)}
+                                    className="w-full text-center bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-neutral-300 font-bold text-[10px] py-1.5 rounded-lg transition cursor-pointer"
+                                  >
+                                    {selectedExamIdForChecklist === p.id ? 'Visualizando Respostas 👁️' : 'Ver Respostas do Atleta 🔍'}
+                                  </button>
+
+                                  {(() => {
+                                    const retakeInfo = p.refazerLiberadoFlags && p.refazerLiberadoFlags[student.id];
+                                    const isRetakeUsed = Boolean(retakeInfo && retakeInfo.vezesLiberadas >= 1);
+
+                                    if (!isRetakeUsed) {
+                                      return (
+                                        <button
+                                          type="button"
+                                          onClick={() => setExamToRetakeModal({ exam: p, student })}
+                                          className="w-full text-center bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/30 hover:border-orange-500/50 text-orange-400 font-bold text-[10px] py-1.5 px-2 rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                                          title="Permitir que o aluno refaça esta prova do zero (uso único)."
+                                        >
+                                          <RotateCcw className="w-3 h-3 text-orange-400" />
+                                          <span>Liberar Refazer Prova (Tentativa Única)</span>
+                                        </button>
+                                      );
+                                    }
+
+                                    return (
+                                      <div
+                                        className="w-full text-center bg-neutral-900/90 border border-neutral-800 text-neutral-400 font-bold text-[9.5px] py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 select-none"
+                                        title={`Liberado em ${retakeInfo.liberadoEm || ''} por ${retakeInfo.liberadoPor || 'Professor'}. Limite de 1 liberação atingido.`}
+                                      >
+                                        <Lock className="w-3 h-3 text-neutral-500 shrink-0" />
+                                        <span>Tentativa Extra Já Utilizada (1/1)</span>
+                                      </div>
+                                    );
+                                  })()}
                                 </div>
+                              ) : (
+                                (() => {
+                                  const retakeInfo = p.refazerLiberadoFlags && p.refazerLiberadoFlags[student.id];
+                                  const isRetakeUsed = Boolean(retakeInfo && retakeInfo.vezesLiberadas >= 1);
+
+                                  if (isRetakeUsed) {
+                                    return (
+                                      <div className="bg-orange-500/10 border border-orange-500/30 rounded-xl p-2.5 text-center space-y-1">
+                                        <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-orange-400 bg-orange-500/20 px-2 py-0.5 rounded border border-orange-500/30">
+                                          <RotateCcw className="w-2.5 h-2.5" /> 2ª Tentativa Liberada
+                                        </span>
+                                        <p className="text-[10px] text-neutral-300">
+                                          Prova zerada e liberada para o atleta refazer na Área do Aluno.
+                                        </p>
+                                      </div>
+                                    );
+                                  }
+
+                                  return (
+                                    <div className="text-center py-2 text-[10px] text-neutral-500 italic">
+                                      Atleta ainda não iniciou este desafio.
+                                    </div>
+                                  );
+                                })()
                               )}
                             </div>
                           );
@@ -638,6 +699,54 @@ export default function ProvasPane({
                               </div>
                             </div>
                           )}
+
+                          {/* Bloco de Gestão de Tentativas / Refazer Prova */}
+                          {(() => {
+                            const retakeInfo = exam.refazerLiberadoFlags && exam.refazerLiberadoFlags[student.id];
+                            const isRetakeUsed = Boolean(retakeInfo && retakeInfo.vezesLiberadas >= 1);
+
+                            return (
+                              <div className="p-3.5 bg-neutral-900/80 rounded-xl border border-neutral-800 flex items-center justify-between flex-wrap gap-3">
+                                <div className="text-left space-y-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[11px] font-black text-white uppercase tracking-wider">
+                                      Concessão de Nova Tentativa:
+                                    </span>
+                                    {isRetakeUsed ? (
+                                      <span className="text-[9px] font-black uppercase tracking-wider bg-neutral-800 text-neutral-400 px-2 py-0.5 rounded border border-neutral-700">
+                                        Tentativa Extra Concedida (1/1)
+                                      </span>
+                                    ) : (
+                                      <span className="text-[9px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-400 px-2 py-0.5 rounded border border-emerald-500/30">
+                                        1 Concessão Disponível
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[10.5px] text-neutral-400 leading-snug">
+                                    {isRetakeUsed
+                                      ? `Liberado em ${retakeInfo.liberadoEm || ''} por ${retakeInfo.liberadoPor || 'Professor'}. O limite de 1 liberação por aluno já foi atingido.`
+                                      : 'Permite zerar as respostas e notas anteriores deste aluno para que ele refaça o teste do zero na Área do Aluno (Uso Único).'}
+                                  </p>
+                                </div>
+
+                                {!isRetakeUsed ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExamToRetakeModal({ exam, student })}
+                                    className="bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-black text-[10.5px] uppercase tracking-wider py-2 px-3.5 rounded-lg shadow-md shadow-orange-500/20 transition flex items-center gap-2 cursor-pointer shrink-0"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    <span>Liberar Refazer Prova (1/1)</span>
+                                  </button>
+                                ) : (
+                                  <div className="bg-neutral-950 border border-neutral-800 text-neutral-500 font-bold text-[10px] py-1.5 px-3 rounded-lg flex items-center gap-1.5 select-none shrink-0">
+                                    <Lock className="w-3.5 h-3.5 text-neutral-600" />
+                                    <span>Tentativa Já Utilizada</span>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1">
                             {exam.questoes.map((q, qidx) => {
@@ -901,6 +1010,90 @@ export default function ProvasPane({
           </div>
         </div>
       )}
+
+      {/* MODAL DE CONFIRMAÇÃO PARA LIBERAR REFAZER PROVA (TENTATIVA ÚNICA) */}
+      {examToRetakeModal &&
+        createPortal(
+          <div className="fixed inset-0 z-[999999] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in select-none">
+            <div className="bg-[#141414] border border-orange-500/40 rounded-3xl w-full max-w-lg p-6 space-y-5 shadow-2xl text-left animate-scale-up">
+              <div className="flex items-center gap-3.5 border-b border-neutral-800 pb-4">
+                <div className="p-3 bg-orange-500/10 border border-orange-500/30 text-orange-400 rounded-2xl shrink-0">
+                  <RotateCcw className="w-6 h-6" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-widest text-orange-500 block">
+                    Concessão Excepcional de Desafio
+                  </span>
+                  <h3 className="text-base font-extrabold text-white uppercase tracking-wider">
+                    Liberar Refazer Prova (Tentativa Única)
+                  </h3>
+                </div>
+              </div>
+
+              <div className="p-4 bg-neutral-900/80 rounded-2xl border border-neutral-800 space-y-2.5">
+                <div className="flex items-center justify-between text-xs border-b border-neutral-800/80 pb-2">
+                  <span className="text-neutral-400 font-medium">Atleta Selecionado:</span>
+                  <span className="text-white font-bold">{examToRetakeModal.student.nome}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs border-b border-neutral-800/80 pb-2">
+                  <span className="text-neutral-400 font-medium">Prova / Desafio Teórico:</span>
+                  <span className="text-orange-400 font-bold">{examToRetakeModal.exam.tituloProva}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-neutral-400 font-medium">Formato / Questões:</span>
+                  <span className="text-neutral-300 font-semibold">
+                    {examToRetakeModal.exam.tipo === 'objetiva' ? 'Objetiva' : 'Discursiva'} • {examToRetakeModal.exam.questoes.length} questões ({examToRetakeModal.exam.pontuacaoTotal} pts)
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-2.5 text-xs text-amber-200">
+                <div className="flex items-center gap-2 font-black text-amber-400 uppercase tracking-wider text-[11px]">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                  Regras e Consequências Desta Liberação:
+                </div>
+                <ul className="space-y-2 text-[11.5px] text-neutral-300 list-disc pl-4 leading-relaxed">
+                  <li>
+                    <strong className="text-white">Uso Estritamente Único:</strong> Esta funcionalidade só pode ser ativada <span className="text-amber-400 font-bold">1 única vez por aluno</span> nesta prova específica.
+                  </li>
+                  <li>
+                    <strong className="text-white">Reinício Total:</strong> Todas as respostas gravadas anteriormente, notas e eventuais interrupções antifraude serão limpos. A prova voltará ao início (status pendente) para o atleta realizar do zero.
+                  </li>
+                  <li>
+                    <strong className="text-white">Bloqueio Permanente:</strong> Após a confirmação, o botão de refazer será travado para este aluno com aviso de tentativa já utilizada.
+                  </li>
+                </ul>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-850">
+                <button
+                  type="button"
+                  onClick={() => setExamToRetakeModal(null)}
+                  className="flex-1 py-3 px-4 rounded-xl border border-neutral-800 text-neutral-400 hover:text-white hover:bg-neutral-800 text-xs font-extrabold uppercase tracking-wider transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLiberarRefazerProva?.(examToRetakeModal.exam.id, examToRetakeModal.student.id);
+                    if (selectedExamIdForChecklist === examToRetakeModal.exam.id) {
+                      setSelectedExamIdForChecklist(null);
+                    }
+                    const stuName = examToRetakeModal.student.nome;
+                    setExamToRetakeModal(null);
+                    alert(`✅ Prova liberada com sucesso! O atleta ${stuName} já pode refazer o desafio do zero na Área do Aluno.`);
+                  }}
+                  className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white text-xs font-black uppercase tracking-wider transition shadow-lg shadow-orange-500/20 cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Confirmar e Liberar (1/1)</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
