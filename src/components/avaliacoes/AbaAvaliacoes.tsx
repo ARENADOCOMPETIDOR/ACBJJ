@@ -19,6 +19,7 @@ import {
   isInstructor,
   isStudentAssignedToProfessor,
 } from '../../utils/authorizationUtils';
+import { getStudentAssignedTurmas } from '../../utils/operationalEligibility';
 import EvaluationModal from './EvaluationModal';
 import {
   User,
@@ -149,11 +150,13 @@ export default function AbaAvaliacoes({
       // Filter by Turma
       if (selectedTurma !== 'todas') {
         const selLower = selectedTurma.toLowerCase();
+        const assigned = getStudentAssignedTurmas(student, null, turmas);
+        const matchesAssigned = assigned.turmas.some((t) => t.nome.toLowerCase() === selLower || String(t.id) === selectedTurma);
         const matchesMulti = Array.isArray(student.turmaIds) && student.turmaIds.includes(selectedTurma);
         const matchesName = Array.isArray(student.turmas) && student.turmas.some((t) => t.toLowerCase() === selLower);
         const matchesLegacy = ((student as any).turma || '').toLowerCase().includes(selLower);
         const matchesResp = (student.professorResponsavelNome || '').toLowerCase().includes(selLower);
-        if (!matchesMulti && !matchesName && !matchesLegacy && !matchesResp) {
+        if (!matchesAssigned && !matchesMulti && !matchesName && !matchesLegacy && !matchesResp) {
           return false;
         }
       }
@@ -178,24 +181,33 @@ export default function AbaAvaliacoes({
 
       return true;
     });
-  }, [scopedAlunos, recordMap, selectedTurma, selectedStatus, searchTerm, checkinsConfirmados, settings]);
+  }, [scopedAlunos, recordMap, selectedTurma, selectedStatus, searchTerm, checkinsConfirmados, settings, turmas]);
 
-  // Grouped Students by Turma for Geral Mode
+  // Grouped Students by Turma for Geral Mode & Turma Mode
   const groupedByTurma: Record<string, Student[]> = useMemo(() => {
     const groups: Record<string, Student[]> = {};
     filteredAlunos.forEach((a) => {
-      const studentTurmas: string[] = [];
-      if (Array.isArray(a.turmas) && a.turmas.length > 0) {
-        a.turmas.forEach((tn) => { if (tn) studentTurmas.push(tn.trim()); });
+      const assigned = getStudentAssignedTurmas(a, null, turmas);
+      let studentTurmas: string[] = [];
+
+      if (assigned.turmas.length > 0) {
+        studentTurmas = assigned.turmas.map((t) => t.nome.trim());
+      } else if (assigned.turmaNames.length > 0) {
+        studentTurmas = assigned.turmaNames.filter((n) => !/^\d+$/.test(n)).map((n) => n.trim());
       }
-      if (studentTurmas.length === 0 && a.turma) {
-        studentTurmas.push(a.turma.trim());
-      }
+
       if (studentTurmas.length === 0) {
-        studentTurmas.push(a.professorResponsavelNome || 'Turma Principal');
+        if (a.turma && !/^\d+$/.test(String(a.turma).trim())) {
+          studentTurmas.push(a.turma.trim());
+        } else if (a.professorResponsavelNome) {
+          studentTurmas.push(a.professorResponsavelNome.trim());
+        } else {
+          studentTurmas.push('Turma Principal');
+        }
       }
 
       studentTurmas.forEach((turmaName) => {
+        if (!turmaName || /^\d+$/.test(turmaName)) return;
         if (!groups[turmaName]) groups[turmaName] = [];
         if (!groups[turmaName].some((st) => st.id === a.id)) {
           groups[turmaName].push(a);
@@ -203,7 +215,7 @@ export default function AbaAvaliacoes({
       });
     });
     return groups;
-  }, [filteredAlunos]);
+  }, [filteredAlunos, turmas]);
 
   // Next Student in Queue for Fast Navigation Modal
   const findNextStudent = (currentStudentId: number): Student | null => {

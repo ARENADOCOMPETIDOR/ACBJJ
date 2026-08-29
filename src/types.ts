@@ -387,6 +387,9 @@ export interface SentExam {
   notas: {
     [studentId: number]: number; // graded point value
   };
+  antifraudeFlags?: {
+    [studentId: number]: boolean | { dataHora?: string; motivo?: string };
+  };
 }
 
 export interface NewsItem {

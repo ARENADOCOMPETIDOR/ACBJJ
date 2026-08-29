@@ -7058,7 +7058,7 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
 
 router.post('/exams/submit', async (req: Request, res: Response) => {
   try {
-    const { examId, alunoId, respostas } = req.body;
+    const { examId, alunoId, respostas, isAntifraude } = req.body;
     if (!examId || !alunoId || !respostas) {
       return res.status(400).json({ error: 'examId, alunoId, and respostas are required' });
     }
@@ -7074,6 +7074,11 @@ router.post('/exams/submit', async (req: Request, res: Response) => {
     const updatedRespostas = {
       ...(rawExam.respostas || {}),
       [alunoId]: respostas,
+    };
+
+    const updatedAntifraudeFlags = {
+      ...(rawExam.antifraudeFlags || {}),
+      ...(isAntifraude ? { [alunoId]: true } : {}),
     };
 
     const updatedNotas = { ...(rawExam.notas || {}) };
@@ -7095,6 +7100,7 @@ router.post('/exams/submit', async (req: Request, res: Response) => {
       ...rawExam,
       respostas: updatedRespostas,
       notas: updatedNotas,
+      antifraudeFlags: updatedAntifraudeFlags,
     };
 
     await db.update(schema.provasEnviadas)

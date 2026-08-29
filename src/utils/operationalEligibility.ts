@@ -450,16 +450,27 @@ export function getStudentAssignedTurmas(
     if (typeof val === 'string' || typeof val === 'number') {
       const str = String(val).trim();
       if (!str) return;
-      // If it looks like an ID or digits
-      turmaIdsSet.add(str);
-      turmaNamesSet.add(str);
+      // Se for apenas dígitos / timestamp (ex: 1787272873300), trata como ID e NÃO como nome de turma
+      if (/^\d+$/.test(str)) {
+        turmaIdsSet.add(str);
+      } else {
+        turmaNamesSet.add(str);
+      }
     } else if (Array.isArray(val)) {
       val.forEach((item) => collectTurmaItem(item));
     } else if (typeof val === 'object') {
       if (val.id) turmaIdsSet.add(String(val.id).trim());
       if (val.turmaId) turmaIdsSet.add(String(val.turmaId).trim());
-      if (val.nome) turmaNamesSet.add(String(val.nome).trim());
-      if (val.turma) turmaNamesSet.add(String(val.turma).trim());
+      if (val.nome) {
+        const nStr = String(val.nome).trim();
+        if (/^\d+$/.test(nStr)) turmaIdsSet.add(nStr);
+        else turmaNamesSet.add(nStr);
+      }
+      if (val.turma) {
+        const tStr = String(val.turma).trim();
+        if (/^\d+$/.test(tStr)) turmaIdsSet.add(tStr);
+        else turmaNamesSet.add(tStr);
+      }
     }
   };
 
@@ -536,9 +547,13 @@ export function getStudentAssignedTurmas(
     }
   });
 
-  const finalTurmaIds = Array.from(turmaIdsSet);
-  const finalTurmaNames = Array.from(turmaNamesSet);
   const finalTurmas = Array.from(matchedTurmasMap.values());
+  const finalTurmaIds = finalTurmas.length > 0
+    ? finalTurmas.map((t) => String(t.id))
+    : Array.from(turmaIdsSet);
+  const finalTurmaNames = finalTurmas.length > 0
+    ? finalTurmas.map((t) => t.nome)
+    : Array.from(turmaNamesSet).filter((n) => !/^\d+$/.test(n));
 
   return {
     turmaIds: finalTurmaIds,
@@ -630,7 +645,12 @@ export function buildOperationalStudentView(
       turmaIdsSet.add(String(tIdVal).trim());
     }
     if (tNomeVal !== undefined && tNomeVal !== null && String(tNomeVal).trim() !== '') {
-      turmaNamesSet.add(String(tNomeVal).trim());
+      const trimmed = String(tNomeVal).trim();
+      if (/^\d+$/.test(trimmed)) {
+        turmaIdsSet.add(trimmed);
+      } else {
+        turmaNamesSet.add(trimmed);
+      }
     }
   };
 
@@ -644,21 +664,46 @@ export function buildOperationalStudentView(
   if (student?.turma && !student.turmaId) collectTurma(undefined, student.turma);
   if (user?.turma && !user.turmaId) collectTurma(undefined, user.turma);
 
-  // Se tivermos a lista de turmas completas, mapeia nomes ↔ IDs
+  // Se tivermos a lista de turmas completas, mapeia nomes ↔ IDs e filtra orfãs/inexistentes
   if (turmasList && turmasList.length > 0) {
+    const validTurmaNames = new Set<string>();
+    const validTurmaIds = new Set<string>();
+
     turmasList.forEach((t) => {
       const tIdStr = String(t.id);
-      if (turmaIdsSet.has(tIdStr)) {
-        if (t.nome) turmaNamesSet.add(t.nome);
-      } else if (t.nome && (turmaNamesSet.has(t.nome) || turmaNamesSet.has(t.nome.toUpperCase()))) {
-        turmaIdsSet.add(tIdStr);
+      const isIdMatched = turmaIdsSet.has(tIdStr);
+      const isNameMatched = t.nome && (turmaNamesSet.has(t.nome) || turmaNamesSet.has(t.nome.toUpperCase()) || Array.from(turmaNamesSet).some((n) => normalizeText(n) === normalizeText(t.nome)));
+
+      if (isIdMatched || isNameMatched) {
+        validTurmaIds.add(tIdStr);
+        if (t.nome) validTurmaNames.add(t.nome);
       }
     });
+
+    if (validTurmaIds.size > 0 || validTurmaNames.size > 0) {
+      turmaIdsSet.clear();
+      turmaNamesSet.clear();
+      validTurmaIds.forEach((id) => turmaIdsSet.add(id));
+      validTurmaNames.forEach((n) => turmaNamesSet.add(n));
+    } else {
+      // Remove any purely numeric string from turmaNamesSet
+      Array.from(turmaNamesSet).forEach((n) => {
+        if (/^\d+$/.test(n)) {
+          turmaNamesSet.delete(n);
+        }
+      });
+    }
   }
 
   const finalTurmaIds = Array.from(turmaIdsSet);
-  const finalTurmaNames = Array.from(turmaNamesSet);
-  const primaryTurmaName = finalTurmaNames[0] || student?.turma || user?.turma || '';
+  const finalTurmaNames = Array.from(turmaNamesSet).filter((n) => !/^\d+$/.test(n));
+  let primaryTurmaName = finalTurmaNames[0] || '';
+  if (!primaryTurmaName && student?.turma && !/^\d+$/.test(String(student.turma).trim())) {
+    primaryTurmaName = String(student.turma).trim();
+  }
+  if (!primaryTurmaName && user?.turma && !/^\d+$/.test(String(user.turma).trim())) {
+    primaryTurmaName = String(user.turma).trim();
+  }
   const primaryTurmaId = finalTurmaIds[0] || (student?.turmaId ? String(student.turmaId) : (user?.turmaId ? String(user.turmaId) : ''));
 
   // 6. Dados Esportivos / Técnicos

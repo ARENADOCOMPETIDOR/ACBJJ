@@ -158,36 +158,35 @@ export default function AlunosPane({
     const userInitialTurmaIds: string[] = [];
     const userInitialTurmas: string[] = [];
 
+    const addTurmaVal = (val: any) => {
+      if (!val) return;
+      const str = String(val).trim();
+      if (!str) return;
+      if (/^\d+$/.test(str)) {
+        if (!userInitialTurmaIds.includes(str)) userInitialTurmaIds.push(str);
+      } else {
+        if (!userInitialTurmas.includes(str)) userInitialTurmas.push(str);
+      }
+    };
+
     if (Array.isArray((user as any).turmaIds)) {
-      (user as any).turmaIds.forEach((t: any) => userInitialTurmaIds.push(String(t)));
+      (user as any).turmaIds.forEach((t: any) => addTurmaVal(t));
     }
     if (Array.isArray((user as any).turmas)) {
-      (user as any).turmas.forEach((t: any) => userInitialTurmas.push(String(t)));
+      (user as any).turmas.forEach((t: any) => addTurmaVal(t));
     }
     if (matchedStudent) {
       if (Array.isArray((matchedStudent as any).turmaIds)) {
-        (matchedStudent as any).turmaIds.forEach((t: any) => {
-          if (!userInitialTurmaIds.includes(String(t))) userInitialTurmaIds.push(String(t));
-        });
+        (matchedStudent as any).turmaIds.forEach((t: any) => addTurmaVal(t));
       }
       if (Array.isArray((matchedStudent as any).turmas)) {
-        (matchedStudent as any).turmas.forEach((t: any) => {
-          if (!userInitialTurmas.includes(String(t))) userInitialTurmas.push(String(t));
-        });
+        (matchedStudent as any).turmas.forEach((t: any) => addTurmaVal(t));
       }
+      if ((matchedStudent as any).turmaId) addTurmaVal((matchedStudent as any).turmaId);
+      if (matchedStudent.turma) addTurmaVal(matchedStudent.turma);
     }
-    if ((user as any).turmaId && !userInitialTurmaIds.includes(String((user as any).turmaId))) {
-      userInitialTurmaIds.push(String((user as any).turmaId));
-    }
-    if ((user as any).turma && !userInitialTurmas.includes(String((user as any).turma))) {
-      userInitialTurmas.push(String((user as any).turma));
-    }
-    if (matchedStudent?.turma && !userInitialTurmas.includes(matchedStudent.turma)) {
-      userInitialTurmas.push(matchedStudent.turma);
-    }
-    if ((matchedStudent as any)?.turmaId && !userInitialTurmaIds.includes(String((matchedStudent as any).turmaId))) {
-      userInitialTurmaIds.push(String((matchedStudent as any).turmaId));
-    }
+    if ((user as any).turmaId) addTurmaVal((user as any).turmaId);
+    if ((user as any).turma) addTurmaVal((user as any).turma);
 
     setEditUserTurma(matchedStudent?.turma || (user as any).turma || userInitialTurmas[0] || '');
     setEditUserTurmaId((matchedStudent as any)?.turmaId || (user as any).turmaId || userInitialTurmaIds[0] || '');
@@ -216,36 +215,35 @@ export default function AlunosPane({
     const initTurmaIds: string[] = [];
     const initTurmas: string[] = [];
 
+    const addStudentTurmaVal = (val: any) => {
+      if (!val) return;
+      const str = String(val).trim();
+      if (!str) return;
+      if (/^\d+$/.test(str)) {
+        if (!initTurmaIds.includes(str)) initTurmaIds.push(str);
+      } else {
+        if (!initTurmas.includes(str)) initTurmas.push(str);
+      }
+    };
+
     if (Array.isArray(aluno.turmaIds)) {
-      aluno.turmaIds.forEach((t) => initTurmaIds.push(String(t)));
+      aluno.turmaIds.forEach((t) => addStudentTurmaVal(t));
     }
     if (Array.isArray(aluno.turmas)) {
-      aluno.turmas.forEach((t) => initTurmas.push(String(t)));
+      aluno.turmas.forEach((t) => addStudentTurmaVal(t));
     }
     if (matchedUser) {
       if (Array.isArray((matchedUser as any).turmaIds)) {
-        (matchedUser as any).turmaIds.forEach((t: any) => {
-          if (!initTurmaIds.includes(String(t))) initTurmaIds.push(String(t));
-        });
+        (matchedUser as any).turmaIds.forEach((t: any) => addStudentTurmaVal(t));
       }
       if (Array.isArray((matchedUser as any).turmas)) {
-        (matchedUser as any).turmas.forEach((t: any) => {
-          if (!initTurmas.includes(String(t))) initTurmas.push(String(t));
-        });
+        (matchedUser as any).turmas.forEach((t: any) => addStudentTurmaVal(t));
       }
+      if ((matchedUser as any)?.turmaId) addStudentTurmaVal((matchedUser as any).turmaId);
+      if ((matchedUser as any)?.turma) addStudentTurmaVal((matchedUser as any).turma);
     }
-    if ((aluno as any).turmaId && !initTurmaIds.includes(String((aluno as any).turmaId))) {
-      initTurmaIds.push(String((aluno as any).turmaId));
-    }
-    if (aluno.turma && !initTurmas.includes(aluno.turma)) {
-      initTurmas.push(aluno.turma);
-    }
-    if ((matchedUser as any)?.turmaId && !initTurmaIds.includes(String((matchedUser as any).turmaId))) {
-      initTurmaIds.push(String((matchedUser as any).turmaId));
-    }
-    if ((matchedUser as any)?.turma && !initTurmas.includes(String((matchedUser as any).turma))) {
-      initTurmas.push(String((matchedUser as any).turma));
-    }
+    if ((aluno as any).turmaId) addStudentTurmaVal((aluno as any).turmaId);
+    if (aluno.turma) addStudentTurmaVal(aluno.turma);
 
     let initialProfId: number | '' = aluno.professorResponsavelId ? Number(aluno.professorResponsavelId) : '';
     let initialProfNome = aluno.professorResponsavelNome || '';

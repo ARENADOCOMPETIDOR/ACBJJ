@@ -11,6 +11,7 @@ import {
   calculateStudentAttendance,
   formatGrade,
 } from './evaluationUtils';
+import { getStudentAssignedTurmas } from '../../utils/operationalEligibility';
 import {
   Users,
   CheckCircle2,
@@ -92,7 +93,24 @@ export default function AbaDashboard({
     >();
 
     alunos.forEach((a) => {
-      const turmaName = ((a as any).turma || a.professorResponsavelNome || 'Turma Principal').trim();
+      const assigned = getStudentAssignedTurmas(a, null, turmas);
+      let turmaName = '';
+      if (assigned.turmas.length > 0) {
+        turmaName = assigned.turmas[0].nome.trim();
+      } else if (assigned.turmaNames.length > 0) {
+        turmaName = assigned.turmaNames.filter((n) => !/^\d+$/.test(n))[0] || '';
+      }
+
+      if (!turmaName) {
+        if (a.turma && !/^\d+$/.test(String(a.turma).trim())) {
+          turmaName = a.turma.trim();
+        } else if (a.professorResponsavelNome) {
+          turmaName = a.professorResponsavelNome.trim();
+        } else {
+          turmaName = 'Turma Principal';
+        }
+      }
+
       if (!map.has(turmaName)) {
         map.set(turmaName, {
           total: 0,
@@ -124,7 +142,7 @@ export default function AbaDashboard({
         media,
       };
     });
-  }, [alunos, recordMap]);
+  }, [alunos, recordMap, turmas]);
 
   return (
     <div className="space-y-6 text-left animate-fade-in">

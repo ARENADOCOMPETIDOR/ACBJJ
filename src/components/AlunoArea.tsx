@@ -65,7 +65,7 @@ interface AlunoAreaProps {
   carouselFotos: string[];
   carouselPaginas?: string[];
   onSolicitarCheckin: () => void;
-  onSubmitProvaRespostas: (provaId: number, respostas: { [questionIndex: number]: string }) => void;
+  onSubmitProvaRespostas: (provaId: number, respostas: { [questionIndex: number]: string }, isAntifraude?: boolean) => void;
   onOpenParabensModal: (alunoId: number) => void;
   trainingSchedules?: TrainingSchedule[];
   checkinsPendentes: CheckinRequest[];
@@ -1198,8 +1198,8 @@ export default function AlunoArea({
       if (document.hidden && answeringExamRef.current) {
         alert('⚠️ COLA OU FRAUDE DETECTADA! Você saiu do aplicativo ou alterou a visualização da tela durante a realização da prova. O desafio foi encerrado imediatamente e suas respostas salvas até o momento foram enviadas para avaliação do Mestre!');
         
-        // Auto-submit and close
-        onSubmitProvaRespostas(answeringExamRef.current.id, studentAnswersRef.current);
+        // Auto-submit with antifraud flag and close
+        onSubmitProvaRespostas(answeringExamRef.current.id, studentAnswersRef.current, true);
         setAnsweringExam(null);
       }
     };
@@ -1261,7 +1261,7 @@ export default function AlunoArea({
       return;
     }
 
-    onSubmitProvaRespostas(answeringExam.id, studentAnswers);
+    onSubmitProvaRespostas(answeringExam.id, studentAnswers, false);
     alert('🥋 Parabéns por concluir o desafio! Suas respostas foram salvas e enviadas ao Mestre.');
     setAnsweringExam(null);
   };
@@ -2654,9 +2654,15 @@ export default function AlunoArea({
                             <div className="text-xs text-neutral-400 space-y-1">
                               <p>Questões: <strong className="text-neutral-300">{p.questoes.length}</strong> | Pontuação máxima: <strong className="text-neutral-300">{p.pontuacaoTotal} pts</strong></p>
                               {solved && (
-                                <p className="text-emerald-400 font-semibold flex items-center gap-1">
-                                  <CheckCircle className="w-4 h-4" /> Resolvida com Sucesso!
-                                </p>
+                                p.antifraudeFlags && p.antifraudeFlags[currentStudent.id] ? (
+                                  <p className="text-red-400 font-semibold flex items-center gap-1">
+                                    <ShieldAlert className="w-4 h-4 text-red-400" /> Prova Encerrada pelo Antifraude
+                                  </p>
+                                ) : (
+                                  <p className="text-emerald-400 font-semibold flex items-center gap-1">
+                                    <CheckCircle className="w-4 h-4" /> Resolvida com Sucesso!
+                                  </p>
+                                )
                               )}
                               {score !== null && (
                                 <p className="text-orange-500 font-bold">

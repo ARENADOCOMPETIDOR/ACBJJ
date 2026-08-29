@@ -3106,7 +3106,7 @@ export default function App() {
   };
 
   // Provas / exams answers submissions
-  const handleSubmitProvaRespostas = (provaId: number, respostas: { [qIdx: number]: string }) => {
+  const handleSubmitProvaRespostas = (provaId: number, respostas: { [qIdx: number]: string }, isAntifraude: boolean = false) => {
     if (!usuarioLogado) return;
     const currentStudent = alunos.find((a) => a.usuarioId === usuarioLogado.id);
     if (!currentStudent) return;
@@ -3116,6 +3116,10 @@ export default function App() {
         if (p.id === provaId) {
           const updatedRespostas = { ...p.respostas, [currentStudent.id]: respostas };
           const updatedNotas = { ...p.notas };
+          const updatedAntifraudeFlags = {
+            ...(p.antifraudeFlags || {}),
+            ...(isAntifraude ? { [currentStudent.id]: true } : {}),
+          };
 
           // Automatically grade objective tests
           if (p.tipo === 'objetiva') {
@@ -3147,10 +3151,10 @@ export default function App() {
           fetch('/api/cloudsql/exams/submit', {
             method: 'POST',
             headers: getAuthHeaders(),
-            body: JSON.stringify({ examId: provaId, alunoId: currentStudent.id, respostas }),
+            body: JSON.stringify({ examId: provaId, alunoId: currentStudent.id, respostas, isAntifraude }),
           }).catch((err) => console.error('Error submitting exam to Cloud SQL:', err));
 
-          return { ...p, respostas: updatedRespostas, notas: updatedNotas };
+          return { ...p, respostas: updatedRespostas, notas: updatedNotas, antifraudeFlags: updatedAntifraudeFlags };
         }
         return p;
       })
