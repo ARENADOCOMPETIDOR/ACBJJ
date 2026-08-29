@@ -1186,6 +1186,16 @@ export default function AlunoArea({
   const [pendingExamWarning, setPendingExamWarning] = useState<SentExam | null>(null);
   const [antifraudeChecked, setAntifraudeChecked] = useState(false);
 
+  // High-impact anti-fraud alert modal state
+  const [fraudAlertData, setFraudAlertData] = useState<{
+    examTitle: string;
+    examType: string;
+    answeredCount: number;
+    totalCount: number;
+    timestamp: string;
+    professorNome?: string;
+  } | null>(null);
+
   const studentAnswersRef = React.useRef(studentAnswers);
   studentAnswersRef.current = studentAnswers;
   const answeringExamRef = React.useRef(answeringExam);
@@ -1196,11 +1206,25 @@ export default function AlunoArea({
 
     const handleVisibilityChange = () => {
       if (document.hidden && answeringExamRef.current) {
-        alert('⚠️ COLA OU FRAUDE DETECTADA! Você saiu do aplicativo ou alterou a visualização da tela durante a realização da prova. O desafio foi encerrado imediatamente e suas respostas salvas até o momento foram enviadas para avaliação do Mestre!');
-        
-        // Auto-submit with antifraud flag and close
-        onSubmitProvaRespostas(answeringExamRef.current.id, studentAnswersRef.current, true);
+        const currentExam = answeringExamRef.current;
+        const answers = studentAnswersRef.current;
+        const answeredKeys = Object.keys(answers || {}).filter(
+          (k) => answers[Number(k)] !== undefined && String(answers[Number(k)]).trim() !== ''
+        );
+
+        // Auto-submit with antifraud flag and close exam immediately
+        onSubmitProvaRespostas(currentExam.id, answers, true);
         setAnsweringExam(null);
+
+        // Open high-impact alert modal with full breach details
+        setFraudAlertData({
+          examTitle: currentExam.tituloProva,
+          examType: currentExam.tipo === 'objetiva' ? 'Objetiva (Múltipla Escolha)' : 'Discursiva (Texto)',
+          answeredCount: answeredKeys.length,
+          totalCount: currentExam.questoes.length,
+          timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          professorNome: currentStudent?.professorResponsavelNome || 'Mestre Responsável',
+        });
       }
     };
 
@@ -1208,7 +1232,7 @@ export default function AlunoArea({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [answeringExam]);
+  }, [answeringExam, currentStudent]);
 
   // Request to start exam -> Opens mandatory anti-fraud warning modal
   const handleStartExam = (exam: SentExam) => {
@@ -4053,6 +4077,118 @@ export default function AlunoArea({
                 Cancelar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE ALTO IMPACTO: COLA OU FRAUDE DETECTADA */}
+      {fraudAlertData && (
+        <div
+          className="fixed inset-0 bg-black/95 backdrop-blur-xl z-[99999] flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-fade-in select-none"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="bg-gradient-to-b from-[#220707] via-[#140404] to-[#0a0202] border-2 border-red-500 rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-[0_0_90px_rgba(239,68,68,0.55)] relative text-left space-y-6 animate-scale-in">
+            
+            {/* Efeito Glow / Sirene de Emergência */}
+            <div className="absolute -top-12 left-1/2 -translate-x-1/2 w-48 h-24 bg-red-600/35 blur-3xl pointer-events-none rounded-full" />
+
+            {/* Top Bar de Auditoria Militar */}
+            <div className="flex items-center justify-between border-b border-red-900/60 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-3 w-3 relative">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-3 w-3 bg-red-600"></span>
+                </span>
+                <span className="text-[11px] font-black uppercase tracking-widest text-red-400">
+                  SISTEMA DE SEGURANÇA & AUDITORIA • ACBJJ PRO
+                </span>
+              </div>
+              <span className="text-[10px] font-mono font-bold bg-red-950/90 text-red-300 border border-red-800 px-2.5 py-0.5 rounded-full">
+                HORÁRIO: {fraudAlertData.timestamp}
+              </span>
+            </div>
+
+            {/* Cabeçalho de Impacto Visual */}
+            <div className="flex items-start sm:items-center gap-4">
+              <div className="w-16 h-16 rounded-2xl bg-red-600/25 border-2 border-red-500 flex items-center justify-center text-red-500 shrink-0 shadow-lg shadow-red-900/60">
+                <ShieldAlert className="w-10 h-10 animate-bounce text-red-500" />
+              </div>
+              <div className="space-y-1 text-left">
+                <h2 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight leading-tight flex items-center gap-2">
+                  <span>VIOLAÇÃO DE CONDUTA DETECTADA!</span>
+                </h2>
+                <p className="text-xs sm:text-sm font-bold text-red-400 uppercase tracking-wide">
+                  Tentativa de consulta externa ou saída da prova registrada
+                </p>
+              </div>
+            </div>
+
+            {/* Painel com Dados e Diagnóstico da Ocorrência */}
+            <div className="bg-[#1a0606]/95 border border-red-800/80 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-inner">
+              <div className="flex items-center justify-between text-xs border-b border-red-950/80 pb-2.5">
+                <span className="text-neutral-400 font-semibold">Desafio Interrompido:</span>
+                <span className="font-bold text-white text-right max-w-[65%] truncate">{fraudAlertData.examTitle}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="bg-black/50 p-2.5 rounded-xl border border-red-950">
+                  <span className="text-[10px] text-neutral-400 uppercase font-black block">Respostas Salvas:</span>
+                  <span className="text-sm font-black text-amber-400 font-mono">
+                    {fraudAlertData.answeredCount} de {fraudAlertData.totalCount} questões
+                  </span>
+                </div>
+                <div className="bg-black/50 p-2.5 rounded-xl border border-red-950">
+                  <span className="text-[10px] text-neutral-400 uppercase font-black block">Status do Exame:</span>
+                  <span className="text-xs font-black text-red-400 uppercase tracking-tight flex items-center gap-1 mt-0.5">
+                    <XCircle className="w-3.5 h-3.5 text-red-500" /> Bloqueio Imediato
+                  </span>
+                </div>
+              </div>
+
+              {/* Detalhes da Infração */}
+              <div className="space-y-2 pt-1 text-xs text-neutral-200 leading-relaxed text-left">
+                <div className="p-3 bg-red-950/60 border border-red-700/50 rounded-xl space-y-1">
+                  <p className="text-red-300 font-bold flex items-center gap-1.5 text-xs">
+                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                    MOTIVO DO ACIONAMENTO:
+                  </p>
+                  <p className="text-[11.5px] text-neutral-300">
+                    Você saiu do aplicativo, alternou de aba no navegador, minimizou a janela ou dividiu a tela enquanto a avaliação estava ativa.
+                  </p>
+                </div>
+
+                <ul className="space-y-1.5 text-[11px] text-neutral-300 list-disc pl-4 pt-1">
+                  <li>
+                    <strong className="text-white">Envio Compulsório:</strong> As respostas preenchidas até o momento foram congeladas e enviadas para o painel de auditoria do <strong className="text-orange-400">{fraudAlertData.professorNome}</strong>.
+                  </li>
+                  <li>
+                    <strong className="text-white">Questões Restantes:</strong> Ficaram registradas como sem resposta por interrupção do antifraude.
+                  </li>
+                  <li>
+                    <strong className="text-white">Auditoria Docente:</strong> O Mestre já tem acesso à notificação e ao horário exato do cancelamento.
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            {/* Código de Honra */}
+            <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3 text-center">
+              <p className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">
+                🥋 Código de Honra & Disciplina no Jiu-Jitsu
+              </p>
+              <p className="text-[10.5px] text-neutral-400 italic mt-0.5">
+                "A graduação representa o seu caráter, integridade e dedicação real nos tatames e nos estudos."
+              </p>
+            </div>
+
+            {/* Botão de Fechamento */}
+            <button
+              type="button"
+              onClick={() => setFraudAlertData(null)}
+              className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-red-600 via-red-700 to-orange-700 hover:from-red-500 hover:to-orange-600 text-white font-black text-sm uppercase tracking-widest shadow-xl shadow-red-950/70 border border-red-400/50 hover:brightness-110 transition active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2.5"
+            >
+              <CheckCircle className="w-5 h-5" />
+              <span>COMPREENDI E ESTOU CIENTE</span>
+            </button>
           </div>
         </div>
       )}
