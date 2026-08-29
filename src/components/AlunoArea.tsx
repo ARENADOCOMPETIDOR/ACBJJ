@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno } from '../types';
-import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, XCircle, Menu, X, Shield, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap } from 'lucide-react';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, XCircle, Menu, X, Shield, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
 import VideosPane from './VideosPane';
@@ -1182,6 +1182,10 @@ export default function AlunoArea({
   const [studentAnswers, setStudentAnswers] = useState<{ [qIdx: number]: string }>({});
   const [lockedQuestions, setLockedQuestions] = useState<{ [qIdx: number]: boolean }>({});
 
+  // Pre-exam anti-fraud warning confirmation state
+  const [pendingExamWarning, setPendingExamWarning] = useState<SentExam | null>(null);
+  const [antifraudeChecked, setAntifraudeChecked] = useState(false);
+
   const studentAnswersRef = React.useRef(studentAnswers);
   studentAnswersRef.current = studentAnswers;
   const answeringExamRef = React.useRef(answeringExam);
@@ -1206,10 +1210,25 @@ export default function AlunoArea({
     };
   }, [answeringExam]);
 
+  // Request to start exam -> Opens mandatory anti-fraud warning modal
   const handleStartExam = (exam: SentExam) => {
-    setAnsweringExam(exam);
+    setPendingExamWarning(exam);
+    setAntifraudeChecked(false);
+  };
+
+  const handleConfirmStartExam = () => {
+    if (!pendingExamWarning || !antifraudeChecked) return;
+    const examToStart = pendingExamWarning;
+    setPendingExamWarning(null);
+    setAntifraudeChecked(false);
+    setAnsweringExam(examToStart);
     setStudentAnswers({});
     setLockedQuestions({});
+  };
+
+  const handleCancelStartExam = () => {
+    setPendingExamWarning(null);
+    setAntifraudeChecked(false);
   };
 
   const handleSelectOption = (qIdx: number, val: string) => {
@@ -3897,6 +3916,135 @@ export default function AlunoArea({
               >
                 <XCircle className="w-4 h-4" />
                 <span>Ignorar</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE ADVERTÊNCIA DE SEGURANÇA / ANTIFRAUDE PRÉ-PROVA */}
+      {pendingExamWarning && (
+        <div
+          className="fixed inset-0 bg-black/90 backdrop-blur-md z-[1200] flex items-center justify-center p-4 overflow-y-auto animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              handleCancelStartExam();
+            }
+          }}
+        >
+          <div
+            className="bg-[#141414] border-2 border-amber-500/50 rounded-2xl max-w-lg w-full p-6 sm:p-7 shadow-2xl shadow-amber-950/40 relative text-left space-y-5 animate-scale-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Cabeçalho */}
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-800">
+              <span className="text-[11px] font-black uppercase tracking-widest text-orange-500">
+                Arena do Competidor
+              </span>
+              <button
+                type="button"
+                onClick={handleCancelStartExam}
+                className="text-neutral-400 hover:text-white p-1 rounded-lg hover:bg-neutral-850 transition"
+                title="Cancelar e Fechar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Título em destaque */}
+            <div className="space-y-1">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-tight">
+                  ⚠️ ATENÇÃO — SISTEMA ANTIFRAUDE ATIVO
+                </h3>
+              </div>
+              <p className="text-xs text-neutral-400 font-medium pl-0.5">
+                Desafio: <strong className="text-white font-bold">{pendingExamWarning.tituloProva}</strong> ({pendingExamWarning.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'})
+              </p>
+            </div>
+
+            {/* Texto de Advertência e Regras */}
+            <div className="bg-neutral-950/70 border border-neutral-850 rounded-xl p-4 space-y-3 text-xs leading-relaxed text-neutral-300">
+              <p className="font-bold text-amber-400 text-xs">
+                Antes de iniciar esta prova, leia atentamente:
+              </p>
+              <ul className="space-y-2.5 list-none pl-0">
+                <li className="flex items-start gap-2">
+                  <span className="text-amber-400 font-bold shrink-0 mt-0.5">•</span>
+                  <span>
+                    Durante a realização da prova, não saia da tela, não mude de aba, não abra outra aba ou janela e não altere a visualização da prova.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-amber-400 font-bold shrink-0 mt-0.5">•</span>
+                  <span>
+                    O sistema possui mecanismos de segurança e detecção de fraude.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-amber-400 font-bold shrink-0 mt-0.5">•</span>
+                  <span>
+                    <strong className="text-amber-300">Caso você saia da prova, mude de aba, minimize ou altere a visualização da tela durante a realização, a prova poderá ser encerrada imediatamente por motivo de segurança.</strong>
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-amber-400 font-bold shrink-0 mt-0.5">•</span>
+                  <span>
+                    Nesse caso, <strong className="text-white">as respostas registradas até o momento serão enviadas para avaliação do Mestre</strong>, e as questões que ainda não tiverem sido respondidas poderão ser consideradas não respondidas/erradas conforme as regras de correção da prova.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-amber-400 font-bold shrink-0 mt-0.5">•</span>
+                  <span>
+                    <strong className="text-white">Depois de iniciar a prova, permaneça nela até concluí-la e enviá-la.</strong>
+                  </span>
+                </li>
+              </ul>
+
+              <div className="pt-2 border-t border-neutral-800/80">
+                <p className="text-amber-400 font-extrabold text-[11px] uppercase tracking-wide">
+                  ⚠️ ATENÇÃO: AO INICIAR, VOCÊ DECLARA ESTAR CIENTE DESTAS REGRAS.
+                </p>
+              </div>
+            </div>
+
+            {/* Confirmação Obrigatória com Checkbox */}
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-neutral-800 bg-[#1a1a1a] hover:border-neutral-700 cursor-pointer transition select-none">
+              <input
+                type="checkbox"
+                checked={antifraudeChecked}
+                onChange={(e) => setAntifraudeChecked(e.target.checked)}
+                className="w-4 h-4 mt-0.5 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500 shrink-0"
+              />
+              <span className="text-xs text-neutral-200 font-semibold leading-snug">
+                Li e estou ciente de que sair da prova ou mudar de aba/tela poderá encerrar minha prova imediatamente.
+              </span>
+            </label>
+
+            {/* Botões de Ação */}
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={!antifraudeChecked}
+                onClick={handleConfirmStartExam}
+                className={`flex-1 py-3 px-4 rounded-xl font-extrabold text-xs sm:text-sm uppercase tracking-wider transition flex items-center justify-center gap-2 ${
+                  antifraudeChecked
+                    ? 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-lg shadow-orange-500/20 cursor-pointer'
+                    : 'bg-neutral-800 text-neutral-500 border border-neutral-700/50 cursor-not-allowed opacity-60'
+                }`}
+              >
+                <CheckCircle className="w-4 h-4" />
+                <span>ESTOU CIENTE — INICIAR PROVA</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelStartExam}
+                className="sm:w-32 py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-neutral-900 hover:bg-neutral-850 text-neutral-300 hover:text-white border border-neutral-800 transition cursor-pointer text-center"
+              >
+                Cancelar
               </button>
             </div>
           </div>
