@@ -9,6 +9,7 @@ import {
   getProfessorTratamento,
   formatProfessorDisplayName,
 } from '../utils/professorUtils';
+import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
 interface ProfessoresPaneProps {
   currentUser: User;
@@ -508,7 +509,7 @@ export default function ProfessoresPane({
             <div className="space-y-3 mb-6">
               <input
                 type="text"
-                placeholder="Insira a nova senha"
+                placeholder="Insira a nova senha (mín. 8 caracteres, letras e números)"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none"
@@ -520,6 +521,12 @@ export default function ProfessoresPane({
               >
                 Usar Senha Padrão (1234567)
               </button>
+
+              {newPassword.trim() !== '1234567' && (
+                <div className="pt-1">
+                  <PasswordStrengthMeter password={newPassword} />
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2.5">
@@ -535,11 +542,26 @@ export default function ProfessoresPane({
               </button>
               <button
                 onClick={async () => {
-                  if (newPassword.trim().length < 4) {
-                    alert('Por segurança, insira uma senha com pelo menos 4 caracteres.');
+                  const trimmedPass = newPassword.trim();
+                  if (!trimmedPass) {
+                    alert('Por favor, informe a nova senha ou clique em "Usar Senha Padrão".');
                     return;
                   }
-                  await onChangeUserPassword(profToChangePassword, newPassword.trim());
+
+                  if (trimmedPass !== '1234567') {
+                    if (trimmedPass.length < 8) {
+                      alert('A nova senha deve ter no mínimo 8 caracteres!');
+                      return;
+                    }
+                    const hasLetter = /[a-zA-Z]/.test(trimmedPass);
+                    const hasNumber = /[0-9]/.test(trimmedPass);
+                    if (!hasLetter || !hasNumber) {
+                      alert('A nova senha deve conter letras e números!');
+                      return;
+                    }
+                  }
+
+                  await onChangeUserPassword(profToChangePassword, trimmedPass);
                   setProfToChangePassword(null);
                   setProfNameToChangePassword('');
                   setNewPassword('');

@@ -23,6 +23,7 @@ import {
 import { maskPhone, formatDateBR } from '../utils/formatters';
 import { validarCPF, maskCPF } from './OConfrontoModule';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
+import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
 interface AlunosPaneProps {
   currentUser?: User;
@@ -1410,6 +1411,12 @@ export default function AlunosPane({
                 }}
                 className="w-full bg-[#1a1a1a] text-white font-mono text-xs py-2.5 px-3 rounded-xl border border-neutral-800 outline-none focus:border-orange-500 transition"
               />
+
+              {resetType !== 'padrao' && (
+                <div className="pt-1">
+                  <PasswordStrengthMeter password={resetPassword} />
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2.5 pt-2 border-t border-neutral-850">
@@ -1426,12 +1433,25 @@ export default function AlunosPane({
               <button
                 type="button"
                 onClick={async () => {
-                  if (!resetPassword.trim()) {
+                  const newPass = resetPassword.trim();
+                  if (!newPass) {
                     alert('Por favor, informe a nova senha ou clique em "Usar Senha Padrão".');
                     return;
                   }
 
-                  const newPass = resetPassword.trim();
+                  if (resetType !== 'padrao') {
+                    if (newPass.length < 8) {
+                      alert('A nova senha deve ter no mínimo 8 caracteres!');
+                      return;
+                    }
+                    const hasLetter = /[a-zA-Z]/.test(newPass);
+                    const hasNumber = /[0-9]/.test(newPass);
+                    if (!hasLetter || !hasNumber) {
+                      alert('A nova senha deve conter letras e números!');
+                      return;
+                    }
+                  }
+
                   if (resetTarget.isAluno && onChangePassword && resetTarget.alunoId != null) {
                     onChangePassword(resetTarget.alunoId, newPass);
                   }

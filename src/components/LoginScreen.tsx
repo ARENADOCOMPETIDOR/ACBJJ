@@ -10,6 +10,7 @@ import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { resolveTurmasForCadastro } from '../utils/authorizationUtils';
 import { EmailInputWithSuggestions, normalizeEmail } from './EmailInputWithSuggestions';
 import { getTurmaOperationalResponsible } from '../utils/professorUtils';
+import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
 interface LoginScreenProps {
   usuarios: User[];
@@ -598,8 +599,8 @@ export default function LoginScreen({
     }
 
     // 3. Password complexity check
-    if (cadSenha.length < 7) {
-      alert('A senha deve ter no mínimo 7 caracteres!');
+    if (cadSenha.length < 8) {
+      alert('A senha deve ter no mínimo 8 caracteres!');
       return;
     }
     const hasLetter = /[a-zA-Z]/.test(cadSenha);
@@ -1590,6 +1591,9 @@ export default function LoginScreen({
                     )}
                   </div>
                 </div>
+
+                {/* Animated Password Strength Meter */}
+                <PasswordStrengthMeter password={cadSenha} />
               </div>
 
               {/* BLOCO 5: TERMOS OBRIGATÓRIOS E ACEITE */}
@@ -2100,10 +2104,26 @@ export default function LoginScreen({
               e.preventDefault();
               const trimmedNova = novaSenhaMandataria.trim();
               const trimmedConfirm = confirmacaoSenhaMandataria.trim();
-              if (trimmedNova.length < 3) {
-                alert('A nova senha deve ter no mínimo 3 caracteres.');
-                return;
+              const isAdminUser = userToReset?.tipo === 'admin';
+
+              if (isAdminUser) {
+                if (trimmedNova.length < 3) {
+                  alert('A nova senha deve ter no mínimo 3 caracteres.');
+                  return;
+                }
+              } else {
+                if (trimmedNova.length < 8) {
+                  alert('A nova senha deve ter no mínimo 8 caracteres.');
+                  return;
+                }
+                const hasLetter = /[a-zA-Z]/.test(trimmedNova);
+                const hasNumber = /[0-9]/.test(trimmedNova);
+                if (!hasLetter || !hasNumber) {
+                  alert('A nova senha deve conter letras e números.');
+                  return;
+                }
               }
+
               if (trimmedNova === '1234567') {
                 alert('A nova senha não pode ser igual à senha temporária 1234567.');
                 return;
@@ -2142,7 +2162,7 @@ export default function LoginScreen({
                     required
                     value={novaSenhaMandataria}
                     onChange={(e) => setNovaSenhaMandataria(e.target.value)}
-                    placeholder="Defina sua nova senha"
+                    placeholder={userToReset?.tipo === 'admin' ? 'Defina sua nova senha' : 'Mínimo 8 caracteres com letras e números'}
                     className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-3.5 pr-11 text-sm focus:border-orange-500 outline-none"
                   />
                   <button
@@ -2153,6 +2173,11 @@ export default function LoginScreen({
                     {showNovaSenhaMandataria ? <EyeOff className="w-4.5 h-4.5" /> : <Eye className="w-4.5 h-4.5" />}
                   </button>
                 </div>
+                {userToReset?.tipo !== 'admin' && (
+                  <div className="pt-1.5">
+                    <PasswordStrengthMeter password={novaSenhaMandataria} />
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1 text-left">
