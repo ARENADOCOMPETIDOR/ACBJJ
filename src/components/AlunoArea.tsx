@@ -29,6 +29,7 @@ import {
 } from '../utils/notificationUtils';
 import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText } from '../utils/operationalEligibility';
 import { formatProfessorDisplayName, getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
+import { isExamExpired, getExamDateRange, applyExpiredExamZeroGrades } from '../utils/examUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 
 export function formatDiasSemana(diasStr: string): string {
@@ -614,6 +615,19 @@ export default function AlunoArea({
     }, 60000); // 1 minute transition
     return () => clearInterval(interval);
   }, [carouselFotos.length]);
+
+  // Auto-apply zero grades to unanswered expired exams
+  React.useEffect(() => {
+    if (provasEnviadas && provasEnviadas.length > 0 && currentStudent) {
+      applyExpiredExamZeroGrades(provasEnviadas, alunos, (examId, studentId, nota) => {
+        fetch('/api/cloudsql/exams/grade', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ examId, alunoId: studentId, nota }),
+        }).catch((err) => console.error('Error auto-grading expired exam:', err));
+      });
+    }
+  }, [provasEnviadas, currentStudent, alunos]);
 
   const handlePrintCarteirinha = () => {
     const printWindow = window.open('', '_blank');
@@ -1285,6 +1299,10 @@ export default function AlunoArea({
 
   // Request to start exam -> Opens mandatory anti-fraud warning modal
   const handleStartExam = (exam: SentExam) => {
+    if (isExamExpired(exam)) {
+      alert('⚠️ O prazo de validade desta avaliação já expirou e o envio de respostas está bloqueado.');
+      return;
+    }
     setPendingExamWarning(exam);
     setAntifraudeChecked(false);
   };
@@ -3230,26 +3248,39 @@ export default function AlunoArea({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {personalExams.length > 0 ? (
                       personalExams.map((p) => {
                         const solved = p.respostas && p.respostas[currentStudent.id] !== undefined;
                         const score = p.notas && p.notas[currentStudent.id] !== undefined ? p.notas[currentStudent.id] : null;
                         const retakeInfo = p.refazerLiberadoFlags && p.refazerLiberadoFlags[currentStudent.id];
                         const isRetake = Boolean(retakeInfo && retakeInfo.vezesLiberadas >= 1);
+                        const expired = isExamExpired(p);
+                        const { limitFormatted } = getExamDateRange(p);
 
                         return (
                           <div
                             key={p.id}
                             className={`p-5 rounded-2xl border bg-neutral-950/40 text-left space-y-3 relative ${
-                              solved ? 'border-neutral-850' : isRetake ? 'border-orange-500/50 bg-orange-500/5' : 'border-orange-500/20'
+                              solved
+                                ? 'border-neutral-850'
+                                : expired
+                                ? 'border-red-500/30 bg-red-500/5'
+                                : isRetake
+                                ? 'border-orange-500/50 bg-orange-500/5'
+                                : 'border-orange-500/20'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2 flex-wrap">
                               <span className="text-[9px] font-extrabold uppercase tracking-widest bg-neutral-900 text-neutral-400 py-1 px-2.5 rounded-md">
                                 {p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}
                               </span>
-                              {!solved && isRetake && (
+                              {!solved && expired && (
+                                <span className="text-[9px] font-black uppercase tracking-wider bg-red-500/20 text-red-400 py-0.5 px-2 rounded-md border border-red-500/40 flex items-center gap-1">
+                                  <Lock className="w-3 h-3" /> Prazo Encerrado
+                                </span>
+                              )}
+                              {!solved && !expired && isRetake && (
                                 <span className="text-[9px] font-black uppercase tracking-wider bg-orange-500/20 text-orange-400 py-0.5 px-2 rounded-md border border-orange-500/40 flex items-center gap-1 animate-pulse">
                                   <RotateCcw className="w-3 h-3" /> 2ª Tentativa Liberada
                                 </span>
@@ -3260,6 +3291,17 @@ export default function AlunoArea({
 
                             <div className="text-xs text-neutral-400 space-y-1">
                               <p>Questões: <strong className="text-neutral-300">{p.questoes.length}</strong> | Pontuação máxima: <strong className="text-neutral-300">{p.pontuacaoTotal} pts</strong></p>
+                              {p.enviadoPor && (
+                                <p className="text-[11px] text-neutral-400">
+                                  Elaborada por: <strong className="text-neutral-300">{p.enviadoPor}</strong>
+                                </p>
+                              )}
+                              {p.prazoDias && (
+                                <p className="text-[11px] text-neutral-400 flex items-center gap-1">
+                                  <Clock className="w-3.5 h-3.5 text-orange-400" />
+                                  <span>Disponível até: <strong className="text-neutral-300">{limitFormatted}</strong></span>
+                                </p>
+                              )}
                               {solved && (
                                 p.antifraudeFlags && p.antifraudeFlags[currentStudent.id] ? (
                                   <p className="text-red-400 font-semibold flex items-center gap-1">
@@ -3276,7 +3318,7 @@ export default function AlunoArea({
                                   🎯 Sua Nota: <span className="text-white text-sm font-black">{score} / {p.pontuacaoTotal}</span> pontos
                                 </p>
                               )}
-                              {!solved && isRetake && (
+                              {!solved && !expired && isRetake && (
                                 <p className="text-[11px] text-orange-300/90 font-medium">
                                   O Mestre liberou uma nova oportunidade para você refazer o desafio do zero.
                                 </p>
@@ -3284,13 +3326,25 @@ export default function AlunoArea({
                             </div>
 
                             {!solved ? (
-                              <button
-                                onClick={() => handleStartExam(p)}
-                                className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2 px-4 rounded-xl shadow-md cursor-pointer transition mt-2 flex items-center justify-center gap-1.5"
-                              >
-                                {isRetake && <RotateCcw className="w-3.5 h-3.5" />}
-                                <span>{isRetake ? 'Refazer Desafio do Zero' : 'Responder Desafio'}</span>
-                              </button>
+                              expired ? (
+                                <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-center space-y-1 mt-2">
+                                  <div className="flex items-center justify-center gap-1.5 text-red-400 font-bold text-xs">
+                                    <Lock className="w-4 h-4" />
+                                    <span>Avaliação Bloqueada por Prazo</span>
+                                  </div>
+                                  <p className="text-[11px] text-neutral-400">
+                                    O prazo para resposta encerrou em {limitFormatted}. Nota 0.0 atribuída por ausência de envio.
+                                  </p>
+                                </div>
+                              ) : (
+                                <button
+                                  onClick={() => handleStartExam(p)}
+                                  className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2 px-4 rounded-xl shadow-md cursor-pointer transition mt-2 flex items-center justify-center gap-1.5"
+                                >
+                                  {isRetake && <RotateCcw className="w-3.5 h-3.5" />}
+                                  <span>{isRetake ? 'Refazer Desafio do Zero' : 'Responder Desafio'}</span>
+                                </button>
+                              )
                             ) : (
                               <div className="pt-2 border-t border-neutral-900/60 mt-3 text-[10px] text-neutral-500">
                                 Respondida em {p.data}

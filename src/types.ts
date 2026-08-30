@@ -386,6 +386,9 @@ export interface SentExam {
   questoes: ExamQuestion[];
   pontuacaoTotal: number;
   data: string;
+  dataEnvioISO?: string;
+  prazoDias?: number;
+  dataLimiteISO?: string;
   enviadoPor: string;
   respostas: {
     [studentId: number]: {

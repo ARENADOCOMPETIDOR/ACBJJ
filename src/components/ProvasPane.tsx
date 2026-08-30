@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, SentExam, ExamQuestion, User } from '../types';
 import { canAccessProvasTeoricas } from '../utils/authorizationUtils';
-import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert, RotateCcw, Lock, AlertCircle, Info } from 'lucide-react';
+import { formatProfessorDisplayName } from '../utils/professorUtils';
+import { isExamExpired, getExamDateRange, applyExpiredExamZeroGrades } from '../utils/examUtils';
+import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert, RotateCcw, Lock, AlertCircle, Info, Clock, Calendar } from 'lucide-react';
 
 interface ProvasPaneProps {
   alunos: Student[];
@@ -43,8 +45,16 @@ export default function ProvasPane({
 
   const [targetAlunoId, setTargetAlunoId] = useState<number | 'todos'>('todos');
   const [tipo, setTipo] = useState<'objetiva' | 'discursiva'>('objetiva');
+  const [prazoDias, setPrazoDias] = useState<number>(7);
   const [questoes, setQuestoes] = useState<Omit<ExamQuestion, 'numero'>[]>([]);
   const [expandedProvaId, setExpandedProvaId] = useState<number | null>(null);
+
+  // Auto-apply 0 to unanswered expired exams
+  useEffect(() => {
+    if (provasEnviadas && provasEnviadas.length > 0 && alunos && alunos.length > 0) {
+      applyExpiredExamZeroGrades(provasEnviadas, alunos, onLancarNotaProva);
+    }
+  }, [provasEnviadas, alunos, onLancarNotaProva]);
 
   // Checklist of answered exams states
   const [selectedStudentIdForChecklist, setSelectedStudentIdForChecklist] = useState<number | null>(null);
@@ -179,6 +189,12 @@ export default function ProvasPane({
 
     const pontuacaoTotal = compiledQuestoes.reduce((s, q) => s + q.pontuacao, 0);
 
+    const now = new Date();
+    const dataEnvioISO = now.toISOString();
+    const dataLimite = new Date(now.getTime() + prazoDias * 24 * 60 * 60 * 1000);
+    const dataLimiteISO = dataLimite.toISOString();
+    const profNome = currentUser ? formatProfessorDisplayName(currentUser) : 'PROFESSOR YURI CRUZ';
+
     const novaProva: SentExam = {
       id: Date.now(),
       cicloId: activeCycle?.id || 'ciclo-2026-2',
@@ -187,14 +203,17 @@ export default function ProvasPane({
       tituloProva: `Desafio Teórico - ${tipo === 'objetiva' ? 'Objetivo' : 'Discursivo'}`,
       questoes: compiledQuestoes,
       pontuacaoTotal,
-      data: new Date().toLocaleString('pt-BR'),
-      enviadoPor: 'PROFESSOR YURI CRUZ',
+      data: now.toLocaleString('pt-BR'),
+      dataEnvioISO,
+      prazoDias,
+      dataLimiteISO,
+      enviadoPor: profNome,
       respostas: {},
       notas: {},
     };
 
     onEnviarProva(novaProva);
-    alert(`Prova enviada com sucesso! Pontuação total: ${pontuacaoTotal} pts.`);
+    alert(`Prova enviada com sucesso! Pontuação total: ${pontuacaoTotal} pts. Prazo: ${prazoDias} dia(s).`);
 
     // Clear Form
     setQuestoes([]);
@@ -215,7 +234,7 @@ export default function ProvasPane({
           </div>
 
           <form onSubmit={handleEnviarProva} className="space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
               <div className="space-y-1 text-left">
                 <label className="text-xs font-semibold text-neutral-400 uppercase block">Atleta Alvo *</label>
                 <select
@@ -244,6 +263,24 @@ export default function ProvasPane({
                 >
                   <option value="objetiva">Múltipla Escolha (Objetiva)</option>
                   <option value="discursiva">Resposta Escrita (Discursiva)</option>
+                </select>
+              </div>
+
+              <div className="space-y-1 text-left">
+                <label className="text-xs font-semibold text-neutral-400 uppercase block">Prazo de Resposta *</label>
+                <select
+                  value={prazoDias}
+                  onChange={(e) => setPrazoDias(parseInt(e.target.value, 10) || 7)}
+                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-3 px-4 text-sm focus:border-orange-500 outline-none cursor-pointer"
+                >
+                  <option value={1}>1 Dia (24 horas)</option>
+                  <option value={2}>2 Dias (48 horas)</option>
+                  <option value={3}>3 Dias</option>
+                  <option value={5}>5 Dias</option>
+                  <option value={7}>7 Dias (1 Semana)</option>
+                  <option value={10}>10 Dias</option>
+                  <option value={15}>15 Dias</option>
+                  <option value={30}>30 Dias (1 Mês)</option>
                 </select>
               </div>
             </div>
@@ -401,16 +438,33 @@ export default function ProvasPane({
                       <Trash2 className="w-4 h-4" />
                     </button>
 
-                    <span className="text-[9px] font-extrabold text-orange-500 uppercase tracking-widest bg-orange-500/10 py-0.5 px-2 rounded-md">
-                      {p.tipo === 'objetiva' ? 'Objetiva' : 'Discursiva'}
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9px] font-extrabold text-orange-500 uppercase tracking-widest bg-orange-500/10 py-0.5 px-2 rounded-md">
+                        {p.tipo === 'objetiva' ? 'Objetiva' : 'Discursiva'}
+                      </span>
+                      {isExamExpired(p) ? (
+                        <span className="text-[9px] font-black text-red-400 uppercase tracking-wider bg-red-500/10 border border-red-500/20 py-0.5 px-2 rounded-md">
+                          Prazo Encerrado
+                        </span>
+                      ) : (
+                        <span className="text-[9px] font-semibold text-emerald-400 uppercase tracking-wider bg-emerald-500/10 border border-emerald-500/20 py-0.5 px-2 rounded-md">
+                          Ativa ({getExamDateRange(p).limitFormatted})
+                        </span>
+                      )}
+                    </div>
 
                     <h4 className="font-bold text-white text-sm pt-1">{p.tituloProva}</h4>
 
                     <div className="text-xs text-neutral-400 space-y-0.5">
                       <p>Para: <strong className="text-neutral-300">{targetAluno}</strong></p>
+                      <p>Enviado por: <strong className="text-neutral-300">{p.enviadoPor || 'Professor'}</strong></p>
                       <p>Questões: <strong className="text-neutral-300">{p.questoes.length}</strong> | Pontos: <strong className="text-neutral-300">{p.pontuacaoTotal} pts</strong></p>
                       <p>Respondidas: <strong className="text-neutral-300">{respondidosCount} atleta(s)</strong></p>
+                      {p.prazoDias && (
+                        <p className="text-orange-400/90 text-[11px] flex items-center gap-1 font-medium">
+                          <Clock className="w-3.5 h-3.5" /> Prazo: {p.prazoDias} dia(s) (até {getExamDateRange(p).limitFormatted})
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between pt-1">

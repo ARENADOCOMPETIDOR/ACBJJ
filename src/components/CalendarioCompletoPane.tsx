@@ -39,6 +39,7 @@ import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { getStudentAssignedTurmas, isAlunoOperacional, cleanCpfDigits, normalizeText } from '../utils/operationalEligibility';
 import { formatProfessorDisplayName, cleanProfessorBaseName, getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
+import { isExamExpired, getExamDateRange } from '../utils/examUtils';
 
 interface CalendarioCompletoPaneProps {
   currentUser: UserType;
@@ -131,6 +132,45 @@ export default function CalendarioCompletoPane({
     }
     return getStudentAssignedTurmas(matchingStudent, currentUser, turmas);
   }, [isAluno, matchingStudent, currentUser, turmas]);
+
+  const teacherAssignedTurmas = useMemo(() => {
+    if (!isProfessor || isAdmin) {
+      return { turmaIds: turmas.map((t) => String(t.id)), turmaNames: turmas.map((t) => t.nome), turmas };
+    }
+    const currentUidStr = String(currentUser.id).trim().toLowerCase();
+    const currentCleanName = cleanProfessorBaseName(currentUser.nome).toLowerCase();
+
+    const matchedTurmas = turmas.filter((t) => {
+      const resp = getTurmaOperationalResponsible(t, usuarios);
+      if (!resp) return false;
+      if (resp.user && String(resp.user.id).trim().toLowerCase() === currentUidStr) return true;
+      return cleanProfessorBaseName(resp.nome).toLowerCase() === currentCleanName;
+    });
+
+    return {
+      turmaIds: matchedTurmas.map((t) => String(t.id)),
+      turmaNames: matchedTurmas.map((t) => t.nome),
+      turmas: matchedTurmas,
+    };
+  }, [isProfessor, isAdmin, turmas, currentUser, usuarios]);
+
+  const teacherManagedStudentIds = useMemo(() => {
+    if (isAdmin || isAluno) return new Set<number>();
+    const managedIds = new Set<number>();
+    const myTurmaNames = new Set(teacherAssignedTurmas.turmaNames.map((n) => normalizeText(n)));
+    const myTurmaIds = new Set(teacherAssignedTurmas.turmaIds.map((id) => String(id)));
+
+    alunos.forEach((a) => {
+      const aTurmaNome = normalizeText(a.turma || (a as any).turmaNome || '');
+      const aTurmaId = String(a.turmaId || '');
+      const isResp = a.professorResponsavelId && String(a.professorResponsavelId) === String(currentUser.id);
+      const isRespName = a.professorResponsavelNome && cleanProfessorBaseName(a.professorResponsavelNome).toLowerCase() === cleanProfessorBaseName(currentUser.nome).toLowerCase();
+      if (myTurmaNames.has(aTurmaNome) || myTurmaIds.has(aTurmaId) || isResp || isRespName) {
+        managedIds.add(Number(a.id));
+      }
+    });
+    return managedIds;
+  }, [isAdmin, isAluno, teacherAssignedTurmas, alunos, currentUser]);
 
   // Current calendar navigation date based on America/Sao_Paulo timezone
   const [currentDate, setCurrentDate] = useState(() => {
@@ -427,16 +467,6 @@ export default function CalendarioCompletoPane({
 
     provasEnviadas.forEach((p) => {
       if (!p) return;
-      const pData = p.data || (p as any).dataLiberacao || (p as any).dataEnvio;
-      if (!pData) return;
-
-      let dateStr = pData;
-      if (pData.includes('/')) {
-        const parts = pData.split('/');
-        if (parts.length === 3) {
-          dateStr = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-        }
-      }
 
       if (isAluno) {
         const isForStudent =
@@ -444,19 +474,68 @@ export default function CalendarioCompletoPane({
           (matchingStudent && (String(p.alunoId) === String(matchingStudent.id) || Number(p.alunoId) === Number(matchingStudent.id))) ||
           (currentUser.id != null && (String(p.alunoId) === String(currentUser.id) || Number(p.alunoId) === Number(currentUser.id)));
         if (!isForStudent) return;
+      } else if (!isAdmin && isProfessor) {
+        // For non-admin professor/instructor: show if sent by this professor OR if student belongs to professor's turmas
+        const isAuthor = p.enviadoPor && p.enviadoPor.toLowerCase().includes(currentUser.nome.toLowerCase());
+        const isForMyStudent = p.alunoId === 'todos' || (typeof p.alunoId === 'number' && teacherManagedStudentIds.has(p.alunoId));
+        if (!isAuthor && !isForMyStudent) return;
       }
 
+      const { startIso, endIso, limitFormatted } = getExamDateRange(p);
+      if (!startIso || !endIso) return;
+
       const profNome = p.enviadoPor || (p as any).professorNome || 'Professor';
-      events.push({
-        id: `prova-${p.id}-${dateStr}`,
-        titulo: `📝 Prova: ${p.tituloProva || 'Avaliação Teórica'}`,
-        descricao: `Avaliação (${p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}) • Total: ${p.pontuacaoTotal || 10} pts • Prof. ${profNome}`,
-        tipo: 'prova_avaliacao',
-        dataInicio: dateStr,
-        professorNome: profNome,
-        status: (p as any).status || 'ativo',
-        cor: 'purple',
-      });
+      const isExpired = isExamExpired(p);
+
+      // Check if student has answered
+      let studentSolved = false;
+      let studentScore: number | null = null;
+      if (isAluno && matchingStudent) {
+        studentSolved = p.respostas && p.respostas[matchingStudent.id] !== undefined;
+        studentScore = p.notas && p.notas[matchingStudent.id] !== undefined ? p.notas[matchingStudent.id] : null;
+      }
+
+      // Generate daily entries across the range [startDate, endDate]
+      const [sy, sm, sd] = startIso.split('-').map(Number);
+      const [ey, em, ed] = endIso.split('-').map(Number);
+      const startDate = new Date(sy, sm - 1, sd);
+      const endDate = new Date(ey, em - 1, ed);
+
+      const maxDays = 60;
+      let curr = new Date(startDate.getTime());
+      let dayCount = 0;
+
+      while (curr.getTime() <= endDate.getTime() && dayCount < maxDays) {
+        const y = curr.getFullYear();
+        const m = String(curr.getMonth() + 1).padStart(2, '0');
+        const d = String(curr.getDate()).padStart(2, '0');
+        const dateStr = `${y}-${m}-${d}`;
+
+        const isDeadlineDay = dateStr === endIso;
+
+        let statusText = '';
+        if (studentSolved) {
+          statusText = ` (Concluída • Nota: ${studentScore ?? 'Corrigida'})`;
+        } else if (isExpired) {
+          statusText = ' (Prazo Encerrado)';
+        } else if (isDeadlineDay) {
+          statusText = ' (⚠️ Último Dia!)';
+        }
+
+        events.push({
+          id: `prova-${p.id}-${dateStr}`,
+          titulo: `📝 Prova: ${p.tituloProva || 'Avaliação Teórica'}${statusText}`,
+          descricao: `Período da Avaliação (${p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}) • Disponível até ${limitFormatted} • Total: ${p.pontuacaoTotal || 10} pts • Prof. ${profNome}`,
+          tipo: 'prova_avaliacao',
+          dataInicio: dateStr,
+          professorNome: profNome,
+          status: studentSolved ? 'concluido' : isExpired ? 'expirado' : 'ativo',
+          cor: studentSolved ? 'purple' : isExpired ? 'neutral' : isDeadlineDay ? 'red' : 'purple',
+        });
+
+        curr.setDate(curr.getDate() + 1);
+        dayCount++;
+      }
     });
 
     alunos.forEach((a) => {

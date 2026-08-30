@@ -164,6 +164,7 @@ export const calculateTeoriaConceitosGrade = (
       somaNotas10 += finalScore;
       totalFeitas += 1;
 
+      const isExpiredWithoutAnswer = !temResposta && finalScore === 0;
       detalheProvas.push({
         id: p.id,
         titulo: p.tituloProva,
@@ -171,7 +172,9 @@ export const calculateTeoriaConceitosGrade = (
         nota: finalScore,
         pontuacaoTotal: 10,
         status: 'CONCLUÍDA',
-        statusTexto: `Concluída — Nota: ${formatGrade(finalScore)}`,
+        statusTexto: isExpiredWithoutAnswer
+          ? 'Prazo Expirado (Sem resposta) — Nota: 0,0'
+          : `Concluída — Nota: ${formatGrade(finalScore)}`,
       });
     } else if (temResposta) {
       // Submitted but awaiting teacher's grade (for discursive exams)
