@@ -5658,6 +5658,8 @@ export default function App() {
               <ProfessoresCheckinPane
                 currentUser={usuarioLogado!}
                 professorCheckins={professorCheckins}
+                trainingSchedules={trainingSchedules}
+                turmas={turmas}
                 onAddCheckin={handleAddProfessorCheckin}
                 onAprovarCheckin={handleAprovarProfessorCheckin}
                 onRejeitarCheckin={handleRejeitarProfessorCheckin}

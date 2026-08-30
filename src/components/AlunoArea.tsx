@@ -353,7 +353,6 @@ export default function AlunoArea({
   const [pdfViewerTitle, setPdfViewerTitle] = useState<string>('');
 
   const [currentSlide, setCurrentSlide] = useState(0);
-  const [justifyingDate, setJustifyingDate] = useState<string | null>(null);
   const [blockingJustificationText, setBlockingJustificationText] = useState('');
 
   // Resolved turmas strictly assigned to current student
@@ -568,7 +567,6 @@ export default function AlunoArea({
     checkinsPendentes,
     justificativasFaltas,
   ]);
-  const [justificationReason, setJustificationReason] = useState('');
 
   // Local profile states
   const [nome, setNome] = useState(user.nome);
@@ -2277,11 +2275,6 @@ export default function AlunoArea({
                   confirmedDates={allUniqueConfirmedDates}
                   justificativasFaltas={justificativasFaltas}
                   selectedMonth={selectedMonth}
-                  onDateClick={(dateStr, state) => {
-                    if (state === 'falta') {
-                      setJustifyingDate(dateStr);
-                    }
-                  }}
                 />
               </div>
 
@@ -2919,25 +2912,13 @@ export default function AlunoArea({
                                 </div>
                               )}
 
-                              {/* Footer Action to Justify Absence */}
-                              {!item.isJustificada && (
-                                <div className="pt-2 border-t border-neutral-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                  <div className="flex items-center gap-2 text-xs text-red-400">
-                                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                                    <span>Nenhum check-in confirmado na aula programada</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setJustifyingDate(item.data);
-                                    }}
-                                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-md transition cursor-pointer"
-                                  >
-                                    <FileText className="w-3.5 h-3.5" />
-                                    <span>Justificar Falta</span>
-                                  </button>
+                              {/* Footer Info of Absence */}
+                              <div className="pt-2 border-t border-neutral-900 flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-2 text-xs text-red-400">
+                                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                                  <span>Nenhum check-in confirmado na aula programada</span>
                                 </div>
-                              )}
+                              </div>
                             </div>
                           );
                         }
@@ -4340,64 +4321,6 @@ export default function AlunoArea({
               >
                 Entendi, Fechar
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL JUSTIFICAR FALTA */}
-      {justifyingDate && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1150] flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
-            <button
-              onClick={() => { setJustifyingDate(null); setJustificationReason(''); }}
-              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="flex flex-col">
-              <div className="flex items-center gap-2 text-orange-500 mb-3 border-b border-neutral-900 pb-2">
-                <AlertTriangle className="w-5 h-5" />
-                <h3 className="text-base font-black text-white">Justificar Ausência</h3>
-              </div>
-              <p className="text-neutral-400 text-xs leading-relaxed mb-4">
-                Preencha o campo abaixo informando o motivo de sua falta no dia <strong className="text-orange-500">{justifyingDate}</strong>. 
-                Sua solicitação será enviada para homologação do professor responsável.
-              </p>
-              
-              <div className="space-y-1.5 mb-5">
-                <label className="text-[10px] text-neutral-400 font-black uppercase tracking-wider block">Motivo da Falta</label>
-                <textarea
-                  value={justificationReason}
-                  onChange={(e) => setJustificationReason(e.target.value)}
-                  placeholder="Ex: Consulta médica / Motivos de trabalho / Problema de saúde..."
-                  className="w-full bg-[#1e1e1e] border border-neutral-800 rounded-xl px-3.5 py-3 text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 font-bold h-24 resize-none"
-                />
-              </div>
-
-              <div className="flex gap-2 text-xs">
-                <button
-                  onClick={() => { setJustifyingDate(null); setJustificationReason(''); }}
-                  className="flex-1 bg-neutral-900 hover:bg-neutral-850 text-neutral-400 border border-neutral-800 py-2.5 rounded-xl font-bold transition"
-                >
-                  Cancelar
-                </button>
-                <button
-                  onClick={() => {
-                    if (!justificationReason.trim()) {
-                      alert('⚠️ Por favor informe o motivo da sua ausência.');
-                      return;
-                    }
-                    onAddJustificativa?.(currentStudent.id, currentStudent.nome, justifyingDate, justificationReason.trim());
-                    setJustificationReason('');
-                    setJustifyingDate(null);
-                  }}
-                  className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-extrabold py-2.5 rounded-xl shadow-lg shadow-orange-500/25 cursor-pointer transition active:scale-95"
-                >
-                  Enviar
-                </button>
-              </div>
             </div>
           </div>
         </div>

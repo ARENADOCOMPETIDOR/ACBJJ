@@ -142,6 +142,21 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       raw_justificativa JSONB
     );`,
 
+    `CREATE TABLE IF NOT EXISTS justificativas_faltas_professor (
+      id TEXT PRIMARY KEY,
+      professor_id TEXT,
+      professor_nome TEXT,
+      cargo TEXT,
+      turma TEXT,
+      horario TEXT,
+      data_falta TEXT,
+      motivo TEXT,
+      status TEXT DEFAULT 'pendente',
+      raw_justificativa JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+
     `CREATE TABLE IF NOT EXISTS carteirinhas (
       id TEXT PRIMARY KEY,
       credential_id TEXT NOT NULL UNIQUE,

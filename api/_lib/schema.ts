@@ -130,6 +130,22 @@ export const justificativasFaltas = pgTable('justificativas_faltas', {
   rawJustificativa: jsonb('raw_justificativa'),
 });
 
+// 8.1 JUSTIFICATIVAS DE FALTAS PROFESSOR
+export const justificativasFaltasProfessor = pgTable('justificativas_faltas_professor', {
+  id: text('id').primaryKey(),
+  professorId: text('professor_id'),
+  professorNome: text('professor_nome'),
+  cargo: text('cargo'),
+  turma: text('turma'),
+  horario: text('horario'),
+  dataFalta: text('data_falta'),
+  motivo: text('motivo'),
+  status: text('status').default('pendente'),
+  rawJustificativa: jsonb('raw_justificativa'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 // 9. CARTEIRINHAS E CREDENCIAIS
 export const carteirinhas = pgTable('carteirinhas', {
   id: text('id').primaryKey(),

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { User, ProfessorCheckinRecord } from '../types';
-import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { User, ProfessorCheckinRecord, TrainingSchedule, Turma, JustificativaFaltaProfessor } from '../types';
+import { getSaoPauloDateInfo, getProfessorClassesForToday } from '../utils/scheduleUtils';
 import { getUserCredential } from '../utils/carteirinhaUtils';
 import { normalizeText } from '../utils/operationalEligibility';
 import {
@@ -16,6 +16,7 @@ import {
   Award,
   Users,
   Eye,
+  EyeOff,
   History,
   Check,
   X,
@@ -33,6 +34,8 @@ import {
 interface ProfessoresCheckinPaneProps {
   currentUser: User;
   professorCheckins: ProfessorCheckinRecord[];
+  trainingSchedules?: TrainingSchedule[];
+  turmas?: Turma[] | any[];
   onAddCheckin: (record: ProfessorCheckinRecord) => void;
   onAprovarCheckin: (id: string, adminNome: string, adminId: number) => void;
   onRejeitarCheckin: (id: string, adminNome: string, adminId: number, motivo?: string) => void;
@@ -43,6 +46,8 @@ interface ProfessoresCheckinPaneProps {
 export default function ProfessoresCheckinPane({
   currentUser,
   professorCheckins,
+  trainingSchedules = [],
+  turmas = [],
   onAddCheckin,
   onAprovarCheckin,
   onRejeitarCheckin,
@@ -74,10 +79,43 @@ export default function ProfessoresCheckinPane({
 
   // Teacher personal filter states
   const [filterPeriodTeacher, setFilterPeriodTeacher] = useState<'todos' | '7dias' | '30dias'>('todos');
-  const [filterStatusTeacher, setFilterStatusTeacher] = useState<'todos' | 'CONFIRMADO' | 'PENDENTE' | 'REJEITADO'>('todos');
+  const [filterStatusTeacher, setFilterStatusTeacher] = useState<'todos' | 'CONFIRMADO' | 'PENDENTE' | 'REJEITADO' | 'apenas_faltas'>('todos');
+  const [showFaltasTeacher, setShowFaltasTeacher] = useState<boolean>(true);
+
+  // Teacher Justificativas state
+  const [justificativasTeacher, setJustificativasTeacher] = useState<JustificativaFaltaProfessor[]>(() => {
+    try {
+      const saved = localStorage.getItem('arena_justificativas_faltas_professor');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Physical turnstile / portaria attendance records for this teacher
   const [portariaPresencas, setPortariaPresencas] = useState<any[]>([]);
+
+  useEffect(() => {
+    const fetchJustificativas = async () => {
+      try {
+        const profId = currentUser?.id ? String(currentUser.id) : '';
+        const res = await fetch(`/api/cloudsql/justificativas-faltas-professor${profId ? `?professorId=${encodeURIComponent(profId)}` : ''}`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.justificativas)) {
+            setJustificativasTeacher(json.justificativas);
+            try {
+              localStorage.setItem('arena_justificativas_faltas_professor', JSON.stringify(json.justificativas));
+            } catch {}
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to fetch teacher justificativas', err);
+      }
+    };
+
+    fetchJustificativas();
+  }, [currentUser?.id]);
 
   useEffect(() => {
     const fetchPresencas = async () => {
@@ -699,32 +737,164 @@ export default function ProfessoresCheckinPane({
           // Sort merged records descending
           mergedRecords.sort((a, b) => b.timestamp - a.timestamp);
 
-          // Apply filters
-          const filteredTeacherRecords = mergedRecords.filter((rec) => {
-            if (filterPeriodTeacher !== 'todos') {
-              const pDate = new Date(rec.data);
-              const now = new Date();
-              const diffTime = now.getTime() - pDate.getTime();
-              const diffDays = diffTime / (1000 * 3600 * 24);
-              if (filterPeriodTeacher === '7dias' && diffDays > 7) return false;
-              if (filterPeriodTeacher === '30dias' && diffDays > 30) return false;
-            }
+          // 1. Calculate past dates to check for scheduled classes and absences
+          const maxDays = filterPeriodTeacher === '7dias' ? 7 : filterPeriodTeacher === '30dias' ? 30 : 60;
+          const todayInfo = getSaoPauloDateInfo();
+          const todayDateStr = todayInfo.dateStr;
 
-            if (filterStatusTeacher !== 'todos') {
-              if (rec.status !== filterStatusTeacher) return false;
-            }
+          const datesToCheck: string[] = [];
+          for (let i = 0; i <= maxDays; i++) {
+            const d = new Date();
+            d.setDate(d.getDate() - i);
+            const dInfo = getSaoPauloDateInfo(d);
+            datesToCheck.push(dInfo.dateStr);
+          }
 
-            return true;
+          // Generate teacher faltas
+          const teacherFaltas: Array<{
+            id: string;
+            tipoItem: 'falta';
+            data: string;
+            horario: string;
+            turma: string;
+            cargo: string;
+            professorResponsavel: string;
+            status: string;
+            isJustificada: boolean;
+            justificativa?: JustificativaFaltaProfessor;
+            statusJustificativa?: string;
+            motivoJustificativa?: string;
+            respostaJustificativa?: string;
+            timestamp: number;
+          }> = [];
+
+          datesToCheck.forEach((dateStr) => {
+            const classRes = getProfessorClassesForToday(
+              currentUser,
+              null,
+              trainingSchedules,
+              turmas,
+              dateStr
+            );
+
+            if (classRes.hasClassToday && classRes.classesToday.length > 0) {
+              const isToday = dateStr === todayDateStr;
+              if (isToday && classRes.isBeforeStartTime) {
+                return;
+              }
+
+              // Check if there is confirmed or pending attendance for this date
+              const hasConfirmed = mergedRecords.some(
+                (r) => r.data === dateStr && (r.status === 'CONFIRMADO' || r.status === 'confirmada' || r.status === 'ATIVO')
+              );
+              const hasPending = mergedRecords.some(
+                (r) => r.data === dateStr && r.status === 'PENDENTE'
+              );
+
+              if (!hasConfirmed && !hasPending) {
+                classRes.classesToday.forEach((cls, idx) => {
+                  const matchedJust = justificativasTeacher.find(
+                    (j) => j.data === dateStr && (!j.turma || !cls.nomeTurma || j.turma === cls.nomeTurma)
+                  );
+                  const isJust = Boolean(matchedJust && (matchedJust.status === 'aprovada' || matchedJust.status === 'pendente'));
+
+                  teacherFaltas.push({
+                    id: `falta-prof-${dateStr}-${cls.id || cls.nomeTurma || idx}`,
+                    tipoItem: 'falta',
+                    data: dateStr,
+                    horario: cls.horario || 'Horário da Grade',
+                    turma: cls.nomeTurma || 'Turma Regular',
+                    cargo: currentUser.tipo === 'instrutor' ? 'Instrutor' : 'Professor',
+                    professorResponsavel: currentUser.nome,
+                    status: matchedJust
+                      ? (matchedJust.status === 'aprovada' ? 'FALTA_JUSTIFICADA' : matchedJust.status === 'rejeitada' ? 'FALTA_REJEITADA' : 'JUSTIFICATIVA_PENDENTE')
+                      : 'FALTA_NAO_JUSTIFICADA',
+                    isJustificada: isJust,
+                    justificativa: matchedJust,
+                    statusJustificativa: matchedJust?.status,
+                    motivoJustificativa: matchedJust?.motivo,
+                    respostaJustificativa: matchedJust?.resposta,
+                    timestamp: new Date(`${dateStr}T12:00:00`).getTime(),
+                  });
+                });
+              }
+            }
           });
+
+          // Combined unified timeline
+          interface TimelineItem {
+            id: string;
+            tipoItem: 'presenca' | 'falta';
+            data: string;
+            hora?: string;
+            horario?: string;
+            status: string;
+            origem?: string;
+            carteirinhaCode?: string;
+            metodoValidacao?: string;
+            turma?: string;
+            professorResponsavel?: string;
+            faixaCargo?: string;
+            cargo?: string;
+            adminResponsavelNome?: string;
+            dataConfirmacao?: string;
+            motivoRejeicao?: string;
+            isJustificada?: boolean;
+            justificativa?: JustificativaFaltaProfessor;
+            statusJustificativa?: string;
+            motivoJustificativa?: string;
+            respostaJustificativa?: string;
+            timestamp: number;
+          }
+
+          const combinedItems: TimelineItem[] = [];
+
+          // Add presencas if not strictly looking only for faltas
+          if (filterStatusTeacher !== 'apenas_faltas') {
+            mergedRecords.forEach((r) => {
+              if (filterPeriodTeacher !== 'todos') {
+                const pDate = new Date(r.data);
+                const now = new Date();
+                const diffTime = now.getTime() - pDate.getTime();
+                const diffDays = diffTime / (1000 * 3600 * 24);
+                if (filterPeriodTeacher === '7dias' && diffDays > 7) return;
+                if (filterPeriodTeacher === '30dias' && diffDays > 30) return;
+              }
+
+              if (filterStatusTeacher !== 'todos') {
+                if (r.status !== filterStatusTeacher) return;
+              }
+
+              combinedItems.push({
+                ...r,
+                tipoItem: 'presenca',
+              });
+            });
+          }
+
+          // Add faltas if visible or filter is apenas_faltas
+          if (showFaltasTeacher || filterStatusTeacher === 'apenas_faltas') {
+            teacherFaltas.forEach((f) => {
+              combinedItems.push({
+                ...f,
+                hora: f.horario,
+                status: f.status,
+              });
+            });
+          }
+
+          // Sort descending
+          combinedItems.sort((a, b) => b.timestamp - a.timestamp);
 
           const totalGeralTeacher = mergedRecords.length;
           const totalConfirmadosTeacher = mergedRecords.filter((r) => r.status === 'CONFIRMADO').length;
           const totalPendentesTeacher = mergedRecords.filter((r) => r.status === 'PENDENTE').length;
+          const totalFaltasNaoJustificadas = teacherFaltas.filter((f) => !f.isJustificada || f.statusJustificativa === 'rejeitada').length;
 
           return (
             <div className="space-y-6">
-              {/* TOP METRICS */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {/* TOP METRICS (5 CARDS) */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
                   <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">Total de Presenças</span>
                   <div className="flex items-baseline gap-2 mt-1">
@@ -749,6 +919,14 @@ export default function ProfessoresCheckinPane({
                   </div>
                 </div>
 
+                <div className="bg-[#141414] p-4 rounded-2xl border border-red-500/30 bg-red-950/10 flex flex-col justify-between">
+                  <span className="text-[11px] font-bold text-red-400 uppercase tracking-wider">Faltas</span>
+                  <div className="flex items-baseline gap-2 mt-1">
+                    <span className="text-2xl font-black text-red-400">{totalFaltasNaoJustificadas}</span>
+                    <span className="text-xs text-red-500/70 font-medium">não justificadas</span>
+                  </div>
+                </div>
+
                 <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
                   <span className="text-[11px] font-bold text-orange-400 uppercase tracking-wider">Credencial Ativa</span>
                   <div className="mt-1 font-mono text-xs font-bold text-white truncate" title={activeAuthCode}>
@@ -766,76 +944,190 @@ export default function ProfessoresCheckinPane({
                       Meu Histórico de Presenças e Acesso
                     </h3>
                     <p className="text-xs text-neutral-400 mt-0.5">
-                      Registro completo de todas as suas presenças em aula e entradas na portaria física
+                      Registro completo de todas as suas presenças em aula, entradas na portaria física e faltas
                     </p>
                   </div>
 
                   <span className="px-3 py-1 text-xs font-mono font-bold bg-neutral-800 text-neutral-300 border border-neutral-700 rounded-xl self-start sm:self-auto">
-                    {filteredTeacherRecords.length} de {mergedRecords.length} exibidos
+                    {combinedItems.length} registros exibidos
                   </span>
                 </div>
 
-                {/* FILTERS */}
-                <div className="bg-[#0c0c0c] p-3.5 rounded-2xl border border-neutral-850 flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1.5 text-xs text-neutral-400 font-bold uppercase tracking-wider mr-1">
-                    <Filter className="w-3.5 h-3.5 text-orange-500" />
-                    Filtros:
+                {/* FILTERS BAR */}
+                <div className="bg-[#0c0c0c] p-3.5 rounded-2xl border border-neutral-850 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-1.5 text-xs text-neutral-400 font-bold uppercase tracking-wider mr-1">
+                      <Filter className="w-3.5 h-3.5 text-orange-500" />
+                      Filtros:
+                    </div>
+
+                    {/* Period Filter */}
+                    <div className="flex items-center gap-1 bg-[#161616] p-1 rounded-xl border border-neutral-800">
+                      <button
+                        type="button"
+                        onClick={() => setFilterPeriodTeacher('todos')}
+                        className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          filterPeriodTeacher === 'todos'
+                            ? 'bg-orange-500 text-white shadow-sm'
+                            : 'text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        Todos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFilterPeriodTeacher('7dias')}
+                        className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          filterPeriodTeacher === '7dias'
+                            ? 'bg-orange-500 text-white shadow-sm'
+                            : 'text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        7 dias
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFilterPeriodTeacher('30dias')}
+                        className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          filterPeriodTeacher === '30dias'
+                            ? 'bg-orange-500 text-white shadow-sm'
+                            : 'text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        30 dias
+                      </button>
+                    </div>
+
+                    {/* Status Filter */}
+                    <select
+                      value={filterStatusTeacher}
+                      onChange={(e) => setFilterStatusTeacher(e.target.value as any)}
+                      className="bg-[#161616] text-white border border-neutral-800 rounded-xl px-3 py-1.5 text-xs font-medium focus:border-orange-500 outline-none transition cursor-pointer"
+                    >
+                      <option value="todos">Todos os Registros</option>
+                      <option value="CONFIRMADO">Confirmadas</option>
+                      <option value="PENDENTE">Pendentes</option>
+                      <option value="REJEITADO">Rejeitadas</option>
+                      <option value="apenas_faltas">Apenas Faltas</option>
+                    </select>
                   </div>
 
-                  {/* Period Filter */}
-                  <div className="flex items-center gap-1 bg-[#161616] p-1 rounded-xl border border-neutral-800">
-                    <button
-                      type="button"
-                      onClick={() => setFilterPeriodTeacher('todos')}
-                      className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
-                        filterPeriodTeacher === 'todos'
-                          ? 'bg-orange-500 text-white shadow-sm'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      Todos
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterPeriodTeacher('7dias')}
-                      className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
-                        filterPeriodTeacher === '7dias'
-                          ? 'bg-orange-500 text-white shadow-sm'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      7 dias
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterPeriodTeacher('30dias')}
-                      className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
-                        filterPeriodTeacher === '30dias'
-                          ? 'bg-orange-500 text-white shadow-sm'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      30 dias
-                    </button>
-                  </div>
-
-                  {/* Status Filter */}
-                  <select
-                    value={filterStatusTeacher}
-                    onChange={(e) => setFilterStatusTeacher(e.target.value as any)}
-                    className="bg-[#161616] text-white border border-neutral-800 rounded-xl px-3 py-1.5 text-xs font-medium focus:border-orange-500 outline-none transition cursor-pointer"
+                  {/* Toggle Faltas button */}
+                  <button
+                    type="button"
+                    onClick={() => setShowFaltasTeacher((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                      showFaltasTeacher
+                        ? 'bg-red-500/10 border-red-500/30 text-red-400 hover:bg-red-500/20'
+                        : 'bg-neutral-800 border-neutral-700 text-neutral-400 hover:text-white'
+                    }`}
                   >
-                    <option value="todos">Todos os Status</option>
-                    <option value="CONFIRMADO">Confirmadas</option>
-                    <option value="PENDENTE">Pendentes</option>
-                    <option value="REJEITADO">Rejeitadas</option>
-                  </select>
+                    {showFaltasTeacher ? <Eye className="w-3.5 h-3.5 text-red-400" /> : <EyeOff className="w-3.5 h-3.5 text-neutral-400" />}
+                    <span>{showFaltasTeacher ? 'Faltas Visíveis' : 'Faltas Ocultas'}</span>
+                  </button>
                 </div>
 
                 {/* LIST */}
                 <div className="space-y-3.5">
-                  {filteredTeacherRecords.length > 0 ? (
-                    filteredTeacherRecords.map((record) => {
+                  {combinedItems.length > 0 ? (
+                    combinedItems.map((item) => {
+                      if (item.tipoItem === 'falta') {
+                        const isJustificada = item.isJustificada;
+                        const isPendenteJust = item.statusJustificativa === 'pendente';
+                        const isAprovadaJust = item.statusJustificativa === 'aprovada';
+
+                        return (
+                          <div
+                            key={item.id}
+                            className="bg-[#0e0707] border border-red-900/40 hover:border-red-600/50 p-5 rounded-2xl space-y-3.5 transition shadow-sm"
+                          >
+                            {/* Top Row */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-red-950/60 pb-3">
+                              <div className="flex items-center gap-3">
+                                <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border bg-red-500/10 border-red-500/30 text-red-400">
+                                  <XCircle className="w-5 h-5" />
+                                </div>
+                                <div>
+                                  <div className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                                    <span>Ausência na Aula / Treino Programado</span>
+                                    <span
+                                      className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                        isAprovadaJust
+                                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                          : isPendenteJust
+                                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                                          : 'bg-red-500/15 text-red-400 border-red-500/30'
+                                      }`}
+                                    >
+                                      {isAprovadaJust
+                                        ? 'Falta Justificada'
+                                        : isPendenteJust
+                                        ? 'Justificativa em Análise'
+                                        : 'Falta'}
+                                    </span>
+                                  </div>
+                                  <div className="text-xs text-neutral-400 font-mono mt-0.5">
+                                    📅 {item.data} • Horário previsto: <strong className="text-neutral-200">{item.horario || item.hora}</strong>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Status badge */}
+                              <div className="text-left sm:text-right">
+                                {isAprovadaJust ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-bold text-emerald-400">
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    Homologada
+                                  </span>
+                                ) : isPendenteJust ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] font-bold text-amber-400">
+                                    <Clock className="w-3.5 h-3.5 animate-pulse" />
+                                    Em Análise
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-red-950/30 border border-red-500/20 text-[11px] font-bold text-red-300">
+                                    <XCircle className="w-3.5 h-3.5 text-red-400" />
+                                    Ausência Registrada
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Grid info */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                              <div className="bg-[#141414]/90 p-3 rounded-xl border border-neutral-850 space-y-1">
+                                <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Turma / Disciplina</span>
+                                <p className="text-neutral-200 font-semibold truncate">
+                                  🥋 {item.turma || 'Turma Regular'}
+                                </p>
+                              </div>
+
+                              <div className="bg-[#141414]/90 p-3 rounded-xl border border-neutral-850 space-y-1">
+                                <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Docente Responsável</span>
+                                <p className="text-neutral-300 font-semibold truncate">
+                                  👤 {currentUser.nome} ({item.cargo || 'Professor'})
+                                </p>
+                              </div>
+                            </div>
+
+                            {/* If reason exists */}
+                            {item.motivoJustificativa && (
+                              <div className="bg-neutral-900/60 p-3 rounded-xl border border-neutral-800 text-xs text-neutral-300 space-y-1">
+                                <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider block">Justificativa Registrada</span>
+                                <p className="italic text-neutral-200">"{item.motivoJustificativa}"</p>
+                                {item.respostaJustificativa && (
+                                  <p className="text-emerald-400 text-[11px] mt-1 pt-1 border-t border-neutral-800">
+                                    <strong>Retorno da Coordenação:</strong> {item.respostaJustificativa}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      // Presença Item
+                      const record = item;
                       const isPendente = record.status === 'PENDENTE';
                       const isConfirmado = record.status === 'CONFIRMADO';
                       const isRejeitado = record.status === 'REJEITADO';
@@ -954,11 +1246,11 @@ export default function ProfessoresCheckinPane({
                   ) : (
                     <div className="text-center py-12 bg-[#0c0c0c] border border-neutral-850 border-dashed rounded-2xl space-y-2">
                       <History className="w-10 h-10 text-neutral-600 mx-auto animate-pulse" />
-                      <h4 className="text-sm font-bold text-neutral-400 uppercase">Nenhum registro de presença encontrado</h4>
+                      <h4 className="text-sm font-bold text-neutral-400 uppercase">Nenhum registro encontrado</h4>
                       <p className="text-xs text-neutral-500 max-w-sm mx-auto">
-                        {mergedRecords.length > 0
+                        {combinedItems.length > 0
                           ? 'Nenhum registro corresponde aos filtros selecionados acima.'
-                          : 'Você ainda não registrou nenhuma presença. Clique em "Registrar Minha Presença de Hoje" no topo!'}
+                          : 'Nenhum registro de presença ou falta localizado no período.'}
                       </p>
                     </div>
                   )}

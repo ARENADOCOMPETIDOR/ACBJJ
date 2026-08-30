@@ -602,6 +602,22 @@ export interface JustificativaFalta {
   dataAnalise?: string;
 }
 
+export interface JustificativaFaltaProfessor {
+  id: string;
+  professorId: number | string;
+  professorNome: string;
+  cargo?: 'professor' | 'instrutor' | string;
+  turma?: string;
+  horario?: string;
+  data: string; // YYYY-MM-DD (data da aula)
+  dataEnvio?: string;
+  motivo: string;
+  status: 'pendente' | 'aprovada' | 'rejeitada';
+  resposta?: string;
+  analisadoPor?: string;
+  dataAnalise?: string;
+}
+
 export interface RecuperacaoSenha {
   id: string;
   cpf: string;

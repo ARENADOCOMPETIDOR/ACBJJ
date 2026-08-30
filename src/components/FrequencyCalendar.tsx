@@ -122,8 +122,8 @@ export const FrequencyCalendar: React.FC<FrequencyCalendarProps> = ({
         tooltipText = `Dia ${d}: Justificativa em Análise`;
         break;
       case 'falta':
-        classNames = 'bg-red-600 text-white shadow-md shadow-red-600/20 hover:scale-105 active:scale-95 cursor-pointer border border-red-500/30';
-        tooltipText = isInteractive ? `Dia ${d}: Falta (Clique para Justificar)` : `Dia ${d}: Falta`;
+        classNames = 'bg-red-600 text-white shadow-md shadow-red-600/20 border border-red-500/30';
+        tooltipText = `Dia ${d}: Ausência Registrada`;
         break;
       default:
         classNames = 'bg-neutral-850/60 text-neutral-500';

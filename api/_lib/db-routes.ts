@@ -3422,6 +3422,109 @@ router.post('/justificativas/delete', async (req: Request, res: Response) => {
   }
 });
 
+// --- 4.1.2 JUSTIFICATIVAS DE FALTAS PROFESSOR ENDPOINTS ---
+router.get('/justificativas-faltas-professor', async (req: Request, res: Response) => {
+  try {
+    const { professorId } = req.query;
+    let list;
+    if (professorId) {
+      list = await db.select().from(schema.justificativasFaltasProfessor).where(eq(schema.justificativasFaltasProfessor.professorId, String(professorId)));
+    } else {
+      list = await db.select().from(schema.justificativasFaltasProfessor);
+    }
+    const mapped = list.map((j) => (j.rawJustificativa as any) || j);
+    res.json({ success: true, justificativas: mapped });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch teacher justificativas', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/justificativas-faltas-professor/save', async (req: Request, res: Response) => {
+  try {
+    const j = req.body.justificativa || req.body;
+    if (!j || !j.id) {
+      return res.status(400).json({ error: 'Justificativa id is required' });
+    }
+    const id = String(j.id);
+    const professorId = j.professorId ? String(j.professorId) : null;
+    const professorNome = j.professorNome || null;
+    const cargo = j.cargo || null;
+    const turma = j.turma || null;
+    const horario = j.horario || null;
+    const dataFalta = j.dataFalta || j.data || null;
+    const motivo = j.motivo || null;
+    const status = j.status || 'pendente';
+
+    const result = await db.insert(schema.justificativasFaltasProfessor)
+      .values({
+        id,
+        professorId,
+        professorNome,
+        cargo,
+        turma,
+        horario,
+        dataFalta,
+        motivo,
+        status,
+        rawJustificativa: j,
+      })
+      .onConflictDoUpdate({
+        target: schema.justificativasFaltasProfessor.id,
+        set: {
+          professorId,
+          professorNome,
+          cargo,
+          turma,
+          horario,
+          dataFalta,
+          motivo,
+          status,
+          rawJustificativa: j,
+          updatedAt: new Date(),
+        }
+      })
+      .returning();
+
+    res.json({ success: true, justificativa: result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save teacher justificativa', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.delete('/justificativas-faltas-professor/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ error: 'id is required' });
+    }
+    const cleanId = String(id);
+    const deleted = await db.delete(schema.justificativasFaltasProfessor)
+      .where(eq(schema.justificativasFaltasProfessor.id, cleanId))
+      .returning();
+
+    res.json({ success: true, deletedId: cleanId, count: deleted.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete teacher justificativa', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/justificativas-faltas-professor/delete', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.body || {};
+    if (!id) {
+      return res.status(400).json({ error: 'id is required' });
+    }
+    const cleanId = String(id);
+    const deleted = await db.delete(schema.justificativasFaltasProfessor)
+      .where(eq(schema.justificativasFaltasProfessor.id, cleanId))
+      .returning();
+
+    res.json({ success: true, deletedId: cleanId, count: deleted.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete teacher justificativa', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 // --- 4.2 CAMPEONATOS ENDPOINTS ---
 router.get('/campeonatos', async (_req: Request, res: Response) => {
   try {
