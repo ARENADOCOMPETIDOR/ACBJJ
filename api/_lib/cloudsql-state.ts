@@ -56,6 +56,7 @@ export const defaultState: Record<string, any> = {
   studentDocuments: [],
   registroPresencas: [],
   presencas: [],
+  aulasCanceladas: [],
 };
 
 export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
@@ -98,6 +99,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       resgatesRows,
       metasRows,
       usuarioTurmasRows,
+      aulasCanceladasRows,
     ] = await Promise.all([
       db.select().from(schema.users).catch(() => []),
       db.select().from(schema.alunos).catch(() => []),
@@ -130,6 +132,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       db.select().from(schema.resgatesRecompensas).catch(() => []),
       db.select().from(schema.metasAlunos).catch(() => []),
       db.select().from(schema.usuarioTurmas).catch(() => []),
+      db.select().from(schema.aulasCanceladas).catch(() => []),
     ]);
 
 
@@ -963,6 +966,29 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           recompensaXP: r.recompensaXp !== null && r.recompensaXp !== undefined ? r.recompensaXp : (raw.recompensaXP || 100),
           automatica: r.automatica !== null && r.automatica !== undefined ? r.automatica : Boolean(raw.automatica),
           criadoPor: r.criadoPor || raw.criadoPor || 'sistema',
+        };
+      });
+    }
+
+    if (aulasCanceladasRows && aulasCanceladasRows.length > 0) {
+      state.aulasCanceladas = aulasCanceladasRows.map((r: any) => {
+        const raw = (r.rawAulaCancelada as any) || {};
+        return {
+          ...raw,
+          id: String(r.id),
+          turmaId: r.turmaId || raw.turmaId,
+          turmaNome: r.turmaNome || raw.turmaNome || '',
+          data: r.data || raw.data,
+          horario: r.horario || raw.horario || '',
+          motivo: r.motivo || raw.motivo || '',
+          canceladoPorId: r.canceladoPorId || raw.canceladoPorId || '',
+          canceladoPorNome: r.canceladoPorNome || raw.canceladoPorNome || '',
+          canceladoPorTipo: r.canceladoPorTipo || raw.canceladoPorTipo || 'professor',
+          status: r.status || raw.status || 'cancelada',
+          revertidoEm: r.revertidoEm || raw.revertidoEm || null,
+          revertidoPorId: r.revertidoPorId || raw.revertidoPorId || null,
+          revertidoPorNome: r.revertidoPorNome || raw.revertidoPorNome || null,
+          criadoEm: r.createdAt ? new Date(r.createdAt).toISOString() : raw.criadoEm || new Date().toISOString(),
         };
       });
     }

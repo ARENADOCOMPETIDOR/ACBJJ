@@ -756,7 +756,12 @@ export default function RegistroPresencaPane({
         let customMsg = 'PRESENÇA NÃO REGISTRADA';
         let statusConta = 'SEM AULA HOJE';
 
-        if (windowCheck.status === 'BEFORE_WINDOW') {
+        if (windowCheck.status === 'CANCELADA') {
+          customMsg = 'AULA SUSPENSA / CANCELADA HOJE';
+          statusConta = windowCheck.motivoCancelamento
+            ? `MOTIVO: ${windowCheck.motivoCancelamento.toUpperCase()}`
+            : 'AULA SUSPENSA NESTA DATA';
+        } else if (windowCheck.status === 'BEFORE_WINDOW') {
           customMsg = 'CHECK-IN AINDA NÃO LIBERADO';
           statusConta = `DISPONÍVEL A PARTIR DAS ${windowCheck.windowStartStr} (15 MIN ANTES)`;
         } else if (windowCheck.status === 'AFTER_WINDOW') {

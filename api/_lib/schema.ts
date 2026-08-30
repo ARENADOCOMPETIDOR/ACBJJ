@@ -605,4 +605,24 @@ export const metasAlunos = pgTable('metas_alunos', {
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 
+// 34. AULAS CANCELADAS (CANCELAMENTO POR DATA ESPECÍFICA)
+export const aulasCanceladas = pgTable('aulas_canceladas', {
+  id: text('id').primaryKey(),
+  turmaId: text('turma_id').notNull(),
+  turmaNome: text('turma_nome'),
+  data: text('data').notNull(), // formato YYYY-MM-DD
+  horario: text('horario'),
+  motivo: text('motivo').notNull(),
+  canceladoPorId: text('cancelado_por_id'),
+  canceladoPorNome: text('cancelado_por_nome'),
+  canceladoPorTipo: text('cancelado_por_tipo').default('professor'),
+  status: text('status').default('cancelada'), // 'cancelada' | 'revertida'
+  revertidoEm: text('revertido_em'),
+  revertidoPorId: text('revertido_por_id'),
+  revertidoPorNome: text('revertido_por_nome'),
+  rawAulaCancelada: jsonb('raw_aula_cancelada'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 

@@ -1307,6 +1307,8 @@ export interface CalendarEventItem {
   status?: string;
   recorrente?: boolean;
   criadoPor?: string;
+  isCancelada?: boolean;
+  cancelamentoInfo?: AulaCancelada;
   meta?: any;
 }
 
@@ -1524,6 +1526,25 @@ export const CODIGO_HONRA_JIUJITSU_FRASES = [
 export function getRandomHonorQuote(): string {
   const index = Math.floor(Math.random() * CODIGO_HONRA_JIUJITSU_FRASES.length);
   return CODIGO_HONRA_JIUJITSU_FRASES[index];
+}
+
+export type StatusAulaCancelada = 'cancelada' | 'revertida';
+
+export interface AulaCancelada {
+  id: string;
+  turmaId: string | number;
+  turmaNome?: string;
+  data: string; // formato YYYY-MM-DD
+  horario?: string; // opcional para turmas com horários múltiplos
+  motivo: string; // justificativa obrigatória (mín. 10 chars)
+  canceladoPorId: string | number;
+  canceladoPorNome: string;
+  canceladoPorTipo: 'professor' | 'instrutor' | 'admin' | string;
+  criadoEm: string;
+  status: StatusAulaCancelada;
+  revertidoEm?: string;
+  revertidoPorId?: string | number;
+  revertidoPorNome?: string;
 }
 
 

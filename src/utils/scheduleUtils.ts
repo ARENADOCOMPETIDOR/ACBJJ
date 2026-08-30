@@ -359,6 +359,8 @@ export interface ClassScheduleResult {
   isBeforeStartTime?: boolean;
 }
 
+import { isAulaCancelada } from './aulasCanceladasUtils';
+
 export interface ClassWindowInfo {
   startHour: number;
   startMinute: number;
@@ -372,7 +374,7 @@ export interface ClassWindowInfo {
 
 export interface CheckinWindowStatus {
   allowed: boolean;
-  status: 'OPEN' | 'BEFORE_WINDOW' | 'AFTER_WINDOW' | 'NO_CLASS';
+  status: 'OPEN' | 'BEFORE_WINDOW' | 'AFTER_WINDOW' | 'NO_CLASS' | 'CANCELADA';
   matchedClass?: TrainingSchedule | any;
   classTimeStr?: string; // "18:00"
   windowStartStr?: string; // "17:45"
@@ -381,6 +383,8 @@ export interface CheckinWindowStatus {
   turmaId?: string;
   turmaNome?: string;
   professorNome?: string;
+  cancelamentoMotivo?: string;
+  motivoCancelamento?: string;
   message: string;
 }
 
@@ -455,8 +459,52 @@ export function validateStudentCheckinWindow(
   const todayClassesRes = getStudentClassesForToday(student, user, trainingSchedules, turmas, todayDateStr);
   const yesterdayClassesRes = getStudentClassesForToday(student, user, trainingSchedules, turmas, yesterdayDateStr);
 
-  const todayClasses = todayClassesRes.classesToday || [];
-  const yesterdayClasses = yesterdayClassesRes.classesToday || [];
+  const rawTodayClasses = todayClassesRes.classesToday || [];
+  const rawYesterdayClasses = yesterdayClassesRes.classesToday || [];
+
+  // Check for cancelled classes today
+  const cancelledClassesToday: { sched: TrainingSchedule; cancelInfo: any }[] = [];
+  const todayClasses: TrainingSchedule[] = [];
+
+  for (const c of rawTodayClasses) {
+    const cTurmaId = String(c.turmaId || (c as any).turma_id || (c as any).id || (c as any).nomeTurma || '').trim();
+    const cTurmaNome = String(c.nomeTurma || (c as any).turmaNome || (c as any).turma || '').trim();
+    const cHorario = c.horario || '';
+    const cancelInfo = isAulaCancelada(cTurmaId, todayDateStr, cHorario) || (cTurmaNome ? isAulaCancelada(cTurmaNome, todayDateStr, cHorario) : null);
+
+    if (cancelInfo) {
+      cancelledClassesToday.push({ sched: c, cancelInfo });
+    } else {
+      todayClasses.push(c);
+    }
+  }
+
+  const yesterdayClasses = rawYesterdayClasses.filter((c) => {
+    const cTurmaId = String(c.turmaId || (c as any).turma_id || (c as any).id || (c as any).nomeTurma || '').trim();
+    const cTurmaNome = String(c.nomeTurma || (c as any).turmaNome || (c as any).turma || '').trim();
+    const cHorario = c.horario || '';
+    const cancelInfo = isAulaCancelada(cTurmaId, yesterdayDateStr, cHorario) || (cTurmaNome ? isAulaCancelada(cTurmaNome, yesterdayDateStr, cHorario) : null);
+    return !cancelInfo;
+  });
+
+  // If all classes scheduled for today are cancelled, return dedicated CANCELADA status
+  if (rawTodayClasses.length > 0 && todayClasses.length === 0 && cancelledClassesToday.length > 0) {
+    const primaryCancel = cancelledClassesToday[0];
+    const cTurmaId = String(primaryCancel.sched.turmaId || (primaryCancel.sched as any).turma_id || (primaryCancel.sched as any).id || '').trim();
+    const motivoText = primaryCancel.cancelInfo.motivo || 'Motivo não informado';
+    return {
+      allowed: false,
+      status: 'CANCELADA',
+      matchedClass: primaryCancel.sched,
+      businessDate: todayDateStr,
+      turmaId: cTurmaId,
+      turmaNome: primaryCancel.sched.nomeTurma || (primaryCancel.sched as any).turmaNome || (primaryCancel.sched as any).turma || '',
+      professorNome: primaryCancel.sched.professorNome || (primaryCancel.sched as any).professor || '',
+      cancelamentoMotivo: motivoText,
+      motivoCancelamento: motivoText,
+      message: `AULA CANCELADA HOJE PELO PROFESSOR: ${motivoText}. Check-in indisponível.`,
+    };
+  }
 
   // 1. Check for an OPEN window first
   // Check today's classes

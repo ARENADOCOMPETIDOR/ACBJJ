@@ -1150,7 +1150,26 @@ export default function TerminalPresencaStandalone({
       if (!windowCheck.allowed) {
         if (settings.soundEnabled) playAudioFeedback('warning');
 
-        if (windowCheck.status === 'BEFORE_WINDOW') {
+        if (windowCheck.status === 'CANCELADA') {
+          setScanResult({
+            status: 'NO_CLASS' as any,
+            message: 'AULA SUSPENSA / CANCELADA HOJE',
+            details: {
+              nome: resolvedHolderNome,
+              tipo: 'ALUNO / ATLETA',
+              cpf: maskCpf(resolvedHolderCpf),
+              turma: resolvedHolderTurma,
+              professorResponsavel: resolvedHolderProfessor,
+              diaSemana: spInfo.dayName,
+              faixaCargo: resolvedHolderPerfil,
+              statusConta: `MOTIVO: ${windowCheck.motivoCancelamento || 'Aula suspensa nesta data'}`,
+              horario: spInfo.timeStr,
+              data: formattedDataPtBr,
+              foto: resolvedHolderFoto,
+              customSubMessage: `A aula desta data foi cancelada pela equipe de professores. Motivo: ${windowCheck.motivoCancelamento || 'Sem justificativa informada'}.`,
+            },
+          });
+        } else if (windowCheck.status === 'BEFORE_WINDOW') {
           setScanResult({
             status: 'BEFORE_WINDOW' as any,
             message: 'CHECK-IN AINDA NÃO LIBERADO',

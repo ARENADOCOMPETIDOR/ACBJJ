@@ -1041,6 +1041,10 @@ export default function AlunoArea({
     );
 
     if (!windowValidation.allowed) {
+      if (windowValidation.status === 'CANCELADA') {
+        alert(`⚠️ AULA SUSPENSA / CANCELADA HOJE\n\nEsta aula foi cancelada pela equipe de professores para a data de hoje.\nMotivo: ${windowValidation.motivoCancelamento || 'Não informado'}\n\nVocê não receberá falta e o check-in está desativado para esta turma hoje.`);
+        return;
+      }
       if (windowValidation.status === 'BEFORE_WINDOW') {
         setBlockedModalDetails({
           earliestTime: windowValidation.classTimeStr || '--:--',

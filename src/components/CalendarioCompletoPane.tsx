@@ -20,7 +20,12 @@ import {
   Eye,
   Trash2,
   CalendarCheck,
-  AlertCircle
+  AlertCircle,
+  AlertTriangle,
+  Ban,
+  RotateCcw,
+  CheckCircle2,
+  FileText
 } from 'lucide-react';
 import {
   User as UserType,
@@ -33,13 +38,21 @@ import {
   CalendarEventItem,
   TipoEventoCalendario,
   Campeonato,
-  SentExam
+  SentExam,
+  AulaCancelada
 } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { getStudentAssignedTurmas, isAlunoOperacional, cleanCpfDigits, normalizeText } from '../utils/operationalEligibility';
 import { formatProfessorDisplayName, cleanProfessorBaseName, getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
 import { isExamExpired, getExamDateRange } from '../utils/examUtils';
+import {
+  isAulaCancelada,
+  getAulasCanceladasStorage,
+  saveAulaCanceladaCloudSQL,
+  revertAulaCanceladaCloudSQL,
+  fetchAulasCanceladasCloudSQL
+} from '../utils/aulasCanceladasUtils';
 
 interface CalendarioCompletoPaneProps {
   currentUser: UserType;
@@ -53,8 +66,11 @@ interface CalendarioCompletoPaneProps {
   tasks?: OperationalTask[];
   campeonatos?: Campeonato[];
   customEvents?: CalendarEventItem[];
+  aulasCanceladas?: AulaCancelada[];
   onSaveCustomEvent?: (event: CalendarEventItem) => void;
   onDeleteCustomEvent?: (eventId: string) => void;
+  onCancelClass?: (item: AulaCancelada) => void;
+  onRevertCancelClass?: (id: string) => void;
   onNavigateToTab?: (tabKey: string, subTabKey?: string, targetEntityId?: string | number) => void;
   themeKey?: string;
 }
@@ -101,8 +117,11 @@ export default function CalendarioCompletoPane({
   tasks = [],
   campeonatos = [],
   customEvents = [],
+  aulasCanceladas = [],
   onSaveCustomEvent = () => {},
   onDeleteCustomEvent = () => {},
+  onCancelClass = () => {},
+  onRevertCancelClass = () => {},
   onNavigateToTab = () => {},
   themeKey = 'orange',
 }: CalendarioCompletoPaneProps) {
@@ -110,6 +129,51 @@ export default function CalendarioCompletoPane({
   const isProfessor = currentUser.tipo === 'professor' || currentUser.tipo === 'instrutor';
   const isStaff = isAdmin || isProfessor;
   const isAluno = currentUser.tipo === 'aluno' || isAlunoOperacional(currentUser as any);
+
+  // Local synced state for class cancellations
+  const [localAulasCanceladas, setLocalAulasCanceladas] = useState<AulaCancelada[]>(() => {
+    return aulasCanceladas && aulasCanceladas.length > 0 ? aulasCanceladas : getAulasCanceladasStorage();
+  });
+
+  React.useEffect(() => {
+    if (aulasCanceladas && aulasCanceladas.length > 0) {
+      setLocalAulasCanceladas(aulasCanceladas);
+    }
+  }, [aulasCanceladas]);
+
+  React.useEffect(() => {
+    const handleSync = (e: any) => {
+      if (e?.detail && Array.isArray(e.detail)) {
+        setLocalAulasCanceladas(e.detail);
+      } else {
+        setLocalAulasCanceladas(getAulasCanceladasStorage());
+      }
+    };
+    window.addEventListener('arena_aulas_canceladas_sync', handleSync);
+    window.addEventListener('storage', handleSync);
+
+    // Initial background refresh from database
+    fetchAulasCanceladasCloudSQL().then((list) => {
+      if (list && Array.isArray(list) && list.length > 0) {
+        setLocalAulasCanceladas(list);
+      }
+    });
+
+    return () => {
+      window.removeEventListener('arena_aulas_canceladas_sync', handleSync);
+      window.removeEventListener('storage', handleSync);
+    };
+  }, []);
+
+  // Class cancellation dialog state
+  const [cancellingEvent, setCancellingEvent] = useState<CalendarEventItem | null>(null);
+  const [cancelMotivo, setCancelMotivo] = useState('');
+  const [cancelJustificativaCustom, setCancelJustificativaCustom] = useState('');
+  const [isSubmittingCancel, setIsSubmittingCancel] = useState(false);
+
+  // Revert cancellation dialog state
+  const [revertingTarget, setRevertingTarget] = useState<AulaCancelada | null>(null);
+  const [isSubmittingRevert, setIsSubmittingRevert] = useState(false);
 
   // Student resolution & assigned turmas
   const matchingStudent = useMemo(() => {
@@ -363,10 +427,16 @@ export default function CalendarioCompletoPane({
             const hInicio = (sch as any).horarioInicio || sch.horario?.split('-')?.[0]?.trim() || '19:00';
             const hFim = (sch as any).horarioFim || sch.horario?.split('-')?.[1]?.trim() || '20:30';
 
+            const resolvedTurmaId = sch.turmaId || matchedTurma?.id || schTurmaId;
+            const cancelRecord = isAulaCancelada(resolvedTurmaId, dateStr, sch.horario, localAulasCanceladas)
+              || (turmaNome ? isAulaCancelada(turmaNome, dateStr, sch.horario, localAulasCanceladas) : null);
+
             events.push({
               id: `sch-${sch.id}-${dateStr}`,
-              titulo: `Treino: ${turmaNome}`,
-              descricao: `Horário: ${hInicio} às ${hFim} • ${opResp?.titulo || 'Prof.'} ${opResp?.nome || profBaseName || 'Equipe'}`,
+              titulo: cancelRecord ? `Treino: ${turmaNome} [CANCELADA]` : `Treino: ${turmaNome}`,
+              descricao: cancelRecord
+                ? `🚫 AULA CANCELADA: ${cancelRecord.motivo || 'Sem justificativa informada'} • Horário: ${hInicio} às ${hFim}`
+                : `Horário: ${hInicio} às ${hFim} • ${opResp?.titulo || 'Prof.'} ${opResp?.nome || profBaseName || 'Equipe'}`,
               tipo: 'aula_regular',
               dataInicio: dateStr,
               horarioInicio: hInicio,
@@ -375,7 +445,9 @@ export default function CalendarioCompletoPane({
               turmaNome,
               professorNome: profBaseName || profLabel,
               local: 'Tatame Principal',
-              cor: 'emerald',
+              cor: cancelRecord ? 'neutral' : 'emerald',
+              isCancelada: Boolean(cancelRecord),
+              cancelamentoInfo: cancelRecord || undefined,
             });
           }
         });
@@ -401,18 +473,28 @@ export default function CalendarioCompletoPane({
             const profBaseName = opResp?.nome || cleanProfessorBaseName(t.instrutorNome || t.professorNome || '');
 
             if (tDays.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && tDays.includes('seg a sex'))) {
+              const hInicio = t.horario?.split('-')?.[0]?.trim() || '19:00';
+              const hFim = t.horario?.split('-')?.[1]?.trim() || '20:30';
+
+              const cancelRecord = isAulaCancelada(t.id, dateStr, t.horario, localAulasCanceladas)
+                || (t.nome ? isAulaCancelada(t.nome, dateStr, t.horario, localAulasCanceladas) : null);
+
               events.push({
                 id: `turma-${t.id}-${dateStr}`,
-                titulo: `Treino: ${t.nome}`,
-                descricao: `Horário: ${t.horario || '—'} • ${opResp?.titulo || 'Professor'}: ${opResp?.nome || profBaseName || 'Equipe'}`,
+                titulo: cancelRecord ? `Treino: ${t.nome} [CANCELADA]` : `Treino: ${t.nome}`,
+                descricao: cancelRecord
+                  ? `🚫 AULA CANCELADA: ${cancelRecord.motivo || 'Sem justificativa informada'} • Horário: ${hInicio} às ${hFim}`
+                  : `Horário: ${t.horario || '—'} • ${opResp?.titulo || 'Professor'}: ${opResp?.nome || profBaseName || 'Equipe'}`,
                 tipo: 'aula_regular',
                 dataInicio: dateStr,
-                horarioInicio: t.horario?.split('-')?.[0]?.trim() || '19:00',
-                horarioFim: t.horario?.split('-')?.[1]?.trim() || '20:30',
+                horarioInicio: hInicio,
+                horarioFim: hFim,
                 turmaId: t.id,
                 turmaNome: t.nome,
                 professorNome: profBaseName || profLabel,
-                cor: 'emerald',
+                cor: cancelRecord ? 'neutral' : 'emerald',
+                isCancelada: Boolean(cancelRecord),
+                cancelamentoInfo: cancelRecord || undefined,
               });
             }
           });
@@ -620,7 +702,7 @@ export default function CalendarioCompletoPane({
     });
 
     return events;
-  }, [currentYear, currentMonth, trainingSchedules, turmas, alunos, provasEnviadas, aulasExperimentais, tasks, campeonatos, customEvents, isAluno, studentAssignedTurmas, matchingStudent, currentUser, usuarios]);
+  }, [currentYear, currentMonth, trainingSchedules, turmas, alunos, provasEnviadas, aulasExperimentais, tasks, campeonatos, customEvents, isAluno, studentAssignedTurmas, matchingStudent, currentUser, usuarios, localAulasCanceladas]);
 
   const filteredEvents = useMemo(() => {
     const pFilterClean = professorFilter !== 'todos' ? cleanProfessorBaseName(professorFilter).toLowerCase() : '';
@@ -725,7 +807,10 @@ export default function CalendarioCompletoPane({
     'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
   ];
 
-  const getEventBadgeColor = (tipo: TipoEventoCalendario) => {
+  const getEventBadgeColor = (tipo: TipoEventoCalendario, isCancelada?: boolean) => {
+    if (isCancelada) {
+      return 'bg-red-500/10 text-red-400 border-red-500/40 line-through border-dashed';
+    }
     switch (tipo) {
       case 'aula_regular':
         return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30';
@@ -745,7 +830,10 @@ export default function CalendarioCompletoPane({
     }
   };
 
-  const getEventIcon = (tipo: TipoEventoCalendario) => {
+  const getEventIcon = (tipo: TipoEventoCalendario, isCancelada?: boolean) => {
+    if (isCancelada) {
+      return <Ban className="w-3.5 h-3.5 text-red-400" />;
+    }
     switch (tipo) {
       case 'aula_regular':
         return <Users className="w-3.5 h-3.5" />;
@@ -766,6 +854,76 @@ export default function CalendarioCompletoPane({
   };
 
   const todayStr = getSaoPauloDateInfo().dateStr;
+
+  // Handlers for class cancellation
+  const handleInitiateCancel = (ev: CalendarEventItem) => {
+    setCancellingEvent(ev);
+    setCancelMotivo('Manutenção no Tatame');
+    setCancelJustificativaCustom('');
+  };
+
+  const handleConfirmCancel = async () => {
+    if (!cancellingEvent) return;
+    const finalMotivo = cancelJustificativaCustom.trim()
+      ? `${cancelMotivo}: ${cancelJustificativaCustom.trim()}`
+      : cancelMotivo;
+
+    if (!finalMotivo.trim()) {
+      alert('Por favor, selecione ou informe a justificativa do cancelamento.');
+      return;
+    }
+
+    setIsSubmittingCancel(true);
+    try {
+      const cancelItem: AulaCancelada = {
+        id: `cancel-${cancellingEvent.turmaId || 'turma'}-${cancellingEvent.dataInicio}-${Date.now()}`,
+        turmaId: String(cancellingEvent.turmaId || ''),
+        turmaNome: cancellingEvent.turmaNome || cancellingEvent.titulo.replace(/^Treino:\s*/, '').replace(/\s*\[CANCELADA\]$/, ''),
+        data: cancellingEvent.dataInicio,
+        horario: cancellingEvent.horarioInicio || '',
+        motivo: finalMotivo,
+        canceladoPorId: String(currentUser.id),
+        canceladoPorNome: currentUser.nome,
+        canceladoPorTipo: (currentUser.tipo as any) || 'professor',
+        status: 'cancelada',
+        criadoEm: new Date().toISOString(),
+      };
+
+      await saveAulaCanceladaCloudSQL(cancelItem);
+      onCancelClass(cancelItem);
+      setLocalAulasCanceladas((prev) => [cancelItem, ...prev.filter((a) => a.id !== cancelItem.id)]);
+      setCancellingEvent(null);
+      setCancelMotivo('');
+      setCancelJustificativaCustom('');
+    } catch (err) {
+      console.error('Erro ao registrar cancelamento de aula:', err);
+      alert('Ocorreu um erro ao salvar o cancelamento.');
+    } finally {
+      setIsSubmittingCancel(false);
+    }
+  };
+
+  const handleInitiateRevert = (cancelInfo: AulaCancelada) => {
+    setRevertingTarget(cancelInfo);
+  };
+
+  const handleConfirmRevert = async () => {
+    if (!revertingTarget) return;
+    setIsSubmittingRevert(true);
+    try {
+      await revertAulaCanceladaCloudSQL(revertingTarget.id, currentUser.id, currentUser.nome);
+      onRevertCancelClass(revertingTarget.id);
+      setLocalAulasCanceladas((prev) =>
+        prev.map((a) => (a.id === revertingTarget.id ? { ...a, status: 'revertida', revertidoEm: new Date().toISOString() } : a))
+      );
+      setRevertingTarget(null);
+    } catch (err) {
+      console.error('Erro ao reverter cancelamento de aula:', err);
+      alert('Ocorreu um erro ao reverter o cancelamento.');
+    } finally {
+      setIsSubmittingRevert(false);
+    }
+  };
 
   return (
     <div id="calendario-completo-module" className="space-y-6 animate-fade-in">
@@ -986,11 +1144,14 @@ export default function CalendarioCompletoPane({
                       <div
                         key={ev.id}
                         className={`px-1.5 py-0.5 rounded text-[10px] font-medium truncate flex items-center gap-1 border ${getEventBadgeColor(
-                          ev.tipo
+                          ev.tipo,
+                          ev.isCancelada
                         )}`}
                       >
-                        {getEventIcon(ev.tipo)}
-                        <span className="truncate">{ev.titulo.replace(/^[^\w]+/, '')}</span>
+                        {getEventIcon(ev.tipo, ev.isCancelada)}
+                        <span className={`truncate ${ev.isCancelada ? 'line-through text-red-400' : ''}`}>
+                          {ev.titulo.replace(/^[^\w]+/, '')}
+                        </span>
                       </div>
                     ))}
                     {cell.events.length > 3 && (
@@ -1028,38 +1189,73 @@ export default function CalendarioCompletoPane({
                 .map((ev) => (
                   <div
                     key={ev.id}
-                    className="p-4 hover:bg-neutral-900/50 transition-colors flex items-center justify-between gap-4"
+                    className={`p-4 hover:bg-neutral-900/50 transition-colors flex items-center justify-between gap-4 ${
+                      ev.isCancelada ? 'bg-red-950/10' : ''
+                    }`}
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <div className={`p-2.5 rounded-xl border shrink-0 ${getEventBadgeColor(ev.tipo)}`}>
-                        {getEventIcon(ev.tipo)}
+                      <div className={`p-2.5 rounded-xl border shrink-0 ${getEventBadgeColor(ev.tipo, ev.isCancelada)}`}>
+                        {getEventIcon(ev.tipo, ev.isCancelada)}
                       </div>
                       <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-white text-sm truncate">{ev.titulo}</span>
-                          <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border shrink-0 ${getEventBadgeColor(ev.tipo)}`}>
-                            {CATEGORIAS_EVENTOS_STAFF.find((c) => c.key === ev.tipo)?.label || ev.tipo}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`font-bold text-sm truncate ${ev.isCancelada ? 'text-red-400 line-through' : 'text-white'}`}>
+                            {ev.titulo}
                           </span>
+                          {ev.isCancelada ? (
+                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/40">
+                              Aula Cancelada
+                            </span>
+                          ) : (
+                            <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border shrink-0 ${getEventBadgeColor(ev.tipo)}`}>
+                              {CATEGORIAS_EVENTOS_STAFF.find((c) => c.key === ev.tipo)?.label || ev.tipo}
+                            </span>
+                          )}
                         </div>
                         {ev.descricao && <p className="text-xs text-neutral-400 truncate">{ev.descricao}</p>}
-                        <div className="flex items-center gap-3 text-[11px] text-neutral-500">
+                        <div className="flex items-center gap-3 text-[11px] text-neutral-500 flex-wrap">
                           <span>Data: <strong className="text-neutral-300">{ev.dataInicio.split('-').reverse().join('/')}</strong></span>
                           {ev.horarioInicio && (
                             <span>Horário: <strong className="text-neutral-300">{ev.horarioInicio} {ev.horarioFim ? `às ${ev.horarioFim}` : ''}</strong></span>
                           )}
                           {ev.local && <span>Local: <strong className="text-neutral-300">{ev.local}</strong></span>}
+                          {ev.professorNome && <span>Responsável: <strong className="text-neutral-300">{ev.professorNome}</strong></span>}
                         </div>
                       </div>
                     </div>
 
-                    {ev.id.startsWith('custom-ev-') && (
-                      <button
-                        onClick={() => onDeleteCustomEvent(ev.id)}
-                        className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-750 text-neutral-500 hover:text-red-400"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {ev.tipo === 'aula_regular' && isStaff && (
+                        ev.isCancelada ? (
+                          <button
+                            onClick={() => handleInitiateRevert(ev.cancelamentoInfo!)}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-semibold flex items-center gap-1 transition-colors"
+                            title="Reverter Cancelamento"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Restaurar</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleInitiateCancel(ev)}
+                            className="px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 text-xs font-semibold flex items-center gap-1 transition-colors"
+                            title="Cancelar aula nesta data"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Cancelar</span>
+                          </button>
+                        )
+                      )}
+
+                      {ev.id.startsWith('custom-ev-') && (
+                        <button
+                          onClick={() => onDeleteCustomEvent(ev.id)}
+                          className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-750 text-neutral-500 hover:text-red-400"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
             )}
@@ -1101,36 +1297,96 @@ export default function CalendarioCompletoPane({
                 selectedDayEventList.map((ev) => (
                   <div
                     key={ev.id}
-                    className="p-3.5 bg-[#181818] border border-neutral-800 rounded-xl space-y-2 flex items-start justify-between gap-3"
+                    className={`p-3.5 bg-[#181818] border rounded-xl space-y-3 ${
+                      ev.isCancelada ? 'border-red-500/40 bg-red-950/10' : 'border-neutral-800'
+                    }`}
                   >
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className={`p-2 rounded-lg border shrink-0 mt-0.5 ${getEventBadgeColor(ev.tipo)}`}>
-                        {getEventIcon(ev.tipo)}
-                      </div>
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <h4 className="font-bold text-white text-sm">{ev.titulo}</h4>
-                          <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${getEventBadgeColor(ev.tipo)}`}>
-                            {CATEGORIAS_EVENTOS_STAFF.find((c) => c.key === ev.tipo)?.label || ev.tipo}
-                          </span>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className={`p-2 rounded-lg border shrink-0 mt-0.5 ${getEventBadgeColor(ev.tipo, ev.isCancelada)}`}>
+                          {getEventIcon(ev.tipo, ev.isCancelada)}
                         </div>
-                        {ev.descricao && <p className="text-xs text-neutral-300">{ev.descricao}</p>}
-                        <div className="flex items-center gap-3 text-[11px] text-neutral-400 pt-1">
-                          {ev.horarioInicio && (
-                            <span className="flex items-center gap-1">
-                              <Clock className="w-3.5 h-3.5 text-neutral-500" />
-                              {ev.horarioInicio} {ev.horarioFim ? `- ${ev.horarioFim}` : ''}
-                            </span>
-                          )}
-                          {ev.local && (
-                            <span className="flex items-center gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-neutral-500" />
-                              {ev.local}
-                            </span>
-                          )}
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className={`font-bold text-sm ${ev.isCancelada ? 'text-red-400 line-through' : 'text-white'}`}>
+                              {ev.titulo}
+                            </h4>
+                            {ev.isCancelada ? (
+                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/40">
+                                Aula Cancelada
+                              </span>
+                            ) : (
+                              <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${getEventBadgeColor(ev.tipo)}`}>
+                                {CATEGORIAS_EVENTOS_STAFF.find((c) => c.key === ev.tipo)?.label || ev.tipo}
+                              </span>
+                            )}
+                          </div>
+                          {ev.descricao && <p className="text-xs text-neutral-300">{ev.descricao}</p>}
+                          <div className="flex items-center gap-3 text-[11px] text-neutral-400 pt-1 flex-wrap">
+                            {ev.horarioInicio && (
+                              <span className="flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5 text-neutral-500" />
+                                {ev.horarioInicio} {ev.horarioFim ? `- ${ev.horarioFim}` : ''}
+                              </span>
+                            )}
+                            {ev.local && (
+                              <span className="flex items-center gap-1">
+                                <MapPin className="w-3.5 h-3.5 text-neutral-500" />
+                                {ev.local}
+                              </span>
+                            )}
+                            {ev.professorNome && (
+                              <span className="flex items-center gap-1">
+                                <User className="w-3.5 h-3.5 text-neutral-500" />
+                                {ev.professorNome}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
+
+                    {/* Cancellation details banner if cancelled */}
+                    {ev.isCancelada && ev.cancelamentoInfo && (
+                      <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl space-y-1.5 text-left">
+                        <div className="flex items-center gap-2 text-red-400 font-bold text-xs">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <span>Esta aula foi suspensa/cancelada para este dia</span>
+                        </div>
+                        <p className="text-xs text-neutral-200">
+                          <span className="text-neutral-400 font-semibold">Justificativa:</span> {ev.cancelamentoInfo.motivo}
+                        </p>
+                        {ev.cancelamentoInfo.canceladoPorNome && (
+                          <p className="text-[11px] text-neutral-400 font-mono">
+                            Registrado por: {ev.cancelamentoInfo.canceladoPorNome} ({ev.cancelamentoInfo.canceladoPorTipo || 'Professor'})
+                          </p>
+                        )}
+                        {isStaff && (
+                          <div className="pt-2 flex justify-end">
+                            <button
+                              onClick={() => handleInitiateRevert(ev.cancelamentoInfo!)}
+                              className="px-3 py-1.5 bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 text-emerald-300 font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Reverter Cancelamento (Restaurar Aula)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Action button if not cancelled and regular class */}
+                    {!ev.isCancelada && ev.tipo === 'aula_regular' && isStaff && (
+                      <div className="pt-1 flex justify-end border-t border-neutral-800/80">
+                        <button
+                          onClick={() => handleInitiateCancel(ev)}
+                          className="px-3 py-1.5 bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-400 font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                          Cancelar Aula nesta Data
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))
               )}
@@ -1142,6 +1398,182 @@ export default function CalendarioCompletoPane({
                 className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-semibold"
               >
                 Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Cancel Class Specific Occurrence */}
+      {cancellingEvent && (
+        <div className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-[#141414] border border-red-500/40 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4 animate-fade-in">
+            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+              <div className="flex items-center gap-2 text-red-400">
+                <Ban className="w-5 h-5" />
+                <h3 className="text-base font-bold text-white">Cancelar Aula Específica</h3>
+              </div>
+              <button
+                onClick={() => setCancellingEvent(null)}
+                className="text-neutral-400 hover:text-white"
+                disabled={isSubmittingCancel}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-neutral-900/80 border border-neutral-800 rounded-xl space-y-1.5 text-xs text-left">
+              <p className="text-white font-bold text-sm">{cancellingEvent.titulo.replace(/\s*\[CANCELADA\]$/, '')}</p>
+              <div className="flex items-center gap-4 text-neutral-300 text-xs">
+                <span>Data: <strong className="text-orange-400">{cancellingEvent.dataInicio.split('-').reverse().join('/')}</strong></span>
+                {cancellingEvent.horarioInicio && (
+                  <span>Horário: <strong className="text-neutral-200">{cancellingEvent.horarioInicio} {cancellingEvent.horarioFim ? `às ${cancellingEvent.horarioFim}` : ''}</strong></span>
+                )}
+              </div>
+              {cancellingEvent.professorNome && (
+                <p className="text-neutral-400 text-[11px]">Professor / Responsável: {cancellingEvent.professorNome}</p>
+              )}
+            </div>
+
+            <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300 text-xs flex items-start gap-2.5 text-left">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+              <div>
+                <p className="font-bold">Atenção ao cancelamento:</p>
+                <p className="text-[11px] text-amber-200/90 mt-0.5">
+                  Ao cancelar a aula nesta data, ela ficará suspensa no calendário, o terminal de presença bloqueará check-ins com aviso explicativo e os alunos matriculados não serão penalizados com faltas.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 text-xs text-left">
+              <div>
+                <label className="block text-neutral-300 font-bold mb-1.5">
+                  Selecione o Motivo do Cancelamento *
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    'Manutenção no Tatame',
+                    'Feriado / Recesso',
+                    'Compromisso em Campeonato ACBJJ',
+                    'Atestado / Licença do Professor',
+                    'Aulão / Seminário Especial',
+                    'Outro Motivo'
+                  ].map((motivoOpt) => (
+                    <button
+                      key={motivoOpt}
+                      type="button"
+                      onClick={() => setCancelMotivo(motivoOpt)}
+                      className={`p-2 rounded-xl text-xs font-semibold border text-left transition-all ${
+                        cancelMotivo === motivoOpt
+                          ? 'bg-red-500/20 border-red-500 text-red-300 shadow-sm'
+                          : 'bg-[#1a1a1a] border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700'
+                      }`}
+                    >
+                      {motivoOpt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-bold mb-1.5">
+                  Observações ou Justificativa Detalhada (Opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={cancelJustificativaCustom}
+                  onChange={(e) => setCancelJustificativaCustom(e.target.value)}
+                  placeholder="Ex: Dojô passará por higienização completa após reforma. Retorno normal na próxima semana."
+                  className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl p-2.5 text-xs focus:border-red-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+              <button
+                type="button"
+                onClick={() => setCancellingEvent(null)}
+                disabled={isSubmittingCancel}
+                className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 rounded-xl text-xs font-semibold"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCancel}
+                disabled={isSubmittingCancel || !cancelMotivo}
+                className="px-4 py-2 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-red-900/30 transition-all"
+              >
+                {isSubmittingCancel ? (
+                  <>
+                    <Clock className="w-3.5 h-3.5 animate-spin" />
+                    Cancelando...
+                  </>
+                ) : (
+                  <>
+                    <Ban className="w-3.5 h-3.5" />
+                    Confirmar Cancelamento
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Revert Cancellation Confirmation */}
+      {revertingTarget && (
+        <div className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#141414] border border-emerald-500/40 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4 animate-fade-in">
+            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+              <div className="flex items-center gap-2 text-emerald-400">
+                <RotateCcw className="w-5 h-5" />
+                <h3 className="text-base font-bold text-white">Restaurar Aula Cancelada</h3>
+              </div>
+              <button
+                onClick={() => setRevertingTarget(null)}
+                className="text-neutral-400 hover:text-white"
+                disabled={isSubmittingRevert}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-neutral-300 text-left">
+              Deseja reverter o cancelamento da aula da turma <strong>{revertingTarget.turmaNome}</strong> agendada para o dia <strong>{revertingTarget.data.split('-').reverse().join('/')}</strong>?
+            </p>
+
+            <div className="p-3 bg-neutral-900/80 border border-neutral-800 rounded-xl text-xs text-left space-y-1">
+              <p className="text-neutral-400">Justificativa que havia sido cadastrada:</p>
+              <p className="text-neutral-200 italic font-mono text-[11px]">&quot;{revertingTarget.motivo}&quot;</p>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+              <button
+                type="button"
+                onClick={() => setRevertingTarget(null)}
+                disabled={isSubmittingRevert}
+                className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 rounded-xl text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRevert}
+                disabled={isSubmittingRevert}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-900/30 transition-all"
+              >
+                {isSubmittingRevert ? (
+                  <>
+                    <Clock className="w-3.5 h-3.5 animate-spin" />
+                    Restaurando...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Restaurar Aula
+                  </>
+                )}
               </button>
             </div>
           </div>

@@ -119,6 +119,15 @@ import {
 import { getSaoPauloDateInfo } from './utils/scheduleUtils';
 import { isStrictAdmin, isPendingRequestAssignedToProfessor } from './utils/authorizationUtils';
 import {
+  AulaCancelada
+} from './types';
+import {
+  getAulasCanceladasStorage,
+  setAulasCanceladasStorage,
+  saveAulaCanceladaCloudSQL,
+  revertAulaCanceladaCloudSQL
+} from './utils/aulasCanceladasUtils';
+import {
   MASTER_ADMIN_USER_ID,
   MASTER_ADMIN_UID,
   MASTER_ADMIN_EMAIL,
@@ -835,6 +844,7 @@ export default function App() {
       if (data.studentDocuments) safeSync('studentDocuments', data.studentDocuments, setStudentDocuments);
       if (data.operationalTasks) safeSync('operationalTasks', data.operationalTasks, setOperationalTasks);
       if (data.customCalendarEvents) safeSync('customCalendarEvents', data.customCalendarEvents, setCustomCalendarEvents);
+      if (data.aulasCanceladas) safeSync('aulasCanceladas', data.aulasCanceladas, setAulasCanceladas);
     } catch (err) {
       console.warn('Error processing data update:', err);
     } finally {
@@ -1550,6 +1560,24 @@ export default function App() {
     }
     syncState('customCalendarEvents', customCalendarEvents);
   }, [customCalendarEvents]);
+
+  const [aulasCanceladas, setAulasCanceladas] = useState<AulaCancelada[]>(() =>
+    getAulasCanceladasStorage()
+  );
+  useEffect(() => {
+    setAulasCanceladasStorage(aulasCanceladas);
+    syncState('aulasCanceladas', aulasCanceladas);
+  }, [aulasCanceladas]);
+
+  const handleSaveAulaCancelada = (cancelada: AulaCancelada) => {
+    setAulasCanceladas((prev) => [cancelada, ...prev.filter((a) => a.id !== cancelada.id)]);
+  };
+
+  const handleRevertAulaCancelada = (id: string) => {
+    setAulasCanceladas((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, status: 'revertida', revertidoEm: new Date().toISOString() } : a))
+    );
+  };
 
   // Global Keyboard Shortcut: Ctrl+K or Cmd+K to open Global Search
   useEffect(() => {
@@ -6545,8 +6573,11 @@ export default function App() {
             tasks={operationalTasks}
             campeonatos={confrontoCampeonatos}
             customEvents={customCalendarEvents}
+            aulasCanceladas={aulasCanceladas}
             onSaveCustomEvent={handleSaveCustomCalendarEvent}
             onDeleteCustomEvent={handleDeleteCustomCalendarEvent}
+            onCancelClass={handleSaveAulaCancelada}
+            onRevertCancelClass={handleRevertAulaCancelada}
             onNavigateToTab={(tabKey, subTabKey) => {
               setActiveAdminTab(tabKey);
               if (subTabKey && tabKey === 'professores') {

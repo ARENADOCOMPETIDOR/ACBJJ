@@ -4049,6 +4049,205 @@ router.post('/carteirinhas/config/save', async (req: Request, res: Response) => 
   }
 });
 
+// ==========================================
+// AULAS CANCELADAS (CANCELAMENTO POR DATA ESPECÍFICA)
+// ==========================================
+
+// GET /api/cloudsql/aulas-canceladas
+router.get('/aulas-canceladas', async (req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const { turmaId, data, status } = req.query;
+
+    const rows = await db.select().from(schema.aulasCanceladas);
+    let mapped = rows.map((r: any) => {
+      const raw = (r.rawAulaCancelada && typeof r.rawAulaCancelada === 'object') ? r.rawAulaCancelada : {};
+      return {
+        ...raw,
+        id: String(r.id),
+        turmaId: r.turmaId || raw.turmaId,
+        turmaNome: r.turmaNome || raw.turmaNome || '',
+        data: r.data || raw.data,
+        horario: r.horario || raw.horario || '',
+        motivo: r.motivo || raw.motivo || '',
+        canceladoPorId: r.canceladoPorId || raw.canceladoPorId || '',
+        canceladoPorNome: r.canceladoPorNome || raw.canceladoPorNome || '',
+        canceladoPorTipo: r.canceladoPorTipo || raw.canceladoPorTipo || 'professor',
+        status: r.status || raw.status || 'cancelada',
+        revertidoEm: r.revertidoEm || raw.revertidoEm || null,
+        revertidoPorId: r.revertidoPorId || raw.revertidoPorId || null,
+        revertidoPorNome: r.revertidoPorNome || raw.revertidoPorNome || null,
+        criadoEm: r.createdAt ? new Date(r.createdAt).toISOString() : raw.criadoEm || new Date().toISOString(),
+      };
+    });
+
+    if (turmaId) {
+      mapped = mapped.filter((a) => String(a.turmaId) === String(turmaId));
+    }
+    if (data) {
+      mapped = mapped.filter((a) => a.data === String(data));
+    }
+    if (status) {
+      mapped = mapped.filter((a) => a.status === String(status));
+    }
+
+    res.json({ success: true, aulasCanceladas: mapped, count: mapped.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch aulas canceladas', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// POST /api/cloudsql/aulas-canceladas/save
+router.post('/aulas-canceladas/save', async (req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const body = req.body.aulaCancelada || req.body;
+    if (!body) {
+      return res.status(400).json({ error: 'Dados da aula cancelada são obrigatórios' });
+    }
+
+    const id = String(body.id || `cancel_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
+    const turmaId = String(body.turmaId || '');
+    const turmaNome = body.turmaNome || null;
+    const data = String(body.data || '');
+    const horario = body.horario || null;
+    const motivo = String(body.motivo || '').trim();
+    const canceladoPorId = body.canceladoPorId ? String(body.canceladoPorId) : null;
+    const canceladoPorNome = body.canceladoPorNome || null;
+    const canceladoPorTipo = body.canceladoPorTipo || 'professor';
+    const status = body.status || 'cancelada';
+    const revertidoEm = body.revertidoEm || null;
+    const revertidoPorId = body.revertidoPorId ? String(body.revertidoPorId) : null;
+    const revertidoPorNome = body.revertidoPorNome || null;
+
+    if (!turmaId || !data || !motivo) {
+      return res.status(400).json({ error: 'turmaId, data e motivo são obrigatórios' });
+    }
+
+    const payloadToStore = {
+      ...body,
+      id,
+      turmaId,
+      turmaNome,
+      data,
+      horario,
+      motivo,
+      canceladoPorId,
+      canceladoPorNome,
+      canceladoPorTipo,
+      status,
+      revertidoEm,
+      revertidoPorId,
+      revertidoPorNome,
+      criadoEm: body.criadoEm || new Date().toISOString(),
+    };
+
+    const result = await db.insert(schema.aulasCanceladas)
+      .values({
+        id,
+        turmaId,
+        turmaNome,
+        data,
+        horario,
+        motivo,
+        canceladoPorId,
+        canceladoPorNome,
+        canceladoPorTipo,
+        status,
+        revertidoEm,
+        revertidoPorId,
+        revertidoPorNome,
+        rawAulaCancelada: payloadToStore,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: schema.aulasCanceladas.id,
+        set: {
+          turmaId,
+          turmaNome,
+          data,
+          horario,
+          motivo,
+          canceladoPorId,
+          canceladoPorNome,
+          canceladoPorTipo,
+          status,
+          revertidoEm,
+          revertidoPorId,
+          revertidoPorNome,
+          rawAulaCancelada: payloadToStore,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+
+    res.json({ success: true, aulaCancelada: payloadToStore, stored: result[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save aula cancelada', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// POST /api/cloudsql/aulas-canceladas/revert
+router.post('/aulas-canceladas/revert', async (req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const { id, revertidoPorId, revertidoPorNome } = req.body || {};
+    if (!id) {
+      return res.status(400).json({ error: 'id da aula cancelada é obrigatório' });
+    }
+
+    const cleanId = String(id);
+    const existing = await db.select().from(schema.aulasCanceladas).where(eq(schema.aulasCanceladas.id, cleanId)).limit(1);
+
+    if (existing.length === 0) {
+      return res.status(404).json({ error: 'Registro de aula cancelada não encontrado' });
+    }
+
+    const row = existing[0];
+    const raw = (row.rawAulaCancelada && typeof row.rawAulaCancelada === 'object') ? (row.rawAulaCancelada as Record<string, any>) : {};
+    const nowIso = new Date().toISOString();
+
+    const updatedRaw = {
+      ...raw,
+      status: 'revertida',
+      revertidoEm: nowIso,
+      revertidoPorId: revertidoPorId ? String(revertidoPorId) : raw.revertidoPorId || null,
+      revertidoPorNome: revertidoPorNome || raw.revertidoPorNome || null,
+    };
+
+    await db.update(schema.aulasCanceladas)
+      .set({
+        status: 'revertida',
+        revertidoEm: nowIso,
+        revertidoPorId: revertidoPorId ? String(revertidoPorId) : null,
+        revertidoPorNome: revertidoPorNome || null,
+        rawAulaCancelada: updatedRaw,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.aulasCanceladas.id, cleanId));
+
+    res.json({ success: true, message: 'Cancelamento de aula revertido com sucesso.', aulaCancelada: updatedRaw });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to revert aula cancelada', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// DELETE /api/cloudsql/aulas-canceladas/:id
+router.delete('/aulas-canceladas/:id', async (req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ error: 'id é obrigatório' });
+    }
+    const cleanId = String(id);
+    await db.delete(schema.aulasCanceladas).where(eq(schema.aulasCanceladas.id, cleanId));
+    res.json({ success: true, message: 'Aula cancelada excluída com sucesso.', id: cleanId });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete aula cancelada', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 // GET /api/cloudsql/carteirinhas/credentials
 router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => {
   try {
