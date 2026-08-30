@@ -190,6 +190,26 @@ export default function LoginScreen({
   const [showNovaSenhaMandataria, setShowNovaSenhaMandataria] = useState(false);
   const [showConfirmacaoSenhaMandataria, setShowConfirmacaoSenhaMandataria] = useState(false);
 
+  // Validação em tempo real para liberação do botão de Alteração Obrigatória de Senha
+  const isMandatoryPasswordValid = React.useMemo(() => {
+    const trimmedNova = novaSenhaMandataria.trim();
+    const trimmedConfirm = confirmacaoSenhaMandataria.trim();
+    if (!trimmedNova || !trimmedConfirm) return false;
+    if (trimmedNova !== trimmedConfirm) return false;
+    if (trimmedNova === '1234567') return false;
+
+    const isAdminUser = userToReset?.tipo === 'admin';
+    if (isAdminUser) {
+      return trimmedNova.length >= 3;
+    }
+
+    const hasMinLength = trimmedNova.length >= 8;
+    const hasLetter = /[a-zA-Z]/.test(trimmedNova);
+    const hasNumber = /[0-9]/.test(trimmedNova);
+
+    return hasMinLength && hasLetter && hasNumber;
+  }, [novaSenhaMandataria, confirmacaoSenhaMandataria, userToReset]);
+
   // Cadastro State
   const [showCadastro, setShowCadastro] = useState(false);
   const [cadEmail, setCadEmail] = useState('');
@@ -2189,7 +2209,11 @@ export default function LoginScreen({
                     value={confirmacaoSenhaMandataria}
                     onChange={(e) => setConfirmacaoSenhaMandataria(e.target.value)}
                     placeholder="Confirme a nova senha"
-                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-3.5 pr-11 text-sm focus:border-orange-500 outline-none"
+                    className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 pl-3.5 pr-11 text-sm focus:border-orange-500 outline-none ${
+                      confirmacaoSenhaMandataria && novaSenhaMandataria !== confirmacaoSenhaMandataria
+                        ? 'border-red-500 focus:border-red-500'
+                        : 'border-neutral-800'
+                    }`}
                   />
                   <button
                     type="button"
@@ -2199,11 +2223,19 @@ export default function LoginScreen({
                     {showConfirmacaoSenhaMandataria ? <EyeOff className="w-4.5 h-4.5" /> : <Eye className="w-4.5 h-4.5" />}
                   </button>
                 </div>
+                {confirmacaoSenhaMandataria && novaSenhaMandataria !== confirmacaoSenhaMandataria && (
+                  <span className="text-[10px] text-red-500 font-semibold block">Senhas não coincidem</span>
+                )}
               </div>
 
               <button
                 type="submit"
-                className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white font-bold py-3 px-4 rounded-xl shadow-lg shadow-orange-500/20 active:scale-[0.98] transition cursor-pointer mt-2"
+                disabled={!isMandatoryPasswordValid}
+                className={`w-full font-bold py-3 px-4 rounded-xl shadow-lg transition mt-2 ${
+                  isMandatoryPasswordValid
+                    ? 'bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white shadow-orange-500/20 active:scale-[0.98] cursor-pointer'
+                    : 'bg-neutral-800 text-neutral-500 cursor-not-allowed opacity-60 shadow-none'
+                }`}
               >
                 Salvar Alteração & Acessar
               </button>
