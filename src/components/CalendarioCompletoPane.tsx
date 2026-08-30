@@ -43,7 +43,12 @@ import {
 } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { getStudentAssignedTurmas, isAlunoOperacional, cleanCpfDigits, normalizeText } from '../utils/operationalEligibility';
-import { formatProfessorDisplayName, cleanProfessorBaseName, getTurmaOperationalResponsible } from '../utils/professorUtils';
+import {
+  formatProfessorDisplayName,
+  cleanProfessorBaseName,
+  getTurmaOperationalResponsible,
+  formatUserCompetenciaDisplayName,
+} from '../utils/professorUtils';
 import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
 import { isExamExpired, getExamDateRange } from '../utils/examUtils';
 import {
@@ -421,7 +426,7 @@ export default function CalendarioCompletoPane({
             );
 
             const turmaNome = sch.nomeTurma || matchedTurma?.nome || (sch as any).disciplina || 'Jiu-Jitsu';
-            const profLabel = opResp?.label || (sch.instrutorNome ? `Instrutor ${cleanProfessorBaseName(sch.instrutorNome)}` : (sch.professorNome ? formatProfessorDisplayName(sch.professorNome) : 'Mestre'));
+            const profLabel = opResp?.label || formatUserCompetenciaDisplayName(sch.instrutorNome || sch.professorNome || matchedTurma?.instrutorNome || matchedTurma?.professorNome, usuarios);
             const profBaseName = opResp?.nome || cleanProfessorBaseName(sch.instrutorNome || matchedTurma?.instrutorNome || sch.professorNome || matchedTurma?.professorNome || '');
 
             const hInicio = (sch as any).horarioInicio || sch.horario?.split('-')?.[0]?.trim() || '19:00';
@@ -436,15 +441,15 @@ export default function CalendarioCompletoPane({
               titulo: cancelRecord ? `Treino: ${turmaNome} [CANCELADA]` : `Treino: ${turmaNome}`,
               descricao: cancelRecord
                 ? `🚫 AULA CANCELADA: ${cancelRecord.motivo || 'Sem justificativa informada'} • Horário: ${hInicio} às ${hFim}`
-                : `Horário: ${hInicio} às ${hFim} • ${opResp?.titulo || 'Prof.'} ${opResp?.nome || profBaseName || 'Equipe'}`,
+                : `Horário: ${hInicio} às ${hFim} • ${profLabel || (opResp?.titulo ? `${opResp.titulo} ${opResp.nome}` : 'Equipe')}`,
               tipo: 'aula_regular',
               dataInicio: dateStr,
               horarioInicio: hInicio,
               horarioFim: hFim,
               turmaId: sch.turmaId || matchedTurma?.id,
               turmaNome,
-              professorNome: profBaseName || profLabel,
-              local: 'Tatame Principal',
+              professorNome: profLabel,
+              local: 'ACBJJ',
               cor: cancelRecord ? 'neutral' : 'emerald',
               isCancelada: Boolean(cancelRecord),
               cancelamentoInfo: cancelRecord || undefined,
@@ -469,7 +474,7 @@ export default function CalendarioCompletoPane({
 
             const tDays = (t.diaSemana || (t as any).dias || '').toLowerCase();
             const opResp = getTurmaOperationalResponsible(t, usuarios);
-            const profLabel = opResp?.label || (t.instrutorNome ? `Instrutor ${cleanProfessorBaseName(t.instrutorNome)}` : (t.professorNome ? formatProfessorDisplayName(t.professorNome) : 'Mestre'));
+            const profLabel = opResp?.label || formatUserCompetenciaDisplayName(t.instrutorNome || t.professorNome, usuarios);
             const profBaseName = opResp?.nome || cleanProfessorBaseName(t.instrutorNome || t.professorNome || '');
 
             if (tDays.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && tDays.includes('seg a sex'))) {
@@ -484,14 +489,15 @@ export default function CalendarioCompletoPane({
                 titulo: cancelRecord ? `Treino: ${t.nome} [CANCELADA]` : `Treino: ${t.nome}`,
                 descricao: cancelRecord
                   ? `🚫 AULA CANCELADA: ${cancelRecord.motivo || 'Sem justificativa informada'} • Horário: ${hInicio} às ${hFim}`
-                  : `Horário: ${t.horario || '—'} • ${opResp?.titulo || 'Professor'}: ${opResp?.nome || profBaseName || 'Equipe'}`,
+                  : `Horário: ${t.horario || '—'} • ${profLabel || (opResp?.titulo ? `${opResp.titulo} ${opResp.nome}` : 'Equipe')}`,
                 tipo: 'aula_regular',
                 dataInicio: dateStr,
                 horarioInicio: hInicio,
                 horarioFim: hFim,
                 turmaId: t.id,
                 turmaNome: t.nome,
-                professorNome: profBaseName || profLabel,
+                professorNome: profLabel,
+                local: 'ACBJJ',
                 cor: cancelRecord ? 'neutral' : 'emerald',
                 isCancelada: Boolean(cancelRecord),
                 cancelamentoInfo: cancelRecord || undefined,
@@ -875,6 +881,8 @@ export default function CalendarioCompletoPane({
 
     setIsSubmittingCancel(true);
     try {
+      const canceladoPorCompetencia = formatUserCompetenciaDisplayName(currentUser, usuarios);
+
       const cancelItem: AulaCancelada = {
         id: `cancel-${cancellingEvent.turmaId || 'turma'}-${cancellingEvent.dataInicio}-${Date.now()}`,
         turmaId: String(cancellingEvent.turmaId || ''),
@@ -883,7 +891,7 @@ export default function CalendarioCompletoPane({
         horario: cancellingEvent.horarioInicio || '',
         motivo: finalMotivo,
         canceladoPorId: String(currentUser.id),
-        canceladoPorNome: currentUser.nome,
+        canceladoPorNome: canceladoPorCompetencia,
         canceladoPorTipo: (currentUser.tipo as any) || 'professor',
         status: 'cancelada',
         criadoEm: new Date().toISOString(),
@@ -1356,9 +1364,15 @@ export default function CalendarioCompletoPane({
                         <p className="text-xs text-neutral-200">
                           <span className="text-neutral-400 font-semibold">Justificativa:</span> {ev.cancelamentoInfo.motivo}
                         </p>
-                        {ev.cancelamentoInfo.canceladoPorNome && (
-                          <p className="text-[11px] text-neutral-400 font-mono">
-                            Registrado por: {ev.cancelamentoInfo.canceladoPorNome} ({ev.cancelamentoInfo.canceladoPorTipo || 'Professor'})
+                        {(ev.cancelamentoInfo.canceladoPorNome || ev.cancelamentoInfo.canceladoPorId) && (
+                          <p className="text-[11px] text-neutral-300">
+                            <span className="text-neutral-400 font-semibold">Registrado por:</span>{' '}
+                            <strong className="text-white font-bold">
+                              {formatUserCompetenciaDisplayName(
+                                ev.cancelamentoInfo.canceladoPorNome || ev.cancelamentoInfo.canceladoPorId,
+                                usuarios
+                              )}
+                            </strong>
                           </p>
                         )}
                         {isStaff && (

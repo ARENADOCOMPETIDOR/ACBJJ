@@ -1,4 +1,10 @@
 import { User, Professor, Student, ClassUnit, TituloTratamento } from '../types';
+import {
+  isProtectedMasterAdminUser,
+  MASTER_ADMIN_USER_ID,
+  MASTER_ADMIN_UID,
+  MASTER_ADMIN_EMAIL,
+} from './masterAdminConstants';
 
 export const TRATAMENTOS_PROFESSORES_DISPONIVEIS: { valor: TituloTratamento; label: string }[] = [
   { valor: 'Professor', label: 'Professor' },
@@ -60,15 +66,15 @@ export function getProfessorTratamento(
  * Formats a professor's display name with their centralized, correct title of treatment.
  *
  * Examples:
- * - formatProfessorDisplayName({ nome: "Yuri Cruz", tratamento: "Professor" }) -> "Professor Yuri Cruz"
+ * - formatProfessorDisplayName({ nome: "Yuri Cruz", tratamento: "Professor" }) -> "Professor YURI CRUZ"
  * - formatProfessorDisplayName({ nome: "Maria Silva", tratamento: "Professora" }) -> "Professora Maria Silva"
  * - formatProfessorDisplayName({ nome: "João Pereira", tipo: "instrutor" }) -> "Instrutor João Pereira"
- * - formatProfessorDisplayName("Mestre Yuri Cruz") -> "Professor Yuri Cruz"
- * - formatProfessorDisplayName("YURI CRUZ") -> "Professor Yuri Cruz"
+ * - formatProfessorDisplayName("Mestre Yuri Cruz") -> "Professor YURI CRUZ"
+ * - formatProfessorDisplayName("YURI CRUZ") -> "Professor YURI CRUZ"
  */
 export function formatProfessorDisplayName(
   target?: User | Professor | Partial<User | Professor> | string | null,
-  fallback = 'Professor Yuri Cruz'
+  fallback = 'Professor YURI CRUZ'
 ): string {
   if (!target) return fallback;
 
@@ -76,16 +82,19 @@ export function formatProfessorDisplayName(
     const trimmed = target.trim();
     if (!trimmed) return fallback;
 
+    const baseName = cleanProfessorBaseName(trimmed);
+    if (!baseName) return fallback;
+
+    if (baseName.toUpperCase() === 'YURI CRUZ') {
+      return 'Professor YURI CRUZ';
+    }
+
     // Check if it already has a clean, valid prefix other than legacy 'Mestre'
     const matchExplicit = trimmed.match(/^(professora|instrutor|instrutora|sensei|treinador|treinadora)\s+(.+)$/i);
     if (matchExplicit) {
       const prefix = matchExplicit[1].charAt(0).toUpperCase() + matchExplicit[1].slice(1).toLowerCase();
       return `${prefix} ${matchExplicit[2].trim()}`;
     }
-
-    // Clean any 'Mestre' or 'Professor' prefix to normalize
-    const baseName = cleanProfessorBaseName(trimmed);
-    if (!baseName) return fallback;
 
     return `Professor ${baseName}`;
   }
@@ -95,8 +104,92 @@ export function formatProfessorDisplayName(
   const baseName = cleanProfessorBaseName(rawNome);
   if (!baseName) return fallback;
 
+  if (baseName.toUpperCase() === 'YURI CRUZ' || isProtectedMasterAdminUser(target)) {
+    return 'Professor YURI CRUZ';
+  }
+
   const tratamento = getProfessorTratamento(target);
   return `${tratamento} ${baseName}`;
+}
+
+/**
+ * Formata o nome completo de um usuário/docente com sua atribuição/competência estipulada no cadastro
+ * (ex: "Professor YURI CRUZ", "Instrutor João Silva", "Professora Maria Souza").
+ */
+export function formatUserCompetenciaDisplayName(
+  target?: User | Professor | Partial<User | Professor> | string | number | null,
+  usuarios: User[] = []
+): string {
+  if (!target) return 'Professor YURI CRUZ';
+
+  if (typeof target === 'object') {
+    const rawNome = target.nome || (target as any).name || '';
+    const cleanRaw = cleanProfessorBaseName(rawNome);
+
+    if (
+      isProtectedMasterAdminUser(target) ||
+      cleanRaw.toUpperCase() === 'YURI CRUZ' ||
+      String(target.id) === String(MASTER_ADMIN_USER_ID) ||
+      String((target as any).uid) === MASTER_ADMIN_UID
+    ) {
+      return 'Professor YURI CRUZ';
+    }
+
+    let tratamento = target.tratamento || target.tituloExibicao;
+    if (!tratamento) {
+      const isInst = (target as any).tipo === 'instrutor' || (target as any).cargo === 'instrutor';
+      if (isInst) {
+        tratamento = isLikelyFemale(rawNome, (target as any).genero) ? 'Instrutora' : 'Instrutor';
+      } else {
+        tratamento = isLikelyFemale(rawNome, (target as any).genero) ? 'Professora' : 'Professor';
+      }
+    }
+
+    const isAllUpper = cleanRaw.length > 2 && cleanRaw === cleanRaw.toUpperCase();
+    const finalName = isAllUpper ? cleanRaw.toUpperCase() : formatPersonName(cleanRaw);
+    return `${String(tratamento).trim()} ${finalName}`;
+  }
+
+  const queryStr = String(target).trim();
+  if (!queryStr) return 'Professor YURI CRUZ';
+
+  // Strip trailing role tags if any, like "(admin)" or "(professor)"
+  const strippedQuery = queryStr.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  const cleanQuery = cleanProfessorBaseName(strippedQuery);
+
+  if (
+    cleanQuery.toUpperCase() === 'YURI CRUZ' ||
+    strippedQuery.toUpperCase() === 'YURI CRUZ' ||
+    queryStr === String(MASTER_ADMIN_USER_ID) ||
+    queryStr === MASTER_ADMIN_UID ||
+    queryStr.toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase()
+  ) {
+    return 'Professor YURI CRUZ';
+  }
+
+  if (usuarios && usuarios.length > 0) {
+    const matched = usuarios.find((u) => {
+      if (String(u.id) === strippedQuery || String(u.uid || '') === strippedQuery) return true;
+      if (u.email && u.email.trim().toLowerCase() === strippedQuery.toLowerCase()) return true;
+      const uClean = cleanProfessorBaseName(u.nome).toLowerCase();
+      const qClean = cleanQuery.toLowerCase();
+      return uClean === qClean || u.nome.toLowerCase() === strippedQuery.toLowerCase();
+    });
+
+    if (matched) {
+      return formatUserCompetenciaDisplayName(matched, usuarios);
+    }
+  }
+
+  const matchExplicit = strippedQuery.match(/^(professora|professor|instrutora|instrutor|mestra|mestre|sensei|treinadora|treinador)\s+(.+)$/i);
+  if (matchExplicit) {
+    let p = matchExplicit[1].charAt(0).toUpperCase() + matchExplicit[1].slice(1).toLowerCase();
+    if (p === 'Mestre') p = 'Professor';
+    if (p === 'Mestra') p = 'Professora';
+    return `${p} ${matchExplicit[2].trim()}`;
+  }
+
+  return `Professor ${formatPersonName(cleanQuery)}`;
 }
 
 /**
