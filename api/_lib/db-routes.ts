@@ -1833,7 +1833,7 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
         // 5.1c Justificativas de Falta & Documentos
         const justDeleteConds: any[] = [];
         canonicalStudentIds.forEach((sid) => justDeleteConds.push(eq(schema.justificativasFaltas.alunoId, sid)));
-        canonicalUserIds.forEach((id) => justDeleteConds.push(eq(schema.justificativasFaltas.userId, String(id))));
+        canonicalUserIds.forEach((id) => justDeleteConds.push(eq(schema.justificativasFaltas.alunoId, String(id))));
         if (justDeleteConds.length > 0) {
           await tx.delete(schema.justificativasFaltas).where(or(...justDeleteConds)).catch(() => {});
         }
@@ -2554,7 +2554,7 @@ const deleteStudentHandler = async (req: AuthRequest, res: Response) => {
         // Delete justificativas & documents
         const justDeleteConds: any[] = [];
         studentConds.forEach((c) => justDeleteConds.push(c));
-        studentUserIds.forEach((uid) => justDeleteConds.push(eq(schema.justificativasFaltas.userId, uid)));
+        studentUserIds.forEach((uid) => justDeleteConds.push(eq(schema.justificativasFaltas.alunoId, uid)));
         if (justDeleteConds.length > 0) {
           await tx.delete(schema.justificativasFaltas).where(or(...justDeleteConds)).catch(() => {});
         }
@@ -4787,10 +4787,7 @@ router.get('/presencas', async (req: Request, res: Response) => {
       // Proactively purge any known legacy residual test codes and orphan records
       try {
         await db.delete(schema.presencas).where(
-          or(
-            eq(schema.presencas.carteirinhaCode, 'ACBJJ-TU81-IT5W'),
-            eq(schema.presencas.rawCode, 'ACBJJ-TU81-IT5W')
-          )
+          eq(schema.presencas.carteirinhaCode, 'ACBJJ-TU81-IT5W')
         ).catch(() => {});
       } catch (e) {}
 

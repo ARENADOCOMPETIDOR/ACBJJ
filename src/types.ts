@@ -589,6 +589,7 @@ export interface JustificativaFalta {
   id: string;
   alunoId: number;
   alunoNome: string;
+  userId?: string | number;
   turma?: string;
   horario?: string;
   professorNome?: string;

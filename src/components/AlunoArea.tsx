@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote } from '../types';
-import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck } from 'lucide-react';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
 import VideosPane from './VideosPane';
@@ -155,7 +155,8 @@ export default function AlunoArea({
   const [minhasPresencas, setMinhasPresencas] = useState<any[]>([]);
   const [presencaPeriodFilter, setPresencaPeriodFilter] = useState<'todos' | '7dias' | '30dias'>('todos');
   const [presencaTurmaFilter, setPresencaTurmaFilter] = useState<string>('todas');
-  const [presencaStatusFilter, setPresencaStatusFilter] = useState<'todos' | 'confirmada' | 'pendente' | 'rejeitada'>('todos');
+  const [presencaStatusFilter, setPresencaStatusFilter] = useState<'todos' | 'confirmada' | 'pendente' | 'rejeitada' | 'apenas_faltas'>('todos');
+  const [showFaltas, setShowFaltas] = useState<boolean>(true);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showBellNotificationsModal, setShowBellNotificationsModal] = useState(false);
@@ -2486,16 +2487,100 @@ export default function AlunoArea({
               : getUserCredential('user', user.id, user, null);
             const activeAuthCode = (activeCred?.authCode || activeCred?.credentialId || '').toUpperCase();
 
-            // Distinct turmas found in records
+            // SÃO PAULO DATE CALCULATION FOR PERIOD
+            const [tYear, tMonth, tDay] = hojeStr.split('-').map(Number);
+            const baseToday = new Date(tYear, tMonth - 1, tDay, 12, 0, 0);
+
+            let daysBack = 60;
+            if (presencaPeriodFilter === '7dias') daysBack = 7;
+            if (presencaPeriodFilter === '30dias') daysBack = 30;
+
+            // Generate absences for scheduled classes without confirmed check-in
+            const periodFaltas: Array<{
+              id: string;
+              tipoItem: 'falta';
+              data: string;
+              horario: string;
+              turma: string;
+              professorResponsavel: string;
+              faixaCargo: string;
+              isJustificada: boolean;
+              justificativa?: JustificativaFalta;
+              statusJustificativa?: string;
+              motivoJustificativa?: string;
+              timestamp: number;
+            }> = [];
+
+            if (currentStudent) {
+              for (let i = daysBack; i >= 1; i--) {
+                const d = new Date(baseToday);
+                d.setDate(baseToday.getDate() - i);
+                const dSpInfo = getSaoPauloDateInfo(d);
+                const dateStr = dSpInfo.dateStr;
+
+                if (dateStr < effectiveApprovalDate) continue;
+
+                const isPresent = allUniqueConfirmedDates.has(dateStr);
+                const isPendingCheckin = checkinsPendentes.some(
+                  (c) =>
+                    (String(c.alunoId) === String(currentStudent.id) ||
+                      Number(c.alunoId) === Number(currentStudent.id) ||
+                      String(c.userId) === String(user.id)) &&
+                    c.data === dateStr
+                );
+
+                if (!isPresent && !isPendingCheckin) {
+                  const classCheck = isStudentClassDay(d);
+                  if (classCheck.hasClass) {
+                    const matchedJust = justificativasFaltas.find(
+                      (j) =>
+                        (String(j.alunoId) === String(currentStudent.id) ||
+                          Number(j.alunoId) === Number(currentStudent.id) ||
+                          String(j.userId) === String(user.id)) &&
+                        j.data === dateStr
+                    );
+
+                    const isJustificada = Boolean(
+                      matchedJust && (matchedJust.status === 'aprovada' || matchedJust.status === 'pendente')
+                    );
+
+                    const timeParts = (classCheck.horario || '12:00').split(' - ')[0].split(':');
+                    const hVal = parseInt(timeParts[0] || '12', 10);
+                    const mVal = parseInt(timeParts[1] || '0', 10);
+                    const faltaDateObj = new Date(d);
+                    faltaDateObj.setHours(hVal, mVal, 0, 0);
+
+                    periodFaltas.push({
+                      id: `falta-${dateStr}`,
+                      tipoItem: 'falta',
+                      data: dateStr,
+                      horario: classCheck.horario || 'Horário Oficial',
+                      turma: classCheck.turmaName || currentStudent.turma || 'Turma Cadastrada',
+                      professorResponsavel: classCheck.professor || currentStudent.professorResponsavelNome || 'Instrutor / Professor Responsável',
+                      faixaCargo: currentStudent.faixa || user.faixa || 'Atleta ACBJJ',
+                      isJustificada,
+                      justificativa: matchedJust,
+                      statusJustificativa: matchedJust?.status,
+                      motivoJustificativa: matchedJust?.motivo,
+                      timestamp: faltaDateObj.getTime(),
+                    });
+                  }
+                }
+              }
+            }
+
+            // Distinct turmas found in records & absences
             const turmasOptions = Array.from(
               new Set(
-                minhasPresencas
-                  .map((p) => p.turma)
-                  .filter((t): t is string => Boolean(t && t.trim()))
+                [
+                  ...minhasPresencas.map((p) => p.turma),
+                  ...periodFaltas.map((f) => f.turma),
+                  currentStudent?.turma,
+                ].filter((t): t is string => Boolean(t && t.trim()))
               )
             );
 
-            // Filter logic
+            // Filter logic for entries
             const filteredPresencas = minhasPresencas.filter((pres) => {
               // Period Filter
               if (presencaPeriodFilter !== 'todos') {
@@ -2514,6 +2599,7 @@ export default function AlunoArea({
 
               // Status Filter
               if (presencaStatusFilter !== 'todos') {
+                if (presencaStatusFilter === 'apenas_faltas') return false;
                 const s = (pres.status || 'confirmada').toLowerCase();
                 if (presencaStatusFilter === 'confirmada' && s !== 'confirmada' && s !== 'confirmado' && s !== 'ativo') return false;
                 if (presencaStatusFilter === 'pendente' && s !== 'pendente') return false;
@@ -2523,19 +2609,78 @@ export default function AlunoArea({
               return true;
             });
 
+            // Filter logic for absences
+            const filteredFaltas = periodFaltas.filter((falta) => {
+              if (!showFaltas && presencaStatusFilter !== 'apenas_faltas') return false;
+              if (presencaTurmaFilter !== 'todas' && falta.turma !== presencaTurmaFilter) return false;
+
+              if (presencaStatusFilter === 'confirmada') return false;
+              if (presencaStatusFilter === 'pendente' && falta.statusJustificativa !== 'pendente') return false;
+              if (presencaStatusFilter === 'rejeitada' && falta.statusJustificativa !== 'rejeitada') return false;
+
+              return true;
+            });
+
+            // Unified Chronological Timeline
+            type TimelineItem =
+              | ({ tipoItem: 'presenca' } & (typeof minhasPresencas)[0])
+              | ({
+                  tipoItem: 'falta';
+                  id: string;
+                  data: string;
+                  horario: string;
+                  turma: string;
+                  professorResponsavel: string;
+                  faixaCargo: string;
+                  isJustificada: boolean;
+                  justificativa?: JustificativaFalta;
+                  statusJustificativa?: string;
+                  motivoJustificativa?: string;
+                  timestamp: number;
+                });
+
+            const timelineItems: TimelineItem[] = [];
+
+            if (presencaStatusFilter !== 'apenas_faltas') {
+              filteredPresencas.forEach((p) => {
+                let tMs = typeof p.timestamp === 'number' ? p.timestamp : 0;
+                if (!tMs && p.data) {
+                  tMs = new Date(`${p.data}T${p.horario || '12:00:00'}`).getTime();
+                }
+                timelineItems.push({
+                  tipoItem: 'presenca',
+                  ...p,
+                  timestamp: tMs || 0,
+                });
+              });
+            }
+
+            filteredFaltas.forEach((f) => {
+              timelineItems.push(f);
+            });
+
+            // Sort most recent first
+            timelineItems.sort((a, b) => {
+              if (b.data !== a.data) {
+                return b.data.localeCompare(a.data);
+              }
+              return (b.timestamp || 0) - (a.timestamp || 0);
+            });
+
             const totalEntradas = minhasPresencas.length;
             const totalConfirmadas = minhasPresencas.filter((p) => {
               const s = (p.status || 'confirmada').toLowerCase();
               return s === 'confirmada' || s === 'confirmado' || s === 'ativo';
             }).length;
             const totalPendentes = minhasPresencas.filter((p) => (p.status || '').toLowerCase() === 'pendente').length;
+            const totalFaltasNaoJustificadas = periodFaltas.filter((f) => !f.isJustificada).length;
 
             return (
               <div className="space-y-6 animate-fade-in text-left max-w-4xl mx-auto">
                 {/* TOP METRICS DASHBOARD */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
-                    <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">Total de Entradas</span>
+                    <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">Total Entradas</span>
                     <div className="flex items-baseline gap-2 mt-1">
                       <span className="text-2xl font-black text-white">{totalEntradas}</span>
                       <span className="text-xs text-neutral-500 font-medium">registros</span>
@@ -2558,7 +2703,15 @@ export default function AlunoArea({
                     </div>
                   </div>
 
-                  <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+                  <div className="bg-[#141414] p-4 rounded-2xl border border-red-500/20 bg-red-950/10 flex flex-col justify-between">
+                    <span className="text-[11px] font-bold text-red-400 uppercase tracking-wider">Faltas</span>
+                    <div className="flex items-baseline gap-2 mt-1">
+                      <span className="text-2xl font-black text-red-400">{totalFaltasNaoJustificadas}</span>
+                      <span className="text-xs text-red-400/70 font-medium">não justificadas</span>
+                    </div>
+                  </div>
+
+                  <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between col-span-2 sm:col-span-1">
                     <span className="text-[11px] font-bold text-orange-400 uppercase tracking-wider">Credencial Ativa</span>
                     <div className="mt-1 font-mono text-xs font-bold text-white truncate" title={activeAuthCode}>
                       {activeAuthCode || '---'}
@@ -2576,17 +2729,17 @@ export default function AlunoArea({
                       </div>
                       <div>
                         <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
-                          Meu Histórico de Entrada Física
+                          Meu Histórico de Entrada Física e Presenças
                         </h3>
                         <p className="text-xs text-neutral-400 mt-0.5">
-                          Registros de acesso autenticados pelo leitor de código de barras ou terminal da portaria
+                          Registros de acesso autenticados na portaria e controle de frequência nas aulas programadas
                         </p>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 self-start sm:self-auto">
                       <span className="px-3 py-1 text-xs font-mono font-bold bg-neutral-800 text-neutral-300 border border-neutral-700 rounded-xl">
-                        {filteredPresencas.length} de {minhasPresencas.length} exibidos
+                        {timelineItems.length} registro(s) exibido(s)
                       </span>
                     </div>
                   </div>
@@ -2657,17 +2810,140 @@ export default function AlunoArea({
                       onChange={(e) => setPresencaStatusFilter(e.target.value as any)}
                       className="bg-[#161616] text-white border border-neutral-800 rounded-xl px-3 py-1.5 text-xs font-medium focus:border-orange-500 outline-none transition cursor-pointer"
                     >
-                      <option value="todos">Todos os Status</option>
+                      <option value="todos">Todos os Registros</option>
                       <option value="confirmada">Confirmadas</option>
                       <option value="pendente">Pendentes</option>
                       <option value="rejeitada">Rejeitadas</option>
+                      <option value="apenas_faltas">Apenas Faltas</option>
                     </select>
+
+                    {/* Toggle Exibir Faltas Button */}
+                    <button
+                      type="button"
+                      onClick={() => setShowFaltas(!showFaltas)}
+                      className={`px-3 py-1.5 text-xs font-bold rounded-xl border transition cursor-pointer flex items-center gap-1.5 ${
+                        showFaltas
+                          ? 'bg-red-500/15 border-red-500/30 text-red-400 hover:bg-red-500/25'
+                          : 'bg-[#161616] border-neutral-800 text-neutral-400 hover:text-white'
+                      }`}
+                      title={showFaltas ? 'Ocultar faltas da lista' : 'Exibir faltas na lista'}
+                    >
+                      {showFaltas ? <Eye className="w-3.5 h-3.5 text-red-400" /> : <EyeOff className="w-3.5 h-3.5 text-neutral-500" />}
+                      <span>{showFaltas ? 'Faltas Visíveis' : 'Faltas Ocultas'}</span>
+                    </button>
                   </div>
 
-                  {/* LIST OF ATTENDANCE CARDS */}
-                  {filteredPresencas.length > 0 ? (
+                  {/* LIST OF TIMELINE CARDS */}
+                  {timelineItems.length > 0 ? (
                     <div className="space-y-3.5">
-                      {filteredPresencas.map((pres) => {
+                      {timelineItems.map((item) => {
+                        if (item.tipoItem === 'falta') {
+                          return (
+                            <div
+                              key={item.id}
+                              className="bg-[#0c0c0c] border border-red-500/30 hover:border-red-500/50 p-5 rounded-2xl space-y-3.5 transition shadow-sm"
+                            >
+                              {/* Falta Card Header */}
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-900 pb-3">
+                                <div className="flex items-center gap-3">
+                                  <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border bg-red-500/10 border-red-500/20 text-red-400">
+                                    <XCircle className="w-5 h-5" />
+                                  </div>
+                                  <div>
+                                    <div className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                                      <span>Ausência no Treino Programado</span>
+                                      <span
+                                        className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                          item.isJustificada
+                                            ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                                            : 'bg-red-500/10 text-red-400 border-red-500/30'
+                                        }`}
+                                      >
+                                        {item.isJustificada
+                                          ? (item.statusJustificativa === 'aprovada' ? 'Falta Justificada' : 'Justificativa em Análise')
+                                          : 'Falta Não Justificada'}
+                                      </span>
+                                    </div>
+                                    <div className="text-xs text-neutral-400 font-mono mt-0.5">
+                                      📅 {item.data} • Horário: <strong className="text-white">{item.horario}</strong>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Badge */}
+                                <div className="text-left sm:text-right">
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-red-950/30 border border-red-500/20 text-[11px] font-bold text-red-300">
+                                    <XCircle className="w-3.5 h-3.5 text-red-400" />
+                                    Ausência Registrada
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Details Grid */}
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                                <div className="bg-[#141414] p-3 rounded-xl border border-neutral-900 space-y-1">
+                                  <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Turma / Aula</span>
+                                  <p className="text-neutral-200 font-semibold truncate" title={item.turma}>
+                                    🥋 {item.turma}
+                                  </p>
+                                </div>
+
+                                <div className="bg-[#141414] p-3 rounded-xl border border-neutral-900 space-y-1">
+                                  <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Professor / Instrutor</span>
+                                  <p className="text-orange-400 font-semibold truncate" title={item.professorResponsavel}>
+                                    👤 {item.professorResponsavel}
+                                  </p>
+                                </div>
+
+                                <div className="bg-[#141414] p-3 rounded-xl border border-neutral-900 space-y-1">
+                                  <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Graduação / Cargo</span>
+                                  <p className="text-neutral-300 font-semibold truncate">
+                                    🎗️ {item.faixaCargo}
+                                  </p>
+                                </div>
+                              </div>
+
+                              {/* Justification details if present */}
+                              {item.motivoJustificativa && (
+                                <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-3 text-xs space-y-1">
+                                  <div className="flex items-center gap-1.5 text-amber-400 font-bold text-[11px] uppercase tracking-wider">
+                                    <FileText className="w-3.5 h-3.5" />
+                                    <span>Justificativa apresentada</span>
+                                    <span className="text-[10px] text-amber-300 font-mono">
+                                      ({item.statusJustificativa === 'aprovada' ? 'Homologada pelo Professor' : item.statusJustificativa === 'rejeitada' ? 'Recusada' : 'Em análise'})
+                                    </span>
+                                  </div>
+                                  <p className="text-neutral-200 text-xs italic">
+                                    "{item.motivoJustificativa}"
+                                  </p>
+                                </div>
+                              )}
+
+                              {/* Footer Action to Justify Absence */}
+                              {!item.isJustificada && (
+                                <div className="pt-2 border-t border-neutral-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                  <div className="flex items-center gap-2 text-xs text-red-400">
+                                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                                    <span>Nenhum check-in confirmado na aula programada</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setJustifyingDate(item.data);
+                                    }}
+                                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-md transition cursor-pointer"
+                                  >
+                                    <FileText className="w-3.5 h-3.5" />
+                                    <span>Justificar Falta</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        // Presença Card
+                        const pres = item;
                         const statusRaw = (pres.status || 'confirmada').toLowerCase();
                         const isConfirmado = statusRaw === 'confirmada' || statusRaw === 'confirmado' || statusRaw === 'ativo';
                         const isPendente = statusRaw === 'pendente';
@@ -2797,9 +3073,9 @@ export default function AlunoArea({
                   ) : (
                     <div className="text-center py-12 bg-[#0c0c0c] border border-neutral-850 border-dashed rounded-2xl space-y-2">
                       <ScanLine className="w-10 h-10 text-neutral-600 mx-auto animate-pulse" />
-                      <h4 className="text-sm font-bold text-neutral-400 uppercase">Nenhum registro de entrada encontrado</h4>
+                      <h4 className="text-sm font-bold text-neutral-400 uppercase">Nenhum registro encontrado</h4>
                       <p className="text-xs text-neutral-500 max-w-sm mx-auto">
-                        {minhasPresencas.length > 0
+                        {minhasPresencas.length > 0 || periodFaltas.length > 0
                           ? 'Nenhum registro corresponde aos filtros selecionados acima.'
                           : 'Sua presença será registrada aqui automaticamente sempre que você passar sua carteirinha virtual no leitor da portaria.'}
                       </p>
