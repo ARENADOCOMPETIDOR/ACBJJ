@@ -31,6 +31,7 @@ import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText } from '../
 import { formatProfessorDisplayName, getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
 import { isExamExpired, getExamDateRange, applyExpiredExamZeroGrades } from '../utils/examUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
+import PasswordStrengthMeter from './PasswordStrengthMeter';
 
 export function formatDiasSemana(diasStr: string): string {
   if (!diasStr) return '';
@@ -573,6 +574,9 @@ export default function AlunoArea({
   const [nome, setNome] = useState(user.nome);
   const [email, setEmail] = useState(user.email || '');
   const [senha, setSenha] = useState(user.senha || '');
+  const [confirmarSenha, setConfirmarSenha] = useState(user.senha || '');
+  const [showSenha, setShowSenha] = useState(false);
+  const [showConfirmarSenha, setShowConfirmarSenha] = useState(false);
   const [whatsapp, setWhatsapp] = useState(user.whatsapp || '');
   const [cpf, setCpf] = useState(user.cpf || '');
   const [dataNascimento, setDataNascimento] = useState(user.dataNascimento || '');
@@ -593,6 +597,7 @@ export default function AlunoArea({
       setNome(user.nome);
       setEmail(user.email || '');
       setSenha(user.senha || '');
+      setConfirmarSenha(user.senha || '');
       setWhatsapp(user.whatsapp || '');
       setCpf(user.cpf || '');
       setDataNascimento(user.dataNascimento || '');
@@ -3734,6 +3739,22 @@ export default function AlunoArea({
                 const isPhoneEqual = cleanWa.length > 0 && cleanEmerg.length > 0 && cleanWa === cleanEmerg;
                 const showEmergencyPhoneError = !isMinorProvisorio && isPhoneEqual;
 
+                const isPasswordValid = (() => {
+                  const trimmedSenha = (senha || '').trim();
+                  const trimmedConfirm = (confirmarSenha || '').trim();
+                  if (!trimmedSenha || !trimmedConfirm) return false;
+                  if (trimmedSenha !== trimmedConfirm) return false;
+                  if (trimmedSenha === '1234567') return false;
+
+                  const isAdmin = user.tipo === 'admin';
+                  if (isAdmin) return trimmedSenha.length >= 3;
+
+                  const hasMinLength = trimmedSenha.length >= 8;
+                  const hasLetter = /[a-zA-Z]/.test(trimmedSenha);
+                  const hasNumber = /[0-9]/.test(trimmedSenha);
+                  return hasMinLength && hasLetter && hasNumber;
+                })();
+
                 const assignedProfName = formatProfName(
                   currentStudent?.professorResponsavelNome ||
                   user.professorResponsavelNome ||
@@ -3754,6 +3775,18 @@ export default function AlunoArea({
                           alert('Para alunos menores de idade com CPF oficial, o Contato de Emergência (Nome e Telefone) é obrigatório!');
                           return;
                         }
+                      }
+                      if (!isPasswordValid) {
+                        if (senha !== confirmarSenha) {
+                          alert('As senhas digitadas não coincidem!');
+                          return;
+                        }
+                        if (senha === '1234567') {
+                          alert('Por favor, defina uma senha personalizada diferente da senha padrão 1234567.');
+                          return;
+                        }
+                        alert('A senha deve ter no mínimo 8 caracteres e conter letras e números.');
+                        return;
                       }
 
                       // Only validate CPF duplicity if the CPF is changed to a different value
@@ -3835,27 +3868,71 @@ export default function AlunoArea({
                       </div>
                     </div>
 
+                    <div className="space-y-1">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Email de Acesso *</label>
+                      <input
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                      />
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1">
-                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Email de Acesso</label>
-                        <input
-                          type="email"
-                          required
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
-                        />
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Senha de Acesso *</label>
+                        <div className="relative">
+                          <input
+                            type={showSenha ? 'text' : 'password'}
+                            required
+                            value={senha}
+                            onChange={(e) => setSenha(e.target.value)}
+                            placeholder="Digite a senha"
+                            className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-3 pr-10 focus:border-orange-500 outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowSenha(!showSenha)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white transition cursor-pointer"
+                          >
+                            {showSenha ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
                       </div>
+
                       <div className="space-y-1">
-                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Senha de Acesso</label>
-                        <input
-                          type="text"
-                          required
-                          value={senha}
-                          onChange={(e) => setSenha(e.target.value)}
-                          className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
-                        />
+                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Confirmar Senha *</label>
+                        <div className="relative">
+                          <input
+                            type={showConfirmarSenha ? 'text' : 'password'}
+                            required
+                            value={confirmarSenha}
+                            onChange={(e) => setConfirmarSenha(e.target.value)}
+                            placeholder="Confirme a senha"
+                            className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 pl-3 pr-10 focus:border-orange-500 outline-none ${
+                              confirmarSenha && senha !== confirmarSenha
+                                ? 'border-red-500 focus:border-red-500'
+                                : 'border-neutral-800'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowConfirmarSenha(!showConfirmarSenha)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white transition cursor-pointer"
+                          >
+                            {showConfirmarSenha ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        {confirmarSenha && senha !== confirmarSenha && (
+                          <span className="text-[10px] text-red-500 font-semibold block mt-1">Senhas não coincidem</span>
+                        )}
                       </div>
+                    </div>
+
+                    {/* MEDIDOR DE FORÇA DA SENHA COM ENTROPIA E REQUISITOS */}
+                    <div className="sm:col-span-2">
+                      <PasswordStrengthMeter password={senha} showRequirements={true} />
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -4022,7 +4099,12 @@ export default function AlunoArea({
                     <div className="flex justify-end pt-4">
                       <button
                         type="submit"
-                        className="w-full sm:w-auto bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-3 px-6 rounded-xl transition shadow-lg shadow-orange-500/15 cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+                        disabled={!isPasswordValid || showEmergencyPhoneError}
+                        className={`w-full sm:w-auto font-extrabold text-xs py-3 px-6 rounded-xl transition shadow-lg flex items-center justify-center gap-2 ${
+                          !isPasswordValid || showEmergencyPhoneError
+                            ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed opacity-60 shadow-none'
+                            : 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-orange-500/15 cursor-pointer active:scale-95'
+                        }`}
                       >
                         <span>Salvar Cadastro Pessoal</span>
                       </button>

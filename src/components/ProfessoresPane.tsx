@@ -495,86 +495,122 @@ export default function ProfessoresPane({
       )}
 
       {/* CHANGE PASSWORD MODAL */}
-      {profToChangePassword !== null && createPortal(
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
-          <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
-            <h3 className="text-lg font-bold text-white mb-2 text-orange-500 flex items-center gap-2">
-              <Key className="w-5 h-5" />
-              Alterar Senha
-            </h3>
-            <p className="text-neutral-300 text-xs leading-relaxed mb-4">
-              Digite a nova senha para <strong className="text-white">{profNameToChangePassword}</strong>:
-            </p>
-            
-            <div className="space-y-3 mb-6">
-              <input
-                type="text"
-                placeholder="Insira a nova senha (mín. 8 caracteres, letras e números)"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setNewPassword('1234567')}
-                className="text-[10px] text-neutral-400 hover:text-orange-500 font-semibold transition uppercase tracking-wider block"
-              >
-                Usar Senha Padrão (1234567)
-              </button>
+      {profToChangePassword !== null && (() => {
+        const isProfTargetAdminOrYuri = Boolean(
+          profNameToChangePassword.toUpperCase().includes('YURI CRUZ') ||
+          profNameToChangePassword.toUpperCase().includes('ADMINISTRADOR') ||
+          profToChangePassword === 349 ||
+          String(profToChangePassword) === '349'
+        );
 
-              {newPassword.trim() !== '1234567' && (
-                <div className="pt-1">
-                  <PasswordStrengthMeter password={newPassword} />
-                </div>
-              )}
-            </div>
+        const isNewPasswordValid = (() => {
+          const trimmed = (newPassword || '').trim();
+          if (!trimmed) return false;
 
-            <div className="flex justify-end gap-2.5">
-              <button
-                onClick={() => {
-                  setProfToChangePassword(null);
-                  setProfNameToChangePassword('');
-                  setNewPassword('');
-                }}
-                className="bg-[#1a1a1a] hover:bg-neutral-800 text-neutral-300 font-semibold text-xs py-2 px-4 rounded-xl transition cursor-pointer border border-neutral-800"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={async () => {
-                  const trimmedPass = newPassword.trim();
-                  if (!trimmedPass) {
-                    alert('Por favor, informe a nova senha ou clique em "Usar Senha Padrão".');
-                    return;
+          if (isProfTargetAdminOrYuri) {
+            return trimmed.length >= 3;
+          }
+
+          if (trimmed === '1234567') {
+            return true;
+          }
+
+          const hasMinLength = trimmed.length >= 8;
+          const hasLetter = /[a-zA-Z]/.test(trimmed);
+          const hasNumber = /[0-9]/.test(trimmed);
+          return hasMinLength && hasLetter && hasNumber;
+        })();
+
+        return createPortal(
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
+            <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
+              <h3 className="text-lg font-bold text-white mb-2 text-orange-500 flex items-center gap-2">
+                <Key className="w-5 h-5" />
+                Alterar Senha
+              </h3>
+              <p className="text-neutral-300 text-xs leading-relaxed mb-4">
+                Digite a nova senha para <strong className="text-white">{profNameToChangePassword}</strong>:
+              </p>
+              
+              <div className="space-y-3 mb-6">
+                <input
+                  type="text"
+                  placeholder={
+                    isProfTargetAdminOrYuri
+                      ? "Insira a nova senha (mín. 3 caracteres)"
+                      : "Insira a nova senha (mín. 8 caracteres, letras e números)"
                   }
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setNewPassword('1234567')}
+                  className="text-[10px] text-neutral-400 hover:text-orange-500 font-semibold transition uppercase tracking-wider block cursor-pointer"
+                >
+                  Usar Senha Padrão (1234567)
+                </button>
 
-                  if (trimmedPass !== '1234567') {
-                    if (trimmedPass.length < 8) {
-                      alert('A nova senha deve ter no mínimo 8 caracteres!');
+                {newPassword.trim() !== '1234567' && (
+                  <div className="pt-1">
+                    <PasswordStrengthMeter password={newPassword} />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2.5">
+                <button
+                  onClick={() => {
+                    setProfToChangePassword(null);
+                    setProfNameToChangePassword('');
+                    setNewPassword('');
+                  }}
+                  className="bg-[#1a1a1a] hover:bg-neutral-800 text-neutral-300 font-semibold text-xs py-2 px-4 rounded-xl transition cursor-pointer border border-neutral-800"
+                >
+                  Cancelar
+                </button>
+                <button
+                  disabled={!isNewPasswordValid}
+                  onClick={async () => {
+                    const trimmedPass = newPassword.trim();
+                    if (!trimmedPass) {
+                      alert('Por favor, informe a nova senha ou clique em "Usar Senha Padrão".');
                       return;
                     }
-                    const hasLetter = /[a-zA-Z]/.test(trimmedPass);
-                    const hasNumber = /[0-9]/.test(trimmedPass);
-                    if (!hasLetter || !hasNumber) {
-                      alert('A nova senha deve conter letras e números!');
-                      return;
-                    }
-                  }
 
-                  await onChangeUserPassword(profToChangePassword, trimmedPass);
-                  setProfToChangePassword(null);
-                  setProfNameToChangePassword('');
-                  setNewPassword('');
-                }}
-                className="bg-orange-600 hover:bg-orange-500 text-white font-extrabold text-xs py-2 px-4 rounded-xl shadow-lg shadow-orange-500/15 transition cursor-pointer"
-              >
-                Salvar Nova Senha
-              </button>
+                    if (!isProfTargetAdminOrYuri && trimmedPass !== '1234567') {
+                      if (trimmedPass.length < 8) {
+                        alert('A nova senha deve ter no mínimo 8 caracteres!');
+                        return;
+                      }
+                      const hasLetter = /[a-zA-Z]/.test(trimmedPass);
+                      const hasNumber = /[0-9]/.test(trimmedPass);
+                      if (!hasLetter || !hasNumber) {
+                        alert('A nova senha deve conter letras e números!');
+                        return;
+                      }
+                    }
+
+                    await onChangeUserPassword(profToChangePassword, trimmedPass);
+                    setProfToChangePassword(null);
+                    setProfNameToChangePassword('');
+                    setNewPassword('');
+                  }}
+                  className={`font-extrabold text-xs py-2 px-4 rounded-xl shadow-lg transition ${
+                    !isNewPasswordValid
+                      ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed opacity-60 shadow-none'
+                      : 'bg-orange-600 hover:bg-orange-500 text-white shadow-orange-500/15 cursor-pointer active:scale-95'
+                  }`}
+                >
+                  Salvar Nova Senha
+                </button>
+              </div>
             </div>
-          </div>
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        );
+      })()}
 
       {/* MODAL EDITAR PERFIL DO USUÁRIO/PROFESSOR/INSTRUTOR */}
       {userToEdit !== null && (() => {

@@ -97,6 +97,7 @@ import CentralDocumentosPane from './components/CentralDocumentosPane';
 import FilaTarefasPane from './components/FilaTarefasPane';
 import CalendarioCompletoPane from './components/CalendarioCompletoPane';
 import GamificacaoPane from './components/GamificacaoPane';
+import PasswordStrengthMeter from './components/PasswordStrengthMeter';
 import { getCarteirinhaConfig, getUserCarteirinhaData, removeCarteirinhaFromLocalCache, updateUserCarteirinhaStatus, getOrCreateUserCredential, saveSingleCredentialCloudSQL } from './utils/carteirinhaUtils';
 import {
   persistLightweightUsersCache,
@@ -598,6 +599,8 @@ import {
   FolderOpen,
   CheckSquare,
   ListTodo,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 export const maskPhone = (val: string) => {
@@ -2473,6 +2476,9 @@ export default function App() {
   const [editEmail, setEditEmail] = useState('');
   const [editWhatsapp, setEditWhatsapp] = useState('');
   const [editSenha, setEditSenha] = useState('');
+  const [editConfirmarSenha, setEditConfirmarSenha] = useState('');
+  const [showEditSenha, setShowEditSenha] = useState(false);
+  const [showEditConfirmarSenha, setShowEditConfirmarSenha] = useState(false);
   const [editEndereco, setEditEndereco] = useState('');
   const [editTipoSangue, setEditTipoSangue] = useState('');
   const [editAlergico, setEditAlergico] = useState('');
@@ -2490,6 +2496,9 @@ export default function App() {
     setEditEmail(usuarioLogado.email || '');
     setEditWhatsapp(usuarioLogado.whatsapp || '');
     setEditSenha(usuarioLogado.senha || '');
+    setEditConfirmarSenha(usuarioLogado.senha || '');
+    setShowEditSenha(false);
+    setShowEditConfirmarSenha(false);
     setEditEndereco(usuarioLogado.endereco || '');
     setEditTipoSangue(usuarioLogado.tipoSangue || '');
     setEditAlergico(usuarioLogado.alergico || '');
@@ -2529,8 +2538,40 @@ export default function App() {
       }
     }
 
-    const isAdmin = usuarioLogado.tipo === 'admin' || usuarioLogado.id === 349 || String(usuarioLogado.id) === '349' || usuarioLogado.email === 'admin@admin.com';
-    const finalSavedCpf = isAdmin ? (editCpf.trim() || '00000000000') : usuarioLogado.cpf;
+    const isUserAdminOrYuri = Boolean(
+      usuarioLogado.tipo === 'admin' ||
+      usuarioLogado.id === 349 ||
+      String(usuarioLogado.id) === '349' ||
+      usuarioLogado.email === 'admin@admin.com' ||
+      usuarioLogado.nome?.toUpperCase().includes('YURI CRUZ') ||
+      usuarioLogado.nome?.toUpperCase().includes('ADMINISTRADOR')
+    );
+    const isAdmin = isUserAdminOrYuri;
+    const trimmedSenha = editSenha.trim();
+    const trimmedConfirm = editConfirmarSenha.trim();
+
+    if (trimmedSenha !== trimmedConfirm) {
+      alert('As senhas digitadas não coincidem!');
+      return;
+    }
+
+    if (isUserAdminOrYuri) {
+      if (trimmedSenha.length < 3) {
+        alert('A senha de Administrador deve ter no mínimo 3 caracteres.');
+        return;
+      }
+    } else {
+      if (trimmedSenha === '1234567') {
+        alert('Por favor, defina uma senha personalizada diferente da senha padrão 1234567.');
+        return;
+      }
+      if (trimmedSenha.length < 8 || !/[a-zA-Z]/.test(trimmedSenha) || !/[0-9]/.test(trimmedSenha)) {
+        alert('A senha deve ter no mínimo 8 caracteres e conter letras e números.');
+        return;
+      }
+    }
+
+    const finalSavedCpf = isUserAdminOrYuri ? (editCpf.trim() || '00000000000') : usuarioLogado.cpf;
 
     const updatedUser: User = {
       ...usuarioLogado,
@@ -7808,6 +7849,30 @@ export default function App() {
         );
         const showEmergencyError = !isProfileUserMinorProvisorio && isPhoneEqual;
 
+        const isUserAdmin = Boolean(
+          usuarioLogado?.tipo === 'admin' ||
+          usuarioLogado?.id === 349 ||
+          String(usuarioLogado?.id) === '349' ||
+          usuarioLogado?.email === 'admin@admin.com' ||
+          usuarioLogado?.nome?.toUpperCase().includes('YURI CRUZ') ||
+          usuarioLogado?.nome?.toUpperCase().includes('ADMINISTRADOR')
+        );
+        const isEditPasswordValid = (() => {
+          const trimmedSenha = (editSenha || '').trim();
+          const trimmedConfirm = (editConfirmarSenha || '').trim();
+          if (!trimmedSenha || !trimmedConfirm) return false;
+          if (trimmedSenha !== trimmedConfirm) return false;
+
+          if (isUserAdmin) return trimmedSenha.length >= 3;
+
+          if (trimmedSenha === '1234567') return false;
+
+          const hasMinLength = trimmedSenha.length >= 8;
+          const hasLetter = /[a-zA-Z]/.test(trimmedSenha);
+          const hasNumber = /[0-9]/.test(trimmedSenha);
+          return hasMinLength && hasLetter && hasNumber;
+        })();
+
         return (
           <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1150] flex items-center justify-center p-4 overflow-y-auto">
             <div className="bg-[#141414] rounded-3xl p-6 sm:p-8 max-w-2xl w-full border border-neutral-800 shadow-2xl relative my-auto max-h-[90vh] overflow-y-auto text-left animate-scale-in">
@@ -7875,29 +7940,70 @@ export default function App() {
                   </div>
                 </div>
 
+                <div className="space-y-1">
+                  <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Email de Acesso *</label>
+                  <input
+                    type="email"
+                    required
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                  />
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Email de Acesso</label>
-                    <input
-                      type="email"
-                      required
-                      value={editEmail}
-                      onChange={(e) => setEditEmail(e.target.value)}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
-                    />
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Senha de Acesso *</label>
+                    <div className="relative">
+                      <input
+                        type={showEditSenha ? 'text' : 'password'}
+                        required
+                        value={editSenha}
+                        onChange={(e) => setEditSenha(e.target.value)}
+                        placeholder="Digite a nova senha"
+                        className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-3 pr-10 focus:border-orange-500 outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowEditSenha(!showEditSenha)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white transition cursor-pointer"
+                      >
+                        {showEditSenha ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Senha de Acesso</label>
-                    <input
-                      type="text"
-                      required
-                      value={editSenha}
-                      onChange={(e) => setEditSenha(e.target.value)}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
-                    />
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Confirmar Senha *</label>
+                    <div className="relative">
+                      <input
+                        type={showEditConfirmarSenha ? 'text' : 'password'}
+                        required
+                        value={editConfirmarSenha}
+                        onChange={(e) => setEditConfirmarSenha(e.target.value)}
+                        placeholder="Confirme a nova senha"
+                        className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 pl-3 pr-10 focus:border-orange-500 outline-none ${
+                          editConfirmarSenha && editSenha !== editConfirmarSenha
+                            ? 'border-red-500 focus:border-red-500'
+                            : 'border-neutral-800'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowEditConfirmarSenha(!showEditConfirmarSenha)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white transition cursor-pointer"
+                      >
+                        {showEditConfirmarSenha ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    {editConfirmarSenha && editSenha !== editConfirmarSenha && (
+                      <span className="text-[10px] text-red-500 font-semibold block mt-1">Senhas não coincidem</span>
+                    )}
                   </div>
                 </div>
+
+                {/* MEDIDOR DE FORÇA DA SENHA COM ENTROPIA E REQUISITOS */}
+                <PasswordStrengthMeter password={editSenha} showRequirements={true} />
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-1">
@@ -8089,7 +8195,12 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  className="bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-3 px-6 rounded-xl transition shadow-lg shadow-orange-500/15 cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+                  disabled={!isEditPasswordValid || showEmergencyError}
+                  className={`font-extrabold text-xs py-3 px-6 rounded-xl transition shadow-lg flex items-center justify-center gap-2 ${
+                    !isEditPasswordValid || showEmergencyError
+                      ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed opacity-60 shadow-none'
+                      : 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-orange-500/15 cursor-pointer active:scale-95'
+                  }`}
                 >
                   <span>Salvar Alterações do Perfil</span>
                 </button>

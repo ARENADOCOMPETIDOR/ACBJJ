@@ -1362,127 +1362,162 @@ export default function AlunosPane({
       )}
 
       {/* MODAL RESET MANUAL DE SENHA */}
-      {resetTarget !== null && createPortal(
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
-          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left space-y-4">
-            <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
-              <div className="flex items-center gap-2 text-orange-500">
-                <Key className="w-5 h-5 shrink-0" />
-                <h3 className="text-base font-extrabold text-white uppercase tracking-wider">
-                  Reset de Senha — {resetTarget.nome}
-                </h3>
+      {resetTarget !== null && (() => {
+        const isTargetAdminOrYuri = Boolean(
+          resetTarget && (
+            resetTarget.nome?.toUpperCase().includes('YURI CRUZ') ||
+            resetTarget.nome?.toUpperCase().includes('ADMINISTRADOR') ||
+            resetTarget.userId === 349 ||
+            String(resetTarget.userId) === '349' ||
+            (resetTarget.tipoLabel && resetTarget.tipoLabel.toUpperCase().includes('ADMIN'))
+          )
+        );
+
+        const isResetValid = (() => {
+          const trimmed = (resetPassword || '').trim();
+          if (!trimmed) return false;
+
+          if (isTargetAdminOrYuri) {
+            return trimmed.length >= 3;
+          }
+
+          if (trimmed === '1234567' || resetType === 'padrao') {
+            return true;
+          }
+
+          const hasMinLength = trimmed.length >= 8;
+          const hasLetter = /[a-zA-Z]/.test(trimmed);
+          const hasNumber = /[0-9]/.test(trimmed);
+          return hasMinLength && hasLetter && hasNumber;
+        })();
+
+        return createPortal(
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
+            <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left space-y-4">
+              <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
+                <div className="flex items-center gap-2 text-orange-500">
+                  <Key className="w-5 h-5 shrink-0" />
+                  <h3 className="text-base font-extrabold text-white uppercase tracking-wider">
+                    Reset de Senha — {resetTarget.nome}
+                  </h3>
+                </div>
+                {resetTarget.tipoLabel && (
+                  <span className="text-[10px] font-bold text-orange-400 bg-orange-500/10 px-2.5 py-0.5 rounded-full border border-orange-500/20 uppercase">
+                    {resetTarget.tipoLabel}
+                  </span>
+                )}
               </div>
-              {resetTarget.tipoLabel && (
-                <span className="text-[10px] font-bold text-orange-400 bg-orange-500/10 px-2.5 py-0.5 rounded-full border border-orange-500/20 uppercase">
-                  {resetTarget.tipoLabel}
-                </span>
-              )}
-            </div>
 
-            <p className="text-xs text-neutral-400 leading-relaxed">
-              Informe a nova senha de acesso ou utilize a senha padrão da plataforma (<strong className="text-white">1234567</strong>).
-            </p>
+              <p className="text-xs text-neutral-400 leading-relaxed">
+                Informe a nova senha de acesso ou utilize a senha padrão da plataforma (<strong className="text-white">1234567</strong>).
+              </p>
 
-            <div className="space-y-3 bg-neutral-950 p-4 rounded-2xl border border-neutral-850">
-              <div className="flex justify-between items-center gap-2">
-                <label className="text-[10px] uppercase font-bold text-neutral-400 tracking-wider">
-                  Nova Senha
-                </label>
+              <div className="space-y-3 bg-neutral-950 p-4 rounded-2xl border border-neutral-850">
+                <div className="flex justify-between items-center gap-2">
+                  <label className="text-[10px] uppercase font-bold text-neutral-400 tracking-wider">
+                    Nova Senha
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetPassword('1234567');
+                      setResetType('padrao');
+                    }}
+                    className="text-[10px] font-extrabold text-orange-400 hover:text-orange-300 bg-orange-500/10 hover:bg-orange-500/20 px-2.5 py-1 rounded-lg border border-orange-500/20 transition cursor-pointer flex items-center gap-1"
+                  >
+                    <Key className="w-3 h-3" />
+                    Usar Senha Padrão (1234567)
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  placeholder="Digite a nova senha..."
+                  value={resetPassword}
+                  onChange={(e) => {
+                    setResetPassword(e.target.value);
+                    setResetType(e.target.value === '1234567' ? 'padrao' : 'manual');
+                  }}
+                  className="w-full bg-[#1a1a1a] text-white font-mono text-xs py-2.5 px-3 rounded-xl border border-neutral-800 outline-none focus:border-orange-500 transition"
+                />
+
+                {resetType !== 'padrao' && (
+                  <div className="pt-1">
+                    <PasswordStrengthMeter password={resetPassword} />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-2 border-t border-neutral-850">
                 <button
                   type="button"
                   onClick={() => {
-                    setResetPassword('1234567');
-                    setResetType('padrao');
+                    setResetTarget(null);
+                    setResetPassword('');
                   }}
-                  className="text-[10px] font-extrabold text-orange-400 hover:text-orange-300 bg-orange-500/10 hover:bg-orange-500/20 px-2.5 py-1 rounded-lg border border-orange-500/20 transition cursor-pointer flex items-center gap-1"
+                  className="bg-[#1a1a1a] hover:bg-neutral-800 text-neutral-300 font-semibold text-xs py-2 px-4 rounded-xl transition cursor-pointer border border-neutral-800"
                 >
-                  <Key className="w-3 h-3" />
-                  Usar Senha Padrão (1234567)
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={!isResetValid}
+                  onClick={async () => {
+                    const newPass = resetPassword.trim();
+                    if (!newPass) {
+                      alert('Por favor, informe a nova senha ou clique em "Usar Senha Padrão".');
+                      return;
+                    }
+
+                    if (!isTargetAdminOrYuri && resetType !== 'padrao' && newPass !== '1234567') {
+                      if (newPass.length < 8) {
+                        alert('A nova senha deve ter no mínimo 8 caracteres!');
+                        return;
+                      }
+                      const hasLetter = /[a-zA-Z]/.test(newPass);
+                      const hasNumber = /[0-9]/.test(newPass);
+                      if (!hasLetter || !hasNumber) {
+                        alert('A nova senha deve conter letras e números!');
+                        return;
+                      }
+                    }
+
+                    if (resetTarget.isAluno && onChangePassword && resetTarget.alunoId != null) {
+                      onChangePassword(resetTarget.alunoId, newPass);
+                    }
+                    if (onChangeUserPassword && resetTarget.userId != null) {
+                      await onChangeUserPassword(resetTarget.userId, newPass);
+                    }
+
+                    if (onAddAuditLog) {
+                      onAddAuditLog(
+                        'ATUALIZACAO',
+                        'Reset de Senha',
+                        `Reset de senha para ${resetTarget.nome} (${resetTarget.tipoLabel || 'Usuário'}) (Tipo: ${resetType === 'padrao' ? 'Padrão 1234567' : 'Personalizada'})`
+                      );
+                    }
+
+                    const msg = `✓ Senha de ${resetTarget.nome} (${resetTarget.tipoLabel || 'Usuário'}) redefinida com sucesso (${resetType === 'padrao' ? 'Senha Padrão: 1234567' : 'Senha Personalizada'})!`;
+                    setResetSuccessMessage(msg);
+                    setTimeout(() => setResetSuccessMessage(null), 5000);
+
+                    setResetTarget(null);
+                    setResetPassword('');
+                  }}
+                  className={`font-extrabold text-xs py-2 px-4 rounded-xl transition ${
+                    !isResetValid
+                      ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed opacity-60 shadow-none'
+                      : 'bg-orange-600 hover:bg-orange-500 text-white shadow-lg shadow-orange-600/20 cursor-pointer active:scale-95'
+                  }`}
+                >
+                  Confirmar Redefinição
                 </button>
               </div>
-
-              <input
-                type="text"
-                placeholder="Digite a nova senha..."
-                value={resetPassword}
-                onChange={(e) => {
-                  setResetPassword(e.target.value);
-                  setResetType(e.target.value === '1234567' ? 'padrao' : 'manual');
-                }}
-                className="w-full bg-[#1a1a1a] text-white font-mono text-xs py-2.5 px-3 rounded-xl border border-neutral-800 outline-none focus:border-orange-500 transition"
-              />
-
-              {resetType !== 'padrao' && (
-                <div className="pt-1">
-                  <PasswordStrengthMeter password={resetPassword} />
-                </div>
-              )}
             </div>
-
-            <div className="flex justify-end gap-2.5 pt-2 border-t border-neutral-850">
-              <button
-                type="button"
-                onClick={() => {
-                  setResetTarget(null);
-                  setResetPassword('');
-                }}
-                className="bg-[#1a1a1a] hover:bg-neutral-800 text-neutral-300 font-semibold text-xs py-2 px-4 rounded-xl transition cursor-pointer border border-neutral-800"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const newPass = resetPassword.trim();
-                  if (!newPass) {
-                    alert('Por favor, informe a nova senha ou clique em "Usar Senha Padrão".');
-                    return;
-                  }
-
-                  if (resetType !== 'padrao') {
-                    if (newPass.length < 8) {
-                      alert('A nova senha deve ter no mínimo 8 caracteres!');
-                      return;
-                    }
-                    const hasLetter = /[a-zA-Z]/.test(newPass);
-                    const hasNumber = /[0-9]/.test(newPass);
-                    if (!hasLetter || !hasNumber) {
-                      alert('A nova senha deve conter letras e números!');
-                      return;
-                    }
-                  }
-
-                  if (resetTarget.isAluno && onChangePassword && resetTarget.alunoId != null) {
-                    onChangePassword(resetTarget.alunoId, newPass);
-                  }
-                  if (onChangeUserPassword && resetTarget.userId != null) {
-                    await onChangeUserPassword(resetTarget.userId, newPass);
-                  }
-
-                  if (onAddAuditLog) {
-                    onAddAuditLog(
-                      'ATUALIZACAO',
-                      'Reset de Senha',
-                      `Reset de senha para ${resetTarget.nome} (${resetTarget.tipoLabel || 'Usuário'}) (Tipo: ${resetType === 'padrao' ? 'Padrão 1234567' : 'Personalizada'})`
-                    );
-                  }
-
-                  const msg = `✓ Senha de ${resetTarget.nome} (${resetTarget.tipoLabel || 'Usuário'}) redefinida com sucesso (${resetType === 'padrao' ? 'Senha Padrão: 1234567' : 'Senha Personalizada'})!`;
-                  setResetSuccessMessage(msg);
-                  setTimeout(() => setResetSuccessMessage(null), 5000);
-
-                  setResetTarget(null);
-                  setResetPassword('');
-                }}
-                className="bg-orange-600 hover:bg-orange-500 text-white font-extrabold text-xs py-2 px-4 rounded-xl shadow-lg shadow-orange-600/20 cursor-pointer transition"
-              >
-                Confirmar Redefinição
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        );
+      })()}
 
       {/* MODAL EDITAR PERFIL DO ATLETA (ADMIN ONLY) */}
       {studentToEdit !== null && (() => {
