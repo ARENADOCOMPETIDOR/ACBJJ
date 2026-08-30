@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { User, ProfessorCheckinRecord } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { getUserCredential } from '../utils/carteirinhaUtils';
 import {
   Clock,
   CheckCircle,
+  CheckCircle2,
   XCircle,
   AlertCircle,
   Search,
@@ -19,10 +21,12 @@ import {
   Plus,
   ChevronDown,
   Shield,
+  ShieldCheck,
   FileText,
   RotateCcw,
   Trash2,
   AlertTriangle,
+  ScanLine,
 } from 'lucide-react';
 
 interface ProfessoresCheckinPaneProps {
@@ -66,6 +70,47 @@ export default function ProfessoresCheckinPane({
   // Current Date / Time details
   const hojeStr = getSaoPauloDateInfo().dateStr;
   const anoMesStr = hojeStr.substring(0, 7);
+
+  // Teacher personal filter states
+  const [filterPeriodTeacher, setFilterPeriodTeacher] = useState<'todos' | '7dias' | '30dias'>('todos');
+  const [filterStatusTeacher, setFilterStatusTeacher] = useState<'todos' | 'CONFIRMADO' | 'PENDENTE' | 'REJEITADO'>('todos');
+
+  // Physical turnstile / portaria attendance records for this teacher
+  const [portariaPresencas, setPortariaPresencas] = useState<any[]>([]);
+
+  useEffect(() => {
+    const fetchPresencas = async () => {
+      try {
+        const res = await fetch(`/api/cloudsql/presencas?limit=500`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.presencas)) {
+            const userCpfClean = currentUser.cpf ? currentUser.cpf.replace(/\D/g, '') : '';
+            const filtered = json.presencas.filter((p: any) => {
+              const uMatch = String(p.userId) === String(currentUser.id) || String(p.uid) === String(currentUser.id);
+              const pCpfClean = p.cpf ? String(p.cpf).replace(/\D/g, '') : '';
+              const cpfMatch = Boolean(userCpfClean) && userCpfClean === pCpfClean && userCpfClean.length >= 6;
+              return uMatch || cpfMatch;
+            });
+            setPortariaPresencas(filtered);
+          }
+        }
+      } catch (e) {}
+    };
+
+    fetchPresencas();
+
+    const handleSync = () => {
+      fetchPresencas();
+    };
+
+    window.addEventListener('arena_firestore_sync', handleSync);
+    window.addEventListener('storage', handleSync);
+    return () => {
+      window.removeEventListener('arena_firestore_sync', handleSync);
+      window.removeEventListener('storage', handleSync);
+    };
+  }, [currentUser.id, currentUser.cpf]);
 
   // Check if current user already registered checkin today
   const userCheckinHoje = professorCheckins.find(
@@ -542,68 +587,340 @@ export default function ProfessoresCheckinPane({
         </div>
       ) : (
         /* TEACHER / INSTRUCTOR PERSONAL VIEW */
-        <div className="bg-[#141414] p-5 sm:p-6 rounded-2xl border border-neutral-800 shadow-md space-y-6">
-          <div className="border-b border-neutral-900 pb-3">
-            <h3 className="text-base font-bold text-white uppercase tracking-wider flex items-center gap-2">
-              <History className="w-5 h-5 text-orange-500" />
-              Meu Histórico de Presenças
-            </h3>
-            <p className="text-xs text-neutral-400 mt-0.5">
-              Registro completo de todas as suas solicitações de presença e seus respectivos status
-            </p>
-          </div>
+        (() => {
+          const activeCred = getUserCredential('user', currentUser.id, currentUser, null);
+          const activeAuthCode = (activeCred?.authCode || activeCred?.credentialId || '').toUpperCase();
 
-          <div className="space-y-3">
-            {userOwnHistory.length > 0 ? (
-              userOwnHistory.map((record) => {
-                const isPendente = record.status === 'PENDENTE';
-                const isConfirmado = record.status === 'CONFIRMADO';
-                const isRejeitado = record.status === 'REJEITADO';
+          // Merge manual check-ins with portaria records
+          const mergedRecords: Array<{
+            id: string;
+            data: string;
+            hora: string;
+            status: string;
+            origem: string;
+            carteirinhaCode?: string;
+            metodoValidacao?: string;
+            turma?: string;
+            professorResponsavel?: string;
+            faixaCargo?: string;
+            adminResponsavelNome?: string;
+            dataConfirmacao?: string;
+            motivoRejeicao?: string;
+            timestamp: number;
+          }> = [];
 
-                return (
-                  <div
-                    key={record.id}
-                    className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-left"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-white">📅 {record.data}</span>
-                        <span className="text-xs text-neutral-400 font-mono">⏰ {record.hora}</span>
-                        <span
-                          className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full border flex items-center gap-1 ${
-                            isPendente
-                              ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                              : isConfirmado
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                              : 'bg-red-500/10 text-red-400 border-red-500/30'
-                          }`}
-                        >
-                          {record.status}
-                        </span>
-                      </div>
+          // Add userOwnHistory
+          userOwnHistory.forEach((c) => {
+            mergedRecords.push({
+              id: c.id,
+              data: c.data,
+              hora: c.hora,
+              status: c.status,
+              origem: 'app_manual',
+              carteirinhaCode: activeAuthCode,
+              metodoValidacao: 'Registro no Aplicativo',
+              turma: 'Turma de Ensino',
+              faixaCargo: currentUser.faixa || (currentUser.tipo === 'instrutor' ? 'Instrutor' : 'Professor'),
+              adminResponsavelNome: c.adminResponsavelNome,
+              dataConfirmacao: c.dataConfirmacao,
+              motivoRejeicao: c.motivoRejeicao,
+              timestamp: c.timestamp,
+            });
+          });
 
-                      {record.adminResponsavelNome && (
-                        <p className="text-xs text-neutral-400">
-                          Homologado por: <strong className="text-neutral-200">{record.adminResponsavelNome}</strong> em {record.dataConfirmacao}
-                        </p>
-                      )}
+          // Add portariaPresencas (if not duplicate on same day/origin)
+          portariaPresencas.forEach((p) => {
+            if (!mergedRecords.some((m) => m.data === p.data && m.origem === 'leitor_portaria')) {
+              const statusLabel = (p.status || 'confirmada').toUpperCase();
+              mergedRecords.push({
+                id: p.id,
+                data: p.data,
+                hora: p.horario,
+                status: statusLabel === 'CONFIRMADA' || statusLabel === 'ATIVO' ? 'CONFIRMADO' : (statusLabel === 'REJEITADA' ? 'REJEITADO' : 'PENDENTE'),
+                origem: 'leitor_portaria',
+                carteirinhaCode: p.carteirinhaCode || p.authCode || p.credentialId || activeAuthCode,
+                metodoValidacao: p.metodoValidacao || 'Leitor Físico (Portaria)',
+                turma: p.turma || 'Portaria Principal',
+                faixaCargo: p.faixaCargo || currentUser.faixa || 'Professor / Instrutor',
+                adminResponsavelNome: p.homologadoPor,
+                dataConfirmacao: p.homologadoEm,
+                motivoRejeicao: p.motivoRecusa,
+                timestamp: typeof p.timestamp === 'number' ? p.timestamp : new Date(`${p.data}T${p.horario}`).getTime(),
+              });
+            }
+          });
 
-                      {record.motivoRejeicao && (
-                        <p className="text-xs text-red-400 bg-red-950/20 border border-red-500/20 p-2 rounded-lg mt-1">
-                          Motivo da Recusa: "{record.motivoRejeicao}"
-                        </p>
-                      )}
-                    </div>
+          // Sort merged records descending
+          mergedRecords.sort((a, b) => b.timestamp - a.timestamp);
+
+          // Apply filters
+          const filteredTeacherRecords = mergedRecords.filter((rec) => {
+            if (filterPeriodTeacher !== 'todos') {
+              const pDate = new Date(rec.data);
+              const now = new Date();
+              const diffTime = now.getTime() - pDate.getTime();
+              const diffDays = diffTime / (1000 * 3600 * 24);
+              if (filterPeriodTeacher === '7dias' && diffDays > 7) return false;
+              if (filterPeriodTeacher === '30dias' && diffDays > 30) return false;
+            }
+
+            if (filterStatusTeacher !== 'todos') {
+              if (rec.status !== filterStatusTeacher) return false;
+            }
+
+            return true;
+          });
+
+          const totalGeralTeacher = mergedRecords.length;
+          const totalConfirmadosTeacher = mergedRecords.filter((r) => r.status === 'CONFIRMADO').length;
+          const totalPendentesTeacher = mergedRecords.filter((r) => r.status === 'PENDENTE').length;
+
+          return (
+            <div className="space-y-6">
+              {/* TOP METRICS */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+                  <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">Total de Presenças</span>
+                  <div className="flex items-baseline gap-2 mt-1">
+                    <span className="text-2xl font-black text-white">{totalGeralTeacher}</span>
+                    <span className="text-xs text-neutral-500 font-medium">registros</span>
                   </div>
-                );
-              })
-            ) : (
-              <div className="text-center py-10 opacity-50 text-xs">
-                Você ainda não registrou nenhuma presença. Clique em "Registrar Minha Presença de Hoje" no topo!
+                </div>
+
+                <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+                  <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">Confirmadas</span>
+                  <div className="flex items-baseline gap-2 mt-1">
+                    <span className="text-2xl font-black text-emerald-400">{totalConfirmadosTeacher}</span>
+                    <span className="text-xs text-emerald-500/70 font-medium">homologadas</span>
+                  </div>
+                </div>
+
+                <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+                  <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">Pendentes</span>
+                  <div className="flex items-baseline gap-2 mt-1">
+                    <span className="text-2xl font-black text-amber-400">{totalPendentesTeacher}</span>
+                    <span className="text-xs text-amber-500/70 font-medium">em análise</span>
+                  </div>
+                </div>
+
+                <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+                  <span className="text-[11px] font-bold text-orange-400 uppercase tracking-wider">Credencial Ativa</span>
+                  <div className="mt-1 font-mono text-xs font-bold text-white truncate" title={activeAuthCode}>
+                    {activeAuthCode || '---'}
+                  </div>
+                </div>
               </div>
-            )}
-          </div>
-        </div>
+
+              {/* MAIN CONTAINER */}
+              <div className="bg-[#141414] p-5 sm:p-6 rounded-3xl border border-neutral-800 shadow-md space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-900 pb-4">
+                  <div>
+                    <h3 className="text-base font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                      <History className="w-5 h-5 text-orange-500" />
+                      Meu Histórico de Presenças e Acesso
+                    </h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      Registro completo de todas as suas presenças em aula e entradas na portaria física
+                    </p>
+                  </div>
+
+                  <span className="px-3 py-1 text-xs font-mono font-bold bg-neutral-800 text-neutral-300 border border-neutral-700 rounded-xl self-start sm:self-auto">
+                    {filteredTeacherRecords.length} de {mergedRecords.length} exibidos
+                  </span>
+                </div>
+
+                {/* FILTERS */}
+                <div className="bg-[#0c0c0c] p-3.5 rounded-2xl border border-neutral-850 flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1.5 text-xs text-neutral-400 font-bold uppercase tracking-wider mr-1">
+                    <Filter className="w-3.5 h-3.5 text-orange-500" />
+                    Filtros:
+                  </div>
+
+                  {/* Period Filter */}
+                  <div className="flex items-center gap-1 bg-[#161616] p-1 rounded-xl border border-neutral-800">
+                    <button
+                      type="button"
+                      onClick={() => setFilterPeriodTeacher('todos')}
+                      className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                        filterPeriodTeacher === 'todos'
+                          ? 'bg-orange-500 text-white shadow-sm'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      Todos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterPeriodTeacher('7dias')}
+                      className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                        filterPeriodTeacher === '7dias'
+                          ? 'bg-orange-500 text-white shadow-sm'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      7 dias
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterPeriodTeacher('30dias')}
+                      className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                        filterPeriodTeacher === '30dias'
+                          ? 'bg-orange-500 text-white shadow-sm'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      30 dias
+                    </button>
+                  </div>
+
+                  {/* Status Filter */}
+                  <select
+                    value={filterStatusTeacher}
+                    onChange={(e) => setFilterStatusTeacher(e.target.value as any)}
+                    className="bg-[#161616] text-white border border-neutral-800 rounded-xl px-3 py-1.5 text-xs font-medium focus:border-orange-500 outline-none transition cursor-pointer"
+                  >
+                    <option value="todos">Todos os Status</option>
+                    <option value="CONFIRMADO">Confirmadas</option>
+                    <option value="PENDENTE">Pendentes</option>
+                    <option value="REJEITADO">Rejeitadas</option>
+                  </select>
+                </div>
+
+                {/* LIST */}
+                <div className="space-y-3.5">
+                  {filteredTeacherRecords.length > 0 ? (
+                    filteredTeacherRecords.map((record) => {
+                      const isPendente = record.status === 'PENDENTE';
+                      const isConfirmado = record.status === 'CONFIRMADO';
+                      const isRejeitado = record.status === 'REJEITADO';
+
+                      const recordedCode = (record.carteirinhaCode || '').toUpperCase();
+                      const isCodeCurrent = Boolean(activeAuthCode && recordedCode && (
+                        recordedCode === activeAuthCode ||
+                        (activeCred?.credentialId && recordedCode === activeCred.credentialId.toUpperCase())
+                      ));
+
+                      return (
+                        <div
+                          key={record.id}
+                          className="bg-[#0c0c0c] border border-neutral-850 hover:border-neutral-750 p-5 rounded-2xl space-y-3.5 transition shadow-sm"
+                        >
+                          {/* Top Row */}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-900 pb-3">
+                            <div className="flex items-center gap-3">
+                              <div
+                                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                                  isConfirmado
+                                    ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                                    : isPendente
+                                    ? 'bg-amber-500/10 border-amber-500/20 text-amber-400'
+                                    : 'bg-red-500/10 border-red-500/20 text-red-400'
+                                }`}
+                              >
+                                {isConfirmado && <CheckCircle2 className="w-5 h-5" />}
+                                {isPendente && <Clock className="w-5 h-5 animate-pulse" />}
+                                {isRejeitado && <XCircle className="w-5 h-5" />}
+                              </div>
+                              <div>
+                                <div className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                                  <span>{record.origem === 'leitor_portaria' ? 'Entrada na Portaria' : 'Presença Operacional'}</span>
+                                  <span
+                                    className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                      isConfirmado
+                                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                        : isPendente
+                                        ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                                        : 'bg-red-500/10 text-red-400 border-red-500/30'
+                                    }`}
+                                  >
+                                    {record.status}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-neutral-400 font-mono mt-0.5">
+                                  📅 {record.data} às <strong className="text-white">{record.hora}</strong>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Method Badge */}
+                            <div className="text-left sm:text-right">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-neutral-900 border border-neutral-800 text-[11px] font-bold text-neutral-300">
+                                <ScanLine className="w-3.5 h-3.5 text-orange-400" />
+                                {record.metodoValidacao || 'Presença Validada'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Grid */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                            <div className="bg-[#141414] p-3 rounded-xl border border-neutral-900 space-y-1">
+                              <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Turma / Unidade</span>
+                              <p className="text-neutral-200 font-semibold truncate">
+                                🥋 {record.turma || 'Turma Regular ACBJJ'}
+                              </p>
+                            </div>
+
+                            <div className="bg-[#141414] p-3 rounded-xl border border-neutral-900 space-y-1">
+                              <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Graduação / Perfil</span>
+                              <p className="text-neutral-300 font-semibold truncate">
+                                🎗️ {record.faixaCargo || currentUser.faixa || 'Professor / Instrutor'}
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Rejection notice */}
+                          {record.motivoRejeicao && (
+                            <p className="text-xs text-red-400 bg-red-950/20 border border-red-500/20 p-2.5 rounded-xl">
+                              ⚠️ <strong>Motivo da Recusa:</strong> "{record.motivoRejeicao}"
+                            </p>
+                          )}
+
+                          {/* Integrity Seal */}
+                          <div className="pt-2 border-t border-neutral-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {isCodeCurrent ? (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-[11px] font-bold">
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  Credencial Autêntica / Sincronizada
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400 text-[11px] font-bold">
+                                  <AlertTriangle className="w-3.5 h-3.5" />
+                                  Registro de via anterior
+                                </span>
+                              )}
+
+                              <span className="text-xs text-neutral-400 font-mono">
+                                Código: <strong className="text-neutral-200">{recordedCode || 'N/D'}</strong>
+                              </span>
+                            </div>
+
+                            {record.adminResponsavelNome && (
+                              <div className="text-[11px] text-neutral-400">
+                                Homologado por: <strong className="text-neutral-200">{record.adminResponsavelNome}</strong>
+                                {record.dataConfirmacao && ` (${record.dataConfirmacao})`}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="text-center py-12 bg-[#0c0c0c] border border-neutral-850 border-dashed rounded-2xl space-y-2">
+                      <History className="w-10 h-10 text-neutral-600 mx-auto animate-pulse" />
+                      <h4 className="text-sm font-bold text-neutral-400 uppercase">Nenhum registro de presença encontrado</h4>
+                      <p className="text-xs text-neutral-500 max-w-sm mx-auto">
+                        {mergedRecords.length > 0
+                          ? 'Nenhum registro corresponde aos filtros selecionados acima.'
+                          : 'Você ainda não registrou nenhuma presença. Clique em "Registrar Minha Presença de Hoje" no topo!'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()
       )}
 
       {/* MODAL: REJEITAR PRESENÇA (MOTIVO OPCIONAL) */}

@@ -1045,6 +1045,10 @@ export default function RegistroPresencaPane({
     const targetInitialStatus = 'pendente';
     const profUserId = String(cred.userId || cred.entityId || 'prof');
 
+    const validationMethodLabel = rawCode.toUpperCase().startsWith('ACBJJ') || rawCode.toUpperCase().startsWith('CARD') || rawCode.length >= 8
+      ? 'Leitor Físico (Portaria)'
+      : 'Código Manual';
+
     const newRecord: PresencaRecord = {
       id: isStudent ? `pres-${studentIdStr || nowMs}-${dataStr}` : `pres-prof-${profUserId}-${dataStr}`,
       userId: cred.userId || cred.entityId || '',
@@ -1054,6 +1058,11 @@ export default function RegistroPresencaPane({
       tipo: cred.userTipo || (isStudent ? 'aluno' : 'professor'),
       cpf: resolvedHolderCpf,
       carteirinhaCode: cred.authCode || cred.credentialId || rawCode,
+      rawCode: rawCode,
+      authCode: cred.authCode,
+      credentialId: cred.credentialId,
+      metodoValidacao: validationMethodLabel,
+      professorResponsavel: resolvedProfessor,
       data: dataStr,
       horario: horarioStr,
       timestamp: nowMs,

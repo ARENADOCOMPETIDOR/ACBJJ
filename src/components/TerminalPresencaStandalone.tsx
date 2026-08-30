@@ -1716,6 +1716,10 @@ export default function TerminalPresencaStandalone({
     const targetInitialStatus = 'pendente';
     const profUserId = String(cred.userId || cred.entityId || matchedUserObj?.id || 'prof');
 
+    const validationMethodLabel = rawCode.toUpperCase().startsWith('ACBJJ') || rawCode.toUpperCase().startsWith('CARD') || rawCode.length >= 8
+      ? 'Leitor Físico (Portaria)'
+      : 'Código Manual';
+
     const newRecord: PresencaRecord = {
       id: isStudent
         ? `pres-${targetStudentId || cred.entityId || nowMs}-${spInfo.dateStr}`
@@ -1727,6 +1731,11 @@ export default function TerminalPresencaStandalone({
       tipo: cred.userTipo || (isStudent ? 'aluno' : 'professor'),
       cpf: resolvedHolderCpf,
       carteirinhaCode: cred.authCode || cred.credentialId || rawCode,
+      rawCode: rawCode,
+      authCode: cred.authCode,
+      credentialId: cred.credentialId,
+      metodoValidacao: validationMethodLabel,
+      professorResponsavel: resolvedHolderProfessor,
       data: spInfo.dateStr,
       horario: spInfo.timeStr,
       timestamp: nowMs,

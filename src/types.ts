@@ -234,11 +234,19 @@ export interface PresencaRecord {
   tipo: 'aluno' | 'professor' | 'instrutor' | 'admin' | string;
   cpf?: string;
   carteirinhaCode?: string;
+  rawCode?: string;
+  authCode?: string;
+  credentialId?: string;
+  metodoValidacao?: string;
+  professorResponsavel?: string;
+  homologadoPor?: string;
+  homologadoEm?: string;
+  motivoRecusa?: string;
   data: string; // YYYY-MM-DD
   horario: string; // HH:mm:ss
   timestamp: string | number;
   origem: 'leitor' | 'manual' | 'entrada' | string;
-  status: 'confirmada' | 'duplicada' | 'rejeitada' | string;
+  status: 'confirmada' | 'duplicada' | 'rejeitada' | 'pendente' | string;
   faixaCargo?: string;
   turma?: string;
   rawPresenca?: any;

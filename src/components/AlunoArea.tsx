@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote } from '../types';
-import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, XCircle, Menu, X, Shield, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw } from 'lucide-react';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
 import VideosPane from './VideosPane';
@@ -10,7 +10,7 @@ import GamificacaoPane from './GamificacaoPane';
 import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
 import CalendarioCompletoPane from './CalendarioCompletoPane';
 import { calculateGamificationProfile } from '../utils/gamificationEngine';
-import { getCarteirinhaConfig, getUserCarteirinhaData } from '../utils/carteirinhaUtils';
+import { getCarteirinhaConfig, getUserCarteirinhaData, getUserCredential } from '../utils/carteirinhaUtils';
 import { getStudentClassesForToday, getSaoPauloDateInfo, parseScheduleDayIndices, validateStudentCheckinWindow } from '../utils/scheduleUtils';
 import { maskPhone, formatDateBR } from '../utils/formatters';
 import { processAndResizeUploadedImage } from '../utils/imageUtils';
@@ -153,6 +153,9 @@ export default function AlunoArea({
 }: AlunoAreaProps) {
   const [activeTab, setActiveTab] = useState<'inicio' | 'calendario' | 'documentos' | 'provas' | 'competicao' | 'gamificacao' | 'rankingPresenca' | 'aniversariantes' | 'noticias' | 'videos' | 'certificados' | 'notificacoes' | 'cadastro' | 'carteira' | 'historicoPresencas'>('inicio');
   const [minhasPresencas, setMinhasPresencas] = useState<any[]>([]);
+  const [presencaPeriodFilter, setPresencaPeriodFilter] = useState<'todos' | '7dias' | '30dias'>('todos');
+  const [presencaTurmaFilter, setPresencaTurmaFilter] = useState<string>('todas');
+  const [presencaStatusFilter, setPresencaStatusFilter] = useState<'todos' | 'confirmada' | 'pendente' | 'rejeitada'>('todos');
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showBellNotificationsModal, setShowBellNotificationsModal] = useState(false);
@@ -2426,69 +2429,335 @@ export default function AlunoArea({
           )}
 
           {/* HISTÓRICO DE PRESENÇAS / ENTRADA FÍSICA TAB */}
-          {activeTab === 'historicoPresencas' && (
-            <div className="space-y-6 animate-fade-in text-left max-w-3xl mx-auto">
-              <div className="bg-[#141414] p-6 rounded-3xl border border-neutral-800 shadow-xl space-y-6">
-                <div className="flex items-center justify-between border-b border-neutral-850 pb-4">
-                  <div className="flex items-center gap-3">
-                    <div className="p-3 bg-orange-500/10 text-orange-400 rounded-2xl border border-orange-500/20">
-                      <ScanLine className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
-                        Meu Histórico de Entrada Física
-                      </h3>
-                      <p className="text-xs text-neutral-400 mt-0.5">
-                        Registros de presença realizados na portaria através do leitor de código de barras
-                      </p>
+          {activeTab === 'historicoPresencas' && (() => {
+            const activeCred = currentStudent?.id
+              ? getUserCredential('student', currentStudent.id, null, currentStudent)
+              : getUserCredential('user', user.id, user, null);
+            const activeAuthCode = (activeCred?.authCode || activeCred?.credentialId || '').toUpperCase();
+
+            // Distinct turmas found in records
+            const turmasOptions = Array.from(
+              new Set(
+                minhasPresencas
+                  .map((p) => p.turma)
+                  .filter((t): t is string => Boolean(t && t.trim()))
+              )
+            );
+
+            // Filter logic
+            const filteredPresencas = minhasPresencas.filter((pres) => {
+              // Period Filter
+              if (presencaPeriodFilter !== 'todos') {
+                const pDate = new Date(pres.data);
+                const now = new Date();
+                const diffTime = now.getTime() - pDate.getTime();
+                const diffDays = diffTime / (1000 * 3600 * 24);
+                if (presencaPeriodFilter === '7dias' && diffDays > 7) return false;
+                if (presencaPeriodFilter === '30dias' && diffDays > 30) return false;
+              }
+
+              // Turma Filter
+              if (presencaTurmaFilter !== 'todas') {
+                if ((pres.turma || '') !== presencaTurmaFilter) return false;
+              }
+
+              // Status Filter
+              if (presencaStatusFilter !== 'todos') {
+                const s = (pres.status || 'confirmada').toLowerCase();
+                if (presencaStatusFilter === 'confirmada' && s !== 'confirmada' && s !== 'confirmado' && s !== 'ativo') return false;
+                if (presencaStatusFilter === 'pendente' && s !== 'pendente') return false;
+                if (presencaStatusFilter === 'rejeitada' && s !== 'rejeitada' && s !== 'rejeitado') return false;
+              }
+
+              return true;
+            });
+
+            const totalEntradas = minhasPresencas.length;
+            const totalConfirmadas = minhasPresencas.filter((p) => {
+              const s = (p.status || 'confirmada').toLowerCase();
+              return s === 'confirmada' || s === 'confirmado' || s === 'ativo';
+            }).length;
+            const totalPendentes = minhasPresencas.filter((p) => (p.status || '').toLowerCase() === 'pendente').length;
+
+            return (
+              <div className="space-y-6 animate-fade-in text-left max-w-4xl mx-auto">
+                {/* TOP METRICS DASHBOARD */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+                    <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">Total de Entradas</span>
+                    <div className="flex items-baseline gap-2 mt-1">
+                      <span className="text-2xl font-black text-white">{totalEntradas}</span>
+                      <span className="text-xs text-neutral-500 font-medium">registros</span>
                     </div>
                   </div>
 
-                  <span className="px-3 py-1 text-xs font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full">
-                    {minhasPresencas.length} {minhasPresencas.length === 1 ? 'entrada' : 'entradas'}
-                  </span>
+                  <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+                    <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">Confirmadas</span>
+                    <div className="flex items-baseline gap-2 mt-1">
+                      <span className="text-2xl font-black text-emerald-400">{totalConfirmadas}</span>
+                      <span className="text-xs text-emerald-500/70 font-medium">homologadas</span>
+                    </div>
+                  </div>
+
+                  <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+                    <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">Pendentes</span>
+                    <div className="flex items-baseline gap-2 mt-1">
+                      <span className="text-2xl font-black text-amber-400">{totalPendentes}</span>
+                      <span className="text-xs text-amber-500/70 font-medium">em análise</span>
+                    </div>
+                  </div>
+
+                  <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+                    <span className="text-[11px] font-bold text-orange-400 uppercase tracking-wider">Credencial Ativa</span>
+                    <div className="mt-1 font-mono text-xs font-bold text-white truncate" title={activeAuthCode}>
+                      {activeAuthCode || '---'}
+                    </div>
+                  </div>
                 </div>
 
-                {minhasPresencas.length > 0 ? (
-                  <div className="space-y-3">
-                    {minhasPresencas.map((pres) => (
-                      <div
-                        key={pres.id}
-                        className="bg-[#0c0c0c] border border-neutral-850 hover:border-neutral-750 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition"
+                {/* MAIN CONTAINER */}
+                <div className="bg-[#141414] p-5 sm:p-7 rounded-3xl border border-neutral-800 shadow-xl space-y-6">
+                  {/* HEADER */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-850 pb-5">
+                    <div className="flex items-center gap-3">
+                      <div className="p-3 bg-orange-500/10 text-orange-400 rounded-2xl border border-orange-500/20 shrink-0">
+                        <ScanLine className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
+                          Meu Histórico de Entrada Física
+                        </h3>
+                        <p className="text-xs text-neutral-400 mt-0.5">
+                          Registros de acesso autenticados pelo leitor de código de barras ou terminal da portaria
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-start sm:self-auto">
+                      <span className="px-3 py-1 text-xs font-mono font-bold bg-neutral-800 text-neutral-300 border border-neutral-700 rounded-xl">
+                        {filteredPresencas.length} de {minhasPresencas.length} exibidos
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* FILTER BAR */}
+                  <div className="bg-[#0c0c0c] p-3.5 rounded-2xl border border-neutral-850 flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-1.5 text-xs text-neutral-400 font-bold uppercase tracking-wider mr-1">
+                      <Filter className="w-3.5 h-3.5 text-orange-500" />
+                      Filtros:
+                    </div>
+
+                    {/* Period Filter */}
+                    <div className="flex items-center gap-1 bg-[#161616] p-1 rounded-xl border border-neutral-800">
+                      <button
+                        type="button"
+                        onClick={() => setPresencaPeriodFilter('todos')}
+                        className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          presencaPeriodFilter === 'todos'
+                            ? 'bg-orange-500 text-white shadow-sm'
+                            : 'text-neutral-400 hover:text-white'
+                        }`}
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-                            <CheckCircle className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="text-sm font-bold text-white">Entrada Confirmada na Portaria</div>
-                            <div className="text-[11px] text-neutral-400 flex items-center gap-2 mt-0.5">
-                              <span>Origem: <strong className="text-orange-400 uppercase">{pres.origem || 'leitor'}</strong></span>
-                              <span>•</span>
-                              <span>Código: <strong className="text-neutral-300 font-mono">{pres.carteirinhaCode || '---'}</strong></span>
+                        Todos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPresencaPeriodFilter('7dias')}
+                        className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          presencaPeriodFilter === '7dias'
+                            ? 'bg-orange-500 text-white shadow-sm'
+                            : 'text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        7 dias
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPresencaPeriodFilter('30dias')}
+                        className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          presencaPeriodFilter === '30dias'
+                            ? 'bg-orange-500 text-white shadow-sm'
+                            : 'text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        30 dias
+                      </button>
+                    </div>
+
+                    {/* Turma Filter */}
+                    {turmasOptions.length > 0 && (
+                      <select
+                        value={presencaTurmaFilter}
+                        onChange={(e) => setPresencaTurmaFilter(e.target.value)}
+                        className="bg-[#161616] text-white border border-neutral-800 rounded-xl px-3 py-1.5 text-xs font-medium focus:border-orange-500 outline-none transition cursor-pointer"
+                      >
+                        <option value="todas">Todas as Turmas</option>
+                        {turmasOptions.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {/* Status Filter */}
+                    <select
+                      value={presencaStatusFilter}
+                      onChange={(e) => setPresencaStatusFilter(e.target.value as any)}
+                      className="bg-[#161616] text-white border border-neutral-800 rounded-xl px-3 py-1.5 text-xs font-medium focus:border-orange-500 outline-none transition cursor-pointer"
+                    >
+                      <option value="todos">Todos os Status</option>
+                      <option value="confirmada">Confirmadas</option>
+                      <option value="pendente">Pendentes</option>
+                      <option value="rejeitada">Rejeitadas</option>
+                    </select>
+                  </div>
+
+                  {/* LIST OF ATTENDANCE CARDS */}
+                  {filteredPresencas.length > 0 ? (
+                    <div className="space-y-3.5">
+                      {filteredPresencas.map((pres) => {
+                        const statusRaw = (pres.status || 'confirmada').toLowerCase();
+                        const isConfirmado = statusRaw === 'confirmada' || statusRaw === 'confirmado' || statusRaw === 'ativo';
+                        const isPendente = statusRaw === 'pendente';
+                        const isRejeitado = statusRaw === 'rejeitada' || statusRaw === 'rejeitado';
+
+                        const recordedCode = (pres.carteirinhaCode || pres.authCode || pres.credentialId || '').toUpperCase();
+                        const isCodeCurrent = Boolean(activeAuthCode && recordedCode && (
+                          recordedCode === activeAuthCode ||
+                          (activeCred?.credentialId && recordedCode === activeCred.credentialId.toUpperCase())
+                        ));
+
+                        const turmaDisplay = pres.turma || (currentStudent?.turmas?.[0]) || 'Turma Regular';
+                        const profDisplay = pres.professorResponsavel || 'Instrutor / Professor Responsável';
+                        const faixaDisplay = pres.faixaCargo || currentStudent?.faixa || user.faixa || 'Atleta ACBJJ';
+                        const validationMethod = pres.metodoValidacao || (
+                          pres.origem === 'leitor' ? 'Leitor Físico (Portaria)' : 'Código Manual / Terminal'
+                        );
+
+                        return (
+                          <div
+                            key={pres.id}
+                            className="bg-[#0c0c0c] border border-neutral-850 hover:border-neutral-750 p-5 rounded-2xl space-y-3.5 transition shadow-sm"
+                          >
+                            {/* Card Header */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-900 pb-3">
+                              <div className="flex items-center gap-3">
+                                <div
+                                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                                    isConfirmado
+                                      ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                                      : isPendente
+                                      ? 'bg-amber-500/10 border-amber-500/20 text-amber-400'
+                                      : 'bg-red-500/10 border-red-500/20 text-red-400'
+                                  }`}
+                                >
+                                  {isConfirmado && <CheckCircle2 className="w-5 h-5" />}
+                                  {isPendente && <Clock className="w-5 h-5 animate-pulse" />}
+                                  {isRejeitado && <XCircle className="w-5 h-5" />}
+                                </div>
+                                <div>
+                                  <div className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                                    <span>Presença na Portaria</span>
+                                    <span
+                                      className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                        isConfirmado
+                                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                          : isPendente
+                                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                                          : 'bg-red-500/10 text-red-400 border-red-500/30'
+                                      }`}
+                                    >
+                                      {isConfirmado ? 'Confirmada' : isPendente ? 'Pendente' : 'Rejeitada'}
+                                    </span>
+                                  </div>
+                                  <div className="text-xs text-neutral-400 font-mono mt-0.5">
+                                    📅 {pres.data} às <strong className="text-white">{pres.horario}</strong>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Validation Method Badge */}
+                              <div className="text-left sm:text-right">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-neutral-900 border border-neutral-800 text-[11px] font-bold text-neutral-300">
+                                  <ScanLine className="w-3.5 h-3.5 text-orange-400" />
+                                  {validationMethod}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Card Details Grid */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                              {/* Turma & Aula */}
+                              <div className="bg-[#141414] p-3 rounded-xl border border-neutral-900 space-y-1">
+                                <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Turma / Aula</span>
+                                <p className="text-neutral-200 font-semibold truncate" title={turmaDisplay}>
+                                  🥋 {turmaDisplay}
+                                </p>
+                              </div>
+
+                              {/* Professor Responsável */}
+                              <div className="bg-[#141414] p-3 rounded-xl border border-neutral-900 space-y-1">
+                                <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Professor / Instrutor</span>
+                                <p className="text-orange-400 font-semibold truncate" title={profDisplay}>
+                                  👤 {profDisplay}
+                                </p>
+                              </div>
+
+                              {/* Faixa & Cargo */}
+                              <div className="bg-[#141414] p-3 rounded-xl border border-neutral-900 space-y-1">
+                                <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Graduação / Cargo</span>
+                                <p className="text-neutral-300 font-semibold truncate">
+                                  🎗️ {faixaDisplay}
+                                </p>
+                              </div>
+                            </div>
+
+                            {/* Integrity Seal */}
+                            <div className="pt-2 border-t border-neutral-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                {isCodeCurrent ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-[11px] font-bold">
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    Credencial Autêntica / Sincronizada
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400 text-[11px] font-bold">
+                                    <AlertTriangle className="w-3.5 h-3.5" />
+                                    Registro de via anterior
+                                  </span>
+                                )}
+
+                                <span className="text-xs text-neutral-400 font-mono">
+                                  Código utilizado: <strong className="text-neutral-200">{recordedCode || 'N/D'}</strong>
+                                </span>
+                              </div>
+
+                              {pres.homologadoPor && (
+                                <div className="text-[11px] text-neutral-400">
+                                  Homologado por: <strong className="text-neutral-200">{pres.homologadoPor}</strong>
+                                </div>
+                              )}
                             </div>
                           </div>
-                        </div>
-
-                        <div className="text-right font-mono text-xs border-t sm:border-t-0 border-neutral-850 pt-2 sm:pt-0">
-                          <div className="text-emerald-400 font-black text-sm">{pres.horario}</div>
-                          <div className="text-neutral-500 text-[10px]">{pres.data}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="text-center py-12 bg-[#0c0c0c] border border-neutral-850 border-dashed rounded-2xl space-y-2">
-                    <ScanLine className="w-10 h-10 text-neutral-600 mx-auto animate-pulse" />
-                    <h4 className="text-sm font-bold text-neutral-400 uppercase">Nenhum registro de entrada física encontrado</h4>
-                    <p className="text-xs text-neutral-500 max-w-sm mx-auto">
-                      Sua presença será registrada aqui automaticamente sempre que você passar sua carteirinha virtual no leitor da portaria.
-                    </p>
-                  </div>
-                )}
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="text-center py-12 bg-[#0c0c0c] border border-neutral-850 border-dashed rounded-2xl space-y-2">
+                      <ScanLine className="w-10 h-10 text-neutral-600 mx-auto animate-pulse" />
+                      <h4 className="text-sm font-bold text-neutral-400 uppercase">Nenhum registro de entrada encontrado</h4>
+                      <p className="text-xs text-neutral-500 max-w-sm mx-auto">
+                        {minhasPresencas.length > 0
+                          ? 'Nenhum registro corresponde aos filtros selecionados acima.'
+                          : 'Sua presença será registrada aqui automaticamente sempre que você passar sua carteirinha virtual no leitor da portaria.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
 
           {/* PROVAS TAB (Assigned tests / exam taking interface) */}

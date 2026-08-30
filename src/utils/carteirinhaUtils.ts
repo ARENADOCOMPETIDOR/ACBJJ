@@ -91,6 +91,9 @@ function simpleHash(str: string): number {
   return Math.abs(hash);
 }
 
+export const CARTEIRINHA_CACHE_TTL_MS = 90 * 1000; // 90-second TTL for memory & storage credential cache
+let lastCacheSyncTimestamp = 0;
+
 // In-memory state caches to prevent disk hammering and infinite loops
 let memoryStorage: Record<string, string> = {};
 let memoryCredMap: Record<string, CarteirinhaCredential> = {};
@@ -150,12 +153,27 @@ function safeSetItem(key: string, value: string): void {
   }
 }
 
+// Invalidate in-memory and storage credential cache on demand
+export function invalidateCarteirinhaCache(): void {
+  lastCacheSyncTimestamp = 0;
+  isMemoryCredMapLoaded = false;
+  memoryCredMap = {};
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('arena_carteirinha_credentials_updated'));
+  }
+}
+
 // Global Cloud SQL sync trigger flag
 let isCloudSqlSyncInProgress = false;
 
-// Async function to load state from Cloud SQL when localStorage is empty
-export async function syncCarteirinhaDataFromCloudSQL(): Promise<void> {
-  if (isCloudSqlSyncInProgress) return;
+// Async function to load/sync state from Cloud SQL with updatedAt comparison
+export async function syncCarteirinhaDataFromCloudSQL(force = false): Promise<void> {
+  if (isCloudSqlSyncInProgress && !force) return;
+  const now = Date.now();
+  if (!force && (now - lastCacheSyncTimestamp < CARTEIRINHA_CACHE_TTL_MS) && isMemoryCredMapLoaded) {
+    return;
+  }
+
   isCloudSqlSyncInProgress = true;
   try {
     // 1. Fetch config
@@ -178,30 +196,46 @@ export async function syncCarteirinhaDataFromCloudSQL(): Promise<void> {
           const entityType = item.entityType || raw.entityType || (item.id?.startsWith('student-') ? 'student' : 'user');
           const entityId = item.entityId || raw.entityId || item.userId;
           const idKey = item.id || `${entityType}-${entityId}`;
-          credMap[idKey] = {
-            id: idKey,
-            credentialId: item.credentialId || raw.credentialId,
-            authCode: item.authCode || raw.authCode,
-            entityType,
-            entityId,
-            userId: idKey,
-            userNome: item.userNome || raw.userNome,
-            userTipo: item.userTipo || raw.userTipo,
-            fotoPerfil: item.fotoPerfil || raw.fotoPerfil || '',
-            status: item.status || raw.status || 'ativo',
-            validade: item.validade || raw.validade || 'DEZ/2027',
-            registro: item.registro || raw.registro,
-            qrToken: item.qrToken || raw.qrToken || getCarteirinhaVerifyUrl(item.credentialId),
-            createdAt: item.createdAt || raw.createdAt || new Date().toISOString(),
-            updatedAt: item.updatedAt || raw.updatedAt || new Date().toISOString(),
-          };
+          const existingLocal = memoryCredMap[idKey];
+
+          const remoteUpdatedAt = new Date(item.updatedAt || raw.updatedAt || item.createdAt || 0).getTime();
+          const localUpdatedAt = existingLocal ? new Date(existingLocal.updatedAt || existingLocal.createdAt || 0).getTime() : 0;
+          const remoteVias = item.viasEmitidas || raw.viasEmitidas || 1;
+          const localVias = existingLocal?.viasEmitidas || 1;
+
+          // Always prefer the newest record (by updatedAt or viasEmitidas)
+          if (!existingLocal || remoteUpdatedAt >= localUpdatedAt || remoteVias >= localVias) {
+            credMap[idKey] = {
+              id: idKey,
+              credentialId: item.credentialId || raw.credentialId,
+              authCode: item.authCode || raw.authCode,
+              entityType,
+              entityId,
+              userId: idKey,
+              userNome: item.userNome || raw.userNome,
+              userTipo: item.userTipo || raw.userTipo,
+              fotoPerfil: item.fotoPerfil || raw.fotoPerfil || (existingLocal?.fotoPerfil || ''),
+              status: item.status || raw.status || 'ativo',
+              validade: item.validade || raw.validade || 'DEZ/2027',
+              registro: item.registro || raw.registro,
+              qrToken: item.qrToken || raw.qrToken || getCarteirinhaVerifyUrl(item.credentialId),
+              createdAt: item.createdAt || raw.createdAt || new Date().toISOString(),
+              updatedAt: item.updatedAt || raw.updatedAt || new Date().toISOString(),
+              viasEmitidas: remoteVias,
+            };
+          } else {
+            credMap[idKey] = existingLocal;
+          }
         }
+
         if (Object.keys(credMap).length > 0) {
           memoryCredMap = { ...memoryCredMap, ...credMap };
           isMemoryCredMapLoaded = true;
+          lastCacheSyncTimestamp = Date.now();
+
           // Store lightweight sanitized version in storage
           const sanitized: Record<string, CarteirinhaCredential> = {};
-          for (const [k, v] of Object.entries(credMap).slice(-100)) {
+          for (const [k, v] of Object.entries(memoryCredMap).slice(-150)) {
             sanitized[k] = cleanCredentialForStorage(v);
           }
           safeSetItem(STORAGE_KEY_CREDENTIALS, JSON.stringify(sanitized));
@@ -223,6 +257,64 @@ export async function syncCarteirinhaDataFromCloudSQL(): Promise<void> {
   } finally {
     isCloudSqlSyncInProgress = false;
   }
+}
+
+// Fetch single freshest authoritative credential directly from backend
+export async function fetchEntityCredentialFromCloudSQL(
+  entityType: 'user' | 'student',
+  entityId: number | string
+): Promise<CarteirinhaCredential | null> {
+  try {
+    const res = await fetch('/api/cloudsql/carteirinhas/credentials', { headers: getAuthHeaders() }).catch(() => null);
+    if (res && res.ok) {
+      const json = await res.json();
+      if (json.success && Array.isArray(json.carteirinhas)) {
+        const targetCleanId = String(entityId);
+        const matches = json.carteirinhas.filter((c: any) => {
+          const cType = c.entityType || (c.id?.startsWith('student-') ? 'student' : 'user');
+          const cId = String(c.entityId || c.userId || c.id?.replace(/^(user-|student-)/, ''));
+          return cType === entityType && cId === targetCleanId;
+        });
+
+        if (matches.length > 0) {
+          // Sort by updatedAt desc or viasEmitidas desc to take the freshest active one
+          matches.sort((a: any, b: any) => {
+            const timeA = new Date(a.updatedAt || a.createdAt || 0).getTime();
+            const timeB = new Date(b.updatedAt || b.createdAt || 0).getTime();
+            if (timeB !== timeA) return timeB - timeA;
+            return (b.viasEmitidas || 1) - (a.viasEmitidas || 1);
+          });
+          const freshest = matches[0];
+          const raw = freshest.rawCarteirinha || freshest;
+          const idKey = freshest.id || `${entityType}-${targetCleanId}`;
+          const cred: CarteirinhaCredential = {
+            id: idKey,
+            credentialId: freshest.credentialId || raw.credentialId,
+            authCode: freshest.authCode || raw.authCode,
+            entityType,
+            entityId: targetCleanId,
+            userId: idKey,
+            userNome: freshest.userNome || raw.userNome,
+            userTipo: freshest.userTipo || raw.userTipo,
+            fotoPerfil: freshest.fotoPerfil || raw.fotoPerfil || '',
+            status: freshest.status || raw.status || 'ativo',
+            validade: freshest.validade || raw.validade || 'DEZ/2027',
+            registro: freshest.registro || raw.registro,
+            qrToken: freshest.qrToken || raw.qrToken || getCarteirinhaVerifyUrl(freshest.credentialId),
+            createdAt: freshest.createdAt || raw.createdAt || new Date().toISOString(),
+            updatedAt: freshest.updatedAt || raw.updatedAt || new Date().toISOString(),
+            viasEmitidas: freshest.viasEmitidas || raw.viasEmitidas || 1,
+          };
+          memoryCredMap[idKey] = cred;
+          saveCarteirinhaCredentialsMap({ [idKey]: cred });
+          return cred;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('fetchEntityCredentialFromCloudSQL notice:', err);
+  }
+  return null;
 }
 
 export function getCarteirinhaVerifyUrl(credentialId: string, customOrigin?: string): string {
@@ -306,24 +398,31 @@ export function saveUserCarteirinhaDataMap(map: Record<string, UserCarteirinhaDa
 }
 
 // Credentials Map Management
-export function getCarteirinhaCredentialsMap(): Record<string, CarteirinhaCredential> {
-  if (isMemoryCredMapLoaded && Object.keys(memoryCredMap).length > 0) {
+export function getCarteirinhaCredentialsMap(forceRefresh = false): Record<string, CarteirinhaCredential> {
+  const now = Date.now();
+  const isExpired = (now - lastCacheSyncTimestamp) > CARTEIRINHA_CACHE_TTL_MS;
+
+  if (!forceRefresh && !isExpired && isMemoryCredMapLoaded && Object.keys(memoryCredMap).length > 0) {
     return memoryCredMap;
   }
+
   try {
     const saved = safeGetItem(STORAGE_KEY_CREDENTIALS);
     if (saved) {
-      memoryCredMap = JSON.parse(saved);
-      isMemoryCredMapLoaded = true;
-      return memoryCredMap;
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === 'object') {
+        memoryCredMap = { ...memoryCredMap, ...parsed };
+        isMemoryCredMapLoaded = true;
+      }
     }
   } catch (e) {
     console.error('Erro ao ler carteirinha_credentials:', e);
   }
-  isMemoryCredMapLoaded = true;
+
   if (typeof window !== 'undefined') {
-    syncCarteirinhaDataFromCloudSQL();
+    syncCarteirinhaDataFromCloudSQL(forceRefresh || isExpired);
   }
+
   return memoryCredMap;
 }
 
@@ -954,33 +1053,35 @@ export function verifyCredentialQuery(
     }
   }
 
-  // Search Strategy 6: Deconstructed Structural Fallback & Hash Cross-Match (e.g. CARD-0037-X51P <-> ACBJJ-X51P-Z9WE)
-  if (!matched) {
+  // Search Strategy 6: Deconstructed Structural Fallback & Hash Cross-Match (ONLY allowed for manual keyboard entry, strictly disabled for automated/optical scans)
+  if (!matched && method === 'codigo_manual') {
     const isIipQuery = cleanQuery.startsWith('IIP-') || cleanQuery.startsWith('INF-') || cleanQuery.startsWith('IIP') || cleanQuery.startsWith('INF');
     const parts = cleanQuery.split(/[-_]/).filter(Boolean);
     const entityDigits = cleanQuery.replace(/\D/g, '');
     let extractedHash = '';
 
+    // Only extract 4-char hash if explicit structure is present or string has sufficient length
     if (cleanQuery.startsWith('CARD') && parts.length >= 3) {
       extractedHash = parts[parts.length - 1];
     } else if (cleanQuery.startsWith('ACBJJ') && parts.length >= 3) {
       extractedHash = parts[1];
-    } else {
+    } else if (cleanQuery.length >= 4 && !cleanQuery.startsWith('ACBJJ') && !cleanQuery.startsWith('CARD')) {
       const matchHash = cleanQuery.match(/([A-Z0-9]{4})$/);
       if (matchHash) extractedHash = matchHash[1];
     }
 
     const candidateMatches: CarteirinhaCredential[] = [];
 
-    // Search across existing indexed credentials
+    // Search across existing indexed active credentials only (exclude revoked and cancelled)
     credentialsList.forEach((c) => {
+      if (c.status === 'revogado' || c.status === 'cancelado') return;
       const cId = (c.credentialId || '').toUpperCase();
       const cAuth = (c.authCode || '').toUpperCase();
       const cEntityDigits = String(c.entityId || '').replace(/\D/g, '');
 
       if (
-        (extractedHash && (cId.includes(extractedHash) || cAuth.includes(extractedHash))) ||
-        (!isIipQuery && entityDigits && cEntityDigits && entityDigits === cEntityDigits)
+        (extractedHash && extractedHash.length >= 4 && (cId.includes(extractedHash) || cAuth.includes(extractedHash))) ||
+        (!isIipQuery && entityDigits && entityDigits.length >= 2 && cEntityDigits && entityDigits === cEntityDigits)
       ) {
         if (!candidateMatches.some((cm) => cm.id === c.id)) {
           candidateMatches.push(c);
@@ -999,7 +1100,7 @@ export function verifyCredentialQuery(
           (entityDigits && entityDigits.length >= 6 && uCpf.includes(entityDigits))
         ) {
           const cred = getOrCreateUserCredential('user', u.id, u, null);
-          if (cred && !candidateMatches.some((cm) => cm.id === cred.id)) {
+          if (cred && cred.status !== 'revogado' && cred.status !== 'cancelado' && !candidateMatches.some((cm) => cm.id === cred.id)) {
             candidateMatches.push(cred);
           }
         }
@@ -1014,18 +1115,18 @@ export function verifyCredentialQuery(
           (entityDigits && entityDigits.length >= 6 && aCpf.includes(entityDigits))
         ) {
           const cred = getOrCreateUserCredential('student', a.id, null, a);
-          if (cred && !candidateMatches.some((cm) => cm.id === cred.id)) {
+          if (cred && cred.status !== 'revogado' && cred.status !== 'cancelado' && !candidateMatches.some((cm) => cm.id === cred.id)) {
             candidateMatches.push(cred);
           }
         }
       });
-    } else if (entityDigits) {
+    } else if (entityDigits && entityDigits.length >= 2) {
       // Also search across allUsuarios and allAlunos by computing deterministic credential
       const numId = parseInt(entityDigits, 10);
       allUsuarios.forEach((u) => {
         if (u.id === numId || String(u.id) === entityDigits) {
           const cred = getOrCreateUserCredential('user', u.id, u, null);
-          if (cred && !candidateMatches.some((cm) => cm.id === cred.id)) {
+          if (cred && cred.status !== 'revogado' && cred.status !== 'cancelado' && !candidateMatches.some((cm) => cm.id === cred.id)) {
             candidateMatches.push(cred);
           }
         }
@@ -1033,7 +1134,7 @@ export function verifyCredentialQuery(
       allAlunos.forEach((a) => {
         if (a.id === numId || String(a.id) === entityDigits || String(a.id) === String(numId)) {
           const cred = getOrCreateUserCredential('student', a.id, null, a);
-          if (cred && !candidateMatches.some((cm) => cm.id === cred.id)) {
+          if (cred && cred.status !== 'revogado' && cred.status !== 'cancelado' && !candidateMatches.some((cm) => cm.id === cred.id)) {
             candidateMatches.push(cred);
           }
         }
@@ -1080,6 +1181,7 @@ export function verifyCredentialQuery(
     // Safety Ambiguity Check: Ensure distinct candidate resolution
     if (dedupedCandidates.length === 1) {
       matched = dedupedCandidates[0];
+      console.warn('[Security Audit] Strategy 6 (Manual approximate lookup) matched credential:', matched.credentialId, 'for query:', rawQuery);
       // Self-heal / align credential ID format if needed
       if (matched && entityDigits) {
         const entityType = matched.entityType || (matched.id.startsWith('student-') ? 'student' : 'user');
