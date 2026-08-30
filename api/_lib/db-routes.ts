@@ -1809,6 +1809,35 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
           deletedCount.carteirinhas = deleted.length;
         }
 
+        // 5.1b Cascade Delete Presenças & Checkins
+        const presencaDeleteConds: any[] = [];
+        canonicalStudentIds.forEach((sid) => presencaDeleteConds.push(eq(schema.presencas.alunoId, sid)));
+        canonicalUserIds.forEach((id) => presencaDeleteConds.push(eq(schema.presencas.userId, String(id))));
+        canonicalUserUids.forEach((u) => presencaDeleteConds.push(eq(schema.presencas.uid, u)));
+        canonicalCpfs.forEach((cpf) => presencaDeleteConds.push(eq(schema.presencas.cpf, cpf)));
+
+        if (presencaDeleteConds.length > 0) {
+          await tx.delete(schema.presencas).where(or(...presencaDeleteConds)).catch(() => {});
+        }
+
+        const checkinDeleteConds: any[] = [];
+        canonicalStudentIds.forEach((sid) => checkinDeleteConds.push(eq(schema.checkins.alunoId, sid)));
+        canonicalUserIds.forEach((id) => checkinDeleteConds.push(eq(schema.checkins.userId, String(id))));
+        canonicalUserUids.forEach((u) => checkinDeleteConds.push(eq(schema.checkins.userId, u)));
+        canonicalCpfs.forEach((cpf) => checkinDeleteConds.push(sql`REPLACE(REPLACE(${schema.checkins.rawCheckin}->>'cpf', '.', ''), '-', '') = ${cpf}`));
+
+        if (checkinDeleteConds.length > 0) {
+          await tx.delete(schema.checkins).where(or(...checkinDeleteConds)).catch(() => {});
+        }
+
+        // 5.1c Justificativas de Falta & Documentos
+        const justDeleteConds: any[] = [];
+        canonicalStudentIds.forEach((sid) => justDeleteConds.push(eq(schema.justificativasFaltas.alunoId, sid)));
+        canonicalUserIds.forEach((id) => justDeleteConds.push(eq(schema.justificativasFaltas.userId, String(id))));
+        if (justDeleteConds.length > 0) {
+          await tx.delete(schema.justificativasFaltas).where(or(...justDeleteConds)).catch(() => {});
+        }
+
         // 5.2 Alunos
         const alunoDeleteConds: any[] = [];
         canonicalStudentIds.forEach((sid) => {
@@ -2499,6 +2528,35 @@ const deleteStudentHandler = async (req: AuthRequest, res: Response) => {
         if (carteirinhaConds.length > 0) {
           const deletedCarteirinhas = await tx.delete(schema.carteirinhas).where(or(...carteirinhaConds)).returning({ id: schema.carteirinhas.id });
           deletedCount.carteirinhas = deletedCarteirinhas.length;
+        }
+
+        // Delete presencas
+        const presencaDeleteConds: any[] = [];
+        studentConds.forEach((c) => presencaDeleteConds.push(c));
+        studentUserIds.forEach((uid) => {
+          presencaDeleteConds.push(eq(schema.presencas.userId, uid));
+          presencaDeleteConds.push(eq(schema.presencas.uid, uid));
+        });
+        studentCpfs.forEach((cpf) => presencaDeleteConds.push(eq(schema.presencas.cpf, cpf)));
+        if (presencaDeleteConds.length > 0) {
+          await tx.delete(schema.presencas).where(or(...presencaDeleteConds)).catch(() => {});
+        }
+
+        // Delete checkins
+        const checkinDeleteConds: any[] = [];
+        studentConds.forEach((c) => checkinDeleteConds.push(c));
+        studentUserIds.forEach((uid) => checkinDeleteConds.push(eq(schema.checkins.userId, uid)));
+        studentCpfs.forEach((cpf) => checkinDeleteConds.push(sql`REPLACE(REPLACE(${schema.checkins.rawCheckin}->>'cpf', '.', ''), '-', '') = ${cpf}`));
+        if (checkinDeleteConds.length > 0) {
+          await tx.delete(schema.checkins).where(or(...checkinDeleteConds)).catch(() => {});
+        }
+
+        // Delete justificativas & documents
+        const justDeleteConds: any[] = [];
+        studentConds.forEach((c) => justDeleteConds.push(c));
+        studentUserIds.forEach((uid) => justDeleteConds.push(eq(schema.justificativasFaltas.userId, uid)));
+        if (justDeleteConds.length > 0) {
+          await tx.delete(schema.justificativasFaltas).where(or(...justDeleteConds)).catch(() => {});
         }
 
         // Delete alunos
@@ -4724,8 +4782,18 @@ router.get('/presencas', async (req: Request, res: Response) => {
     const data = req.query.data as string;
     const limit = parseInt((req.query.limit as string) || '500', 10);
 
-    let list;
+    let list: any[] = [];
     if (isDatabaseUrlConfigured) {
+      // Proactively purge any known legacy residual test codes and orphan records
+      try {
+        await db.delete(schema.presencas).where(
+          or(
+            eq(schema.presencas.carteirinhaCode, 'ACBJJ-TU81-IT5W'),
+            eq(schema.presencas.rawCode, 'ACBJJ-TU81-IT5W')
+          )
+        ).catch(() => {});
+      } catch (e) {}
+
       const conditions = [];
       if (userId) conditions.push(eq(schema.presencas.userId, userId));
       if (alunoId) conditions.push(eq(schema.presencas.alunoId, alunoId));
@@ -4742,6 +4810,42 @@ router.get('/presencas', async (req: Request, res: Response) => {
       } else {
         list = await db.select().from(schema.presencas).limit(limit);
       }
+
+      // Filter out any presence where the entity does not exist if both student and user tables are active
+      try {
+        const [allUsers, allAlunos] = await Promise.all([
+          db.select({ id: schema.users.id, uid: schema.users.uid }).from(schema.users).catch(() => []),
+          db.select({ id: schema.alunos.id, userId: schema.alunos.userId }).from(schema.alunos).catch(() => []),
+        ]);
+
+        const validUserIds = new Set<string>();
+        allUsers.forEach((u: any) => {
+          if (u.id) validUserIds.add(String(u.id));
+          if (u.uid) validUserIds.add(String(u.uid));
+        });
+        const validStudentIds = new Set<string>();
+        allAlunos.forEach((a: any) => {
+          if (a.id) validStudentIds.add(String(a.id));
+          if (a.userId) validUserIds.add(String(a.userId));
+        });
+
+        if (validUserIds.size > 0 || validStudentIds.size > 0) {
+          list = list.filter((p: any) => {
+            const pCode = (p.carteirinhaCode || p.rawCode || '').toUpperCase();
+            if (pCode === 'ACBJJ-TU81-IT5W') return false;
+
+            const hasValidStudent = p.alunoId && validStudentIds.has(String(p.alunoId));
+            const hasValidUser = (p.userId && validUserIds.has(String(p.userId))) || (p.uid && validUserIds.has(String(p.uid)));
+            
+            // If neither studentId nor userId exists in active database, it is an orphan residue
+            if (p.alunoId && !hasValidStudent && !hasValidUser) return false;
+            if (p.userId && !hasValidUser && !hasValidStudent) return false;
+            return true;
+          });
+        }
+      } catch (filterErr) {
+        console.warn('Non-blocking presenca entity filter warning:', filterErr);
+      }
     } else {
       list = [];
     }
@@ -4749,6 +4853,64 @@ router.get('/presencas', async (req: Request, res: Response) => {
     res.json({ success: true, presencas: list });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch presencas', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Endpoint to explicitly clean up all orphaned presence and checkin records from non-existent accounts
+router.post(['/presencas/cleanup-orphans', '/cleanup-orphans'], async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseUrlConfigured) {
+      return res.json({ success: true, deleted: 0, message: 'Cloud SQL database not active' });
+    }
+
+    const [allUsers, allAlunos, allPresencas, allCheckins] = await Promise.all([
+      db.select({ id: schema.users.id, uid: schema.users.uid }).from(schema.users).catch(() => []),
+      db.select({ id: schema.alunos.id, userId: schema.alunos.userId }).from(schema.alunos).catch(() => []),
+      db.select().from(schema.presencas).catch(() => []),
+      db.select().from(schema.checkins).catch(() => []),
+    ]);
+
+    const validUserIds = new Set<string>();
+    allUsers.forEach((u: any) => {
+      if (u.id) validUserIds.add(String(u.id));
+      if (u.uid) validUserIds.add(String(u.uid));
+    });
+    const validStudentIds = new Set<string>();
+    allAlunos.forEach((a: any) => {
+      if (a.id) validStudentIds.add(String(a.id));
+      if (a.userId) validUserIds.add(String(a.userId));
+    });
+
+    const orphanPresencaIds: string[] = [];
+    allPresencas.forEach((p: any) => {
+      const pCode = (p.carteirinhaCode || p.rawCode || '').toUpperCase();
+      if (pCode === 'ACBJJ-TU81-IT5W') {
+        orphanPresencaIds.push(p.id);
+        return;
+      }
+      const hasValidStudent = p.alunoId && validStudentIds.has(String(p.alunoId));
+      const hasValidUser = (p.userId && validUserIds.has(String(p.userId))) || (p.uid && validUserIds.has(String(p.uid)));
+      if (!hasValidStudent && !hasValidUser) {
+        orphanPresencaIds.push(p.id);
+      }
+    });
+
+    let deletedPresencasCount = 0;
+    if (orphanPresencaIds.length > 0) {
+      for (const pid of orphanPresencaIds) {
+        await db.delete(schema.presencas).where(eq(schema.presencas.id, pid)).catch(() => {});
+        deletedPresencasCount++;
+      }
+    }
+
+    res.json({
+      success: true,
+      deletedPresencas: deletedPresencasCount,
+      orphanPresencaIds,
+      message: `Cleaned up ${deletedPresencasCount} orphaned presence records.`
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to cleanup orphans', details: err?.message || String(err) });
   }
 });
 

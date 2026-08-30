@@ -266,13 +266,64 @@ export default function AlunoArea({
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.presencas)) {
-            const myUserCpfClean = user.cpf ? user.cpf.replace(/\D/g, '') : '';
+            const activeCred = currentStudent
+              ? getUserCredential('student', currentStudent.id, null, currentStudent)
+              : getUserCredential('user', user.id, user, null);
+            const activeAuthCode = (activeCred?.authCode || activeCred?.credentialId || '').toUpperCase();
+            const activeCredId = (activeCred?.credentialId || '').toUpperCase();
+
+            const targetStudentId = currentStudent?.id ? String(currentStudent.id) : '';
+            const targetUserId = user?.id ? String(user.id) : '';
+            const targetUserUid = user?.uid ? String(user.uid) : '';
+            const targetNomeClean = normalizeText(user?.nome || currentStudent?.nome || '');
+            const targetCpfClean = (user?.cpf || currentStudent?.cpf || '').replace(/\D/g, '');
+            const isCpfValid = targetCpfClean.length === 11 && !/^(\d)\1{10}$/.test(targetCpfClean);
+            const targetFaixa = (currentStudent?.faixa || user?.faixa || '').toLowerCase();
+
             const filtered = json.presencas.filter((p: any) => {
-              const uMatch = String(p.userId) === String(user.id) || String(p.uid) === String(user.id);
-              const aMatch = currentStudent && (String(p.alunoId) === String(currentStudent.id) || Number(p.alunoId) === Number(currentStudent.id));
-              const pCpfClean = p.cpf ? String(p.cpf).replace(/\D/g, '') : '';
-              const cpfMatch = Boolean(myUserCpfClean) && myUserCpfClean === pCpfClean && myUserCpfClean.length >= 6;
-              return uMatch || aMatch || cpfMatch;
+              const pCode = (p.carteirinhaCode || p.authCode || p.credentialId || p.rawCode || '').toUpperCase();
+              const pFaixa = (p.faixaCargo || '').toLowerCase();
+              const pNomeClean = normalizeText(p.nome || p.userNome || '');
+              const pCpfClean = (p.cpf || '').replace(/\D/g, '');
+              const pStudentId = p.alunoId !== undefined && p.alunoId !== null ? String(p.alunoId) : '';
+              const pUserId = p.userId !== undefined && p.userId !== null ? String(p.userId) : '';
+              const pUid = p.uid !== undefined && p.uid !== null ? String(p.uid) : '';
+
+              // Explicitly ignore known legacy residual test codes and mismatched ghost records
+              if (pCode === 'ACBJJ-TU81-IT5W' || pFaixa.includes('vermelha-branca')) {
+                if (!targetFaixa.includes('vermelha-branca')) return false;
+              }
+
+              // 1. Must match at least one account identifier
+              const idMatches = (
+                (targetStudentId && pStudentId && pStudentId === targetStudentId) ||
+                (targetUserId && pUserId && pUserId === targetUserId) ||
+                (targetUserUid && pUid && pUid === targetUserUid)
+              );
+
+              const cpfMatches = isCpfValid && pCpfClean === targetCpfClean;
+
+              if (!idMatches && !cpfMatches) {
+                return false;
+              }
+
+              // 2. Anti-Ghost / Anti-Inheritance name verification
+              if (pNomeClean && targetNomeClean) {
+                const pFirst = pNomeClean.split(' ')[0];
+                const targetFirst = targetNomeClean.split(' ')[0];
+                if (pFirst && targetFirst && pFirst !== targetFirst && !targetNomeClean.includes(pFirst) && !pNomeClean.includes(targetFirst)) {
+                  return false;
+                }
+              }
+
+              // 3. Credential validation: if a foreign credential code exists on this record that contradicts the active card, reject
+              if (pCode && activeAuthCode && pCode !== activeAuthCode && pCode !== activeCredId) {
+                if (pFaixa && targetFaixa && pFaixa !== targetFaixa && !pFaixa.includes(targetFaixa) && !targetFaixa.includes(pFaixa)) {
+                  return false;
+                }
+              }
+
+              return true;
             });
             setMinhasPresencas(filtered);
           }

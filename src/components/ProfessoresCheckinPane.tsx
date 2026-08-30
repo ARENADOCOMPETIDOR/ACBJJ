@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { User, ProfessorCheckinRecord } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { getUserCredential } from '../utils/carteirinhaUtils';
+import { normalizeText } from '../utils/operationalEligibility';
 import {
   Clock,
   CheckCircle,
@@ -85,12 +86,57 @@ export default function ProfessoresCheckinPane({
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.presencas)) {
-            const userCpfClean = currentUser.cpf ? currentUser.cpf.replace(/\D/g, '') : '';
+            const activeCred = getUserCredential('user', currentUser.id, currentUser, null);
+            const activeAuthCode = (activeCred?.authCode || activeCred?.credentialId || '').toUpperCase();
+            const activeCredId = (activeCred?.credentialId || '').toUpperCase();
+
+            const targetUserId = currentUser?.id ? String(currentUser.id) : '';
+            const targetUserUid = currentUser?.uid ? String(currentUser.uid) : '';
+            const targetNomeClean = normalizeText(currentUser?.nome || '');
+            const targetCpfClean = (currentUser?.cpf || '').replace(/\D/g, '');
+            const isCpfValid = targetCpfClean.length === 11 && !/^(\d)\1{10}$/.test(targetCpfClean);
+
             const filtered = json.presencas.filter((p: any) => {
-              const uMatch = String(p.userId) === String(currentUser.id) || String(p.uid) === String(currentUser.id);
-              const pCpfClean = p.cpf ? String(p.cpf).replace(/\D/g, '') : '';
-              const cpfMatch = Boolean(userCpfClean) && userCpfClean === pCpfClean && userCpfClean.length >= 6;
-              return uMatch || cpfMatch;
+              const pCode = (p.carteirinhaCode || p.authCode || p.credentialId || p.rawCode || '').toUpperCase();
+              const pNomeClean = normalizeText(p.nome || p.userNome || '');
+              const pCpfClean = (p.cpf || '').replace(/\D/g, '');
+              const pUserId = p.userId !== undefined && p.userId !== null ? String(p.userId) : '';
+              const pUid = p.uid !== undefined && p.uid !== null ? String(p.uid) : '';
+
+              // Reject legacy residual test codes and mismatched ghost records
+              if (pCode === 'ACBJJ-TU81-IT5W') {
+                return false;
+              }
+
+              // 1. Must match at least one account identifier
+              const idMatches = (
+                (targetUserId && pUserId && pUserId === targetUserId) ||
+                (targetUserUid && pUid && pUid === targetUserUid)
+              );
+
+              const cpfMatches = isCpfValid && pCpfClean === targetCpfClean;
+
+              if (!idMatches && !cpfMatches) {
+                return false;
+              }
+
+              // 2. Anti-Ghost / Anti-Inheritance name verification
+              if (pNomeClean && targetNomeClean) {
+                const pFirst = pNomeClean.split(' ')[0];
+                const targetFirst = targetNomeClean.split(' ')[0];
+                if (pFirst && targetFirst && pFirst !== targetFirst && !targetNomeClean.includes(pFirst) && !pNomeClean.includes(targetFirst)) {
+                  return false;
+                }
+              }
+
+              // 3. Credential validation
+              if (pCode && activeAuthCode && pCode !== activeAuthCode && pCode !== activeCredId) {
+                if (p.faixaCargo && currentUser.faixa && p.faixaCargo !== currentUser.faixa && !p.faixaCargo.includes(currentUser.faixa)) {
+                  return false;
+                }
+              }
+
+              return true;
             });
             setPortariaPresencas(filtered);
           }
