@@ -220,7 +220,42 @@ export default function CalendarioCompletoPane({
   const availableTeachers = useMemo(() => {
     const list: UserType[] = [];
     const seen = new Set<string>();
+    const addUser = (u?: UserType | null) => {
+      if (!u) return;
+      const uidStr = String(u.id).trim().toLowerCase();
+      if (!seen.has(uidStr)) {
+        seen.add(uidStr);
+        list.push(u);
+      }
+    };
 
+    if (isAluno) {
+      // Aluno só pode ver/filtrar pelo(s) professor(es)/instrutor(es) efetivamente
+      // vinculados a ele: vínculo direto do cadastro (editável pelo admin) + responsável
+      // operacional de cada turma em que o aluno está matriculado.
+      const directId = (matchingStudent as any)?.professorResponsavelId ?? (currentUser as any)?.professorResponsavelId;
+      const directNome = (matchingStudent as any)?.professorResponsavelNome || (currentUser as any)?.professorResponsavelNome;
+
+      if (directId !== undefined && directId !== null && directId !== '' && usuarios) {
+        const directIdStr = String(directId).trim().toLowerCase();
+        const foundUser = usuarios.find((u) => String(u.id).trim().toLowerCase() === directIdStr);
+        addUser(foundUser || null);
+      }
+      if (directNome && usuarios) {
+        const cleanDirect = cleanProfessorBaseName(directNome).toLowerCase();
+        const foundUser = usuarios.find((u) => cleanProfessorBaseName(u.nome).toLowerCase() === cleanDirect);
+        addUser(foundUser || null);
+      }
+
+      studentAssignedTurmas.turmas.forEach((t) => {
+        const resp = getTurmaOperationalResponsible(t, usuarios);
+        if (resp?.user) addUser(resp.user);
+      });
+
+      return list.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+    }
+
+    // Staff (admin/professor/instrutor): mantém o comportamento global existente.
     if (usuarios && usuarios.length > 0) {
       usuarios.forEach((u) => {
         if (u.aprovado === false) return;
@@ -243,35 +278,26 @@ export default function CalendarioCompletoPane({
           return cleanProfessorBaseName(resp.nome).toLowerCase() === uCleanName;
         });
 
-        if (isDirect || isMaster || hasTurma || hasSchedule) {
-          if (!seen.has(uidStr)) {
-            seen.add(uidStr);
-            list.push(u);
-          }
-        }
+        if (isDirect || isMaster || hasTurma || hasSchedule) addUser(u);
       });
     }
 
     if (list.length === 0 && professores && professores.length > 0) {
       professores.forEach((p) => {
-        const pidStr = String(p.id).trim().toLowerCase();
-        if (!seen.has(pidStr)) {
-          seen.add(pidStr);
-          list.push({
-            id: p.id,
-            nome: p.nome,
-            email: p.email,
-            tipo: p.tipo || 'professor',
-            aprovado: p.aprovado !== false,
-            tratamento: p.tratamento,
-            tituloExibicao: p.tituloExibicao,
-          } as UserType);
-        }
+        addUser({
+          id: p.id,
+          nome: p.nome,
+          email: p.email,
+          tipo: p.tipo || 'professor',
+          aprovado: p.aprovado !== false,
+          tratamento: p.tratamento,
+          tituloExibicao: p.tituloExibicao,
+        } as UserType);
       });
     }
 
     return list.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
-  }, [usuarios, professores, turmas, trainingSchedules]);
+  }, [isAluno, matchingStudent, currentUser, usuarios, professores, turmas, trainingSchedules, studentAssignedTurmas]);
 
   const allCompiledEvents = useMemo<CalendarEventItem[]>(() => {
     const events: CalendarEventItem[] = [];
