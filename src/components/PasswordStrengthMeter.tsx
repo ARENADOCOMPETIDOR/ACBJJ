@@ -36,10 +36,10 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
         };
       case 3:
         return {
-          text: 'text-amber-400',
-          bg: 'bg-amber-400',
-          border: 'border-amber-400/30',
-          glow: 'shadow-amber-400/20',
+          text: 'text-yellow-400',
+          bg: 'bg-yellow-400',
+          border: 'border-yellow-400/40',
+          glow: 'shadow-yellow-400/25',
         };
       case 4:
         return {
@@ -294,7 +294,7 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
               if (isActive) {
                 if (seg === 1) segColorClass = 'bg-red-500 shadow-sm shadow-red-500/50';
                 if (seg === 2) segColorClass = 'bg-orange-500 shadow-sm shadow-orange-500/50';
-                if (seg === 3) segColorClass = 'bg-amber-400 shadow-sm shadow-amber-400/50';
+                if (seg === 3) segColorClass = 'bg-yellow-400 shadow-sm shadow-yellow-400/60';
                 if (seg === 4) segColorClass = 'bg-emerald-500 shadow-sm shadow-emerald-500/50';
               }
 
