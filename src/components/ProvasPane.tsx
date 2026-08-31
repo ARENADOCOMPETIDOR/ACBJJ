@@ -11,7 +11,7 @@ interface ProvasPaneProps {
   provasEnviadas: SentExam[];
   onEnviarProva: (novaProva: SentExam) => void;
   onRemoverProva: (id: number) => void;
-  onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => void;
+  onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => Promise<boolean> | boolean | void;
   onLiberarRefazerProva?: (provaId: number, alunoId: number) => void;
   activeCycle?: { id: string; nome: string };
   currentUser?: User;
@@ -60,6 +60,7 @@ export default function ProvasPane({
   const [selectedStudentIdForChecklist, setSelectedStudentIdForChecklist] = useState<number | null>(null);
   const [selectedExamIdForChecklist, setSelectedExamIdForChecklist] = useState<number | null>(null);
   const [discursiveGradeInput, setDiscursiveGradeInput] = useState<string>('');
+  const [isSubmittingGrade, setIsSubmittingGrade] = useState<boolean>(false);
 
   // Deleting exam confirmation modal state
   const [examToDelete, setExamToDelete] = useState<SentExam | null>(null);
@@ -987,7 +988,8 @@ export default function ProvasPane({
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => {
+                                  disabled={isSubmittingGrade}
+                                  onClick={async () => {
                                     if (discursiveGradeInput === '') {
                                       alert('Preencha um valor de nota!');
                                       return;
@@ -997,13 +999,24 @@ export default function ProvasPane({
                                       alert(`A nota deve ser um número entre 0 e ${exam.pontuacaoTotal}`);
                                       return;
                                     }
-                                    onLancarNotaProva?.(exam.id, student.id, parsedNota);
-                                    alert('Nota registrada com sucesso!');
-                                    setDiscursiveGradeInput('');
+                                    if (onLancarNotaProva) {
+                                      setIsSubmittingGrade(true);
+                                      try {
+                                        const success = await onLancarNotaProva(exam.id, student.id, parsedNota);
+                                        if (success !== false) {
+                                          alert('Nota registrada com sucesso!');
+                                          setDiscursiveGradeInput('');
+                                        }
+                                      } catch (err) {
+                                        console.error('Erro ao lançar nota:', err);
+                                      } finally {
+                                        setIsSubmittingGrade(false);
+                                      }
+                                    }
                                   }}
-                                  className="self-end bg-emerald-500 hover:bg-emerald-600 text-black font-extrabold text-[10px] py-2 px-4 rounded-lg transition"
+                                  className="self-end bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-black font-extrabold text-[10px] py-2 px-4 rounded-lg transition cursor-pointer"
                                 >
-                                  Lançar Nota
+                                  {isSubmittingGrade ? 'Salvando...' : 'Lançar Nota'}
                                 </button>
                               </div>
                             </div>

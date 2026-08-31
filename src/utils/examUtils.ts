@@ -94,7 +94,7 @@ export function getExamDateRange(exam: SentExam): {
 export function applyExpiredExamZeroGrades(
   provasEnviadas: SentExam[],
   allStudents?: Student[],
-  onSaveGrade?: (examId: number, studentId: number, nota: number) => void
+  onSaveGrade?: (examId: number, studentId: number, nota: number) => Promise<boolean> | boolean | void
 ): { updatedProvas: SentExam[]; changesMade: boolean } {
   let changesMade = false;
   const now = new Date();

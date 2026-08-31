@@ -299,27 +299,32 @@ export default function CalendarioCompletoPane({
     };
 
     if (isAluno) {
-      // Aluno só pode ver/filtrar pelo(s) professor(es)/instrutor(es) efetivamente
-      // vinculados a ele: vínculo direto do cadastro (editável pelo admin) + responsável
-      // operacional de cada turma em que o aluno está matriculado.
       const directId = (matchingStudent as any)?.professorResponsavelId ?? (currentUser as any)?.professorResponsavelId;
       const directNome = (matchingStudent as any)?.professorResponsavelNome || (currentUser as any)?.professorResponsavelNome;
 
+      let directUser: UserType | null = null;
       if (directId !== undefined && directId !== null && directId !== '' && usuarios) {
         const directIdStr = String(directId).trim().toLowerCase();
-        const foundUser = usuarios.find((u) => String(u.id).trim().toLowerCase() === directIdStr);
-        addUser(foundUser || null);
+        directUser = usuarios.find((u) => String(u.id).trim().toLowerCase() === directIdStr) || null;
       }
-      if (directNome && usuarios) {
+      if (!directUser && directNome && usuarios) {
         const cleanDirect = cleanProfessorBaseName(directNome).toLowerCase();
-        const foundUser = usuarios.find((u) => cleanProfessorBaseName(u.nome).toLowerCase() === cleanDirect);
-        addUser(foundUser || null);
+        directUser = usuarios.find((u) => cleanProfessorBaseName(u.nome).toLowerCase() === cleanDirect) || null;
       }
 
-      studentAssignedTurmas.turmas.forEach((t) => {
-        const resp = getTurmaOperationalResponsible(t, usuarios);
-        if (resp?.user) addUser(resp.user);
-      });
+      if (directUser) {
+        // Vínculo direto do cadastro (definido/editado pelo administrador) é a fonte
+        // de verdade quando existe. Não mesclar com o responsável operacional de
+        // turma, que pode divergir dele.
+        addUser(directUser);
+      } else {
+        // Sem vínculo direto de cadastro: usa o(s) responsável(is) operacional(is)
+        // da(s) turma(s) em que o aluno está matriculado.
+        studentAssignedTurmas.turmas.forEach((t) => {
+          const resp = getTurmaOperationalResponsible(t, usuarios);
+          if (resp?.user) addUser(resp.user);
+        });
+      }
 
       return list.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
     }

@@ -44,7 +44,7 @@ interface ProvasEAvaliacoesModuleProps {
   onSaveAvaliacaoLegacy?: (alunoId: number, media: number, detalheAvaliacao?: any) => void;
   onEnviarProva?: (novaProva: SentExam) => void;
   onRemoverProva?: (id: number) => void;
-  onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => void;
+  onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => Promise<boolean> | boolean | void;
   onLiberarRefazerProva?: (provaId: number, alunoId: number) => void;
 }
 

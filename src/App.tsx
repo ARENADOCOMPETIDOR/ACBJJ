@@ -4472,22 +4472,39 @@ export default function App() {
     }).catch((err) => console.error('Error deleting exam in Cloud SQL:', err));
   };
 
-  const handleLancarNotaProva = (provaId: number, alunoId: number, nota: number) => {
-    setProvasEnviadas((prev) =>
-      prev.map((p) => {
-        if (p.id === provaId) {
-          const updatedNotas = { ...p.notas, [alunoId]: nota };
-          return { ...p, notas: updatedNotas };
-        }
-        return p;
-      })
-    );
+  const handleLancarNotaProva = async (provaId: number, alunoId: number, nota: number): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/cloudsql/exams/grade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({ examId: provaId, alunoId, nota }),
+      });
 
-    fetch('/api/cloudsql/exams/grade', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ examId: provaId, alunoId, nota }),
-    }).catch((err) => console.error('Error grading exam in Cloud SQL:', err));
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || data.success === false) {
+        const errorMsg = data.error || `Erro HTTP ${res.status}`;
+        console.error('Error grading exam in Cloud SQL:', errorMsg);
+        alert(`Não foi possível salvar a nota da prova no servidor (${errorMsg}). Por favor, verifique a conexão e tente novamente.`);
+        return false;
+      }
+
+      setProvasEnviadas((prev) =>
+        prev.map((p) => {
+          if (p.id === provaId) {
+            const updatedNotas = { ...p.notas, [alunoId]: nota };
+            return { ...p, notas: updatedNotas };
+          }
+          return p;
+        })
+      );
+
+      return true;
+    } catch (err) {
+      console.error('Network or server error while grading exam:', err);
+      alert('Erro de conexão: Não foi possível salvar a nota da prova no servidor. Por favor, verifique sua internet e tente novamente.');
+      return false;
+    }
   };
 
   const handleLiberarRefazerProva = (provaId: number, alunoId: number) => {

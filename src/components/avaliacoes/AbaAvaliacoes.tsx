@@ -58,7 +58,7 @@ interface AbaAvaliacoesProps {
   ) => void;
   onEnviarProva?: (novaProva: SentExam) => void;
   onRemoverProva?: (id: number) => void;
-  onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => void;
+  onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => Promise<boolean> | boolean | void;
 }
 
 export default function AbaAvaliacoes({
