@@ -1104,7 +1104,7 @@ export default function CalendarioCompletoPane({
       {calendarView === 'mes' ? (
         <div className="bg-[#141414] border border-neutral-800 rounded-2xl overflow-hidden shadow-2xl">
           {/* Days of week header */}
-          <div className="grid grid-cols-7 bg-[#181818] border-b border-neutral-800 text-center text-[11px] font-bold uppercase tracking-wider text-neutral-400 py-3">
+          <div className="grid grid-cols-7 bg-[#181818] border-b border-neutral-800 text-center text-[9px] sm:text-[11px] font-bold uppercase tracking-wider text-neutral-400 py-2 sm:py-3">
             <span>Dom</span>
             <span>Seg</span>
             <span>Ter</span>
@@ -1122,13 +1122,13 @@ export default function CalendarioCompletoPane({
                 <div
                   key={`${cell.dateStr}-${idx}`}
                   onClick={() => setSelectedDayDetails(cell.dateStr)}
-                  className={`min-h-[110px] p-2 transition-all flex flex-col justify-between cursor-pointer hover:bg-neutral-900/60 ${
+                  className={`min-h-[72px] sm:min-h-[110px] p-1 sm:p-2 transition-all flex flex-col justify-between cursor-pointer hover:bg-neutral-900/60 ${
                     !cell.isCurrentMonth ? 'opacity-30 bg-[#0f0f0f]' : 'bg-[#141414]'
                   } ${isToday ? 'ring-1 ring-orange-500 bg-orange-500/5' : ''}`}
                 >
                   <div className="flex items-center justify-between">
                     <span
-                      className={`text-xs font-mono font-bold w-6 h-6 rounded-full flex items-center justify-center ${
+                      className={`text-[10px] sm:text-xs font-mono font-bold w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center ${
                         isToday
                           ? 'bg-orange-500 text-black'
                           : cell.isCurrentMonth
@@ -1140,18 +1140,18 @@ export default function CalendarioCompletoPane({
                     </span>
 
                     {cell.events.length > 0 && (
-                      <span className="text-[10px] font-mono text-neutral-500 font-semibold">
+                      <span className="text-[8px] sm:text-[10px] font-mono text-neutral-500 font-semibold hidden xs:inline sm:inline">
                         {cell.events.length} {cell.events.length === 1 ? 'item' : 'itens'}
                       </span>
                     )}
                   </div>
 
                   {/* Compact event badges */}
-                  <div className="space-y-1 mt-1.5 overflow-hidden">
-                    {cell.events.slice(0, 3).map((ev) => (
+                  <div className="space-y-0.5 sm:space-y-1 mt-1 sm:mt-1.5 overflow-hidden">
+                    {cell.events.slice(0, 2).map((ev) => (
                       <div
                         key={ev.id}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium truncate flex items-center gap-1 border ${getEventBadgeColor(
+                        className={`px-1 py-0.5 rounded text-[8px] sm:text-[10px] font-medium truncate flex items-center gap-0.5 sm:gap-1 border ${getEventBadgeColor(
                           ev.tipo,
                           ev.isCancelada
                         )}`}
@@ -1162,9 +1162,9 @@ export default function CalendarioCompletoPane({
                         </span>
                       </div>
                     ))}
-                    {cell.events.length > 3 && (
-                      <div className="text-[9px] font-mono text-neutral-400 pl-1">
-                        +{cell.events.length - 3} mais...
+                    {cell.events.length > 2 && (
+                      <div className="text-[8px] sm:text-[9px] font-mono text-neutral-400 pl-0.5 sm:pl-1">
+                        +{cell.events.length - 2} mais...
                       </div>
                     )}
                   </div>

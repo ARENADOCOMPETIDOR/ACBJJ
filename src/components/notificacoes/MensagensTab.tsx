@@ -1251,23 +1251,23 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
                       </div>
                     )}
 
-                    <div className="flex items-center justify-end gap-2 pt-1">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-row items-center justify-end gap-2 pt-1 w-full sm:w-auto">
                       {/* View receipts audit modal */}
                       <button
                         type="button"
                         onClick={() => setSelectedPersistentReceipts(notif)}
-                        className="py-1.5 px-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white rounded-xl text-[10px] font-bold transition flex items-center gap-1 cursor-pointer border border-neutral-800"
+                        className="w-full sm:w-auto justify-center py-1.5 px-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white rounded-xl text-[10px] font-bold transition flex items-center gap-1 cursor-pointer border border-neutral-800 text-center"
                         title="Ver histórico de usuários alcançados"
                       >
-                        <UserCheck className="w-3.5 h-3.5 text-blue-400" />
-                        <span>Recibos ({Math.max(readCount, receiptCount)})</span>
+                        <UserCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                        <span className="truncate">Recibos ({Math.max(readCount, receiptCount)})</span>
                       </button>
 
                       {/* Pause / Resume */}
                       <button
                         type="button"
                         onClick={() => handleTogglePersistentActive(notif)}
-                        className={`py-1.5 px-2.5 rounded-xl text-[10px] font-bold transition flex items-center gap-1 cursor-pointer border ${
+                        className={`w-full sm:w-auto justify-center py-1.5 px-2.5 rounded-xl text-[10px] font-bold transition flex items-center gap-1 cursor-pointer border text-center ${
                           notif.ativo !== false
                             ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
                             : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
@@ -1275,13 +1275,13 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
                       >
                         {notif.ativo !== false ? (
                           <>
-                            <Pause className="w-3.5 h-3.5" />
-                            <span>Pausar</span>
+                            <Pause className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">Pausar</span>
                           </>
                         ) : (
                           <>
-                            <Play className="w-3.5 h-3.5" />
-                            <span>Ativar</span>
+                            <Play className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">Ativar</span>
                           </>
                         )}
                       </button>
@@ -1294,10 +1294,11 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
                             setDeleteError(null);
                             setNotifToDelete(notif);
                           }}
-                          className="p-1.5 text-neutral-500 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition cursor-pointer"
+                          className="col-span-2 sm:col-span-1 w-full sm:w-auto justify-center p-1.5 text-neutral-500 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition cursor-pointer flex items-center gap-1 text-center"
                           title="Excluir comunicação"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          <span className="sm:hidden text-[10px] font-bold">Excluir</span>
                         </button>
                       )}
                     </div>

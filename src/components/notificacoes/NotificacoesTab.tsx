@@ -741,24 +741,25 @@ export const NotificacoesTab: React.FC<NotificacoesTabProps> = ({
                 </div>
 
                 {/* Footer Info & Action buttons */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-900">
-                  <div className="text-[11px] text-neutral-400 flex items-center gap-2">
-                    <span>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-neutral-900">
+                  <div className="text-[11px] text-neutral-400 flex items-center gap-2 min-w-0">
+                    <span className="truncate">
                       Para: <strong className="text-white font-semibold">{n.para || 'Todos'}</strong>
                     </span>
                     {n.visualizacoes !== undefined && (
-                      <span className="text-neutral-500">• {n.visualizacoes} visualizações</span>
+                      <span className="text-neutral-500 shrink-0">• {n.visualizacoes} visualizações</span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-row gap-1.5 w-full sm:w-auto">
                     {/* View details */}
                     <button
                       onClick={() => setSelectedNotifDetail(n)}
-                      className="py-1 px-2.5 bg-neutral-800 hover:bg-neutral-750 text-neutral-300 text-[11px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1"
+                      className="w-full sm:w-auto justify-center py-1.5 px-2.5 bg-neutral-800 hover:bg-neutral-750 text-neutral-300 text-[11px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1 text-center"
                       title="Ver detalhes"
                     >
-                      <Eye className="w-3.5 h-3.5 text-neutral-400" /> Detalhes
+                      <Eye className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                      <span className="truncate">Detalhes</span>
                     </button>
 
                     {/* Archive toggle */}
@@ -770,20 +771,22 @@ export const NotificacoesTab: React.FC<NotificacoesTabProps> = ({
                           status: 'Arquivada',
                         })
                       }
-                      className="py-1 px-2.5 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 text-[11px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1"
+                      className="w-full sm:w-auto justify-center py-1.5 px-2.5 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 text-[11px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1 text-center"
                       title="Arquivar notificação"
                     >
-                      <Archive className="w-3.5 h-3.5 text-amber-400" /> Arquivar
+                      <Archive className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span className="truncate">Arquivar</span>
                     </button>
 
                     {/* Edit if author/admin */}
                     {canEdit && (
                       <button
                         onClick={() => setEditingNotif(n)}
-                        className="py-1 px-2.5 bg-blue-950/40 hover:bg-blue-900/60 text-blue-300 text-[11px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1"
+                        className="w-full sm:w-auto justify-center py-1.5 px-2.5 bg-blue-950/40 hover:bg-blue-900/60 text-blue-300 text-[11px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1 text-center"
                         title="Editar notificação"
                       >
-                        <Edit2 className="w-3.5 h-3.5 text-blue-400" /> Editar
+                        <Edit2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                        <span className="truncate">Editar</span>
                       </button>
                     )}
 
@@ -806,10 +809,13 @@ export const NotificacoesTab: React.FC<NotificacoesTabProps> = ({
                             },
                           });
                         }}
-                        className="py-1 px-2.5 bg-red-950/40 hover:bg-red-900/60 text-red-300 text-[11px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1"
+                        className={`w-full sm:w-auto justify-center py-1.5 px-2.5 bg-red-950/40 hover:bg-red-900/60 text-red-300 text-[11px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1 text-center ${
+                          !canEdit ? 'col-span-2 sm:col-span-1' : ''
+                        }`}
                         title="Excluir notificação"
                       >
-                        <Trash2 className="w-3.5 h-3.5 text-red-400" /> Excluir
+                        <Trash2 className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                        <span className="truncate">Excluir</span>
                       </button>
                     )}
                   </div>

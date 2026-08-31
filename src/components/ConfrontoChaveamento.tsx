@@ -1622,56 +1622,56 @@ export default function ConfrontoChaveamento({
               </p>
             </div>
             
-            <div className="flex gap-2.5 w-full sm:w-auto flex-wrap">
+            <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap gap-2 w-full sm:w-auto">
               {onRefreshData && (
                 <button
                   type="button"
                   onClick={() => onRefreshData()}
                   disabled={isRefreshingData}
-                  className="bg-neutral-900 hover:bg-neutral-850 border border-neutral-750 text-white font-extrabold text-[11px] uppercase py-2.5 px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm active:scale-95"
+                  className="w-full sm:w-auto justify-center bg-neutral-900 hover:bg-neutral-850 border border-neutral-750 text-white font-extrabold text-[10px] sm:text-[11px] uppercase py-2 sm:py-2.5 px-3 sm:px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm active:scale-95"
                   title="Atualizar dados do campeonato, chaves e lutas"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 text-orange-500 ${isRefreshingData ? 'animate-spin' : ''}`} />
-                  {isRefreshingData ? 'ATUALIZANDO...' : 'ATUALIZAR DADOS'}
+                  <RefreshCw className={`w-3.5 h-3.5 text-orange-500 shrink-0 ${isRefreshingData ? 'animate-spin' : ''}`} />
+                  <span className="truncate">{isRefreshingData ? 'ATUALIZANDO...' : 'ATUALIZAR DADOS'}</span>
                 </button>
               )}
 
               <button
                 onClick={() => setShowSettings(!showSettings)}
-                className={`border font-extrabold text-[11px] uppercase py-2.5 px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
+                className={`w-full sm:w-auto justify-center border font-extrabold text-[10px] sm:text-[11px] uppercase py-2 sm:py-2.5 px-3 sm:px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
                   showSettings 
                     ? 'bg-orange-500/10 border-orange-500/30 text-orange-400' 
                     : 'bg-neutral-900 hover:bg-neutral-850 border-neutral-800 text-neutral-400 hover:text-white'
                 }`}
               >
-                <Settings className="w-3.5 h-3.5" />
-                Critérios & Regras
+                <Settings className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Critérios & Regras</span>
               </button>
 
               <button
                 onClick={() => handleExportPDF(true)}
-                className="bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-neutral-300 hover:text-white font-extrabold text-[11px] uppercase py-2.5 px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                className="w-full sm:w-auto justify-center bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-neutral-300 hover:text-white font-extrabold text-[10px] sm:text-[11px] uppercase py-2 sm:py-2.5 px-3 sm:px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5"
                 title="Baixar a estrutura do torneio selecionado em PDF"
               >
-                <Download className="w-3.5 h-3.5 text-orange-500" />
-                Baixar Estrutura do Torneio (PDF)
+                <Download className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                <span className="truncate">Baixar PDF</span>
               </button>
 
               {divisions.length > 0 ? (
                 <button
                   onClick={handleResetBrackets}
-                  className="bg-neutral-900 hover:bg-[#1a1a1a] border border-neutral-800 text-neutral-300 hover:text-white font-extrabold text-[11px] uppercase py-2.5 px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                  className="w-full sm:w-auto justify-center bg-neutral-900 hover:bg-[#1a1a1a] border border-neutral-800 text-neutral-300 hover:text-white font-extrabold text-[10px] sm:text-[11px] uppercase py-2 sm:py-2.5 px-3 sm:px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5"
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-orange-500" />
-                  Recriar Chaves
+                  <RefreshCw className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                  <span className="truncate">Recriar Chaves</span>
                 </button>
               ) : (
                 <button
                   onClick={handleGenerateBrackets}
-                  className="bg-orange-500 hover:bg-orange-600 text-white font-black text-[11px] uppercase py-2.5 px-5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-orange-500/15"
+                  className="w-full sm:w-auto justify-center col-span-2 sm:col-span-1 bg-orange-500 hover:bg-orange-600 text-white font-black text-[10px] sm:text-[11px] uppercase py-2 sm:py-2.5 px-3 sm:px-5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-orange-500/15"
                 >
-                  <Layers className="w-3.5 h-3.5" />
-                  Gerar Chaves Automáticas ({confirmedRegs.length} atletas)
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Gerar Chaves ({confirmedRegs.length})</span>
                 </button>
               )}
             </div>
@@ -2011,20 +2011,20 @@ export default function ConfrontoChaveamento({
                     </div>
 
                     {isAdmin && (
-                      <div className="flex gap-2 shrink-0">
+                      <div className="grid grid-cols-2 sm:flex sm:flex-row gap-2 w-full sm:w-auto shrink-0">
                         <button
                           onClick={() => handleExportPDF(true)}
-                          className="bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-neutral-300 hover:text-white font-extrabold text-[10px] uppercase py-2 px-3.5 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                          className="w-full sm:w-auto justify-center bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-neutral-300 hover:text-white font-extrabold text-[9px] sm:text-[10px] uppercase py-2 px-2.5 sm:px-3.5 rounded-xl transition cursor-pointer flex items-center gap-1.5"
                         >
-                          <Award className="w-3.5 h-3.5 text-orange-500" />
-                          Exportar PDF Com Atletas
+                          <Award className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                          <span className="truncate">PDF Com Atletas</span>
                         </button>
                         <button
                           onClick={() => handleExportPDF(false)}
-                          className="bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-neutral-300 hover:text-white font-extrabold text-[10px] uppercase py-2 px-3.5 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                          className="w-full sm:w-auto justify-center bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-neutral-300 hover:text-white font-extrabold text-[9px] sm:text-[10px] uppercase py-2 px-2.5 sm:px-3.5 rounded-xl transition cursor-pointer flex items-center gap-1.5"
                         >
-                          <CircleDot className="w-3.5 h-3.5 text-neutral-500" />
-                          Exportar PDF Sem Atletas
+                          <CircleDot className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                          <span className="truncate">PDF Sem Atletas</span>
                         </button>
                       </div>
                     )}
@@ -2033,40 +2033,40 @@ export default function ConfrontoChaveamento({
                   {/* ADMIN BRACKET CONTROLS & STATUS (DRAFT VS PUBLISHED) */}
                   {isAdmin && (
                     <div className="bg-[#1c1c1c]/50 border border-neutral-850/60 rounded-2xl p-3.5 space-y-3">
-                      <div className="flex items-center justify-between flex-wrap gap-2.5">
-                        <div className="flex items-center gap-2">
-                          <Shield className="w-4 h-4 text-orange-500" />
-                          <span className="text-[10px] uppercase font-black tracking-wider text-neutral-300">
-                            Status do Pareamento: {currentDiv.publicada ? 'Liberado para Lutas' : 'Ajuste de Grade'}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Shield className="w-4 h-4 text-orange-500 shrink-0" />
+                          <span className="text-[10px] uppercase font-black tracking-wider text-neutral-300 truncate">
+                            Status: {currentDiv.publicada ? 'Liberado para Lutas' : 'Ajuste de Grade'}
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="grid grid-cols-2 sm:flex sm:flex-row items-center gap-2 w-full sm:w-auto">
                           {!currentDiv.publicada ? (
                             <>
                               <button
                                 onClick={handleQuickShuffle}
-                                className="bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-neutral-300 font-extrabold text-[10px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer flex items-center gap-1"
+                                className="w-full sm:w-auto justify-center bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 text-neutral-300 font-extrabold text-[10px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer flex items-center gap-1"
                                 title="Distribuir todos os atletas pendentes de forma aleatória nas vagas"
                               >
-                                <Shuffle className="w-3 h-3 text-orange-500" />
-                                Sorteio Rápido
+                                <Shuffle className="w-3 h-3 text-orange-500 shrink-0" />
+                                <span className="truncate">Sorteio Rápido</span>
                               </button>
                               <button
                                 onClick={handlePublishBracket}
-                                className="bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[10px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer flex items-center gap-1 shadow shadow-emerald-600/25"
+                                className="w-full sm:w-auto justify-center bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[10px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer flex items-center gap-1 shadow shadow-emerald-600/25"
                               >
-                                <Check className="w-3 h-3" />
-                                Publicar Chaveamento Oficial
+                                <Check className="w-3 h-3 shrink-0" />
+                                <span className="truncate">Publicar Chave</span>
                               </button>
                             </>
                           ) : (
                             <button
                               onClick={handleUnpublishBracket}
-                              className="bg-red-950/40 hover:bg-red-950/60 border border-red-900/30 text-red-400 font-extrabold text-[10px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer flex items-center gap-1"
+                              className="w-full sm:w-auto justify-center col-span-2 sm:col-span-1 bg-red-950/40 hover:bg-red-950/60 border border-red-900/30 text-red-400 font-extrabold text-[10px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer flex items-center gap-1"
                             >
-                              <X className="w-3 h-3" />
-                              Desfazer Publicação
+                              <X className="w-3 h-3 shrink-0" />
+                              <span className="truncate">Desfazer Publicação</span>
                             </button>
                           )}
                         </div>

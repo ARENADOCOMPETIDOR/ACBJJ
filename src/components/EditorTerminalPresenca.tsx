@@ -1847,7 +1847,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                   <div className="grid grid-cols-4 gap-1">
                     <button
                       onClick={() => updateSelectedElements({ zIndex: 1 })}
-                      className="py-1.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-neutral-400 hover:text-white cursor-pointer text-[10px] font-bold"
+                      className="py-1.5 px-0.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-neutral-400 hover:text-white cursor-pointer text-[9px] sm:text-[10px] font-bold text-center truncate"
                       title="Enviar para o Fundo (Z-Index 1)"
                     >
                       Fundo
@@ -1858,10 +1858,10 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                           zIndex: Math.max(1, (primaryElement.zIndex || 1) - 1),
                         })
                       }
-                      className="py-1.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-neutral-300 cursor-pointer flex items-center justify-center gap-0.5 text-[10px] font-bold"
+                      className="py-1.5 px-0.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-neutral-300 cursor-pointer flex items-center justify-center gap-0.5 text-[9px] sm:text-[10px] font-bold truncate"
                       title="Descer Camada (-1)"
                     >
-                      <ChevronDown className="w-3.5 h-3.5 text-orange-500" /> Trás
+                      <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-500 shrink-0" /> <span className="truncate">Trás</span>
                     </button>
                     <button
                       onClick={() =>
@@ -1869,14 +1869,14 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                           zIndex: (primaryElement.zIndex || 1) + 1,
                         })
                       }
-                      className="py-1.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-neutral-300 cursor-pointer flex items-center justify-center gap-0.5 text-[10px] font-bold"
+                      className="py-1.5 px-0.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-neutral-300 cursor-pointer flex items-center justify-center gap-0.5 text-[9px] sm:text-[10px] font-bold truncate"
                       title="Subir Camada (+1)"
                     >
-                      <ChevronUp className="w-3.5 h-3.5 text-orange-500" /> Frente
+                      <ChevronUp className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-500 shrink-0" /> <span className="truncate">Frente</span>
                     </button>
                     <button
                       onClick={() => updateSelectedElements({ zIndex: 99 })}
-                      className="py-1.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-orange-400 hover:text-white cursor-pointer text-[10px] font-bold"
+                      className="py-1.5 px-0.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-orange-400 hover:text-white cursor-pointer text-[9px] sm:text-[10px] font-bold text-center truncate"
                       title="Trazer para Frente de Tudo (Z-Index 99)"
                     >
                       Topo

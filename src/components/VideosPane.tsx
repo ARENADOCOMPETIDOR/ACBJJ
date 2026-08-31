@@ -902,28 +902,28 @@ export default function VideosPane({
           </div>
 
           {/* SUB-TABS SELECTOR */}
-          <div className="flex items-center gap-2 bg-neutral-950 p-1.5 rounded-2xl border border-neutral-850 self-start md:self-auto">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 bg-neutral-950 p-1.5 rounded-2xl border border-neutral-850 w-full sm:w-auto">
             <button
               onClick={() => setSelectedModuleTab('video_aulas')}
-              className={`flex items-center gap-2 py-2.5 px-4 rounded-xl text-xs font-extrabold transition cursor-pointer select-none ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 sm:px-4 rounded-xl text-xs font-extrabold transition cursor-pointer select-none text-center ${
                 selectedModuleTab === 'video_aulas'
                   ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
                   : 'text-neutral-400 hover:text-white'
               }`}
             >
-              <PlayCircle className="w-4 h-4" />
-              <span>Vídeo Aulas Gravadas</span>
+              <PlayCircle className="w-4 h-4 shrink-0" />
+              <span className="truncate">Vídeo Aulas</span>
             </button>
             <button
               onClick={() => setSelectedModuleTab('ao_vivo')}
-              className={`flex items-center gap-2 py-2.5 px-4 rounded-xl text-xs font-extrabold transition cursor-pointer select-none relative ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 sm:px-4 rounded-xl text-xs font-extrabold transition cursor-pointer select-none relative text-center ${
                 selectedModuleTab === 'ao_vivo'
                   ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
                   : 'text-neutral-400 hover:text-white'
               }`}
             >
-              <Radio className="w-4 h-4 text-red-400 animate-pulse" />
-              <span>Transmissões Ao Vivo</span>
+              <Radio className="w-4 h-4 text-red-400 animate-pulse shrink-0" />
+              <span className="truncate">Transmissões Ao Vivo</span>
               {activeLiveStreamsCount > 0 && (
                 <span className="w-2 h-2 rounded-full bg-red-500 absolute top-1.5 right-1.5" />
               )}
@@ -1344,24 +1344,25 @@ export default function VideosPane({
 
                         {/* ADMIN LIVE CONTROLS */}
                         {user.tipo === 'admin' && (
-                          <div className="flex items-center gap-1.5 w-full pt-2">
+                          <div className="grid grid-cols-2 sm:flex sm:flex-row items-center gap-1.5 w-full pt-2">
                             <button
                               type="button"
                               onClick={() => handleEditStream(stream)}
-                              className="bg-neutral-800 hover:bg-neutral-750 text-neutral-200 font-extrabold text-[10px] py-2 px-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 border border-neutral-700"
+                              className="bg-neutral-800 hover:bg-neutral-750 text-neutral-200 font-extrabold text-[10px] py-2 px-2 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 border border-neutral-700 text-center"
                               title="Editar Link / Dados da Transmissão"
                             >
-                              <Edit2 className="w-3 h-3 text-orange-400" />
-                              Editar
+                              <Edit2 className="w-3 h-3 text-orange-400 shrink-0" />
+                              <span className="truncate">Editar</span>
                             </button>
 
                             {isScheduled && (
                               <button
                                 type="button"
                                 onClick={() => handleChangeStreamStatus(stream.id, 'ao_vivo')}
-                                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[10px] py-2 px-3 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[10px] py-2 px-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 text-center"
                               >
-                                <Play className="w-3 h-3" /> Iniciar Ao Vivo
+                                <Play className="w-3 h-3 shrink-0" />
+                                <span className="truncate">Iniciar Ao Vivo</span>
                               </button>
                             )}
 
@@ -1370,16 +1371,18 @@ export default function VideosPane({
                                 <button
                                   type="button"
                                   onClick={() => handleChangeStreamStatus(stream.id, 'pausada')}
-                                  className="bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-[10px] py-2 px-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                                  className="bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-[10px] py-2 px-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 text-center"
                                 >
-                                  <Pause className="w-3 h-3" /> Pausar
+                                  <Pause className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">Pausar</span>
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleChangeStreamStatus(stream.id, 'encerrada')}
-                                  className="flex-1 bg-red-700 hover:bg-red-800 text-white font-extrabold text-[10px] py-2 px-3 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                                  className="bg-red-700 hover:bg-red-800 text-white font-extrabold text-[10px] py-2 px-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 text-center"
                                 >
-                                  <XCircle className="w-3 h-3" /> Encerrar
+                                  <XCircle className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">Encerrar</span>
                                 </button>
                               </>
                             )}
@@ -1388,9 +1391,10 @@ export default function VideosPane({
                               <button
                                 type="button"
                                 onClick={() => handleChangeStreamStatus(stream.id, 'ao_vivo')}
-                                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[10px] py-2 px-3 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[10px] py-2 px-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 text-center"
                               >
-                                <Play className="w-3 h-3" /> Retomar
+                                <Play className="w-3 h-3 shrink-0" />
+                                <span className="truncate">Retomar</span>
                               </button>
                             )}
 
@@ -1398,19 +1402,21 @@ export default function VideosPane({
                             <button
                               type="button"
                               onClick={() => setManagingSponsorsStreamId(stream.id)}
-                              className="bg-neutral-800 hover:bg-neutral-750 text-neutral-300 font-extrabold text-[10px] py-2 px-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 border border-neutral-700"
+                              className="bg-neutral-800 hover:bg-neutral-750 text-neutral-300 font-extrabold text-[10px] py-2 px-2 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 border border-neutral-700 text-center"
                               title="Gerenciar Patrocinadores"
                             >
-                              <Award className="w-3 h-3 text-amber-400" /> Patrocinadores
+                              <Award className="w-3 h-3 text-amber-400 shrink-0" />
+                              <span className="truncate">Patrocínio</span>
                             </button>
 
                             <button
                               type="button"
                               onClick={() => handleDeleteStream(stream.id)}
-                              className="p-2 text-neutral-500 hover:text-red-400 bg-neutral-900 hover:bg-red-500/10 rounded-lg transition cursor-pointer border border-neutral-800"
+                              className="p-2 text-neutral-500 hover:text-red-400 bg-neutral-900 hover:bg-red-500/10 rounded-lg transition cursor-pointer border border-neutral-800 flex items-center justify-center text-center col-span-2 sm:col-span-1"
                               title="Excluir Transmissão"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                              <span className="sm:hidden text-[10px] font-bold ml-1">Excluir</span>
                             </button>
                           </div>
                         )}

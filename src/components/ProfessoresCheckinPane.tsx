@@ -434,50 +434,50 @@ export default function ProfessoresCheckinPane({
             </div>
 
             {/* Quick Filter Counters */}
-            <div className="flex flex-wrap gap-2 text-xs">
+            <div className="grid grid-cols-2 sm:flex sm:flex-row gap-2 text-xs w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setFilterStatus('todos')}
-                className={`py-1.5 px-3 rounded-lg font-bold border transition ${
+                className={`py-1.5 px-3 rounded-lg font-bold border transition text-center justify-center flex items-center ${
                   filterStatus === 'todos'
                     ? 'bg-neutral-800 border-neutral-700 text-white'
                     : 'bg-[#1a1a1a] border-neutral-850 text-neutral-400 hover:text-white'
                 }`}
               >
-                Todos ({professorCheckins.length})
+                <span className="truncate">Todos ({professorCheckins.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setFilterStatus('PENDENTE')}
-                className={`py-1.5 px-3 rounded-lg font-bold border transition ${
+                className={`py-1.5 px-3 rounded-lg font-bold border transition text-center justify-center flex items-center ${
                   filterStatus === 'PENDENTE'
                     ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
                     : 'bg-[#1a1a1a] border-neutral-850 text-neutral-400 hover:text-white'
                 }`}
               >
-                Pendentes ({totalPendentes})
+                <span className="truncate">Pendentes ({totalPendentes})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setFilterStatus('CONFIRMADO')}
-                className={`py-1.5 px-3 rounded-lg font-bold border transition ${
+                className={`py-1.5 px-3 rounded-lg font-bold border transition text-center justify-center flex items-center ${
                   filterStatus === 'CONFIRMADO'
                     ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
                     : 'bg-[#1a1a1a] border-neutral-850 text-neutral-400 hover:text-white'
                 }`}
               >
-                Confirmados ({totalConfirmadas})
+                <span className="truncate">Confirmados ({totalConfirmadas})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setFilterStatus('REJEITADO')}
-                className={`py-1.5 px-3 rounded-lg font-bold border transition ${
+                className={`py-1.5 px-3 rounded-lg font-bold border transition text-center justify-center flex items-center ${
                   filterStatus === 'REJEITADO'
                     ? 'bg-red-500/20 border-red-500/50 text-red-300'
                     : 'bg-[#1a1a1a] border-neutral-850 text-neutral-400 hover:text-white'
                 }`}
               >
-                Rejeitados ({totalRejeitadas})
+                <span className="truncate">Rejeitados ({totalRejeitadas})</span>
               </button>
             </div>
           </div>
@@ -1442,26 +1442,26 @@ export default function ProfessoresCheckinPane({
             </div>
 
             {/* Quick Stats bar inside history modal */}
-            <div className="grid grid-cols-4 gap-2 mb-4 bg-[#1a1a1a] p-3 rounded-xl border border-neutral-850 text-center">
+            <div className="grid grid-cols-4 gap-1.5 sm:gap-2 mb-4 bg-[#1a1a1a] p-2 sm:p-3 rounded-xl border border-neutral-850 text-center">
               <div>
-                <span className="text-[9px] text-neutral-400 block font-bold uppercase">Total</span>
-                <span className="text-base font-black text-white">{targetUserHistoryList.length}</span>
+                <span className="text-[8px] sm:text-[9px] text-neutral-400 block font-bold uppercase truncate">Total</span>
+                <span className="text-sm sm:text-base font-black text-white">{targetUserHistoryList.length}</span>
               </div>
               <div>
-                <span className="text-[9px] text-emerald-400 block font-bold uppercase">Aprovados</span>
-                <span className="text-base font-black text-emerald-400">
+                <span className="text-[8px] sm:text-[9px] text-emerald-400 block font-bold uppercase truncate">Aprovados</span>
+                <span className="text-sm sm:text-base font-black text-emerald-400">
                   {targetUserHistoryList.filter((c) => c.status === 'CONFIRMADO').length}
                 </span>
               </div>
               <div>
-                <span className="text-[9px] text-amber-400 block font-bold uppercase">Pendentes</span>
-                <span className="text-base font-black text-amber-400">
+                <span className="text-[8px] sm:text-[9px] text-amber-400 block font-bold uppercase truncate">Pendentes</span>
+                <span className="text-sm sm:text-base font-black text-amber-400">
                   {targetUserHistoryList.filter((c) => c.status === 'PENDENTE').length}
                 </span>
               </div>
               <div>
-                <span className="text-[9px] text-red-400 block font-bold uppercase">Rejeitados</span>
-                <span className="text-base font-black text-red-400">
+                <span className="text-[8px] sm:text-[9px] text-red-400 block font-bold uppercase truncate">Rejeitados</span>
+                <span className="text-sm sm:text-base font-black text-red-400">
                   {targetUserHistoryList.filter((c) => c.status === 'REJEITADO').length}
                 </span>
               </div>

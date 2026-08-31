@@ -994,13 +994,13 @@ export default function EvolucaoEmpresarialPane({
             </h4>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {['Faixa Branca', 'Faixa Azul', 'Faixa Roxa', 'Faixa Marrom', 'Faixa Preta'].map((faixaName) => {
+              {['Faixa Branca', 'Faixa Azul', 'Faixa Roxa', 'Faixa Marrom', 'Faixa Preta'].map((faixaName, idx) => {
                 const count = approvedAlunos.filter((a) => a.faixa?.toLowerCase().includes(faixaName.replace('Faixa ', '').toLowerCase())).length;
                 const percent = approvedAlunos.length > 0 ? Math.round((count / approvedAlunos.length) * 100) : 0;
 
                 return (
-                  <div key={faixaName} className="bg-neutral-900 p-3.5 rounded-xl border border-neutral-800 space-y-1">
-                    <span className="text-[11px] text-neutral-400 font-bold block">{faixaName}</span>
+                  <div key={faixaName} className={`bg-neutral-900 p-3.5 rounded-xl border border-neutral-800 space-y-1 ${idx === 4 ? 'col-span-2 sm:col-span-1' : ''}`}>
+                    <span className="text-[11px] text-neutral-400 font-bold block truncate" title={faixaName}>{faixaName}</span>
                     <div className="text-xl font-black text-white">{count} alunos</div>
                     <div className="w-full bg-neutral-800 h-1.5 rounded-full overflow-hidden mt-1">
                       <div className="bg-emerald-500 h-full" style={{ width: `${percent}%` }} />

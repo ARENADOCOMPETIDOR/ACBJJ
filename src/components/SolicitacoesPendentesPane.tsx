@@ -173,60 +173,62 @@ export default function SolicitacoesPendentesPane({
 
         {/* ROLE FILTER BUTTONS - ONLY FOR GLOBAL ADMIN */}
         {isGlobalAdmin ? (
-          <div className="flex flex-wrap items-center gap-2 mt-4 pt-1">
-            <span className="text-[11px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5 mr-2">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 mt-4 pt-1">
+            <span className="text-[11px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5 shrink-0">
               <Filter className="w-3.5 h-3.5 text-orange-500" /> Filtrar Por:
             </span>
-            <button
-              onClick={() => setTypeFilter('todos')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer ${
-                typeFilter === 'todos'
-                  ? 'bg-orange-500 text-white border-orange-500 shadow-md'
-                  : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
-              }`}
-            >
-              Todas ({usuarios.filter((u) => !u.aprovado).length})
-            </button>
-            <button
-              onClick={() => setTypeFilter('admin')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer ${
-                typeFilter === 'admin'
-                  ? 'bg-red-600 text-white border-red-500 shadow-md'
-                  : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
-              }`}
-            >
-              Mestres ({usuarios.filter((u) => !u.aprovado && u.tipo === 'admin').length})
-            </button>
-            <button
-              onClick={() => setTypeFilter('professor')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer ${
-                typeFilter === 'professor'
-                  ? 'bg-orange-500 text-white border-orange-500 shadow-md'
-                  : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
-              }`}
-            >
-              Professores ({usuarios.filter((u) => !u.aprovado && u.tipo === 'professor').length})
-            </button>
-            <button
-              onClick={() => setTypeFilter('instrutor')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer ${
-                typeFilter === 'instrutor'
-                  ? 'bg-amber-500 text-white border-amber-500 shadow-md'
-                  : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
-              }`}
-            >
-              Instrutores ({usuarios.filter((u) => !u.aprovado && u.tipo === 'instrutor').length})
-            </button>
-            <button
-              onClick={() => setTypeFilter('aluno')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer ${
-                typeFilter === 'aluno'
-                  ? 'bg-blue-600 text-white border-blue-500 shadow-md'
-                  : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
-              }`}
-            >
-              Competidores ({usuarios.filter((u) => !u.aprovado && u.tipo === 'aluno').length})
-            </button>
+            <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap gap-2 w-full sm:w-auto">
+              <button
+                onClick={() => setTypeFilter('todos')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer text-center justify-center flex items-center ${
+                  typeFilter === 'todos'
+                    ? 'bg-orange-500 text-white border-orange-500 shadow-md'
+                    : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Todas ({usuarios.filter((u) => !u.aprovado).length})</span>
+              </button>
+              <button
+                onClick={() => setTypeFilter('admin')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer text-center justify-center flex items-center ${
+                  typeFilter === 'admin'
+                    ? 'bg-red-600 text-white border-red-500 shadow-md'
+                    : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Mestres ({usuarios.filter((u) => !u.aprovado && u.tipo === 'admin').length})</span>
+              </button>
+              <button
+                onClick={() => setTypeFilter('professor')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer text-center justify-center flex items-center ${
+                  typeFilter === 'professor'
+                    ? 'bg-orange-500 text-white border-orange-500 shadow-md'
+                    : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Professores ({usuarios.filter((u) => !u.aprovado && u.tipo === 'professor').length})</span>
+              </button>
+              <button
+                onClick={() => setTypeFilter('instrutor')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer text-center justify-center flex items-center ${
+                  typeFilter === 'instrutor'
+                    ? 'bg-amber-500 text-white border-amber-500 shadow-md'
+                    : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Instrutores ({usuarios.filter((u) => !u.aprovado && u.tipo === 'instrutor').length})</span>
+              </button>
+              <button
+                onClick={() => setTypeFilter('aluno')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer text-center justify-center flex items-center col-span-2 sm:col-span-1 ${
+                  typeFilter === 'aluno'
+                    ? 'bg-blue-600 text-white border-blue-500 shadow-md'
+                    : 'bg-[#1a1a1a] text-neutral-400 border-neutral-800 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Competidores ({usuarios.filter((u) => !u.aprovado && u.tipo === 'aluno').length})</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="mt-3 pt-2 border-t border-neutral-850 flex items-center justify-between text-xs text-neutral-400">

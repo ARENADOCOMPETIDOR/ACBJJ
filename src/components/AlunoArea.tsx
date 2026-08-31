@@ -2060,7 +2060,7 @@ export default function AlunoArea({
                   <span className="text-[10px] text-neutral-400 font-black uppercase tracking-wider block">
                     Cronograma de Hoje
                   </span>
-                  <div className="grid grid-cols-7 gap-1.5 bg-neutral-950/60 p-2 rounded-xl border border-neutral-850/60 text-center">
+                  <div className="grid grid-cols-7 gap-1 sm:gap-1.5 bg-neutral-950/60 p-1.5 sm:p-2 rounded-xl border border-neutral-850/60 text-center">
                     {(() => {
                       const spInfo = getSaoPauloDateInfo();
                       const todayWeekday = spInfo.dayOfWeek; // 0 = Dom, 1 = Seg, ..., 6 = Sab
@@ -2080,14 +2080,14 @@ export default function AlunoArea({
                         return (
                           <div
                             key={i}
-                            className={`py-2 px-1 rounded-xl transition flex flex-col items-center gap-1 select-none ${
+                            className={`py-1.5 sm:py-2 px-0.5 sm:px-1 rounded-xl transition flex flex-col items-center gap-0.5 sm:gap-1 select-none min-w-0 ${
                               isToday
                                 ? 'bg-gradient-to-br from-orange-500 to-red-600 text-white shadow-lg shadow-orange-500/25 ring-2 ring-orange-500/30'
                                 : 'bg-neutral-900/60 text-neutral-400 hover:text-white'
                             }`}
                           >
-                            <span className="text-[9px] font-black uppercase tracking-wider opacity-80">{dayNames[i]}</span>
-                            <span className="text-sm font-black tracking-tight">{dayNumber}</span>
+                            <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-tight opacity-80 truncate w-full">{dayNames[i]}</span>
+                            <span className="text-xs sm:text-sm font-black tracking-tight">{dayNumber}</span>
                           </div>
                         );
                       });

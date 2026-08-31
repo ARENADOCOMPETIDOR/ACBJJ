@@ -136,7 +136,7 @@ export const FrequencyCalendar: React.FC<FrequencyCalendarProps> = ({
         type="button"
         onClick={() => onDateClick && onDateClick(dataStr, state)}
         disabled={!isInteractive}
-        className={`w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold transition-all duration-300 relative ${classNames} ${
+        className={`w-7 h-7 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center text-[11px] sm:text-xs font-bold transition-all duration-300 relative ${classNames} ${
           isInteractive ? 'cursor-pointer' : 'cursor-default'
         }`}
         title={tooltipText}
@@ -206,14 +206,14 @@ export const FrequencyCalendar: React.FC<FrequencyCalendarProps> = ({
       )}
 
       {/* CANONICAL WEEKDAY HEADER: DOM | SEG | TER | QUA | QUI | SEX | SÁB */}
-      <div className="grid grid-cols-7 gap-2 max-w-sm mx-auto text-center text-[10px] font-black text-neutral-400 uppercase pb-1 border-b border-neutral-900">
+      <div className="grid grid-cols-7 gap-1 sm:gap-2 max-w-sm mx-auto text-center text-[9px] sm:text-[10px] font-black text-neutral-400 uppercase pb-1 border-b border-neutral-900">
         {WEEKDAYS_PTBR.map((w) => (
-          <span key={w}>{w}</span>
+          <span key={w} className="truncate">{w}</span>
         ))}
       </div>
 
       {/* CALENDAR DAYS GRID */}
-      <div className="grid grid-cols-7 gap-2 max-w-sm mx-auto justify-items-center">
+      <div className="grid grid-cols-7 gap-1 sm:gap-2 max-w-sm mx-auto justify-items-center">
         {gridElements}
       </div>
 

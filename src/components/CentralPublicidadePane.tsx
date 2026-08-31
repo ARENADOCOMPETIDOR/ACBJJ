@@ -237,14 +237,14 @@ export default function CentralPublicidadePane({
           </div>
         </div>
 
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 shrink-0">
+        <div className="grid grid-cols-1 sm:flex sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto shrink-0">
           <button
             onClick={() => setShowConfigModal(true)}
-            className="px-4 py-3.5 bg-[#1f1f1f] hover:bg-[#2a2a2a] text-neutral-200 hover:text-white font-black text-xs uppercase tracking-widest rounded-2xl transition cursor-pointer border border-neutral-750 flex items-center justify-center gap-2 shadow-md hover:border-neutral-600"
+            className="px-4 py-3.5 bg-[#1f1f1f] hover:bg-[#2a2a2a] text-neutral-200 hover:text-white font-black text-xs uppercase tracking-widest rounded-2xl transition cursor-pointer border border-neutral-750 flex items-center justify-center gap-2 shadow-md hover:border-neutral-600 w-full sm:w-auto"
             title="Configurações e Limpeza de Métricas da Central"
           >
-            <Settings className="w-4 h-4 text-orange-500" />
-            <span>Configurações</span>
+            <Settings className="w-4 h-4 text-orange-500 shrink-0" />
+            <span className="truncate">Configurações</span>
           </button>
 
           <button
@@ -252,10 +252,10 @@ export default function CentralPublicidadePane({
               setWizardStep(1);
               setShowWizard(true);
             }}
-            className="px-6 py-3.5 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-400 hover:to-red-500 text-white font-black text-xs uppercase tracking-widest rounded-2xl transition cursor-pointer shadow-lg shadow-orange-500/25 shrink-0 flex items-center justify-center gap-2.5 hover:scale-[1.02] active:scale-95"
+            className="px-5 py-3.5 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-400 hover:to-red-500 text-white font-black text-xs uppercase tracking-widest rounded-2xl transition cursor-pointer shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-95 w-full sm:w-auto"
           >
-            <Plus className="w-5 h-5 stroke-[2.5]" />
-            <span>NOVA CAMPANHA PUBLICITÁRIA</span>
+            <Plus className="w-5 h-5 stroke-[2.5] shrink-0" />
+            <span className="truncate">NOVA CAMPANHA</span>
           </button>
         </div>
       </div>

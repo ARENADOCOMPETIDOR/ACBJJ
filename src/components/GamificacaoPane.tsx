@@ -658,22 +658,24 @@ export default function GamificacaoPane({
         </div>
 
         {/* 7 Unified Sub-Tabs Buttons */}
-        <div className="flex flex-wrap items-center gap-1.5 bg-neutral-900/90 p-1.5 rounded-2xl border border-neutral-800 w-full xl:w-auto">
-          {navTabs.map((tab) => {
+        <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap items-center gap-1.5 bg-neutral-900/90 p-1.5 rounded-2xl border border-neutral-800 w-full xl:w-auto">
+          {navTabs.map((tab, idx) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold transition cursor-pointer text-center ${
+                  idx === navTabs.length - 1 ? 'col-span-2 sm:col-span-1' : ''
+                } ${
                   active
                     ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md shadow-orange-500/20'
                     : 'text-neutral-400 hover:text-white hover:bg-neutral-800'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span className="whitespace-nowrap">{tab.label}</span>
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{tab.label}</span>
               </button>
             );
           })}
@@ -906,7 +908,7 @@ export default function GamificacaoPane({
             </div>
 
             {/* Category Filter Chips */}
-            <div className="flex flex-wrap gap-1.5 bg-neutral-900 p-1.5 rounded-xl border border-neutral-800">
+            <div className="grid grid-cols-3 sm:flex sm:flex-row sm:flex-wrap gap-1.5 bg-neutral-900 p-1.5 rounded-xl border border-neutral-800 w-full sm:w-auto">
               {[
                 { id: 'todas', label: 'Todas' },
                 { id: 'frequencia', label: 'Frequência' },
@@ -918,13 +920,13 @@ export default function GamificacaoPane({
                 <button
                   key={cat.id}
                   onClick={() => setAchievementCatFilter(cat.id)}
-                  className={`py-1 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  className={`py-1.5 px-2.5 rounded-lg text-xs font-bold transition cursor-pointer text-center justify-center flex items-center ${
                     achievementCatFilter === cat.id
                       ? 'bg-purple-600 text-white shadow-md'
                       : 'text-neutral-400 hover:text-white'
                   }`}
                 >
-                  {cat.label}
+                  <span className="truncate">{cat.label}</span>
                 </button>
               ))}
             </div>
@@ -1199,7 +1201,7 @@ export default function GamificacaoPane({
             </div>
 
             {/* Categorias Pills */}
-            <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
+            <div className="grid grid-cols-3 sm:flex sm:flex-row sm:flex-wrap items-center gap-1.5 w-full md:w-auto">
               {[
                 { id: 'todas', label: 'Todas' },
                 { id: 'reconhecimento', label: 'Reconhecimento' },
@@ -1211,13 +1213,13 @@ export default function GamificacaoPane({
                 <button
                   key={cat.id}
                   onClick={() => setRewardCategoryFilter(cat.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                  className={`py-1.5 px-2 rounded-xl text-xs font-bold transition cursor-pointer text-center justify-center flex items-center ${
                     rewardCategoryFilter === cat.id
                       ? 'bg-amber-500 text-black font-black shadow-md'
                       : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
                   }`}
                 >
-                  {cat.label}
+                  <span className="truncate">{cat.label}</span>
                 </button>
               ))}
 
@@ -1687,7 +1689,7 @@ export default function GamificacaoPane({
               </div>
 
               {/* Criteria Selector Chips */}
-              <div className="flex flex-wrap gap-1.5 bg-neutral-900 p-1.5 rounded-2xl border border-neutral-800 w-full md:w-auto">
+              <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap gap-1.5 bg-neutral-900 p-1.5 rounded-2xl border border-neutral-800 w-full md:w-auto">
                 {[
                   { id: 'xp', label: 'Geral por XP', icon: Zap },
                   { id: 'competicao', label: 'Competição', icon: Trophy },
@@ -1700,14 +1702,14 @@ export default function GamificacaoPane({
                     <button
                       key={crit.id}
                       onClick={() => setRankingCriterio(crit.id as any)}
-                      className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 py-2 px-3.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      className={`flex items-center justify-center gap-1.5 py-2 px-3 sm:px-3.5 rounded-xl text-xs font-bold transition cursor-pointer text-center ${
                         active
                           ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md shadow-orange-500/20'
                           : 'text-neutral-400 hover:text-white hover:bg-neutral-800'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{crit.label}</span>
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{crit.label}</span>
                     </button>
                   );
                 })}
@@ -2598,24 +2600,26 @@ export default function GamificacaoPane({
             </div>
 
             {/* Status Filter Tabs */}
-            <div className="flex flex-wrap gap-1.5 pb-3 border-b border-neutral-900 shrink-0">
+            <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap gap-1.5 pb-3 border-b border-neutral-900 shrink-0">
               {[
                 { id: 'todas', label: 'Todas as Solicitações' },
                 { id: 'solicitado', label: 'Pendentes / Solicitadas' },
                 { id: 'em_analise', label: 'Em Análise' },
                 { id: 'entregue', label: 'Entregues / Concluídas' },
                 { id: 'cancelado', label: 'Canceladas' },
-              ].map((tab) => (
+              ].map((tab, idx) => (
                 <button
                   key={tab.id}
                   onClick={() => setRedemptionFilterStatus(tab.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  className={`py-1.5 px-2.5 rounded-xl text-xs font-bold transition cursor-pointer text-center justify-center flex items-center ${
+                    idx === 4 ? 'col-span-2 sm:col-span-1' : ''
+                  } ${
                     redemptionFilterStatus === tab.id
                       ? 'bg-amber-500 text-black font-black'
                       : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
                   }`}
                 >
-                  {tab.label}
+                  <span className="truncate">{tab.label}</span>
                 </button>
               ))}
             </div>

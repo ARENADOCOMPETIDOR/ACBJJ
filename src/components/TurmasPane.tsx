@@ -369,47 +369,47 @@ export default function TurmasPane({
                 return (
                   <div
                     key={t.id}
-                    className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800/80 flex justify-between items-center text-left hover:border-neutral-700 transition"
+                    className="bg-[#1a1a1a] p-3 sm:p-4 rounded-xl border border-neutral-800/80 flex flex-col sm:flex-row justify-between sm:items-center text-left hover:border-neutral-700 transition gap-3"
                   >
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-extrabold text-white text-sm block">
+                        <span className="font-extrabold text-white text-sm block truncate" title={t.nome}>
                           🥋 {t.nome}
                         </span>
                         {t.status === 'aguardando' && (
-                          <span className="text-[10px] font-bold text-amber-300 bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 rounded-full flex items-center gap-1">
+                          <span className="text-[10px] font-bold text-amber-300 bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
                             <Clock className="w-3 h-3 text-amber-400" />
                             Aguardando Aprovação
                           </span>
                         )}
-                        <span className="text-[10px] font-bold text-neutral-300 bg-neutral-800 px-2 py-0.5 rounded-full border border-neutral-700">
+                        <span className="text-[10px] font-bold text-neutral-300 bg-neutral-800 px-2 py-0.5 rounded-full border border-neutral-700 shrink-0">
                           {enrolledCount} {enrolledCount === 1 ? 'aluno matriculado' : 'alunos matriculados'}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-400">
                         <span className="flex items-center gap-1">
-                          <Calendar className="w-3.5 h-3.5 text-neutral-500" />
-                          {formatDiasSemana(t.diaSemana || 'Segunda-feira')}
+                          <Calendar className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                          <span className="truncate">{formatDiasSemana(t.diaSemana || 'Segunda-feira')}</span>
                         </span>
                         <span className="flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5 text-neutral-500" />
-                          {t.horario}
+                          <Clock className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                          <span className="truncate">{t.horario}</span>
                         </span>
                         {t.professorNome && (
-                          <span className={`flex items-center gap-1 text-[10px] uppercase font-bold ${themeStyles.text}`}>
-                            <Shield className="w-3.5 h-3.5" />
-                            Mestre/Prof: {t.professorNome.replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI')}
+                          <span className={`flex items-center gap-1 text-[10px] uppercase font-bold ${themeStyles.text} truncate`}>
+                            <Shield className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">Prof: {t.professorNome.replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI')}</span>
                           </span>
                         )}
                         {t.instrutorNome && (
-                          <span className="flex items-center gap-1 text-[10px] uppercase font-bold text-amber-400">
-                            <UserCheck className="w-3.5 h-3.5 text-amber-500" />
-                            Instrutor: {t.instrutorNome}
+                          <span className="flex items-center gap-1 text-[10px] uppercase font-bold text-amber-400 truncate">
+                            <UserCheck className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                            <span className="truncate">Instrutor: {t.instrutorNome}</span>
                           </span>
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 self-end sm:self-center shrink-0">
                       {t.status === 'aguardando' && isGlobalAdmin && onAprovarTurma && (
                         <button
                           type="button"

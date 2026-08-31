@@ -2046,17 +2046,17 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="grid grid-cols-1 sm:flex sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto shrink-0">
               <button
                 onClick={() => setShowArchivedIncidents(!showArchivedIncidents)}
-                className={`py-3 px-4 rounded-xl font-extrabold text-xs uppercase tracking-wider transition cursor-pointer flex items-center gap-2 border ${
+                className={`py-3 px-4 rounded-xl font-extrabold text-xs uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 border w-full sm:w-auto ${
                   showArchivedIncidents
                     ? 'bg-orange-500 text-black border-orange-500 shadow-md'
                     : 'bg-neutral-900 text-neutral-300 hover:text-white border-neutral-800'
                 }`}
               >
-                <Archive className="w-4 h-4" />
-                <span>
+                <Archive className="w-4 h-4 shrink-0" />
+                <span className="truncate">
                   {showArchivedIncidents
                     ? 'VER INCIDENTES ATIVOS'
                     : `INCIDENTES ARQUIVADOS (${incidents.filter((i) => i.status === 'Arquivado').length})`}
@@ -2065,10 +2065,10 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
 
               <button
                 onClick={() => setShowIncidentForm(!showIncidentForm)}
-                className="bg-red-500 hover:bg-red-600 text-black font-extrabold text-xs uppercase tracking-wider py-3 px-4 rounded-xl transition cursor-pointer flex items-center gap-2 shadow-md"
+                className="bg-red-500 hover:bg-red-600 text-black font-extrabold text-xs uppercase tracking-wider py-3 px-4 rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-md w-full sm:w-auto"
               >
-                <Plus className="w-4 h-4 stroke-[3]" />
-                <span>{showIncidentForm ? 'FECHAR FORMULÁRIO' : 'REGISTRAR NOVO INCIDENTE'}</span>
+                <Plus className="w-4 h-4 stroke-[3] shrink-0" />
+                <span className="truncate">{showIncidentForm ? 'FECHAR FORMULÁRIO' : 'REGISTRAR NOVO INCIDENTE'}</span>
               </button>
             </div>
           </div>

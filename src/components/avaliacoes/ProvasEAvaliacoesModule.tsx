@@ -315,73 +315,73 @@ export default function ProvasEAvaliacoesModule({
   return (
     <div className="space-y-6 text-left animate-fade-in">
       {/* TOP FIVE MAIN TABS NAVIGATION */}
-      <div className="flex flex-wrap gap-2 bg-[#141414] p-2 rounded-3xl border border-neutral-800 shadow-xl max-w-5xl">
+      <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap gap-2 bg-[#141414] p-2 rounded-3xl border border-neutral-800 shadow-xl max-w-5xl w-full">
         {canAccessProvas && (
           <button
             type="button"
             onClick={() => setActiveTab('provas')}
-            className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-black transition cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
               activeTab === 'provas'
-                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg scale-[1.02]'
+                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <BookOpen className="w-4 h-4" />
-            <span>Provas Teóricas</span>
+            <BookOpen className="w-4 h-4 shrink-0" />
+            <span className="truncate">Provas Teóricas</span>
           </button>
         )}
 
         <button
           type="button"
           onClick={() => setActiveTab('avaliacoes')}
-          className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-black transition cursor-pointer ${
+          className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
             activeTab === 'avaliacoes'
-              ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg scale-[1.02]'
+              ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
               : 'text-neutral-400 hover:text-white hover:bg-white/5'
           }`}
         >
-          <Award className="w-4 h-4" />
-          <span>Avaliações</span>
+          <Award className="w-4 h-4 shrink-0" />
+          <span className="truncate">Avaliações</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('dashboard')}
-          className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-black transition cursor-pointer ${
+          className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
             activeTab === 'dashboard'
-              ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg scale-[1.02]'
+              ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
               : 'text-neutral-400 hover:text-white hover:bg-white/5'
           }`}
         >
-          <BarChart3 className="w-4 h-4" />
-          <span>Dashboard</span>
+          <BarChart3 className="w-4 h-4 shrink-0" />
+          <span className="truncate">Dashboard</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('historico')}
-          className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-black transition cursor-pointer ${
+          className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
             activeTab === 'historico'
-              ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg scale-[1.02]'
+              ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
               : 'text-neutral-400 hover:text-white hover:bg-white/5'
           }`}
         >
-          <Archive className="w-4 h-4" />
-          <span>Histórico</span>
+          <Archive className="w-4 h-4 shrink-0" />
+          <span className="truncate">Histórico</span>
         </button>
 
         {canAccessConfig && (
           <button
             type="button"
             onClick={() => setActiveTab('configuracoes')}
-            className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-black transition cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center col-span-2 sm:col-span-1 ${
               activeTab === 'configuracoes'
-                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg scale-[1.02]'
+                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <Settings className="w-4 h-4" />
-            <span>Configurações</span>
+            <Settings className="w-4 h-4 shrink-0" />
+            <span className="truncate">Configurações</span>
           </button>
         )}
       </div>

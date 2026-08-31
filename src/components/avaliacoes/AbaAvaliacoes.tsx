@@ -299,41 +299,41 @@ export default function AbaAvaliacoes({
       {/* WORK MODE SWITCHER & FILTERS BAR */}
       <div className="bg-[#141414] p-4 rounded-3xl border border-neutral-800 space-y-4">
         {/* WORK MODES BUTTONS */}
-        <div className="flex flex-wrap gap-2 bg-[#0d0d0d] p-1.5 rounded-2xl border border-neutral-850">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[#0d0d0d] p-1.5 rounded-2xl border border-neutral-850">
           <button
             onClick={() => setWorkMode('geral')}
-            className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer text-center ${
               workMode === 'geral'
                 ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <Grid className="w-4 h-4" />
-            <span>3. Avaliação Geral da Academia</span>
+            <Grid className="w-4 h-4 shrink-0" />
+            <span className="truncate">3. Avaliação Geral</span>
           </button>
 
           <button
             onClick={() => setWorkMode('turma')}
-            className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer text-center ${
               workMode === 'turma'
                 ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <Users className="w-4 h-4" />
-            <span>2. Avaliação por Turma</span>
+            <Users className="w-4 h-4 shrink-0" />
+            <span className="truncate">2. Avaliação por Turma</span>
           </button>
 
           <button
             onClick={() => setWorkMode('individual')}
-            className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer text-center ${
               workMode === 'individual'
                 ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <User className="w-4 h-4" />
-            <span>1. Avaliação Individual</span>
+            <User className="w-4 h-4 shrink-0" />
+            <span className="truncate">1. Avaliação Individual</span>
           </button>
         </div>
 

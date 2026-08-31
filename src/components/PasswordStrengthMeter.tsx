@@ -330,23 +330,23 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
 
           {/* LABELS & METRICS */}
           <div>
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h5 className={`text-xs font-black uppercase tracking-wider ${isEmpty ? 'text-neutral-400' : tierColor.text}`}>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2">
+              <h5 className={`text-[11px] sm:text-xs font-black uppercase tracking-wider truncate ${isEmpty ? 'text-neutral-400' : tierColor.text}`}>
                 {isEmpty ? 'Nenhuma proteção' : strength.iconTitle}
               </h5>
-              <div className="flex items-center gap-1.5 relative" ref={infoRef}>
-                <span className="text-[10px] font-mono text-neutral-400">
+              <div className="flex items-center gap-1.5 relative flex-wrap sm:flex-nowrap" ref={infoRef}>
+                <span className="text-[9px] sm:text-[10px] font-mono text-neutral-400 shrink-0">
                   {strength.bits} bits de entropia
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowEntropyInfo(!showEntropyInfo)}
                   onMouseEnter={() => setShowEntropyInfo(true)}
-                  className="inline-flex items-center gap-1 text-[10px] text-orange-400 hover:text-orange-300 font-medium px-1.5 py-0.5 rounded-md bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 transition cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] text-orange-400 hover:text-orange-300 font-medium px-1.5 py-0.5 rounded-md bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 transition cursor-pointer"
                   title="Clique ou passe o mouse para saber o que é Entropia"
                 >
                   <Info className="w-3 h-3 shrink-0 text-orange-400" />
-                  <span>O que é Entropia?</span>
+                  <span className="truncate">O que é Entropia?</span>
                 </button>
               </div>
             </div>

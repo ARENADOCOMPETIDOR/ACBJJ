@@ -2149,79 +2149,85 @@ export default function RegistroPresencaPane({
         </div>
 
         {/* PROMINENT "ATIVAR TERMINAL" BUTTON & TOP CONTROLS */}
-        <div className="flex flex-wrap items-center gap-3 z-10">
-          <button
-            onClick={handleOpenTerminalWindow}
-            className="px-5 py-3 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-black font-black text-xs uppercase tracking-wider rounded-2xl shadow-xl shadow-orange-500/25 flex items-center gap-2.5 transition transform hover:scale-105 cursor-pointer border-2 border-orange-400"
-            title="Abrir a Janela Operacional Independente do Terminal de Portaria"
-          >
-            <Monitor className="w-5 h-5 text-black" />
-            <span>ATIVAR TERMINAL</span>
-          </button>
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 z-10 w-full md:w-auto">
+          <div className="grid grid-cols-2 sm:flex sm:flex-row gap-2 w-full sm:w-auto">
+            <button
+              onClick={handleOpenTerminalWindow}
+              className="w-full sm:w-auto justify-center px-4 py-3 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-black font-black text-xs uppercase tracking-wider rounded-2xl shadow-xl shadow-orange-500/25 flex items-center gap-2 transition transform hover:scale-105 cursor-pointer border-2 border-orange-400"
+              title="Abrir a Janela Operacional Independente do Terminal de Portaria"
+            >
+              <Monitor className="w-4.5 h-4.5 text-black shrink-0" />
+              <span className="truncate">ATIVAR TERMINAL</span>
+            </button>
 
-          <button
-            onClick={() => setEditingLayout(true)}
-            className="px-4 py-3 bg-neutral-900 hover:bg-neutral-800 text-orange-400 border border-orange-500/40 font-extrabold text-xs uppercase tracking-wider rounded-2xl flex items-center gap-2 transition cursor-pointer shadow-lg"
-            title="Abrir o Editor Visual de Layout do Terminal de Presença"
-          >
-            <Layout className="w-4 h-4 text-orange-500" />
-            <span>EDITAR LAYOUT</span>
-          </button>
+            <button
+              onClick={() => setEditingLayout(true)}
+              className="w-full sm:w-auto justify-center px-3.5 py-3 bg-neutral-900 hover:bg-neutral-800 text-orange-400 border border-orange-500/40 font-extrabold text-xs uppercase tracking-wider rounded-2xl flex items-center gap-2 transition cursor-pointer shadow-lg"
+              title="Abrir o Editor Visual de Layout do Terminal de Presença"
+            >
+              <Layout className="w-4 h-4 text-orange-500 shrink-0" />
+              <span className="truncate">EDITAR LAYOUT</span>
+            </button>
+          </div>
 
           <div className="h-8 w-px bg-neutral-800 hidden sm:block" />
 
-          <button
-            onClick={() => setActiveTab('dashboard')}
-            className={`px-3.5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition cursor-pointer ${
-              activeTab === 'dashboard'
-                ? 'bg-neutral-800 text-orange-400 border border-orange-500/40 shadow-md'
-                : 'bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800'
-            }`}
-          >
-            <BarChart2 className="w-4 h-4" />
-            <span>Dashboard</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('historico')}
-            className={`px-3.5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition cursor-pointer ${
-              activeTab === 'historico'
-                ? 'bg-neutral-800 text-orange-400 border border-orange-500/40 shadow-md'
-                : 'bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800'
-            }`}
-          >
-            <Clock className="w-4 h-4" />
-            <span>Histórico</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('manual')}
-            className={`px-3.5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition cursor-pointer ${
-              activeTab === 'manual'
-                ? 'bg-neutral-800 text-amber-400 border border-amber-500/40 shadow-md'
-                : 'bg-neutral-900 hover:bg-neutral-800 text-amber-400 border border-amber-500/30'
-            }`}
-          >
-            <Plus className="w-4 h-4" />
-            <span>Registrar Manual</span>
-          </button>
-
-          <button
-            onClick={() => setShowSettingsModal(true)}
-            title="Configurações do Terminal"
-            className="p-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-400 hover:text-white rounded-xl transition cursor-pointer"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-
-          {onClose && (
+          <div className="grid grid-cols-3 sm:flex sm:flex-row items-center gap-2 w-full sm:w-auto">
             <button
-              onClick={onClose}
-              className="p-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-400 hover:text-white rounded-xl transition cursor-pointer"
+              onClick={() => setActiveTab('dashboard')}
+              className={`w-full sm:w-auto justify-center px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition cursor-pointer ${
+                activeTab === 'dashboard'
+                  ? 'bg-neutral-800 text-orange-400 border border-orange-500/40 shadow-md'
+                  : 'bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800'
+              }`}
             >
-              <X className="w-4 h-4" />
+              <BarChart2 className="w-4 h-4 shrink-0" />
+              <span className="truncate">Dashboard</span>
             </button>
-          )}
+
+            <button
+              onClick={() => setActiveTab('historico')}
+              className={`w-full sm:w-auto justify-center px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition cursor-pointer ${
+                activeTab === 'historico'
+                  ? 'bg-neutral-800 text-orange-400 border border-orange-500/40 shadow-md'
+                  : 'bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800'
+              }`}
+            >
+              <Clock className="w-4 h-4 shrink-0" />
+              <span className="truncate">Histórico</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('manual')}
+              className={`w-full sm:w-auto justify-center px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition cursor-pointer ${
+                activeTab === 'manual'
+                  ? 'bg-neutral-800 text-amber-400 border border-amber-500/40 shadow-md'
+                  : 'bg-neutral-900 hover:bg-neutral-800 text-amber-400 border border-amber-500/30'
+              }`}
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span className="truncate">Manual</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 justify-end sm:justify-start">
+            <button
+              onClick={() => setShowSettingsModal(true)}
+              title="Configurações do Terminal"
+              className="p-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-400 hover:text-white rounded-xl transition cursor-pointer flex-1 sm:flex-initial flex items-center justify-center"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+
+            {onClose && (
+              <button
+                onClick={onClose}
+                className="p-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-400 hover:text-white rounded-xl transition cursor-pointer flex-1 sm:flex-initial flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -2366,23 +2372,23 @@ export default function RegistroPresencaPane({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 sm:flex sm:flex-row items-center gap-2 w-full md:w-auto">
                 <button
                   onClick={handleExportCsv}
                   disabled={presencas.length === 0}
-                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-2 shadow-lg shadow-emerald-600/20"
+                  className="w-full sm:w-auto justify-center px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-2 shadow-lg shadow-emerald-600/20"
                 >
-                  <Download className="w-4 h-4" />
-                  <span>EXPORTAR CSV</span>
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span className="truncate">EXPORTAR CSV</span>
                 </button>
 
                 <button
                   onClick={() => fetchPresencasFromCloudSql(true)}
                   disabled={isRefreshing}
-                  className="px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition cursor-pointer"
+                  className="w-full sm:w-auto justify-center px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition cursor-pointer"
                 >
-                  <RefreshCw className={`w-4 h-4 text-orange-500 ${isRefreshing ? 'animate-spin' : ''}`} />
-                  <span>ATUALIZAR</span>
+                  <RefreshCw className={`w-4 h-4 text-orange-500 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  <span className="truncate">ATUALIZAR</span>
                 </button>
               </div>
             </div>

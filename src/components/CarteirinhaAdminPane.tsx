@@ -1152,36 +1152,40 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, turmas = [], cu
                 </div>
 
                 {/* ATALHOS RÁPIDOS DE ALINHAMENTO */}
-                <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-neutral-400 border-t border-neutral-850">
+                <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[10px] text-neutral-400 border-t border-neutral-850">
                   <span className="font-extrabold uppercase">Atalhos rápidos de alinhamento:</span>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => setConfig({ ...config, offsetXMarcaDagua: 55, offsetYMarcaDagua: 30, rotacaoMarcaDagua: 0, opacidadeMarcaDagua: 0.06, tamanhoFonteMarcaDagua: 120, fonteMarcaDagua: 'JetBrains Mono' })}
-                      className="bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 px-2.5 py-1 rounded-lg border border-orange-500/30 transition cursor-pointer font-bold"
+                      className="bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 px-2.5 py-1.5 rounded-lg border border-orange-500/30 transition cursor-pointer font-bold text-center truncate"
+                      title="Padrão Oficial (55px, 30px, 0°)"
                     >
-                      Padrão Oficial (55px, 30px, 0°)
+                      Padrão (55px, 30px, 0°)
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfig({ ...config, offsetXMarcaDagua: 0, offsetYMarcaDagua: 0, rotacaoMarcaDagua: -12 })}
-                      className="bg-neutral-950 hover:bg-neutral-800 text-neutral-300 px-2 py-1 rounded-lg border border-neutral-800 transition cursor-pointer font-bold"
+                      className="bg-neutral-950 hover:bg-neutral-800 text-neutral-300 px-2 py-1.5 rounded-lg border border-neutral-800 transition cursor-pointer font-bold text-center truncate"
+                      title="Centro Diagonal (-12°)"
                     >
-                      Centro Diagonal (-12°)
+                      Centro Diag (-12°)
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfig({ ...config, offsetXMarcaDagua: 0, offsetYMarcaDagua: 0, rotacaoMarcaDagua: 0 })}
-                      className="bg-neutral-950 hover:bg-neutral-800 text-neutral-300 px-2 py-1 rounded-lg border border-neutral-800 transition cursor-pointer font-bold"
+                      className="bg-neutral-950 hover:bg-neutral-800 text-neutral-300 px-2 py-1.5 rounded-lg border border-neutral-800 transition cursor-pointer font-bold text-center truncate"
+                      title="Centro (0°)"
                     >
                       Centro (0°)
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfig({ ...config, offsetXMarcaDagua: 0, offsetYMarcaDagua: 0, rotacaoMarcaDagua: -45 })}
-                      className="bg-neutral-950 hover:bg-neutral-800 text-neutral-300 px-2 py-1 rounded-lg border border-neutral-800 transition cursor-pointer font-bold"
+                      className="bg-neutral-950 hover:bg-neutral-800 text-neutral-300 px-2 py-1.5 rounded-lg border border-neutral-800 transition cursor-pointer font-bold text-center truncate"
+                      title="Diagonal Acentuada (-45°)"
                     >
-                      Diagonal Acentuada (-45°)
+                      Diag Forte (-45°)
                     </button>
                   </div>
                 </div>

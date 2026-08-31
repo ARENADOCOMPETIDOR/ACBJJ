@@ -244,33 +244,33 @@ export default function CompetitoresCheckinDashboard({
         </div>
 
         {/* SECTION NAVIGATION BUTTONS */}
-        <div className="flex flex-wrap gap-2 bg-[#1a1a1a] p-1.5 rounded-xl border border-neutral-850 text-xs">
+        <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap gap-2 bg-[#1a1a1a] p-1.5 rounded-xl border border-neutral-850 text-xs w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setSelectedTabSection('visao_geral')}
-            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 ${
+            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center justify-center gap-1.5 text-center ${
               selectedTabSection === 'visao_geral'
                 ? 'bg-orange-500 text-white shadow-sm'
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>Visão Geral</span>
+            <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Visão Geral</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSelectedTabSection('aprovaCoes')}
-            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 ${
+            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center justify-center gap-1.5 text-center ${
               selectedTabSection === 'aprovaCoes'
                 ? 'bg-orange-500 text-white shadow-sm'
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
-            <Clock className="w-3.5 h-3.5" />
-            <span>Aprovações</span>
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Aprovações</span>
             {pendingCheckinsForVisibleStudents.length > 0 && (
-              <span className="px-1.5 py-0.2 bg-amber-400 text-black text-[10px] font-black rounded-full">
+              <span className="px-1.5 py-0.2 bg-amber-400 text-black text-[10px] font-black rounded-full shrink-0">
                 {pendingCheckinsForVisibleStudents.length}
               </span>
             )}
@@ -279,42 +279,42 @@ export default function CompetitoresCheckinDashboard({
           <button
             type="button"
             onClick={() => setSelectedTabSection('ranking')}
-            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 ${
+            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center justify-center gap-1.5 text-center ${
               selectedTabSection === 'ranking'
                 ? 'bg-orange-500 text-white shadow-sm'
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
-            <Trophy className="w-3.5 h-3.5" />
-            <span>Ranking</span>
+            <Trophy className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Ranking</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSelectedTabSection('historico')}
-            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 ${
+            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center justify-center gap-1.5 text-center ${
               selectedTabSection === 'historico'
                 ? 'bg-orange-500 text-white shadow-sm'
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
-            <ListFilter className="w-3.5 h-3.5" />
-            <span>Lista & Histórico</span>
+            <ListFilter className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Lista & Histórico</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSelectedTabSection('justificativas')}
-            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 ${
+            className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer flex items-center justify-center gap-1.5 text-center col-span-2 sm:col-span-1 ${
               selectedTabSection === 'justificativas'
                 ? 'bg-orange-500 text-white shadow-sm'
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
-            <AlertTriangle className="w-3.5 h-3.5" />
-            <span>Justificativas de Ausência</span>
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Justificativas de Ausência</span>
             {justificativasFaltas.filter((j) => j.status === 'pendente').length > 0 && (
-              <span className="px-1.5 py-0.2 bg-amber-400 text-black text-[10px] font-black rounded-full animate-pulse">
+              <span className="px-1.5 py-0.2 bg-amber-400 text-black text-[10px] font-black rounded-full animate-pulse shrink-0">
                 {justificativasFaltas.filter((j) => j.status === 'pendente').length}
               </span>
             )}

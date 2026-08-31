@@ -940,39 +940,37 @@ export default function LoginScreen({
           </div>
         </form>
 
-        <div className="grid grid-cols-2 gap-3 mt-4">
+        <div className="grid grid-cols-2 gap-2.5 mt-4">
           <button
             onClick={() => setShowCadastro(true)}
-            className="flex items-center justify-center gap-2 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-3 rounded-xl text-xs font-semibold transition cursor-pointer"
+            className="flex items-center justify-center gap-1.5 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer text-center"
           >
-            <UserPlus className="w-4 h-4" />
-            Criar Conta
+            <UserPlus className="w-4 h-4 shrink-0" />
+            <span className="truncate">Criar Conta</span>
           </button>
           <button
             onClick={handleOpenExperimental}
-            className="flex items-center justify-center gap-2 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-3 rounded-xl text-xs font-semibold transition cursor-pointer"
+            className="flex items-center justify-center gap-1.5 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer text-center"
           >
-            <Calendar className="w-4 h-4" />
-            Aula Experimental
+            <Calendar className="w-4 h-4 shrink-0" />
+            <span className="truncate">Aula Experimental</span>
+          </button>
+          <button
+            onClick={() => onOpenConfronto?.()}
+            className="flex items-center justify-center gap-1.5 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer active:scale-[0.98] text-center"
+          >
+            <Trophy className="w-4 h-4 shrink-0 text-amber-500" />
+            <span className="truncate">Campeonatos</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDownloadApkModal(true)}
+            className="flex items-center justify-center gap-1.5 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer active:scale-[0.98] text-center"
+          >
+            <Download className="w-4 h-4 shrink-0 text-emerald-500" />
+            <span className="truncate">Baixar APK</span>
           </button>
         </div>
-
-        <button
-          onClick={() => onOpenConfronto?.()}
-          className="w-full mt-3 flex items-center justify-center gap-2 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-4 rounded-xl text-xs font-semibold transition cursor-pointer active:scale-[0.98]"
-        >
-          <Trophy className="w-4 h-4" />
-          CAMPEONATOS / INSCRIÇÕES
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowDownloadApkModal(true)}
-          className="w-full mt-3 flex items-center justify-center gap-2 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-4 rounded-xl text-xs font-semibold transition cursor-pointer active:scale-[0.98]"
-        >
-          <Download className="w-4 h-4" />
-          BAIXAR APK
-        </button>
 
 
 

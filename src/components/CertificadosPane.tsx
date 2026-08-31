@@ -530,13 +530,13 @@ export default function CertificadosPane({
                 <p className="text-xs text-neutral-400 mt-0.5">Documentos contratuais e regulamentos com validade jurídica e aceite obrigatório</p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="grid grid-cols-1 sm:flex sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
                 <button
                   onClick={() => setShowLogoModal(true)}
-                  className="bg-[#1e1e1e] hover:bg-neutral-800 border border-neutral-700 text-neutral-200 font-extrabold text-xs py-2.5 px-4 rounded-xl shadow transition cursor-pointer flex items-center gap-2"
+                  className="bg-[#1e1e1e] hover:bg-neutral-800 border border-neutral-700 text-neutral-200 font-extrabold text-xs py-2.5 px-4 rounded-xl shadow transition cursor-pointer flex items-center justify-center gap-2 w-full sm:w-auto"
                 >
-                  <ImageIcon className="w-4 h-4 text-orange-400" />
-                  Logomarca dos Contratos
+                  <ImageIcon className="w-4 h-4 text-orange-400 shrink-0" />
+                  <span className="truncate">Logomarca dos Contratos</span>
                 </button>
 
                 <button
@@ -564,10 +564,10 @@ export default function CertificadosPane({
                     };
                     setEditingContract(newDoc);
                   }}
-                  className="bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl shadow transition cursor-pointer flex items-center gap-2"
+                  className="bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl shadow transition cursor-pointer flex items-center justify-center gap-2 w-full sm:w-auto"
                 >
-                  <Plus className="w-4 h-4" />
-                  Criar Novo Documento
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Criar Novo Documento</span>
                 </button>
               </div>
             </div>

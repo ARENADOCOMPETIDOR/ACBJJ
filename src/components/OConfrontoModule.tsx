@@ -2666,8 +2666,8 @@ export default function OConfrontoModule({
                               <span className="text-[10px] text-neutral-500 block">Chave: <strong className="text-orange-500 font-mono text-[9px]">{reg.transactionId}</strong> • Camp: {reg.campeonatoTitulo}</span>
                             </div>
 
-                            <div className="flex sm:flex-col items-end gap-2.5 justify-between">
-                              <span className={`text-[9px] font-black uppercase py-1 px-2.5 rounded-lg text-white shadow-md ${
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 w-full">
+                              <span className={`text-[9px] font-black uppercase py-1 px-2.5 rounded-lg text-white shadow-md self-start ${
                                 reg.status === 'Pagamento Confirmado'
                                   ? 'bg-emerald-600'
                                   : reg.status === 'Em Análise'
@@ -2677,59 +2677,59 @@ export default function OConfrontoModule({
                                 {reg.status}
                               </span>
 
-                              <div className="flex flex-wrap gap-2 items-center">
+                              <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 items-center w-full sm:w-auto">
                                 {reg.status === 'Em Análise' && (
                                   <button
                                     onClick={() => handleAdminApprove(reg.id)}
-                                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[9px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer shadow-sm"
+                                    className="w-full sm:w-auto justify-center bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[9px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer shadow-sm text-center"
                                   >
                                     Aprovar Inscrição
                                   </button>
                                 )}
 
                                 {confirmingDeleteId === reg.id ? (
-                                  <div className="bg-neutral-950 border border-neutral-850 p-3 rounded-xl space-y-2 max-w-[240px] text-left animate-fade-in">
+                                  <div className="bg-neutral-950 border border-neutral-850 p-3 rounded-xl space-y-2 w-full sm:max-w-[240px] text-left animate-fade-in">
                                     <p className="text-[9px] text-neutral-300 font-medium leading-normal">
                                       Tem certeza que deseja excluir este inscrito? Esta ação não poderá ser desfeita.
                                     </p>
-                                    <div className="flex gap-2">
+                                    <div className="grid grid-cols-2 gap-2">
                                       <button
                                         onClick={() => {
                                           setConfirmingDeleteId(null);
                                           startDeletionCountdown(reg.id);
                                         }}
-                                        className="bg-red-600 hover:bg-red-500 text-white font-extrabold text-[8px] uppercase py-1 px-2.5 rounded-md transition cursor-pointer"
+                                        className="w-full justify-center bg-red-600 hover:bg-red-500 text-white font-extrabold text-[8px] uppercase py-1 px-2.5 rounded-md transition cursor-pointer text-center"
                                       >
                                         Sim
                                       </button>
                                       <button
                                         onClick={() => setConfirmingDeleteId(null)}
-                                        className="bg-neutral-800 hover:bg-neutral-750 text-neutral-400 hover:text-white font-extrabold text-[8px] uppercase py-1 px-2.5 rounded-md transition cursor-pointer"
+                                        className="w-full justify-center bg-neutral-800 hover:bg-neutral-750 text-neutral-400 hover:text-white font-extrabold text-[8px] uppercase py-1 px-2.5 rounded-md transition cursor-pointer text-center"
                                       >
                                         Não
                                       </button>
                                     </div>
                                   </div>
                                 ) : deletingRegs[reg.id] !== undefined ? (
-                                  <div className="flex gap-1.5 items-center">
+                                  <div className="grid grid-cols-2 sm:flex gap-1.5 items-center w-full sm:w-auto">
                                     {deletingRegs[reg.id] > 0 ? (
                                       <button
                                         disabled
-                                        className="bg-neutral-900 text-neutral-600 font-black text-[9px] uppercase py-1.5 px-3 rounded-lg cursor-not-allowed border border-neutral-850"
+                                        className="w-full sm:w-auto bg-neutral-900 text-neutral-600 font-black text-[9px] uppercase py-1.5 px-3 rounded-lg cursor-not-allowed border border-neutral-850 text-center"
                                       >
                                         Aguarde ({deletingRegs[reg.id]}s)
                                       </button>
                                     ) : (
                                       <button
                                         onClick={() => executeDeletion(reg.id)}
-                                        className="bg-red-700 hover:bg-red-600 text-white font-black text-[9px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer shadow-sm animate-pulse"
+                                        className="w-full sm:w-auto bg-red-700 hover:bg-red-600 text-white font-black text-[9px] uppercase py-1.5 px-3 rounded-lg transition cursor-pointer shadow-sm animate-pulse text-center"
                                       >
                                         Confirmar exclusão
                                       </button>
                                     )}
                                     <button
                                       onClick={() => cancelDeletionCountdown(reg.id)}
-                                      className="bg-neutral-800 hover:bg-neutral-750 text-neutral-400 hover:text-white font-black text-[9px] uppercase py-1.5 px-2 rounded-lg transition cursor-pointer"
+                                      className="w-full sm:w-auto bg-neutral-800 hover:bg-neutral-750 text-neutral-400 hover:text-white font-black text-[9px] uppercase py-1.5 px-2 rounded-lg transition cursor-pointer text-center"
                                     >
                                       Cancelar
                                     </button>
@@ -2737,7 +2737,7 @@ export default function OConfrontoModule({
                                 ) : (
                                   <button
                                     onClick={() => setConfirmingDeleteId(reg.id)}
-                                    className="bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white font-black text-[9px] uppercase py-1.5 px-3 rounded-lg border border-red-500/20 hover:border-red-600 transition cursor-pointer"
+                                    className="w-full sm:w-auto justify-center bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white font-black text-[9px] uppercase py-1.5 px-3 rounded-lg border border-red-500/20 hover:border-red-600 transition cursor-pointer text-center"
                                   >
                                     Excluir Inscrição
                                   </button>

@@ -2263,7 +2263,7 @@ export default function TerminalPresencaStandalone({
                 </div>
 
                 {/* SYSTEM CONTROLS */}
-                <div style={getRenderStyle('header_controls')} className="flex items-center gap-2">
+                <div style={getRenderStyle('header_controls')} className="flex flex-wrap items-center gap-1.5 sm:gap-2 justify-end">
                   {/* Atualizar Agora (Manual & Indicator) */}
                   <button
                     onClick={() => syncTerminalData(true)}

@@ -773,12 +773,12 @@ export default function AlunosPane({
                     })()}
 
                     {/* 4. Action buttons */}
-                    <div className="flex items-center gap-1.5 pt-2 border-t border-neutral-900/60 flex-wrap">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap items-center gap-1.5 pt-2 border-t border-neutral-900/60">
                       {(isAdmin || !isGlobalAdmin) && (
                         <button
                           type="button"
                           onClick={() => handleStartEdit(aluno)}
-                          className="flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg bg-orange-500/15 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/20 cursor-pointer transition whitespace-nowrap"
+                          className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg bg-orange-500/15 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/20 cursor-pointer transition whitespace-nowrap"
                         >
                           <Edit className="w-3 h-3" />
                           Editar
@@ -787,7 +787,7 @@ export default function AlunosPane({
                       <button
                         type="button"
                         onClick={() => onToggleStatus(aluno.id)}
-                        className={`flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg transition whitespace-nowrap cursor-pointer ${
+                        className={`w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg transition whitespace-nowrap cursor-pointer ${
                           aluno.ativo
                             ? 'bg-red-500/15 hover:bg-red-600/20 text-red-400 border border-red-500/10'
                             : 'bg-emerald-500/15 hover:bg-emerald-600/20 text-emerald-400 border border-emerald-500/10'
@@ -817,7 +817,7 @@ export default function AlunosPane({
                           setResetPassword('');
                           setResetType('manual');
                         }}
-                        className="flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg bg-neutral-800 hover:bg-orange-500 text-neutral-300 hover:text-white border border-neutral-700 hover:border-orange-500 cursor-pointer transition whitespace-nowrap"
+                        className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg bg-neutral-800 hover:bg-orange-500 text-neutral-300 hover:text-white border border-neutral-700 hover:border-orange-500 cursor-pointer transition whitespace-nowrap"
                         title="Reset Manual de Senha"
                       >
                         <Key className="w-3 h-3 text-orange-400" />
@@ -830,7 +830,7 @@ export default function AlunosPane({
                           onClick={() => {
                             setDeleteTarget({ id: aluno.id, nome: aluno.nome, tipoEntidade: 'aluno' });
                           }}
-                          className="flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/20 cursor-pointer transition whitespace-nowrap"
+                          className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/20 cursor-pointer transition whitespace-nowrap"
                           title="Excluir Cadastro"
                         >
                           <Trash2 className="w-3 h-3" />
@@ -1000,12 +1000,12 @@ export default function AlunosPane({
                     </div>
 
                     {/* 4. Action buttons */}
-                    <div className="flex items-center gap-1.5 pt-2 border-t border-neutral-900/60 flex-wrap">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap items-center gap-1.5 pt-2 border-t border-neutral-900/60">
                       {isAdmin && (
                         <button
                           type="button"
                           onClick={() => handleStartEditUser(prof)}
-                          className="flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg bg-orange-500/15 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/20 cursor-pointer transition whitespace-nowrap"
+                          className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg bg-orange-500/15 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/20 cursor-pointer transition whitespace-nowrap"
                         >
                           <Edit className="w-3 h-3" />
                           Editar
@@ -1016,7 +1016,7 @@ export default function AlunosPane({
                         <button
                           type="button"
                           onClick={() => onAprovarUsuario(prof.id)}
-                          className={`flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg transition whitespace-nowrap cursor-pointer ${
+                          className={`w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg transition whitespace-nowrap cursor-pointer ${
                             prof.aprovado
                               ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                               : 'bg-amber-500/15 hover:bg-amber-500 text-amber-400 hover:text-white border border-amber-500/20'
@@ -1040,7 +1040,7 @@ export default function AlunosPane({
                           setResetPassword('');
                           setResetType('manual');
                         }}
-                        className="flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg bg-neutral-800 hover:bg-orange-500 text-neutral-300 hover:text-white border border-neutral-700 hover:border-orange-500 cursor-pointer transition whitespace-nowrap"
+                        className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg bg-neutral-800 hover:bg-orange-500 text-neutral-300 hover:text-white border border-neutral-700 hover:border-orange-500 cursor-pointer transition whitespace-nowrap"
                       >
                         <Key className="w-3 h-3 text-orange-400" />
                         Reset Senha
@@ -1052,7 +1052,7 @@ export default function AlunosPane({
                           onClick={() => {
                             setDeleteTarget({ id: prof.id, nome: prof.nome, tipoEntidade: 'usuario' });
                           }}
-                          className="flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/20 cursor-pointer transition whitespace-nowrap"
+                          className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/20 cursor-pointer transition whitespace-nowrap"
                         >
                           <Trash2 className="w-3 h-3" />
                           Excluir
@@ -1217,12 +1217,12 @@ export default function AlunosPane({
                     </div>
 
                     {/* 4. Action buttons */}
-                    <div className="flex items-center gap-1.5 pt-2 border-t border-neutral-900/60 flex-wrap">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap items-center gap-1.5 pt-2 border-t border-neutral-900/60">
                       {isAdmin && (
                         <button
                           type="button"
                           onClick={() => handleStartEditUser(instr)}
-                          className="flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg bg-orange-500/15 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/20 cursor-pointer transition whitespace-nowrap"
+                          className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg bg-orange-500/15 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/20 cursor-pointer transition whitespace-nowrap"
                         >
                           <Edit className="w-3 h-3" />
                           Editar
@@ -1233,7 +1233,7 @@ export default function AlunosPane({
                         <button
                           type="button"
                           onClick={() => onAprovarUsuario(instr.id)}
-                          className={`flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg transition whitespace-nowrap cursor-pointer ${
+                          className={`w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg transition whitespace-nowrap cursor-pointer ${
                             instr.aprovado
                               ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                               : 'bg-amber-500/15 hover:bg-amber-500 text-amber-400 hover:text-white border border-amber-500/20'
@@ -1257,7 +1257,7 @@ export default function AlunosPane({
                           setResetPassword('');
                           setResetType('manual');
                         }}
-                        className="flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg bg-neutral-800 hover:bg-orange-500 text-neutral-300 hover:text-white border border-neutral-700 hover:border-orange-500 cursor-pointer transition whitespace-nowrap"
+                        className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg bg-neutral-800 hover:bg-orange-500 text-neutral-300 hover:text-white border border-neutral-700 hover:border-orange-500 cursor-pointer transition whitespace-nowrap"
                       >
                         <Key className="w-3 h-3 text-orange-400" />
                         Reset Senha
@@ -1269,7 +1269,7 @@ export default function AlunosPane({
                           onClick={() => {
                             setDeleteTarget({ id: instr.id, nome: instr.nome, tipoEntidade: 'usuario' });
                           }}
-                          className="flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-1.5 px-2 rounded-lg bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/20 cursor-pointer transition whitespace-nowrap"
+                          className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1 font-bold text-[10px] py-2 sm:py-1.5 px-2 rounded-lg bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/20 cursor-pointer transition whitespace-nowrap"
                         >
                           <Trash2 className="w-3 h-3" />
                           Excluir
