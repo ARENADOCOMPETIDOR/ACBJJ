@@ -3,7 +3,7 @@ import { pgTable, serial, text, integer, boolean, timestamp, jsonb, real } from 
 // 1. USUÁRIOS
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
-  uid: text('uid'),
+  uid: text('uid').unique(),
   cpf: text('cpf'),
   email: text('email'),
   name: text('name'),
@@ -19,7 +19,7 @@ export const users = pgTable('users', {
 // 2. ALUNOS
 export const alunos = pgTable('alunos', {
   id: text('id').primaryKey(),
-  userId: text('user_id'),
+  userId: text('user_id').references(() => users.uid, { onDelete: 'cascade' }),
   nome: text('nome').notNull(),
   cpf: text('cpf'),
   rg: text('rg'),
@@ -40,7 +40,7 @@ export const alunos = pgTable('alunos', {
 // 3. PROFESSORES
 export const professores = pgTable('professores', {
   id: text('id').primaryKey(),
-  userId: text('user_id'),
+  userId: text('user_id').references(() => users.uid, { onDelete: 'cascade' }),
   nome: text('nome').notNull(),
   email: text('email'),
   telefone: text('telefone'),
@@ -71,7 +71,7 @@ export const turmas = pgTable('turmas', {
 // 4b. USUÁRIOS × TURMAS (RELAÇÃO N:N / 1:N MULTI-TURMA)
 export const usuarioTurmas = pgTable('usuario_turmas', {
   id: serial('id').primaryKey(),
-  usuarioId: text('usuario_id').notNull(),
+  usuarioId: text('usuario_id').references(() => users.uid, { onDelete: 'cascade' }).notNull(),
   turmaId: text('turma_id').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
 });
@@ -108,7 +108,7 @@ export const aulasExperimentais = pgTable('aulas_experimentais', {
 export const checkins = pgTable('checkins', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull(),
-  alunoId: text('aluno_id'),
+  alunoId: text('aluno_id').references(() => alunos.id, { onDelete: 'cascade' }),
   turmaId: text('turma_id'),
   professorId: text('professor_id'),
   dataHora: text('data_hora').notNull(),
@@ -122,7 +122,7 @@ export const checkins = pgTable('checkins', {
 // 8. JUSTIFICATIVAS DE FALTAS
 export const justificativasFaltas = pgTable('justificativas_faltas', {
   id: text('id').primaryKey(),
-  alunoId: text('aluno_id'),
+  alunoId: text('aluno_id').references(() => alunos.id, { onDelete: 'cascade' }),
   dataFalta: text('data_falta'),
   motivo: text('motivo'),
   status: text('status').default('pendente'),
@@ -153,7 +153,7 @@ export const carteirinhas = pgTable('carteirinhas', {
   authCode: text('auth_code').notNull().unique(),
   entityType: text('entity_type').default('user'),
   entityId: text('entity_id'),
-  userId: text('user_id').notNull(),
+  userId: text('user_id').references(() => users.uid, { onDelete: 'cascade' }).notNull(),
   userNome: text('user_nome').notNull(),
   userTipo: text('user_tipo'),
   fotoPerfil: text('foto_perfil'),
@@ -235,7 +235,7 @@ export const userDigitalDocuments = pgTable('user_digital_documents', {
 
 export const studentDocuments = pgTable('student_documents', {
   id: text('id').primaryKey(),
-  alunoId: text('aluno_id'),
+  alunoId: text('aluno_id').references(() => alunos.id, { onDelete: 'cascade' }),
   alunoNome: text('aluno_nome'),
   alunoCpf: text('aluno_cpf'),
   titulo: text('titulo'),
@@ -431,7 +431,7 @@ export const systemConfigs = pgTable('system_configs', {
 // 25. GOOGLE INTEGRATIONS (calendar_events, contacts)
 export const calendarEvents = pgTable('calendar_events', {
   id: serial('id').primaryKey(),
-  userId: text('user_id').references(() => users.uid).notNull(),
+  userId: text('user_id').references(() => users.uid, { onDelete: 'cascade' }).notNull(),
   googleEventId: text('google_event_id').unique(),
   title: text('title').notNull(),
   description: text('description'),
@@ -443,7 +443,7 @@ export const calendarEvents = pgTable('calendar_events', {
 
 export const contacts = pgTable('contacts', {
   id: serial('id').primaryKey(),
-  userId: text('user_id').references(() => users.uid).notNull(),
+  userId: text('user_id').references(() => users.uid, { onDelete: 'cascade' }).notNull(),
   googleContactId: text('google_contact_id').unique(),
   fullName: text('full_name').notNull(),
   email: text('email'),
@@ -528,7 +528,7 @@ export const presencas = pgTable('presencas', {
   id: text('id').primaryKey(),
   userId: text('user_id'),
   uid: text('uid'),
-  alunoId: text('aluno_id'),
+  alunoId: text('aluno_id').references(() => alunos.id, { onDelete: 'cascade' }),
   nome: text('nome').notNull(),
   tipo: text('tipo').notNull(),
   cpf: text('cpf'),

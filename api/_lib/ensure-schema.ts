@@ -629,6 +629,88 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS instrutor_id TEXT;`,
     `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS instrutor_nome TEXT;`,
 
+    `DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_uid_unique') THEN
+        BEGIN
+          ALTER TABLE users ADD CONSTRAINT users_uid_unique UNIQUE (uid);
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'alunos_user_id_users_uid_fk') THEN
+        BEGIN
+          ALTER TABLE alunos ADD CONSTRAINT alunos_user_id_users_uid_fk FOREIGN KEY (user_id) REFERENCES users(uid) ON DELETE CASCADE;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'professores_user_id_users_uid_fk') THEN
+        BEGIN
+          ALTER TABLE professores ADD CONSTRAINT professores_user_id_users_uid_fk FOREIGN KEY (user_id) REFERENCES users(uid) ON DELETE CASCADE;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'usuario_turmas_usuario_id_users_uid_fk') THEN
+        BEGIN
+          ALTER TABLE usuario_turmas ADD CONSTRAINT usuario_turmas_usuario_id_users_uid_fk FOREIGN KEY (usuario_id) REFERENCES users(uid) ON DELETE CASCADE;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'carteirinhas_user_id_users_uid_fk') THEN
+        BEGIN
+          ALTER TABLE carteirinhas ADD CONSTRAINT carteirinhas_user_id_users_uid_fk FOREIGN KEY (user_id) REFERENCES users(uid) ON DELETE CASCADE;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'checkins_aluno_id_alunos_id_fk') THEN
+        BEGIN
+          ALTER TABLE checkins ADD CONSTRAINT checkins_aluno_id_alunos_id_fk FOREIGN KEY (aluno_id) REFERENCES alunos(id) ON DELETE CASCADE;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'presencas_aluno_id_alunos_id_fk') THEN
+        BEGIN
+          ALTER TABLE presencas ADD CONSTRAINT presencas_aluno_id_alunos_id_fk FOREIGN KEY (aluno_id) REFERENCES alunos(id) ON DELETE CASCADE;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'justificativas_faltas_aluno_id_alunos_id_fk') THEN
+        BEGIN
+          ALTER TABLE justificativas_faltas ADD CONSTRAINT justificativas_faltas_aluno_id_alunos_id_fk FOREIGN KEY (aluno_id) REFERENCES alunos(id) ON DELETE CASCADE;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'student_documents_aluno_id_alunos_id_fk') THEN
+        BEGIN
+          ALTER TABLE student_documents ADD CONSTRAINT student_documents_aluno_id_alunos_id_fk FOREIGN KEY (aluno_id) REFERENCES alunos(id) ON DELETE CASCADE;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'calendar_events_user_id_users_uid_fk') THEN
+        ALTER TABLE calendar_events DROP CONSTRAINT calendar_events_user_id_users_uid_fk;
+      END IF;
+      BEGIN
+        ALTER TABLE calendar_events ADD CONSTRAINT calendar_events_user_id_users_uid_fk FOREIGN KEY (user_id) REFERENCES users(uid) ON DELETE CASCADE;
+      EXCEPTION WHEN OTHERS THEN NULL;
+      END;
+
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'contacts_user_id_users_uid_fk') THEN
+        ALTER TABLE contacts DROP CONSTRAINT contacts_user_id_users_uid_fk;
+      END IF;
+      BEGIN
+        ALTER TABLE contacts ADD CONSTRAINT contacts_user_id_users_uid_fk FOREIGN KEY (user_id) REFERENCES users(uid) ON DELETE CASCADE;
+      EXCEPTION WHEN OTHERS THEN NULL;
+      END;
+    END $$;`,
+
     `CREATE OR REPLACE FUNCTION protect_master_admin_users_trigger()
     RETURNS TRIGGER AS $$
     BEGIN

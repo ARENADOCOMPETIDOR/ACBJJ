@@ -20,6 +20,7 @@ import { eq, or, and, like, sql, ne, inArray } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
 import { INITIAL_REWARDS } from './initial-data.js';
 import { validatePersonName, validateCPF } from './input-validation.js';
+import { runContaminatedStudentsScan } from './contaminated-students-service.js';
 
 const router = Router();
 
@@ -1497,34 +1498,94 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             .catch(() => []);
 
           const existingStudent = existingStudentRows[0];
-          const prevRawStudent = existingStudent?.rawStudent || {};
+          
+          // Lifecyle check: Se a ficha encontrada pertencer a um userId diferente, é uma conta/ciclo de vida diferente
+          const isDifferentLifecycle = Boolean(
+            existingStudent &&
+            existingStudent.userId &&
+            studentUserId &&
+            String(existingStudent.userId).trim() !== String(studentUserId).trim()
+          );
 
-          const fullStudentObj = {
-            ...prevRawStudent,
-            id: existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`),
-            usuarioId: studentNumericId || user.id || null,
-            userId: studentUserId,
-            nome: user.nome || user.name || prevRawStudent.nome || 'Aluno Arena',
-            cpf: cleanCpf || user.cpf || prevRawStudent.cpf || null,
-            email: user.email || prevRawStudent.email || null,
-            whatsapp: user.whatsapp || user.telefone || prevRawStudent.whatsapp || null,
-            telefone: user.whatsapp || user.telefone || prevRawStudent.telefone || null,
-            faixa: user.faixa || prevRawStudent.faixa || 'Branca',
-            graduacao: user.faixa || prevRawStudent.graduacao || prevRawStudent.faixa || 'Branca',
-            turma: userTurmaNames.length > 0 ? userTurmaNames.join(', ') : (user.turma !== undefined ? user.turma : (prevRawStudent.turma || '')),
-            turmaId: userTurmaIds.length > 0 ? userTurmaIds[0] : (user.turmaId !== undefined ? (user.turmaId ? String(user.turmaId) : '') : (prevRawStudent.turmaId || '')),
-            turmaIds: userTurmaIds,
-            turmas: userTurmaNames,
-            dataInicioTreino: user.dataInicioTreino || prevRawStudent.dataInicioTreino || user.dataCadastro || prevRawStudent.dataCadastro || new Date().toISOString().split('T')[0],
-            dataCadastro: user.dataCadastro || prevRawStudent.dataCadastro || new Date().toISOString().split('T')[0],
-            professorResponsavelId: user.professorResponsavelId !== undefined ? user.professorResponsavelId : prevRawStudent.professorResponsavelId,
-            professorResponsavelNome: user.professorResponsavelNome || prevRawStudent.professorResponsavelNome || '',
-            contatoEmergenciaNome: user.contatoEmergenciaNome || prevRawStudent.contatoEmergenciaNome || '',
-            contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || prevRawStudent.contatoEmergenciaTelefone || '',
-            ativo: user.aprovado === true || user.status === 'ativo' || prevRawStudent.ativo === true,
-            status: (user.aprovado === true || user.status === 'ativo') ? 'ativo' : 'pendente',
-            tipo: 'aluno',
-          };
+          if (isDifferentLifecycle) {
+            try {
+              await db.insert(schema.auditLogs).values({
+                id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+                userId: studentUserId || null,
+                acao: 'STUDENT_LIFECYCLE_RESET',
+                detalhe: 'Ficha de aluno anterior descartada por pertencer a userId de ciclo de vida anterior (reaproveitamento de CPF/email)',
+                rawLog: {
+                  previousUserId: existingStudent.userId,
+                  newUserId: studentUserId,
+                  studentId: existingStudent.id,
+                  cpf: cleanCpf || user.cpf || null,
+                  email: user.email || null,
+                } as any,
+                createdAt: new Date(),
+              });
+            } catch (auditErr) {
+              console.warn('[AuditLog Warning]:', auditErr);
+            }
+          }
+
+          const prevRawStudent = isDifferentLifecycle ? {} : (existingStudent?.rawStudent || {});
+          const todayIso = new Date().toISOString().split('T')[0];
+          const userCreationDateIso = resultUser?.createdAt ? new Date(resultUser.createdAt).toISOString().split('T')[0] : todayIso;
+
+          const fullStudentObj = isDifferentLifecycle
+            ? {
+                id: existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`),
+                usuarioId: studentNumericId || user.id || null,
+                userId: studentUserId,
+                nome: user.nome || user.name || 'Aluno Arena',
+                cpf: cleanCpf || user.cpf || null,
+                email: user.email || null,
+                whatsapp: user.whatsapp || user.telefone || null,
+                telefone: user.whatsapp || user.telefone || null,
+                faixa: user.faixa || 'Branca',
+                graduacao: user.faixa || user.graduacao || 'Branca',
+                turma: userTurmaNames.length > 0 ? userTurmaNames.join(', ') : (user.turma || ''),
+                turmaId: userTurmaIds.length > 0 ? userTurmaIds[0] : (user.turmaId ? String(user.turmaId) : ''),
+                turmaIds: userTurmaIds,
+                turmas: userTurmaNames,
+                dataInicioTreino: user.dataInicioTreino || user.dataCadastro || userCreationDateIso || todayIso,
+                dataCadastro: user.dataCadastro || userCreationDateIso || todayIso,
+                dataAprovacao: user.dataAprovacao || (user.aprovado === true || user.status === 'ativo' ? todayIso : undefined),
+                professorResponsavelId: user.professorResponsavelId !== undefined ? user.professorResponsavelId : null,
+                professorResponsavelNome: user.professorResponsavelNome || '',
+                contatoEmergenciaNome: user.contatoEmergenciaNome || '',
+                contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || '',
+                fotoPerfil: user.fotoPerfil || user.foto || null,
+                ativo: user.aprovado === true || user.status === 'ativo',
+                status: (user.aprovado === true || user.status === 'ativo') ? 'ativo' : 'pendente',
+                tipo: 'aluno',
+              }
+            : {
+                ...prevRawStudent,
+                id: existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`),
+                usuarioId: studentNumericId || user.id || null,
+                userId: studentUserId,
+                nome: user.nome || user.name || prevRawStudent.nome || 'Aluno Arena',
+                cpf: cleanCpf || user.cpf || prevRawStudent.cpf || null,
+                email: user.email || prevRawStudent.email || null,
+                whatsapp: user.whatsapp || user.telefone || prevRawStudent.whatsapp || null,
+                telefone: user.whatsapp || user.telefone || prevRawStudent.telefone || null,
+                faixa: user.faixa || prevRawStudent.faixa || 'Branca',
+                graduacao: user.faixa || prevRawStudent.graduacao || prevRawStudent.faixa || 'Branca',
+                turma: userTurmaNames.length > 0 ? userTurmaNames.join(', ') : (user.turma !== undefined ? user.turma : (prevRawStudent.turma || '')),
+                turmaId: userTurmaIds.length > 0 ? userTurmaIds[0] : (user.turmaId !== undefined ? (user.turmaId ? String(user.turmaId) : '') : (prevRawStudent.turmaId || '')),
+                turmaIds: userTurmaIds,
+                turmas: userTurmaNames,
+                dataInicioTreino: user.dataInicioTreino || prevRawStudent.dataInicioTreino || user.dataCadastro || prevRawStudent.dataCadastro || todayIso,
+                dataCadastro: user.dataCadastro || prevRawStudent.dataCadastro || todayIso,
+                professorResponsavelId: user.professorResponsavelId !== undefined ? user.professorResponsavelId : prevRawStudent.professorResponsavelId,
+                professorResponsavelNome: user.professorResponsavelNome || prevRawStudent.professorResponsavelNome || '',
+                contatoEmergenciaNome: user.contatoEmergenciaNome || prevRawStudent.contatoEmergenciaNome || '',
+                contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || prevRawStudent.contatoEmergenciaTelefone || '',
+                ativo: user.aprovado === true || user.status === 'ativo' || prevRawStudent.ativo === true,
+                status: (user.aprovado === true || user.status === 'ativo') ? 'ativo' : 'pendente',
+                tipo: 'aluno',
+              };
 
           const studentDbId = String(existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`));
 
@@ -1581,8 +1642,105 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             userTurmaIds,
             userTurmaNames
           );
+        } else if (user.tipo === 'professor' || user.tipo === 'instrutor') {
+          // Sincronização automática para Professores e Instrutores com isolamento de ciclo de vida
+          const profId = String(existingUserRecord?.id || `prof-${targetUid}`);
+          const existingProfRows = await db.select()
+            .from(schema.professores)
+            .where(
+              or(
+                eq(schema.professores.userId, targetUid),
+                eq(schema.professores.id, profId),
+                user.email && !user.email.endsWith('@arena.com') ? eq(schema.professores.email, user.email.toLowerCase().trim()) : undefined
+              )
+            )
+            .catch(() => []);
+
+          const existingProf = existingProfRows[0];
+          const isDifferentProfLifecycle = Boolean(
+            existingProf &&
+            existingProf.userId &&
+            targetUid &&
+            String(existingProf.userId).trim() !== String(targetUid).trim()
+          );
+
+          if (isDifferentProfLifecycle) {
+            try {
+              await db.insert(schema.auditLogs).values({
+                id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+                userId: targetUid || null,
+                acao: 'PROFESSOR_LIFECYCLE_RESET',
+                detalhe: 'Ficha de professor/instrutor anterior descartada por pertencer a userId de ciclo de vida anterior (reaproveitamento de CPF/email)',
+                rawLog: {
+                  previousUserId: existingProf.userId,
+                  newUserId: targetUid,
+                  professorId: existingProf.id,
+                  email: user.email || null,
+                } as any,
+                createdAt: new Date(),
+              });
+            } catch (auditErr) {
+              console.warn('[AuditLog Warning]:', auditErr);
+            }
+          }
+
+          const rawProf = isDifferentProfLifecycle ? {
+            id: existingProf?.id || profId,
+            userId: targetUid,
+            nome: user.nome || user.name || 'Professor Arena',
+            email: user.email || null,
+            telefone: user.whatsapp || user.telefone || null,
+            faixa: user.faixa || 'Preta',
+            grau: typeof user.grau === 'number' ? user.grau : 0,
+            bio: user.bio || '',
+            fotoPerfil: user.fotoPerfil || user.foto || null,
+            status: userStatus,
+            tipo: user.tipo,
+          } : {
+            ...(existingProf?.rawProfessor || {}),
+            id: existingProf?.id || profId,
+            userId: targetUid,
+            nome: user.nome || user.name || existingProf?.nome || 'Professor Arena',
+            email: user.email || existingProf?.email || null,
+            telefone: user.whatsapp || user.telefone || existingProf?.telefone || null,
+            faixa: user.faixa || existingProf?.faixa || 'Preta',
+            grau: typeof user.grau === 'number' ? user.grau : (existingProf?.grau || 0),
+            bio: user.bio || (existingProf as any)?.bio || '',
+            fotoPerfil: user.fotoPerfil || user.foto || existingProf?.fotoPerfil || null,
+            status: userStatus,
+            tipo: user.tipo,
+          };
+
+          await db.insert(schema.professores)
+            .values({
+              id: existingProf?.id || profId,
+              userId: targetUid,
+              nome: rawProf.nome,
+              email: rawProf.email,
+              telefone: rawProf.telefone,
+              faixa: rawProf.faixa,
+              grau: rawProf.grau,
+              bio: rawProf.bio,
+              fotoPerfil: rawProf.fotoPerfil,
+              rawProfessor: rawProf,
+            })
+            .onConflictDoUpdate({
+              target: schema.professores.id,
+              set: {
+                userId: targetUid,
+                nome: rawProf.nome,
+                email: rawProf.email,
+                telefone: rawProf.telefone,
+                faixa: rawProf.faixa,
+                grau: rawProf.grau,
+                bio: rawProf.bio,
+                fotoPerfil: rawProf.fotoPerfil,
+                rawProfessor: rawProf,
+              }
+            })
+            .catch((err) => console.warn('[Professors Sync Warning]:', err));
         } else {
-          // Se perfil alterado para outro (ex: instrutor, professor, admin), atualizar tipo na ficha para consistência
+          // Se perfil alterado para outro (ex: admin puro), atualizar tipo na ficha para consistência
           const existingStudentRows = await db.select()
             .from(schema.alunos)
             .where(
@@ -2096,8 +2254,17 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
         if (studentLookupConds.length > 0) {
           const existingAlunos = await db.select().from(schema.alunos).where(or(...studentLookupConds));
           if (existingAlunos.length > 0 && existingAlunos[0]?.rawStudent) {
-            const raw = existingAlunos[0].rawStudent;
-            existingRawStudent = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            const foundRec = existingAlunos[0];
+            const incomingUid = a.userId || a.uid || authenticatedUser?.uid;
+            const isDiff = Boolean(
+              foundRec.userId &&
+              incomingUid &&
+              String(foundRec.userId).trim() !== String(incomingUid).trim()
+            );
+            if (!isDiff) {
+              const raw = foundRec.rawStudent;
+              existingRawStudent = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            }
           }
         }
       } catch (lookupErr) {
@@ -2739,10 +2906,61 @@ router.post('/professors/save', async (req: Request, res: Response) => {
     }
 
     const id = String(p.id);
+    const targetUserId = p.userId ? String(p.userId) : id;
+
+    // Verificar se já existe professor com id ou email
+    const existingProfRows = await db.select()
+      .from(schema.professores)
+      .where(
+        or(
+          eq(schema.professores.id, id),
+          eq(schema.professores.userId, targetUserId),
+          p.email ? eq(schema.professores.email, String(p.email).toLowerCase().trim()) : undefined
+        )
+      )
+      .catch(() => []);
+
+    const existingProf = existingProfRows[0];
+    const isDifferentLifecycle = Boolean(
+      existingProf &&
+      existingProf.userId &&
+      targetUserId &&
+      String(existingProf.userId).trim() !== String(targetUserId).trim()
+    );
+
+    if (isDifferentLifecycle) {
+      try {
+        await db.insert(schema.auditLogs).values({
+          id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          userId: targetUserId,
+          acao: 'PROFESSOR_LIFECYCLE_RESET',
+          detalhe: 'Ficha de professor descartada por pertencer a userId de ciclo de vida anterior',
+          rawLog: {
+            previousUserId: existingProf.userId,
+            newUserId: targetUserId,
+            professorId: existingProf.id,
+            email: p.email || null,
+          } as any,
+          createdAt: new Date(),
+        });
+      } catch (auditErr) {
+        console.warn('[AuditLog Warning]:', auditErr);
+      }
+    }
+
+    const rawProfessor = isDifferentLifecycle ? {
+      ...p,
+      fotoPerfil: p.fotoPerfil || p.foto || null,
+      bio: p.bio || '',
+    } : {
+      ...(existingProf?.rawProfessor || {}),
+      ...p,
+    };
+
     const result = await db.insert(schema.professores)
       .values({
-        id,
-        userId: p.userId ? String(p.userId) : id,
+        id: existingProf?.id || id,
+        userId: targetUserId,
         nome: p.nome || 'Professor Arena',
         email: p.email || null,
         telefone: p.telefone || null,
@@ -2750,12 +2968,12 @@ router.post('/professors/save', async (req: Request, res: Response) => {
         grau: typeof p.grau === 'number' ? p.grau : 0,
         bio: p.bio || null,
         fotoPerfil: p.fotoPerfil || p.foto || null,
-        rawProfessor: p,
+        rawProfessor: rawProfessor,
       })
       .onConflictDoUpdate({
         target: schema.professores.id,
         set: {
-          userId: p.userId ? String(p.userId) : id,
+          userId: targetUserId,
           nome: p.nome || 'Professor Arena',
           email: p.email || null,
           telefone: p.telefone || null,
@@ -2763,7 +2981,7 @@ router.post('/professors/save', async (req: Request, res: Response) => {
           grau: typeof p.grau === 'number' ? p.grau : 0,
           bio: p.bio || null,
           fotoPerfil: p.fotoPerfil || p.foto || null,
-          rawProfessor: p,
+          rawProfessor: rawProfessor,
         }
       })
       .returning();
@@ -11061,6 +11279,27 @@ router.post('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
 
 router.post('/gamificacao/goals/save', handleSaveGoal);
 router.post('/gamificacao/goals/complete', handleCompleteGoal);
+
+// --- 7. CONTAMINATED STUDENTS SCAN & CLEANUP AUDIT ---
+router.get('/audit/contaminated-students-scan', requireStrictAdmin, async (req: Request, res: Response) => {
+  try {
+    const report = await runContaminatedStudentsScan('DRY_RUN');
+    return res.json({ success: true, report });
+  } catch (err: any) {
+    console.error('[Contaminated Students Scan Error]:', err);
+    return res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
+router.post('/audit/contaminated-students-cleanup', requireStrictAdmin, async (req: Request, res: Response) => {
+  try {
+    const report = await runContaminatedStudentsScan('EXECUTE');
+    return res.json({ success: true, report });
+  } catch (err: any) {
+    console.error('[Contaminated Students Cleanup Error]:', err);
+    return res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
 
 export default router;
 export { router as dbRoutesRouter };
