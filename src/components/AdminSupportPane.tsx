@@ -138,6 +138,45 @@ export default function AdminSupportPane({ notificacoes, onUpdateNotificacoes, o
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [auditFilter, setAuditFilter] = useState<string>('todos');
 
+  // Diagnostic Orphan & Integrity Scan State (Etapa 1)
+  const [orphanScanLoading, setOrphanScanLoading] = useState<boolean>(false);
+  const [orphanScanReport, setOrphanScanReport] = useState<any | null>(null);
+  const [selectedTableDetails, setSelectedTableDetails] = useState<string | null>(null);
+  const [orphanScanError, setOrphanScanError] = useState<string | null>(null);
+  const [copySuccessNotice, setCopySuccessNotice] = useState<boolean>(false);
+
+  const handleRunOrphanScan = async () => {
+    setOrphanScanLoading(true);
+    setOrphanScanError(null);
+    try {
+      const res = await fetch('/api/cloudsql/audit/orphans-scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!res.ok) {
+        throw new Error(`Servidor respondeu com código de erro HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      if (data.success && data.report) {
+        setOrphanScanReport(data.report);
+      } else {
+        throw new Error(data.error || 'Falha ao processar relatório de integridade');
+      }
+    } catch (err: any) {
+      console.error('Erro na varredura de órfãos:', err);
+      setOrphanScanError(err?.message || 'Falha de comunicação com o endpoint de diagnóstico');
+    } finally {
+      setOrphanScanLoading(false);
+    }
+  };
+
+  const handleCopyReportJson = () => {
+    if (!orphanScanReport) return;
+    navigator.clipboard.writeText(JSON.stringify(orphanScanReport, null, 2));
+    setCopySuccessNotice(true);
+    setTimeout(() => setCopySuccessNotice(false), 3000);
+  };
+
   // Incidents State
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
   const [showIncidentForm, setShowIncidentForm] = useState<boolean>(false);
@@ -2265,6 +2304,227 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
       {/* TAB 5: AUDITORIA ADMINISTRATIVA & LOGS */}
       {activeTab === 'auditoria' && (
         <div className="space-y-6 animate-fade-in">
+          {/* VARREDURA DE INTEGRIDADE & REGISTROS ÓRFÃOS (ETAPA 1) */}
+          <div className="bg-[#181818] p-6 rounded-2xl border border-neutral-850 space-y-5">
+            <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="bg-orange-500/10 text-orange-400 border border-orange-500/30 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider">
+                    DIAGNÓSTICO PREVENTIVO (ETAPA 1)
+                  </span>
+                  {orphanScanReport && (
+                    <span
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${
+                        orphanScanReport.summary?.status === 'CLEAN'
+                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                          : orphanScanReport.summary?.status === 'WARNING'
+                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                          : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                      }`}
+                    >
+                      {orphanScanReport.summary?.status === 'CLEAN'
+                        ? 'BANCO 100% ÍNTEGRO'
+                        : orphanScanReport.summary?.status === 'WARNING'
+                        ? 'AVISOS ENCONTRADOS'
+                        : 'INCONSISTÊNCIAS DETECTADAS'}
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
+                  <ShieldAlert className="w-5 h-5 text-orange-500" />
+                  Varredura de Integridade & Registros Órfãos (Cloud SQL)
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  Audita todas as 10 tabelas relacionais em busca de registros sem vínculos de usuários, CPFs inválidos/zerados e dados corrompidos (somente leitura / sem deleções automáticas).
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                <button
+                  onClick={handleRunOrphanScan}
+                  disabled={orphanScanLoading}
+                  className="px-5 py-3 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white text-xs font-black uppercase tracking-wider transition shadow-lg shadow-orange-500/20 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer w-full sm:w-auto"
+                >
+                  <RefreshCw className={`w-4 h-4 ${orphanScanLoading ? 'animate-spin' : ''}`} />
+                  <span>{orphanScanLoading ? 'Executando Varredura...' : 'Rodar Varredura Completa'}</span>
+                </button>
+
+                {orphanScanReport && (
+                  <button
+                    onClick={handleCopyReportJson}
+                    className="px-4 py-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                    title="Copiar JSON bruto do relatório para a área de transferência"
+                  >
+                    <Copy className="w-4 h-4 text-neutral-400" />
+                    <span>{copySuccessNotice ? 'JSON Copiado!' : 'Copiar Relatório'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {orphanScanError && (
+              <div className="bg-rose-500/10 border border-rose-500/30 p-4 rounded-xl text-rose-400 text-xs flex items-center gap-3">
+                <AlertTriangle className="w-5 h-5 shrink-0 text-rose-500" />
+                <div className="space-y-0.5">
+                  <p className="font-bold">Falha ao executar varredura de integridade:</p>
+                  <p className="text-rose-300 text-[11px]">{orphanScanError}</p>
+                </div>
+              </div>
+            )}
+
+            {orphanScanReport && (
+              <div className="space-y-5 animate-fade-in border-t border-neutral-850 pt-5">
+                {/* METRICS ROW */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="bg-[#121212] p-3.5 rounded-xl border border-neutral-800 space-y-1">
+                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Total Analisado</span>
+                    <span className="text-xl font-black text-white font-mono">{orphanScanReport.totalRecordsScanned || 0}</span>
+                    <span className="text-[10px] text-neutral-500 block">em 10 tabelas</span>
+                  </div>
+
+                  <div className="bg-[#121212] p-3.5 rounded-xl border border-neutral-800 space-y-1">
+                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Registros Órfãos</span>
+                    <span className={`text-xl font-black font-mono ${orphanScanReport.summary?.totalOrphans > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {orphanScanReport.summary?.totalOrphans || 0}
+                    </span>
+                    <span className="text-[10px] text-neutral-500 block">sem pai/usuário</span>
+                  </div>
+
+                  <div className="bg-[#121212] p-3.5 rounded-xl border border-neutral-800 space-y-1">
+                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Dados Corrompidos</span>
+                    <span className={`text-xl font-black font-mono ${orphanScanReport.summary?.totalCorrupted > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      {orphanScanReport.summary?.totalCorrupted || 0}
+                    </span>
+                    <span className="text-[10px] text-neutral-500 block">CPFs ou nomes inválidos</span>
+                  </div>
+
+                  <div className="bg-[#121212] p-3.5 rounded-xl border border-neutral-800 space-y-1">
+                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Status Geral</span>
+                    <span
+                      className={`text-sm font-black uppercase tracking-wider ${
+                        orphanScanReport.summary?.status === 'CLEAN'
+                          ? 'text-emerald-400'
+                          : orphanScanReport.summary?.status === 'WARNING'
+                          ? 'text-amber-400'
+                          : 'text-rose-400'
+                      }`}
+                    >
+                      {orphanScanReport.summary?.status === 'CLEAN' ? '100% LIMPO' : 'REQUER ATENÇÃO'}
+                    </span>
+                    <span className="text-[10px] text-neutral-500 block font-mono text-[9px] truncate">
+                      {new Date(orphanScanReport.timestamp).toLocaleTimeString()}
+                    </span>
+                  </div>
+                </div>
+
+                {/* RECOMMENDATIONS BOX */}
+                {orphanScanReport.recommendations && orphanScanReport.recommendations.length > 0 && (
+                  <div className="bg-[#121212] p-4 rounded-xl border border-neutral-800 space-y-2">
+                    <span className="text-[11px] font-black text-orange-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5" /> Recomendações e Parecer Técnico:
+                    </span>
+                    <ul className="space-y-1">
+                      {orphanScanReport.recommendations.map((rec: string, idx: number) => (
+                        <li key={idx} className="text-xs text-neutral-300 flex items-start gap-2">
+                          <span className="text-orange-500 font-bold">•</span>
+                          <span>{rec}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* TABLES BREAKDOWN GRID */}
+                <div className="space-y-2">
+                  <span className="text-[11px] font-black text-neutral-400 uppercase tracking-wider block">
+                    Detalhamento por Tabela:
+                  </span>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {Object.keys(orphanScanReport.tables || {}).map((tableKey) => {
+                      const t = orphanScanReport.tables[tableKey];
+                      const isSelected = selectedTableDetails === tableKey;
+                      const hasIssues = t.issuesCount > 0;
+
+                      return (
+                        <div
+                          key={tableKey}
+                          className={`p-4 rounded-xl border transition cursor-pointer ${
+                            hasIssues
+                              ? 'bg-rose-500/5 border-rose-500/30 hover:border-rose-500/50'
+                              : 'bg-[#121212] border-neutral-800 hover:border-neutral-700'
+                          }`}
+                          onClick={() => setSelectedTableDetails(isSelected ? null : tableKey)}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-xs font-black text-white">{t.tableName}</span>
+                              <span className="text-[10px] font-mono text-neutral-500 bg-neutral-900 px-2 py-0.5 rounded border border-neutral-800">
+                                {t.totalRecords} reg.
+                              </span>
+                            </div>
+
+                            <span
+                              className={`text-[10px] font-black uppercase px-2 py-0.5 rounded border ${
+                                hasIssues
+                                  ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                                  : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                              }`}
+                            >
+                              {hasIssues ? `${t.issuesCount} anomalia(s)` : 'Íntegro'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-4 mt-2 text-[11px] text-neutral-400">
+                            <span>Órfãos: <strong className={t.orphansCount > 0 ? 'text-amber-400' : 'text-neutral-300'}>{t.orphansCount}</strong></span>
+                            <span>Corrompidos: <strong className={t.corruptedCount > 0 ? 'text-rose-400' : 'text-neutral-300'}>{t.corruptedCount}</strong></span>
+                            <span className="text-orange-400 text-[10px] font-bold ml-auto">
+                              {isSelected ? 'Ocultar ▲' : 'Ver Detalhes ▼'}
+                            </span>
+                          </div>
+
+                          {/* EXPANDED ITEMS LIST */}
+                          {isSelected && (
+                            <div className="mt-4 pt-3 border-t border-neutral-800/80 space-y-2">
+                              {t.items.length === 0 ? (
+                                <p className="text-[11px] text-emerald-400 flex items-center gap-1.5">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                                  Nenhum registro órfão ou corrompido encontrado nesta tabela.
+                                </p>
+                              ) : (
+                                t.items.map((item: any, itemIdx: number) => (
+                                  <div
+                                    key={itemIdx}
+                                    className="bg-black/40 p-3 rounded-lg border border-neutral-800 space-y-1 text-xs"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-mono text-orange-400 font-bold text-[11px]">
+                                        ID: {item.identifier || item.id}
+                                      </span>
+                                      <span className="text-[9px] uppercase font-black px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                                        {item.issueType}
+                                      </span>
+                                    </div>
+                                    {item.name && (
+                                      <p className="text-white font-medium text-xs">Nome: <strong>{item.name}</strong></p>
+                                    )}
+                                    <p className="text-neutral-300 text-[11px]">{item.details}</p>
+                                    {item.foreignKeyRef && (
+                                      <p className="text-neutral-500 font-mono text-[10px]">{item.foreignKeyRef}</p>
+                                    )}
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="bg-[#181818] p-5 rounded-2xl border border-neutral-850 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">

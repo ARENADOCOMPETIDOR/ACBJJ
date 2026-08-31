@@ -19,6 +19,7 @@ import * as schema from './schema.js';
 import { eq, or, and, like, sql, ne, inArray } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
 import { INITIAL_REWARDS } from './initial-data.js';
+import { validatePersonName, validateCPF } from './input-validation.js';
 
 const router = Router();
 
@@ -85,8 +86,9 @@ router.post('/migrate', async (req: Request, res: Response) => {
   }
 });
 
-// --- 0.05 RECONCILIATION & SANITATION ENDPOINTS (ETAPA 3) ---
+// --- 0.05 RECONCILIATION & SANITATION ENDPOINTS (ETAPA 3 & ORPHAN SCAN ETAPA 1) ---
 import { runReconciliationAudit } from './reconciliation-service.js';
+import { runOrphanScan } from './orphan-scan-service.js';
 
 router.get('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
   try {
@@ -114,6 +116,20 @@ router.post('/audit/reconcile-execute', async (req: Request, res: Response) => {
     res.status(500).json({ success: false, error: err?.message || String(err) });
   }
 });
+
+// VARREDURA DE INTEGRIDADE & REGISTROS ÓRFÃOS (ETAPA 1 - SOMENTE LEITURA / RELATÓRIO)
+const handleOrphansScan = async (req: Request, res: Response) => {
+  try {
+    const report = await runOrphanScan();
+    res.json({ success: true, report });
+  } catch (err: any) {
+    console.error('[CloudSQL Orphan Scan Error]:', err);
+    res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+};
+
+router.get(['/audit/orphans-scan', '/audit/scan-orphans', '/audit/orfaos-scan'], handleOrphansScan);
+router.post(['/audit/orphans-scan', '/audit/scan-orphans', '/audit/orfaos-scan'], handleOrphansScan);
 
 // --- 0.1 AUTHENTICATION ENDPOINTS (PUBLIC) ---
 router.post('/login', async (req: Request, res: Response) => {
@@ -624,6 +640,12 @@ router.post('/register', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Dados de usuário inválidos' });
     }
 
+    // Name validation (Etapa 3 - rejeitar nomes corrompidos / inválidos)
+    const nameVal = validatePersonName(newUser.nome);
+    if (!nameVal.isValid) {
+      return res.status(400).json({ success: false, error: nameVal.errorMessage, code: nameVal.errorCode });
+    }
+
     // Normalize CPF
     let cleanCpf = newUser.cpf ? String(newUser.cpf).trim() : null;
     const isProvisorioDoc = Boolean(
@@ -634,6 +656,14 @@ router.post('/register', async (req: Request, res: Response) => {
       const digitsOnly = cleanCpf.replace(/\D/g, '');
       if (digitsOnly.length === 11) {
         cleanCpf = digitsOnly;
+      }
+    }
+
+    // CPF validation (Etapa 3 - rejeitar CPFs repetidos / 00000000000 / inválidos)
+    if (cleanCpf) {
+      const cpfVal = validateCPF(cleanCpf, isProvisorioDoc);
+      if (!cpfVal.isValid) {
+        return res.status(400).json({ success: false, error: cpfVal.errorMessage, code: cpfVal.errorCode });
       }
     }
 
@@ -1020,6 +1050,24 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
         error: 'Forbidden: You can only update your own user profile',
         code: 'FORBIDDEN'
       });
+    }
+
+    // Name and CPF Validation (Etapa 3 - rejeitar dados corrompidos / CPFs repetidos / vazios)
+    const candidateName = user.nome || user.name || user.rawUser?.nome || user.rawUser?.name;
+    if (candidateName) {
+      const nameVal = validatePersonName(candidateName);
+      if (!nameVal.isValid) {
+        return res.status(400).json({ success: false, error: nameVal.errorMessage, code: nameVal.errorCode });
+      }
+    }
+
+    const candidateCpf = user.cpf || user.rawUser?.cpf;
+    if (candidateCpf) {
+      const isProvisorio = Boolean(user.isCpfProvisorio || String(candidateCpf).startsWith('INF-') || String(candidateCpf).startsWith('IIP-'));
+      const cpfVal = validateCPF(candidateCpf, isProvisorio);
+      if (!cpfVal.isValid) {
+        return res.status(400).json({ success: false, error: cpfVal.errorMessage, code: cpfVal.errorCode });
+      }
     }
 
     // 1. Look up existing user in DB (TARGET USER resolution - ESTRITAMENTE POR IDENTIFICADOR CANÔNICO)
@@ -1834,8 +1882,40 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
         const justDeleteConds: any[] = [];
         canonicalStudentIds.forEach((sid) => justDeleteConds.push(eq(schema.justificativasFaltas.alunoId, sid)));
         canonicalUserIds.forEach((id) => justDeleteConds.push(eq(schema.justificativasFaltas.alunoId, String(id))));
+        canonicalUserUids.forEach((u) => justDeleteConds.push(eq(schema.justificativasFaltas.alunoId, u)));
         if (justDeleteConds.length > 0) {
           await tx.delete(schema.justificativasFaltas).where(or(...justDeleteConds)).catch(() => {});
+        }
+
+        // 5.1d Vínculos de Turmas (usuario_turmas) & Documentos de Alunos (student_documents)
+        const utConds: any[] = [];
+        canonicalStudentIds.forEach((sid) => utConds.push(eq(schema.usuarioTurmas.usuarioId, sid)));
+        canonicalUserIds.forEach((id) => utConds.push(eq(schema.usuarioTurmas.usuarioId, String(id))));
+        canonicalUserUids.forEach((u) => utConds.push(eq(schema.usuarioTurmas.usuarioId, u)));
+        if (utConds.length > 0) {
+          await tx.delete(schema.usuarioTurmas).where(or(...utConds)).catch(() => {});
+        }
+
+        const docConds: any[] = [];
+        canonicalStudentIds.forEach((sid) => docConds.push(eq(schema.studentDocuments.alunoId, sid)));
+        canonicalUserIds.forEach((id) => docConds.push(eq(schema.studentDocuments.alunoId, String(id))));
+        canonicalUserUids.forEach((u) => docConds.push(eq(schema.studentDocuments.alunoId, u)));
+        if (docConds.length > 0) {
+          await tx.delete(schema.studentDocuments).where(or(...docConds)).catch(() => {});
+        }
+
+        // 5.1e Professores vinculados (se aplicável)
+        const profDeleteConds: any[] = [];
+        canonicalUserIds.forEach((id) => {
+          profDeleteConds.push(eq(schema.professores.userId, String(id)));
+          profDeleteConds.push(eq(schema.professores.id, String(id)));
+        });
+        canonicalUserUids.forEach((u) => {
+          profDeleteConds.push(eq(schema.professores.userId, u));
+          profDeleteConds.push(eq(schema.professores.id, u));
+        });
+        if (profDeleteConds.length > 0) {
+          await tx.delete(schema.professores).where(or(...profDeleteConds)).catch(() => {});
         }
 
         // 5.2 Alunos
@@ -1972,6 +2052,14 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       });
     }
 
+    // Name Validation (Etapa 3 - rejeitar nomes corrompidos / inválidos)
+    if (a.nome) {
+      const nameVal = validatePersonName(a.nome);
+      if (!nameVal.isValid) {
+        return res.status(400).json({ success: false, error: nameVal.errorMessage, code: nameVal.errorCode });
+      }
+    }
+
     // Normalize CPF
     let cleanCpf = a.cpf ? String(a.cpf).trim() : null;
     const isProvisorioDoc = Boolean(
@@ -1982,6 +2070,10 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       const digitsOnly = cleanCpf.replace(/\D/g, '');
       if (digitsOnly.length !== 11) {
         return res.status(400).json({ error: 'CPF deve conter exatamente 11 dígitos numéricos', code: 'INVALID_CPF' });
+      }
+      const cpfVal = validateCPF(digitsOnly, false);
+      if (!cpfVal.isValid) {
+        return res.status(400).json({ success: false, error: cpfVal.errorMessage, code: cpfVal.errorCode });
       }
       cleanCpf = digitsOnly;
     }
@@ -2559,6 +2651,22 @@ const deleteStudentHandler = async (req: AuthRequest, res: Response) => {
           await tx.delete(schema.justificativasFaltas).where(or(...justDeleteConds)).catch(() => {});
         }
 
+        // Delete usuario_turmas
+        const utDeleteConds: any[] = [];
+        studentIds.forEach((sid) => utDeleteConds.push(eq(schema.usuarioTurmas.usuarioId, sid)));
+        studentUserIds.forEach((uid) => utDeleteConds.push(eq(schema.usuarioTurmas.usuarioId, uid)));
+        if (utDeleteConds.length > 0) {
+          await tx.delete(schema.usuarioTurmas).where(or(...utDeleteConds)).catch(() => {});
+        }
+
+        // Delete student_documents
+        const docDeleteConds: any[] = [];
+        studentIds.forEach((sid) => docDeleteConds.push(eq(schema.studentDocuments.alunoId, sid)));
+        studentUserIds.forEach((uid) => docDeleteConds.push(eq(schema.studentDocuments.alunoId, uid)));
+        if (docDeleteConds.length > 0) {
+          await tx.delete(schema.studentDocuments).where(or(...docDeleteConds)).catch(() => {});
+        }
+
         // Delete alunos
         if (studentConds.length > 0) {
           const deletedAlunos = await tx.delete(schema.alunos).where(or(...studentConds)).returning({ id: schema.alunos.id });
@@ -2622,6 +2730,14 @@ router.post('/professors/save', async (req: Request, res: Response) => {
     if (!p || !p.id) {
       return res.status(400).json({ error: 'Professor id is required' });
     }
+
+    if (p.nome) {
+      const nameVal = validatePersonName(p.nome);
+      if (!nameVal.isValid) {
+        return res.status(400).json({ success: false, error: nameVal.errorMessage, code: nameVal.errorCode });
+      }
+    }
+
     const id = String(p.id);
     const result = await db.insert(schema.professores)
       .values({
