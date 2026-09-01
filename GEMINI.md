@@ -1,0 +1,30 @@
+# REGRAS PERMANENTES DO PROJETO ACBJJ (Arena do Competidor)
+
+## 1. SEPARAÇÃO E ISOLAMENTO: ALUNOS x PROFESSORES/INSTRUTORES
+O sistema utiliza uma tabela `checkins` compartilhada (`tipo_checkin = 'aluno' | 'professor' | 'instrutor'`) e DOIS módulos completamente distintos que devem permanecer 100% isolados:
+1. **Presença de ALUNOS/COMPETIDORES**:
+   - Mapeada em `checkinsPendentes`/`checkinsConfirmados`, tabela `alunos`.
+   - Aprovada por `handleAprovarCheckin(alunoId, dataStr)` em `App.tsx`.
+   - Exibida em `CompetitoresCheckinDashboard.tsx`.
+2. **Presença de PROFESSORES/INSTRUTORES**:
+   - Mapeada em `professorCheckins`, tabela `users` com tipo 'professor'/'instrutor'.
+   - Aprovada por `handleAprovarProfessorCheckin(id, adminNome, adminId)` em `App.tsx`.
+   - Exibida em `ProfessoresCheckinPane.tsx`.
+
+## 2. NUNCA CONFIAR APENAS EM CAMPOS DE CHECKIN
+- NUNCA confiar apenas no campo `cargo` ou `tipoCheckin` de um registro de checkin para decidir se alguém é professor/instrutor.
+- SEMPRE cruzar com o tipo real do usuário na tabela `users`.
+- Se o usuário não existir na tabela `users`, ou existir com `tipo = 'aluno'`, o registro deve ser REJEITADO/OCULTADO do painel de professores — nunca aceito por padrão nem gravado como registro fantasma.
+
+## 3. IDENTIFICADORES FORTES EM ROTAS DE SAVE (NUNCA USAR NOME PARA PULAR DUPLICIDADE)
+- Em qualquer rota de `save` (`POST /students/save`, `POST /users/save`, etc.) que faça checagem de duplicidade (CPF, e-mail, UID):
+- NUNCA usar comparação de `nome` para decidir que dois registros são "a mesma pessoa" e pular a checagem de duplicidade.
+- A unicidade deve ser validada estritamente por ID numérico, UID, CPF e E-mail.
+- Tratamento de erro: capturar violações de constraints únicas do PostgreSQL (`23505`) e retornar status 409 com código e mensagem amigável específica em vez de erro 500 genérico.
+
+## 4. TERMINAL FÍSICO (CATRACA/PORTARIA)
+- Em `TerminalPresencaStandalone.tsx`, a detecção de aluno vs professor/instrutor deve cruzar múltiplas fontes (`entityType` do crachá E tipo do usuário no banco).
+- Em caso de ambiguidade ou de usuário não encontrado, REJEITAR o check-in com erro visível na interface (`CADASTRO NÃO LOCALIZADO` / `PERFIL INVÁLIDO`) — nunca "chutar" um tipo por padrão nem gravar registro fantasma.
+
+## 5. SEPARAÇÃO NO MÓDULO PROFESSOR YURI CRUZ
+- O módulo do PROFESSOR YURI CRUZ (que acumula papel de admin + professor) deve ter as confirmações de presença de ALUNOS dele dentro de `ProfessorUriCruzPane.tsx` (`onAprovarCheckin` de aluno), e as confirmações de presença DELE MESMO como professor dentro de `ProfessoresCheckinPane.tsx` — os dois fluxos nunca devem se misturar.

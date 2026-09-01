@@ -34,6 +34,7 @@ import {
 interface ProfessoresCheckinPaneProps {
   currentUser: User;
   professorCheckins: ProfessorCheckinRecord[];
+  usuarios?: User[];
   trainingSchedules?: TrainingSchedule[];
   turmas?: Turma[] | any[];
   onAddCheckin: (record: ProfessorCheckinRecord) => void;
@@ -46,6 +47,7 @@ interface ProfessoresCheckinPaneProps {
 export default function ProfessoresCheckinPane({
   currentUser,
   professorCheckins,
+  usuarios = [],
   trainingSchedules = [],
   turmas = [],
   onAddCheckin,
@@ -260,16 +262,34 @@ export default function ProfessoresCheckinPane({
     }
   };
 
+  // REGRA 1 DO PROJETO ACBJJ: Cruzar estritamente com a tabela `users`
+  // Registros de usuários que não existem ou que são do tipo 'aluno' DEVEM ser descartados/ocultados.
+  const sanitizedProfessorCheckins = useMemo(() => {
+    if (!usuarios || usuarios.length === 0) return professorCheckins;
+    const profUserMap = new Map<string, User>();
+    usuarios.forEach((u) => {
+      profUserMap.set(String(u.id), u);
+      if (u.uid) profUserMap.set(String(u.uid), u);
+    });
+
+    return professorCheckins.filter((rec) => {
+      const u = profUserMap.get(String(rec.usuarioId));
+      if (!u) return false;
+      if (u.tipo === 'aluno') return false;
+      return true;
+    });
+  }, [professorCheckins, usuarios]);
+
   // Calculations for Metrics Dashboard
-  const totalPendentes = professorCheckins.filter((c) => c.status === 'PENDENTE').length;
-  const totalConfirmadas = professorCheckins.filter((c) => c.status === 'CONFIRMADO').length;
-  const totalRejeitadas = professorCheckins.filter((c) => c.status === 'REJEITADO').length;
-  const totalGeral = professorCheckins.length;
-  const presencasHoje = professorCheckins.filter((c) => c.data === hojeStr).length;
-  const presencasMes = professorCheckins.filter((c) => c.data && c.data.startsWith(anoMesStr)).length;
+  const totalPendentes = sanitizedProfessorCheckins.filter((c) => c.status === 'PENDENTE').length;
+  const totalConfirmadas = sanitizedProfessorCheckins.filter((c) => c.status === 'CONFIRMADO').length;
+  const totalRejeitadas = sanitizedProfessorCheckins.filter((c) => c.status === 'REJEITADO').length;
+  const totalGeral = sanitizedProfessorCheckins.length;
+  const presencasHoje = sanitizedProfessorCheckins.filter((c) => c.data === hojeStr).length;
+  const presencasMes = sanitizedProfessorCheckins.filter((c) => c.data && c.data.startsWith(anoMesStr)).length;
 
   // Filtered List for Admin View
-  const filteredList = professorCheckins
+  const filteredList = sanitizedProfessorCheckins
     .filter((record) => {
       // Search Name
       if (searchName.trim()) {
@@ -298,13 +318,13 @@ export default function ProfessoresCheckinPane({
     });
 
   // User's Own History List
-  const userOwnHistory = professorCheckins
+  const userOwnHistory = sanitizedProfessorCheckins
     .filter((c) => Number(c.usuarioId) === Number(currentUser.id))
     .sort((a, b) => b.timestamp - a.timestamp);
 
   // User History Modal Data
   const targetUserHistoryList = selectedUserHistory
-    ? professorCheckins
+    ? sanitizedProfessorCheckins
         .filter((c) => Number(c.usuarioId) === Number(selectedUserHistory.userId))
         .sort((a, b) => b.timestamp - a.timestamp)
     : [];

@@ -4325,6 +4325,19 @@ export default function App() {
 
   // Professores & Instrutores Checkin Handlers
   const handleAddProfessorCheckin = (record: ProfessorCheckinRecord) => {
+    // REGRA 1 DO PROJETO ACBJJ: Validar contra tabela/estado de usuários
+    const targetUser = usuarios.find(
+      (u) => Number(u.id) === Number(record.usuarioId) || String(u.uid) === String(record.usuarioId)
+    );
+    if (!targetUser) {
+      alert('Erro: Usuário não localizado no cadastro de usuários. Não é possível registrar presença de professor.');
+      return;
+    }
+    if (targetUser.tipo === 'aluno') {
+      alert('Erro: O usuário é um Aluno e não pode ter presença registrada no módulo de professores/instrutores.');
+      return;
+    }
+
     const recordWithId: ProfessorCheckinRecord = {
       ...record,
       id: record.id || `chk-prof-${record.usuarioId}-${record.data}`,
@@ -4346,6 +4359,22 @@ export default function App() {
   };
 
   const handleAprovarProfessorCheckin = (id: string, adminNome: string, adminId: number) => {
+    // REGRA 1: Validar se o registro pertence a um usuário real do tipo professor/instrutor
+    const targetCheckin = professorCheckins.find((c) => c.id === id);
+    if (targetCheckin) {
+      const targetUser = usuarios.find(
+        (u) => Number(u.id) === Number(targetCheckin.usuarioId) || String(u.uid) === String(targetCheckin.usuarioId)
+      );
+      if (!targetUser) {
+        alert('Erro: Registro de presença órfão (usuário inexistente na base de usuários). Não pode ser aprovado.');
+        return;
+      }
+      if (targetUser.tipo === 'aluno') {
+        alert('Erro: O usuário deste check-in é um Aluno e não pode ser aprovado no painel de docentes.');
+        return;
+      }
+    }
+
     const dataConfirmacao = new Date().toLocaleString('pt-BR');
     let updatedRecord: ProfessorCheckinRecord | null = null;
     setProfessorCheckins((prev) =>
@@ -5741,6 +5770,7 @@ export default function App() {
               <ProfessoresCheckinPane
                 currentUser={usuarioLogado!}
                 professorCheckins={professorCheckins}
+                usuarios={usuarios}
                 trainingSchedules={trainingSchedules}
                 turmas={turmas}
                 onAddCheckin={handleAddProfessorCheckin}

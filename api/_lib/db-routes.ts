@@ -1400,17 +1400,6 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             return false;
           }
 
-          // 5. If this aluno has no userId or same name as the target user, and candidateUsers matched our target user
-          if (candidateUsers.length > 0 && duplicateUsers.length === 0) {
-            const targetUserName = user.nome || user.name || existingUserRecord?.name || (existingUserRecord?.rawUser as any)?.nome;
-            if (targetUserName && alRecord.nome && String(alRecord.nome).trim().toUpperCase() === String(targetUserName).trim().toUpperCase()) {
-              return false;
-            }
-            if (!alRecord.userId) {
-              return false;
-            }
-          }
-
           return true;
         });
 
@@ -1830,7 +1819,44 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
     }
 
     res.json({ success: true, user: updatedRawUser });
-  } catch (err) {
+  } catch (err: any) {
+    const errCode = err?.code || err?.cause?.code;
+    const constraint = String(err?.constraint || err?.cause?.constraint || '');
+    const detail = String(err?.detail || err?.cause?.detail || err?.message || '');
+
+    if (errCode === '23505' || constraint.includes('unique') || detail.includes('already exists') || detail.includes('duplicate key') || detail.includes('unique constraint')) {
+      if (constraint.includes('cpf') || detail.includes('cpf') || detail.includes('users_cpf_unique') || detail.includes('idx_users_cpf_unique')) {
+        return res.status(409).json({
+          success: false,
+          error: 'Não foi possível salvar usuário: o CPF informado já pertence a outra conta.',
+          code: 'DUPLICATE_CPF',
+          detail,
+        });
+      }
+      if (constraint.includes('email') || detail.includes('email') || detail.includes('users_email_unique')) {
+        return res.status(409).json({
+          success: false,
+          error: 'Não foi possível salvar usuário: o e-mail informado já pertence a outra conta.',
+          code: 'DUPLICATE_EMAIL',
+          detail,
+        });
+      }
+      if (constraint.includes('uid') || detail.includes('uid') || detail.includes('users_uid_unique') || detail.includes('users_pkey')) {
+        return res.status(409).json({
+          success: false,
+          error: 'Identificador único de usuário já existente no sistema.',
+          code: 'DUPLICATE_UID',
+          detail,
+        });
+      }
+      return res.status(409).json({
+        success: false,
+        error: 'Já existe um usuário cadastrado com estes dados exclusivos no sistema.',
+        code: 'DUPLICATE_RECORD',
+        detail,
+      });
+    }
+
     res.status(500).json({ error: 'Failed to save user', details: err instanceof Error ? err.message : String(err) });
   }
 });
@@ -2497,12 +2523,6 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
             if (alCpf === cleanCpf) return false;
           }
 
-          // If this aluno record matches by name or same pending record created during registration
-          const payloadNome = a.nome || a.rawStudent?.nome;
-          if (payloadNome && alRecord.nome && String(alRecord.nome).trim().toUpperCase() === String(payloadNome).trim().toUpperCase()) {
-            return false;
-          }
-
           return true;
         });
 
@@ -2526,11 +2546,6 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
           if (isSelfUpdateSameCpf) {
             const uCpf = uRecord.cpf ? uRecord.cpf.replace(/\D/g, '') : ((uRecord.rawUser as any)?.cpf ? String((uRecord.rawUser as any).cpf).replace(/\D/g, '') : '');
             if (uCpf === cleanCpf) return false;
-          }
-
-          const payloadNome = a.nome || a.rawStudent?.nome;
-          if (payloadNome && uRecord.name && String(uRecord.name).trim().toUpperCase() === String(payloadNome).trim().toUpperCase()) {
-            return false;
           }
 
           return true;
@@ -2691,7 +2706,44 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
     }
 
     res.json({ success: true, student: updatedRawStudent });
-  } catch (err) {
+  } catch (err: any) {
+    const errCode = err?.code || err?.cause?.code;
+    const constraint = String(err?.constraint || err?.cause?.constraint || '');
+    const detail = String(err?.detail || err?.cause?.detail || err?.message || '');
+
+    if (errCode === '23505' || constraint.includes('unique') || detail.includes('already exists') || detail.includes('duplicate key') || detail.includes('unique constraint')) {
+      if (constraint.includes('cpf') || detail.includes('cpf') || detail.includes('alunos_cpf_unique') || detail.includes('idx_alunos_cpf_unique')) {
+        return res.status(409).json({
+          success: false,
+          error: 'Não foi possível salvar aluno: o CPF informado já pertence a outro cadastro.',
+          code: 'DUPLICATE_CPF',
+          detail,
+        });
+      }
+      if (constraint.includes('email') || detail.includes('email') || detail.includes('alunos_email_unique')) {
+        return res.status(409).json({
+          success: false,
+          error: 'Não foi possível salvar aluno: o e-mail informado já pertence a outro cadastro.',
+          code: 'DUPLICATE_EMAIL',
+          detail,
+        });
+      }
+      if (constraint.includes('id') || constraint.includes('uid') || detail.includes('alunos_pkey') || detail.includes('users_uid_unique')) {
+        return res.status(409).json({
+          success: false,
+          error: 'Identificador único de aluno/usuário já existente no sistema.',
+          code: 'DUPLICATE_UID',
+          detail,
+        });
+      }
+      return res.status(409).json({
+        success: false,
+        error: 'Já existe um cadastro com estes dados únicos no sistema.',
+        code: 'DUPLICATE_RECORD',
+        detail,
+      });
+    }
+
     res.status(500).json({ error: 'Failed to save student', details: err instanceof Error ? err.message : String(err) });
   }
 });
@@ -2875,6 +2927,35 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
     const isProfOrInstr = tipoCheckinVal === 'professor' || tipoCheckinVal === 'instrutor';
     const cargoLabel = tipoCheckinVal === 'instrutor' ? 'Instrutor' : 'Professor';
     const profDisplayName = ch.nome || ch.professorNome || 'Docente';
+
+    // REGRA 1: Validar contra tabela users se for presença de professor/instrutor
+    if (isDatabaseUrlConfigured && isProfOrInstr) {
+      const targetProfId = ch.usuarioId || ch.professorId || userId;
+      const parsedProfId = parseInt(String(targetProfId), 10);
+      const userLookupConds = [];
+      if (targetProfId && targetProfId !== '0') {
+        userLookupConds.push(eq(schema.users.uid, String(targetProfId)));
+        if (!isNaN(parsedProfId)) userLookupConds.push(eq(schema.users.id, parsedProfId));
+      }
+      if (userLookupConds.length > 0) {
+        const userLookup = await db.select().from(schema.users).where(or(...userLookupConds)).limit(1);
+        const targetUser = userLookup[0];
+        if (!targetUser) {
+          return res.status(403).json({
+            success: false,
+            error: 'Usuário não encontrado na base oficial de usuários. Registro de professor rejeitado.',
+            code: 'USER_NOT_FOUND',
+          });
+        }
+        if (targetUser.tipo === 'aluno') {
+          return res.status(403).json({
+            success: false,
+            error: 'O usuário possui cadastro do tipo "aluno" e não pode registrar presença no painel de professores/instrutores.',
+            code: 'INVALID_USER_TYPE',
+          });
+        }
+      }
+    }
 
     if (isDatabaseUrlConfigured && (isStudentInitiated || isProfInitiated) && !isCheckinOverride) {
       const dateOnly = dataHora.split('T')[0];

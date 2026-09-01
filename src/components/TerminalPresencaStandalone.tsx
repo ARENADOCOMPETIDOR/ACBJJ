@@ -1076,6 +1076,81 @@ export default function TerminalPresencaStandalone({
       : null;
     const targetStudentId = matchedStudentObj?.id || (cred.entityType === 'student' && cred.entityId ? Number(cred.entityId) : null);
 
+    // REGRA 4 DO PROJETO ACBJJ: Validação rigorosa de aluno vs docente
+    if (!isStudent) {
+      if (!matchedUserObj) {
+        if (settings.soundEnabled) playAudioFeedback('error');
+        setScanResult({
+          status: 'ERROR' as any,
+          message: 'CADASTRO DOCENTE NÃO ENCONTRADO',
+          details: {
+            nome: resolvedHolderNome,
+            tipo: 'PROFESSOR / INSTRUTOR',
+            cpf: maskCpf(resolvedHolderCpf),
+            statusConta: 'CONTA NÃO LOCALIZADA',
+            horario: spInfo.timeStr,
+            data: formattedDataPtBr,
+            foto: resolvedHolderFoto,
+            customSubMessage: 'Usuário não foi localizado na base de docentes cadastrados. Check-in rejeitado.',
+          },
+        });
+        isProcessingScanRef.current = false;
+        autoResetTimeoutRef.current = setTimeout(() => {
+          setScanResult({ status: 'WAITING' });
+          inputRef.current?.focus();
+        }, settings.autoResetSeconds * 1000);
+        return;
+      }
+
+      if (matchedUserObj.tipo === 'aluno') {
+        if (settings.soundEnabled) playAudioFeedback('error');
+        setScanResult({
+          status: 'ERROR' as any,
+          message: 'PERFIL DOCENTE INVÁLIDO',
+          details: {
+            nome: resolvedHolderNome,
+            tipo: 'ALUNO',
+            cpf: maskCpf(resolvedHolderCpf),
+            statusConta: 'PERFIL ALUNO INCOMPATÍVEL',
+            horario: spInfo.timeStr,
+            data: formattedDataPtBr,
+            foto: resolvedHolderFoto,
+            customSubMessage: 'Este usuário está cadastrado como Aluno e não pode registrar presença no módulo de professores/instrutores.',
+          },
+        });
+        isProcessingScanRef.current = false;
+        autoResetTimeoutRef.current = setTimeout(() => {
+          setScanResult({ status: 'WAITING' });
+          inputRef.current?.focus();
+        }, settings.autoResetSeconds * 1000);
+        return;
+      }
+    } else {
+      if (!matchedStudentObj && !matchedUserObj) {
+        if (settings.soundEnabled) playAudioFeedback('error');
+        setScanResult({
+          status: 'ERROR' as any,
+          message: 'ALUNO NÃO LOCALIZADO',
+          details: {
+            nome: resolvedHolderNome,
+            tipo: 'ALUNO / ATLETA',
+            cpf: maskCpf(resolvedHolderCpf),
+            statusConta: 'CADASTRO NÃO LOCALIZADO',
+            horario: spInfo.timeStr,
+            data: formattedDataPtBr,
+            foto: resolvedHolderFoto,
+            customSubMessage: 'Cadastro de aluno não foi localizado na base do sistema. Check-in rejeitado.',
+          },
+        });
+        isProcessingScanRef.current = false;
+        autoResetTimeoutRef.current = setTimeout(() => {
+          setScanResult({ status: 'WAITING' });
+          inputRef.current?.focus();
+        }, settings.autoResetSeconds * 1000);
+        return;
+      }
+    }
+
     // Resolve real scheduled class for today
     const studentScheduleResult = getStudentClassesForToday(
       matchedStudentObj,
