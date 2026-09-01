@@ -571,6 +571,28 @@ export default function LoginScreen({
       }
     }
 
+    // Regra 1b: Validação de Telefone do Menor vs Telefone do Responsável (menores de idade,
+    // só quando o menor tem telefone próprio preenchido)
+    if (isMinor && !cadMenorSemPhone) {
+      const cleanMenorPhone = cadWhatsapp.replace(/\D/g, '');
+      const cleanRespPhone = cadResponsavelTelefone.replace(/\D/g, '');
+      if (cleanMenorPhone.length > 0 && cleanRespPhone.length > 0 && cleanMenorPhone === cleanRespPhone) {
+        alert('Atenção! O telefone/WhatsApp do menor não pode ser igual ao telefone do responsável legal. Informe um número diferente, ou marque a opção "O menor não possui telefone/WhatsApp próprio".');
+        return;
+      }
+    }
+
+    // Regra 1c: Validação de CPF do Menor vs CPF do Responsável (menores de idade,
+    // só quando o menor tem CPF próprio preenchido)
+    if (isMinor && !cadMenorSemCpf) {
+      const cleanMenorCpf = cadCpf.replace(/\D/g, '');
+      const cleanRespCpf = cadResponsavelCpf.replace(/\D/g, '');
+      if (cleanMenorCpf.length > 0 && cleanRespCpf.length > 0 && cleanMenorCpf === cleanRespCpf) {
+        alert('Atenção! O CPF do menor não pode ser igual ao CPF do responsável legal. Informe um CPF diferente, ou marque a opção "O menor não possui CPF".');
+        return;
+      }
+    }
+
     // 1.3 Document acceptances validation
     if (!aceitouMatricula || !aceitouLgpd || !aceitouImagem) {
       alert('Você deve ler e aceitar obrigatoriamente o Contrato de Matrícula, o Termo de Privacidade (LGPD) e o Termo de Uso de Imagem para criar a sua conta.');
@@ -1051,13 +1073,18 @@ export default function LoginScreen({
                         cadMenorSemCpf
                           ? 'bg-amber-500/10 text-amber-300 font-mono border-amber-500/40 cursor-not-allowed font-bold'
                           : 'bg-[#1a1a1a] focus:border-orange-500 ' +
-                            (cadCpf.replace(/\D/g, '').length === 11 && !isValidCPF(cadCpf)
+                            (!cadMenorSemCpf && cadNascimento && calculateAge(cadNascimento) < 18 && cadResponsavelCpf && cadCpf && cadCpf.replace(/\D/g, '') === cadResponsavelCpf.replace(/\D/g, '')
+                              ? 'border-red-500 bg-red-500/10 focus:border-red-500'
+                              : cadCpf.replace(/\D/g, '').length === 11 && !isValidCPF(cadCpf)
                               ? 'border-red-500/80 focus:border-red-500'
                               : 'border-neutral-800')
                       }`}
                     />
                     {!cadMenorSemCpf && cadCpf.replace(/\D/g, '').length === 11 && !isValidCPF(cadCpf) && (
                       <span className="text-[10px] text-red-500 font-semibold block">CPF inválido</span>
+                    )}
+                    {!cadMenorSemCpf && cadNascimento && calculateAge(cadNascimento) < 18 && cadResponsavelCpf && cadCpf && cadCpf.replace(/\D/g, '') === cadResponsavelCpf.replace(/\D/g, '') && (
+                      <span className="text-[10px] text-red-400 font-semibold block">CPF idêntico ao do Responsável Legal</span>
                     )}
                   </div>
 
@@ -1152,12 +1179,16 @@ export default function LoginScreen({
                         value={cadNascimento && calculateAge(cadNascimento) < 18 && calculateAge(cadNascimento) >= 0 && cadMenorSemPhone ? (cadResponsavelTelefone ? `${cadResponsavelTelefone} (Resp.)` : 'Utilizará Tel. do Responsável') : cadWhatsapp}
                         onChange={(e) => setCadWhatsapp(formatWhatsApp(e.target.value))}
                         className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 pl-10 pr-3 text-sm focus:border-orange-500 outline-none disabled:opacity-60 disabled:cursor-not-allowed ${
-                          cadWhatsapp && cadContatoEmergenciaTelefone && cadWhatsapp.replace(/\D/g, '') === cadContatoEmergenciaTelefone.replace(/\D/g, '')
-                            ? 'border-red-500 bg-red-500/10'
+                          ((!cadNascimento || calculateAge(cadNascimento) >= 18) && cadWhatsapp && cadContatoEmergenciaTelefone && cadWhatsapp.replace(/\D/g, '') === cadContatoEmergenciaTelefone.replace(/\D/g, '')) ||
+                          (cadNascimento && calculateAge(cadNascimento) < 18 && !cadMenorSemPhone && cadWhatsapp && cadResponsavelTelefone && cadWhatsapp.replace(/\D/g, '') === cadResponsavelTelefone.replace(/\D/g, ''))
+                            ? 'border-red-500 bg-red-500/10 focus:border-red-500'
                             : 'border-neutral-800'
                         }`}
                       />
                     </div>
+                    {cadNascimento && calculateAge(cadNascimento) < 18 && !cadMenorSemPhone && cadWhatsapp && cadResponsavelTelefone && cadWhatsapp.replace(/\D/g, '') === cadResponsavelTelefone.replace(/\D/g, '') && (
+                      <span className="text-[10px] text-red-400 font-semibold block">Telefone idêntico ao do Responsável Legal</span>
+                    )}
                   </div>
                 </div>
 
@@ -1463,10 +1494,19 @@ export default function LoginScreen({
                                 placeholder="000.000.000-00"
                                 value={cadResponsavelCpf}
                                 onChange={(e) => setCadResponsavelCpf(formatCPF(e.target.value))}
-                                className="w-full bg-[#141414] text-white border border-amber-500/40 focus:border-amber-400 rounded-xl py-2 px-3 text-xs outline-none font-mono"
+                                className={`w-full bg-[#141414] text-white border rounded-xl py-2 px-3 text-xs outline-none font-mono ${
+                                  !cadMenorSemCpf && cadCpf && cadResponsavelCpf && cadCpf.replace(/\D/g, '') === cadResponsavelCpf.replace(/\D/g, '')
+                                    ? 'border-red-500 bg-red-500/10 focus:border-red-500'
+                                    : 'border-amber-500/40 focus:border-amber-400'
+                                }`}
                               />
                               {cadResponsavelCpf.replace(/\D/g, '').length === 11 && !isValidCPF(cadResponsavelCpf.replace(/\D/g, '')) && (
                                 <span className="text-[10px] text-red-400 block font-semibold">CPF do responsável inválido!</span>
+                              )}
+                              {!cadMenorSemCpf && cadCpf && cadResponsavelCpf && cadCpf.replace(/\D/g, '') === cadResponsavelCpf.replace(/\D/g, '') && (
+                                <p className="text-[11px] text-red-500 font-bold mt-1.5 bg-red-500/10 border border-red-500/30 p-2 rounded-lg leading-snug">
+                                  Atenção! O CPF do responsável legal não pode ser igual ao CPF do menor. Informe um CPF diferente, ou marque a opção &quot;O menor não possui CPF&quot;.
+                                </p>
                               )}
                             </div>
 
@@ -1481,8 +1521,17 @@ export default function LoginScreen({
                                 placeholder="(98) 99999-9999"
                                 value={cadResponsavelTelefone}
                                 onChange={(e) => setCadResponsavelTelefone(maskPhone(e.target.value))}
-                                className="w-full bg-[#141414] text-white border border-amber-500/40 focus:border-amber-400 rounded-xl py-2 px-3 text-xs outline-none font-mono"
+                                className={`w-full bg-[#141414] text-white border rounded-xl py-2 px-3 text-xs outline-none font-mono ${
+                                  !cadMenorSemPhone && cadWhatsapp && cadResponsavelTelefone && cadWhatsapp.replace(/\D/g, '') === cadResponsavelTelefone.replace(/\D/g, '')
+                                    ? 'border-red-500 bg-red-500/10 focus:border-red-500'
+                                    : 'border-amber-500/40 focus:border-amber-400'
+                                }`}
                               />
+                              {!cadMenorSemPhone && cadWhatsapp && cadResponsavelTelefone && cadWhatsapp.replace(/\D/g, '') === cadResponsavelTelefone.replace(/\D/g, '') && (
+                                <p className="text-[11px] text-red-500 font-bold mt-1.5 bg-red-500/10 border border-red-500/30 p-2 rounded-lg leading-snug">
+                                  Atenção! O telefone do responsável legal não pode ser igual ao telefone do menor. Informe um número diferente, ou marque a opção &quot;O menor não possui telefone/WhatsApp próprio&quot;.
+                                </p>
+                              )}
                             </div>
 
                             {/* E-mail do Responsável */}
