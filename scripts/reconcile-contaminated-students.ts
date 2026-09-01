@@ -1,4 +1,4 @@
-import { runContaminatedStudentsScan } from '../api/_lib/contaminated-students-service.js';
+import { runComprehensiveContaminationScan, runOrphanIntegrityAudit } from '../api/_lib/contaminated-students-service.js';
 
 export * from '../api/_lib/contaminated-students-service.js';
 
@@ -7,48 +7,85 @@ if (process.argv[1]?.endsWith('reconcile-contaminated-students.ts') || process.a
   const isExecute = process.argv.includes('--execute');
   const mode = isExecute ? 'EXECUTE' : 'DRY_RUN';
 
-  console.log(`\n======================================================`);
-  console.log(`[AUDITORIA] SCAN E LIMPEZA DE ALUNOS CONTAMINADOS (${mode})`);
-  console.log(`======================================================\n`);
+  async function runAll() {
+    console.log(`\n========================================================================`);
+    console.log(`[PARTE A] SCAN MULTI-TABELAS DE CONTAMINAÇÃO HISTÓRICA / DATAS (${mode})`);
+    console.log(`========================================================================\n`);
 
-  runContaminatedStudentsScan(mode).then((report) => {
-    console.log(`\n--- RESUMO DO SCAN ---`);
-    console.log(`Timestamp: ${report.timestamp}`);
-    console.log(`Modo: ${report.mode}`);
-    console.log(`Total de Alunos Analisados: ${report.totalAlunosAnalisados}`);
-    console.log(`Total de Alunos Contaminados: ${report.totalAlunosContaminados}`);
-    console.log(`Total de Justificativas Fantasmas a Remover: ${report.totalJustificativasFantasmasASeremRemovidas}`);
-    console.log(`Total de Check-ins Anteriores a Remover: ${report.totalCheckinsASeremRemovidos}`);
-    console.log(`Total de Presenças Anteriores a Remover: ${report.totalPresencasASeremRemovidas}`);
+    const reportA = await runComprehensiveContaminationScan(mode);
+    console.log(`--- RESUMO GERAL (SCAN TEMPORAL) ---`);
+    console.log(`Timestamp: ${reportA.timestamp}`);
+    console.log(`Total de Alunos Analisados: ${reportA.estatisticasGerais.totalAlunosAnalisados}`);
+    console.log(`Total de Professores/Instrutores Analisados: ${reportA.estatisticasGerais.totalProfessoresAnalisados}`);
+    console.log(`Casos Confirmados: ${reportA.estatisticasGerais.totalCasosConfirmados}`);
+    console.log(`Casos Suspeitos: ${reportA.estatisticasGerais.totalCasosSuspeitos}`);
+    console.log(`Total de Registros Filhos Contaminados: ${reportA.estatisticasGerais.totalRegistrosFilhosContaminados}`);
     
-    console.log(`\n--- AMOSTRA DE ALUNOS CONTAMINADOS (AMOSTRA 5-10) ---`);
-    if (report.amostraContaminados.length === 0) {
-      console.log(`Nenhum aluno contaminado encontrado.`);
+    if (Object.keys(reportA.estatisticasGerais.contaminacoesPorTabela).length === 0) {
+      console.log(`Nenhuma contaminação em tabelas filhas detectada.`);
     } else {
-      report.amostraContaminados.forEach((a, idx) => {
-        console.log(`\n[${idx + 1}] Aluno: ${a.nome} (ID: ${a.alunoId})`);
-        console.log(`    CPF: ${a.cpf || 'N/A'} | Email: ${a.email || 'N/A'}`);
-        console.log(`    UserId: ${a.userId || 'N/A'} | Data Criação User: ${a.userCreatedAt}`);
-        console.log(`    dataCadastro: ${a.dataCadastroAntiga} -> ${a.dataCadastroCorrigida}`);
-        console.log(`    dataInicioTreino: ${a.dataInicioTreinoAntiga} -> ${a.dataInicioTreinoCorrigida}`);
-        console.log(`    Faixa: ${a.faixaAntiga} -> ${a.faixaCorrigida}`);
-        console.log(`    Foto Perfil Antiga: ${a.fotoPerfilAntigaRemovida ? 'Sim (será limpa)' : 'Não'}`);
-        console.log(`    Justificativas Fantasmas: ${a.justificativasFantasmasCount}`);
-        console.log(`    Check-ins Anteriores: ${a.checkinsAnterioresCount}`);
-        console.log(`    Motivos: ${a.motivosContaminacao.join('; ')}`);
+      for (const [tabela, count] of Object.entries(reportA.estatisticasGerais.contaminacoesPorTabela)) {
+        console.log(`- ${tabela}: ${count} registro(s) fantasma(s)`);
+      }
+    }
+
+    console.log(`\n========================================================================`);
+    console.log(`[PARTE B] AUDITORIA ESTRUTURAL DE REGISTROS ÓRFÃOS E INTEGRIDADE (${mode})`);
+    console.log(`========================================================================\n`);
+
+    const reportB = await runOrphanIntegrityAudit(mode);
+    console.log(`--- RESUMO GERAL (SCAN ESTRUTURAL DE ÓRFÃOS) ---`);
+    console.log(`Timestamp: ${reportB.timestamp}`);
+    console.log(`Total de Usuários (users): ${reportB.estatisticasGerais.totalUsers}`);
+    console.log(`Total de Alunos (alunos): ${reportB.estatisticasGerais.totalAlunos}`);
+    console.log(`Total de Professores (professores): ${reportB.estatisticasGerais.totalProfessores}`);
+    console.log(`Alunos Órfãos (sem user correspondente): ${reportB.estatisticasGerais.alunosOrfaosSemUser}`);
+    console.log(`Professores Órfãos (sem user correspondente): ${reportB.estatisticasGerais.professoresOrfaosSemUser}`);
+    console.log(`Total de Registros Filhos Órfãos (19 tabelas): ${reportB.estatisticasGerais.totalRegistrosFilhosOrfaos}`);
+
+    console.log(`\n--- ÓRFÃOS DETECTADOS POR TABELA FILHA ---`);
+    if (Object.keys(reportB.estatisticasGerais.orfaosPorTabela).length === 0) {
+      console.log(`Nenhum registro órfão detectado em nenhuma tabela filha.`);
+    } else {
+      for (const [tabela, count] of Object.entries(reportB.estatisticasGerais.orfaosPorTabela)) {
+        console.log(`- ${tabela}: ${count} registro(s) órfão(s)`);
+      }
+    }
+
+    if (reportB.alunosOrfaos.length > 0) {
+      console.log(`\n--- ALUNOS ÓRFÃOS ENCONTRADOS ---`);
+      reportB.alunosOrfaos.forEach((a, idx) => {
+        console.log(`  (${idx + 1}) ID: ${a.id} | Nome: ${a.nome} | CPF: ${a.cpf || 'N/A'} | Email: ${a.email || 'N/A'} | UserId Inválido: ${a.userId || 'NULL'}`);
       });
     }
 
-    if (report.alteracoesExecutadas) {
-      console.log(`\n--- ALTERAÇÕES EXECUTADAS (MODO EXECUTE) ---`);
-      console.log(JSON.stringify(report.alteracoesExecutadas, null, 2));
-    } else {
-      console.log(`\nℹ️ Modo Dry Run finalizado. Para aplicar as alterações, execute com --execute.`);
+    if (reportB.professoresOrfaos.length > 0) {
+      console.log(`\n--- PROFESSORES ÓRFÃOS ENCONTRADOS ---`);
+      reportB.professoresOrfaos.forEach((p, idx) => {
+        console.log(`  (${idx + 1}) ID: ${p.id} | Nome: ${p.nome} | Email: ${p.email || 'N/A'} | UserId Inválido: ${p.userId || 'NULL'}`);
+      });
     }
 
-    console.log(`\n======================================================\n`);
-  }).catch((err) => {
-    console.error('Falha no scan de alunos contaminados:', err);
+    for (const [tabela, samples] of Object.entries(reportB.amostraOrfaosPorTabela)) {
+      console.log(`\n[Amostra de Órfãos em: ${tabela}] (Exibindo ${samples.length}):`);
+      samples.forEach((s, idx) => {
+        console.log(`  (${idx + 1}) ID: ${s.id} | FK Inválida: ${s.fkReferencia} | ${s.detalhe}`);
+      });
+    }
+
+    if (reportB.alteracoesExecutadas) {
+      console.log(`\n--- ALTERAÇÕES EXECUTADAS NA AUDITORIA DE ÓRFÃOS ---`);
+      console.log(JSON.stringify(reportB.alteracoesExecutadas, null, 2));
+    } else {
+      console.log(`\nℹ️ Auditoria Estrutural concluída.`);
+    }
+
+    console.log(`\n========================================================================\n`);
+  }
+
+  runAll().catch((err) => {
+    console.error('Falha na auditoria:', err);
     process.exit(1);
   });
 }
+

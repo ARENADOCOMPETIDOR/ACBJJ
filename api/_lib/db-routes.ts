@@ -1507,17 +1507,22 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             String(existingStudent.userId).trim() !== String(studentUserId).trim()
           );
 
+          const studentDbId = isDifferentLifecycle
+            ? `aluno-${studentUserId}`
+            : String(existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`));
+
           if (isDifferentLifecycle) {
             try {
               await db.insert(schema.auditLogs).values({
                 id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
                 userId: studentUserId || null,
                 acao: 'STUDENT_LIFECYCLE_RESET',
-                detalhe: 'Ficha de aluno anterior descartada por pertencer a userId de ciclo de vida anterior (reaproveitamento de CPF/email)',
+                detalhe: 'Ficha de aluno anterior descartada por pertencer a userId de ciclo de vida anterior (reaproveitamento de CPF/email) - Criada nova ficha isolada',
                 rawLog: {
                   previousUserId: existingStudent.userId,
                   newUserId: studentUserId,
-                  studentId: existingStudent.id,
+                  previousStudentId: existingStudent.id,
+                  newStudentId: studentDbId,
                   cpf: cleanCpf || user.cpf || null,
                   email: user.email || null,
                 } as any,
@@ -1534,7 +1539,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
 
           const fullStudentObj = isDifferentLifecycle
             ? {
-                id: existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`),
+                id: studentDbId,
                 usuarioId: studentNumericId || user.id || null,
                 userId: studentUserId,
                 nome: user.nome || user.name || 'Aluno Arena',
@@ -1587,9 +1592,38 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
                 tipo: 'aluno',
               };
 
-          const studentDbId = String(existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`));
-
-          if (existingStudent?.id) {
+          if (isDifferentLifecycle) {
+            // NUNCA atualizar existingStudent.id antigo; SEMPRE inserir nova linha isolada para o novo ciclo de vida
+            await db.insert(schema.alunos)
+              .values({
+                id: studentDbId,
+                userId: studentUserId,
+                nome: fullStudentObj.nome,
+                cpf: cleanCpf || user.cpf || null,
+                email: user.email || null,
+                telefone: user.whatsapp || user.telefone || null,
+                faixa: user.faixa || 'Branca',
+                status: fullStudentObj.status,
+                professorResponsavel: fullStudentObj.professorResponsavelNome || null,
+                rawStudent: fullStudentObj,
+              })
+              .onConflictDoUpdate({
+                target: schema.alunos.id,
+                set: {
+                  userId: studentUserId,
+                  nome: fullStudentObj.nome,
+                  cpf: cleanCpf || user.cpf || null,
+                  email: user.email || null,
+                  telefone: user.whatsapp || user.telefone || null,
+                  faixa: user.faixa || 'Branca',
+                  status: fullStudentObj.status,
+                  professorResponsavel: fullStudentObj.professorResponsavelNome || null,
+                  rawStudent: fullStudentObj,
+                  updatedAt: new Date(),
+                }
+              })
+              .catch((err) => console.warn('[CloudSQL Alunos New Lifecycle Insert Warning]:', err));
+          } else if (existingStudent?.id) {
             await db.update(schema.alunos)
               .set({
                 userId: studentUserId,
@@ -1636,9 +1670,9 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
               .catch((err) => console.warn('[CloudSQL Alunos Sync Insert Warning]:', err));
           }
 
-          // Synchronize usuario_turmas
+          // Synchronize usuario_turmas (sem passar o ID do ciclo de vida antigo)
           await syncUsuarioTurmasServer(
-            [targetUid, incomingUid, incomingId, studentUserId, studentDbId, existingStudent?.id].filter(Boolean),
+            [targetUid, incomingUid, incomingId, studentUserId, studentDbId].filter(Boolean),
             userTurmaIds,
             userTurmaNames
           );
@@ -1664,17 +1698,22 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             String(existingProf.userId).trim() !== String(targetUid).trim()
           );
 
+          const profDbId = isDifferentProfLifecycle
+            ? (targetUid.startsWith('prof-') ? targetUid : `prof-${targetUid}`)
+            : String(existingProf?.id || (existingUserRecord?.id || `prof-${targetUid}`));
+
           if (isDifferentProfLifecycle) {
             try {
               await db.insert(schema.auditLogs).values({
                 id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
                 userId: targetUid || null,
                 acao: 'PROFESSOR_LIFECYCLE_RESET',
-                detalhe: 'Ficha de professor/instrutor anterior descartada por pertencer a userId de ciclo de vida anterior (reaproveitamento de CPF/email)',
+                detalhe: 'Ficha de professor/instrutor anterior descartada por pertencer a userId de ciclo de vida anterior (reaproveitamento de CPF/email) - Criada nova ficha isolada',
                 rawLog: {
                   previousUserId: existingProf.userId,
                   newUserId: targetUid,
-                  professorId: existingProf.id,
+                  previousProfessorId: existingProf.id,
+                  newProfessorId: profDbId,
                   email: user.email || null,
                 } as any,
                 createdAt: new Date(),
@@ -1685,7 +1724,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
           }
 
           const rawProf = isDifferentProfLifecycle ? {
-            id: existingProf?.id || profId,
+            id: profDbId,
             userId: targetUid,
             nome: user.nome || user.name || 'Professor Arena',
             email: user.email || null,
@@ -1698,7 +1737,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             tipo: user.tipo,
           } : {
             ...(existingProf?.rawProfessor || {}),
-            id: existingProf?.id || profId,
+            id: existingProf?.id || profDbId,
             userId: targetUid,
             nome: user.nome || user.name || existingProf?.nome || 'Professor Arena',
             email: user.email || existingProf?.email || null,
@@ -1713,7 +1752,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
 
           await db.insert(schema.professores)
             .values({
-              id: existingProf?.id || profId,
+              id: isDifferentProfLifecycle ? profDbId : (existingProf?.id || profDbId),
               userId: targetUid,
               nome: rawProf.nome,
               email: rawProf.email,
@@ -2045,6 +2084,15 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
           await tx.delete(schema.justificativasFaltas).where(or(...justDeleteConds)).catch(() => {});
         }
 
+        // 5.1c-2 Justificativas de Falta Professor
+        const justProfConds: any[] = [];
+        canonicalUserIds.forEach((id) => justProfConds.push(eq(schema.justificativasFaltasProfessor.professorId, String(id))));
+        canonicalUserUids.forEach((u) => justProfConds.push(eq(schema.justificativasFaltasProfessor.professorId, u)));
+        canonicalStudentIds.forEach((sid) => justProfConds.push(eq(schema.justificativasFaltasProfessor.professorId, sid)));
+        if (justProfConds.length > 0) {
+          await tx.delete(schema.justificativasFaltasProfessor).where(or(...justProfConds)).catch(() => {});
+        }
+
         // 5.1d Vínculos de Turmas (usuario_turmas) & Documentos de Alunos (student_documents)
         const utConds: any[] = [];
         canonicalStudentIds.forEach((sid) => utConds.push(eq(schema.usuarioTurmas.usuarioId, sid)));
@@ -2060,6 +2108,24 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
         canonicalUserUids.forEach((u) => docConds.push(eq(schema.studentDocuments.alunoId, u)));
         if (docConds.length > 0) {
           await tx.delete(schema.studentDocuments).where(or(...docConds)).catch(() => {});
+        }
+
+        // 5.1e Health Records, Anti Evasion, Teacher AI, Goals, Achievements, CRM, Evaluations, Mensalidades, Resgates, Metas, Provas, Certificados
+        const entityIdList = Array.from(new Set([...Array.from(canonicalStudentIds), ...Array.from(canonicalUserIds).map(String), ...Array.from(canonicalUserUids)]));
+        if (entityIdList.length > 0) {
+          await tx.delete(schema.healthRecords).where(inArray(schema.healthRecords.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.antiEvasionAlerts).where(inArray(schema.antiEvasionAlerts.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.studentGoals).where(inArray(schema.studentGoals.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.studentAchievements).where(inArray(schema.studentAchievements.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.crmInteractions).where(inArray(schema.crmInteractions.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.studentEvaluations).where(or(inArray(schema.studentEvaluations.alunoId, entityIdList), inArray(schema.studentEvaluations.professorId, entityIdList))).catch(() => {});
+          await tx.delete(schema.teacherAiAnalyses).where(or(inArray(schema.teacherAiAnalyses.alunoId, entityIdList), inArray(schema.teacherAiAnalyses.professorId, entityIdList))).catch(() => {});
+          await tx.delete(schema.mensalidadesAlunos).where(inArray(schema.mensalidadesAlunos.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.resgatesRecompensas).where(inArray(schema.resgatesRecompensas.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.metasAlunos).where(inArray(schema.metasAlunos.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.provasEnviadas).where(inArray(schema.provasEnviadas.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.certificados).where(inArray(schema.certificados.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.campeonatoInscricoes).where(inArray(schema.campeonatoInscricoes.atletaId, entityIdList)).catch(() => {});
         }
 
         // 5.1e Professores vinculados (se aplicável)
@@ -2630,252 +2696,9 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
   }
 });
 
+// DELETE /students/:id & /alunos/:id - Delega ao deleteUserHandler canônico e transacional (sem bloqueios indevidos e com limpeza em cascata completa)
 const deleteStudentHandler = async (req: AuthRequest, res: Response) => {
-  try {
-    const { id } = req.params;
-    if (!id || id.trim() === '') {
-      return res.status(400).json({ error: 'ID de aluno inválido' });
-    }
-
-    if (isDatabaseUrlConfigured) {
-      await ensureSchema().catch(() => {});
-
-      // Check linked registrations or monthly payments
-      let linkedInscricoes: any[] = [];
-      try {
-        linkedInscricoes = await db.select().from(schema.campeonatoInscricoes)
-          .where(or(
-            eq(schema.campeonatoInscricoes.atletaId, id),
-            eq(schema.campeonatoInscricoes.atletaId, String(id))
-          ))
-          .limit(1);
-      } catch (err: any) {
-        const errCode = err?.code || err?.cause?.code;
-        const errMsg = String(err?.message || err);
-        if (errCode === '42P01' || errMsg.includes('relation') || errMsg.includes('does not exist')) {
-          console.warn('[Delete Student] Pre-check campeonatoInscricoes table missing, skipping:', errMsg);
-        } else {
-          throw err;
-        }
-      }
-
-      let linkedMensalidades: any[] = [];
-      try {
-        linkedMensalidades = await db.select().from(schema.mensalidadesAlunos)
-          .where(or(
-            eq(schema.mensalidadesAlunos.alunoId, id),
-            eq(schema.mensalidadesAlunos.alunoId, String(id))
-          ))
-          .limit(1);
-      } catch (err: any) {
-        const errCode = err?.code || err?.cause?.code;
-        const errMsg = String(err?.message || err);
-        if (errCode === '42P01' || errMsg.includes('relation') || errMsg.includes('does not exist')) {
-          console.warn('[Delete Student] Pre-check mensalidadesAlunos table missing, skipping:', errMsg);
-        } else {
-          throw err;
-        }
-      }
-
-      if (linkedInscricoes.length > 0 || linkedMensalidades.length > 0) {
-        return res.status(409).json({
-          error: 'Não é possível excluir o aluno pois existem inscrições ou movimentações financeiras vinculadas.',
-          code: 'LINKED_RECORDS_EXIST'
-        });
-      }
-
-      let deletedCount = { users: 0, alunos: 0, carteirinhas: 0 };
-
-      await db.transaction(async (tx) => {
-        const studentConds = [
-          eq(schema.alunos.id, id),
-          eq(schema.alunos.id, String(id)),
-          eq(schema.alunos.userId, id)
-        ];
-
-        // 1. Locate target student(s)
-        const targetStudents = await tx.select().from(schema.alunos).where(or(...studentConds));
-
-        const studentIds = new Set<string>();
-        const studentUserIds = new Set<string>();
-        const studentCpfs = new Set<string>();
-
-        targetStudents.forEach((s) => {
-          if (s.id != null) studentIds.add(String(s.id));
-          if (s.userId != null) studentUserIds.add(String(s.userId));
-          if (s.cpf) {
-            const clean = String(s.cpf).replace(/\D/g, '');
-            if (clean.length === 11) studentCpfs.add(clean);
-          }
-        });
-
-        // 2. Locate linked user(s)
-        const userConds: any[] = [];
-
-        if (targetStudents.length > 0) {
-          studentUserIds.forEach((uid) => {
-            const num = parseInt(uid, 10);
-            if (!isNaN(num)) userConds.push(eq(schema.users.id, num));
-            userConds.push(eq(schema.users.uid, uid));
-          });
-          studentCpfs.forEach((cpf) => {
-            userConds.push(sql`REPLACE(REPLACE(${schema.users.rawUser}->>'cpf', '.', ''), '-', '') = ${cpf}`);
-          });
-        } else {
-          // Fallback: No student row in `alunos`. Look up directly in `users` by id or uid
-          const candidateConds: any[] = [eq(schema.users.uid, id)];
-          const numId = parseInt(id, 10);
-          if (!isNaN(numId)) {
-            candidateConds.push(eq(schema.users.id, numId));
-          }
-
-          const candidateUsers = await tx.select().from(schema.users).where(or(...candidateConds));
-
-          // Only accept candidate users that have tipo === 'aluno'
-          candidateUsers.forEach((u) => {
-            const raw = (u.rawUser as any) || {};
-            const userTipo = u.tipo || raw.tipo || 'aluno';
-
-            if (userTipo === 'aluno') {
-              if (u.id != null) {
-                userConds.push(eq(schema.users.id, u.id));
-                studentUserIds.add(String(u.id));
-              }
-              if (u.uid) {
-                userConds.push(eq(schema.users.uid, u.uid));
-                studentUserIds.add(u.uid);
-              }
-              if (raw.cpf) {
-                const clean = String(raw.cpf).replace(/\D/g, '');
-                if (clean.length === 11) studentCpfs.add(clean);
-              }
-            } else {
-              console.warn(`[Delete Student] Blocked deletion: user ${u.id}/${u.uid} has tipo '${userTipo}', which cannot be deleted via student endpoint.`);
-            }
-          });
-        }
-
-        let targetUsers: any[] = [];
-        if (userConds.length > 0) {
-          targetUsers = await tx.select().from(schema.users).where(or(...userConds));
-        }
-
-        targetUsers.forEach((u) => {
-          if (u.id != null) studentUserIds.add(String(u.id));
-          if (u.uid) studentUserIds.add(u.uid);
-        });
-
-        // 3. Locate carteirinhas
-        const carteirinhaConds: any[] = [];
-
-        studentIds.forEach((sid) => {
-          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'student'), eq(schema.carteirinhas.entityId, sid)));
-          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'alunoId' = ${sid}`);
-        });
-
-        studentUserIds.forEach((uid) => {
-          carteirinhaConds.push(and(eq(schema.carteirinhas.entityType, 'user'), eq(schema.carteirinhas.entityId, uid)));
-          carteirinhaConds.push(eq(schema.carteirinhas.userId, uid));
-          carteirinhaConds.push(sql`${schema.carteirinhas.rawCarteirinha}->>'userId' = ${uid}`);
-        });
-
-        studentCpfs.forEach((cpf) => {
-          carteirinhaConds.push(sql`REPLACE(REPLACE(${schema.carteirinhas.rawCarteirinha}->>'cpf', '.', ''), '-', '') = ${cpf}`);
-        });
-
-        // Delete carteirinhas
-        if (carteirinhaConds.length > 0) {
-          const deletedCarteirinhas = await tx.delete(schema.carteirinhas).where(or(...carteirinhaConds)).returning({ id: schema.carteirinhas.id });
-          deletedCount.carteirinhas = deletedCarteirinhas.length;
-        }
-
-        // Delete presencas
-        const presencaDeleteConds: any[] = [];
-        studentConds.forEach((c) => presencaDeleteConds.push(c));
-        studentUserIds.forEach((uid) => {
-          presencaDeleteConds.push(eq(schema.presencas.userId, uid));
-          presencaDeleteConds.push(eq(schema.presencas.uid, uid));
-        });
-        studentCpfs.forEach((cpf) => presencaDeleteConds.push(eq(schema.presencas.cpf, cpf)));
-        if (presencaDeleteConds.length > 0) {
-          await tx.delete(schema.presencas).where(or(...presencaDeleteConds)).catch(() => {});
-        }
-
-        // Delete checkins
-        const checkinDeleteConds: any[] = [];
-        studentConds.forEach((c) => checkinDeleteConds.push(c));
-        studentUserIds.forEach((uid) => checkinDeleteConds.push(eq(schema.checkins.userId, uid)));
-        studentCpfs.forEach((cpf) => checkinDeleteConds.push(sql`REPLACE(REPLACE(${schema.checkins.rawCheckin}->>'cpf', '.', ''), '-', '') = ${cpf}`));
-        if (checkinDeleteConds.length > 0) {
-          await tx.delete(schema.checkins).where(or(...checkinDeleteConds)).catch(() => {});
-        }
-
-        // Delete justificativas & documents
-        const justDeleteConds: any[] = [];
-        studentConds.forEach((c) => justDeleteConds.push(c));
-        studentUserIds.forEach((uid) => justDeleteConds.push(eq(schema.justificativasFaltas.alunoId, uid)));
-        if (justDeleteConds.length > 0) {
-          await tx.delete(schema.justificativasFaltas).where(or(...justDeleteConds)).catch(() => {});
-        }
-
-        // Delete usuario_turmas
-        const utDeleteConds: any[] = [];
-        studentIds.forEach((sid) => utDeleteConds.push(eq(schema.usuarioTurmas.usuarioId, sid)));
-        studentUserIds.forEach((uid) => utDeleteConds.push(eq(schema.usuarioTurmas.usuarioId, uid)));
-        if (utDeleteConds.length > 0) {
-          await tx.delete(schema.usuarioTurmas).where(or(...utDeleteConds)).catch(() => {});
-        }
-
-        // Delete student_documents
-        const docDeleteConds: any[] = [];
-        studentIds.forEach((sid) => docDeleteConds.push(eq(schema.studentDocuments.alunoId, sid)));
-        studentUserIds.forEach((uid) => docDeleteConds.push(eq(schema.studentDocuments.alunoId, uid)));
-        if (docDeleteConds.length > 0) {
-          await tx.delete(schema.studentDocuments).where(or(...docDeleteConds)).catch(() => {});
-        }
-
-        // Delete alunos
-        if (studentConds.length > 0) {
-          const deletedAlunos = await tx.delete(schema.alunos).where(or(...studentConds)).returning({ id: schema.alunos.id });
-          deletedCount.alunos = deletedAlunos.length;
-        }
-
-        // Delete users
-        if (userConds.length > 0) {
-          const deletedUsers = await tx.delete(schema.users).where(or(...userConds)).returning({ id: schema.users.id });
-          deletedCount.users = deletedUsers.length;
-        }
-
-        // Audit Log
-        try {
-          await tx.insert(schema.auditLogs).values({
-            id: `audit-del-aluno-${id}-${Date.now()}`,
-            userId: req.user?.uid || 'system',
-            acao: 'ALUNO_EXCLUIDO',
-            detalhe: `Aluno ID ${id} excluído. Removidos: ${deletedCount.alunos} aluno(s), ${deletedCount.users} usuário(s), ${deletedCount.carteirinhas} carteirinha(s).`,
-            rawLog: { studentId: id, deletedBy: req.user?.uid, deletedCount },
-          });
-        } catch (auditErr) {
-          console.warn('Non-blocking audit log error:', auditErr);
-        }
-      });
-
-      if (deletedCount.users === 0 && deletedCount.alunos === 0 && deletedCount.carteirinhas === 0) {
-        return res.status(404).json({
-          success: false,
-          error: 'Nenhum cadastro correspondente foi encontrado para exclusão.',
-          deletedCount
-        });
-      }
-
-      return res.json({ success: true, deletedCount });
-    }
-
-    res.json({ success: true });
-  } catch (err: any) {
-    console.error('[CloudSQL Delete Student Error]:', err);
-    res.status(500).json({ error: 'Failed to delete student', details: err?.message || String(err) });
-  }
+  return deleteUserHandler(req, res);
 };
 
 router.delete('/students/:id', requireStrictAdmin, deleteStudentHandler);
@@ -2928,17 +2751,22 @@ router.post('/professors/save', async (req: Request, res: Response) => {
       String(existingProf.userId).trim() !== String(targetUserId).trim()
     );
 
+    const profDbId = isDifferentLifecycle
+      ? (targetUserId.startsWith('prof-') ? targetUserId : `prof-${targetUserId}`)
+      : (existingProf?.id || id);
+
     if (isDifferentLifecycle) {
       try {
         await db.insert(schema.auditLogs).values({
           id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
           userId: targetUserId,
           acao: 'PROFESSOR_LIFECYCLE_RESET',
-          detalhe: 'Ficha de professor descartada por pertencer a userId de ciclo de vida anterior',
+          detalhe: 'Ficha de professor descartada por pertencer a userId de ciclo de vida anterior - Criada nova ficha isolada',
           rawLog: {
             previousUserId: existingProf.userId,
             newUserId: targetUserId,
-            professorId: existingProf.id,
+            previousProfessorId: existingProf.id,
+            newProfessorId: profDbId,
             email: p.email || null,
           } as any,
           createdAt: new Date(),
@@ -2950,16 +2778,20 @@ router.post('/professors/save', async (req: Request, res: Response) => {
 
     const rawProfessor = isDifferentLifecycle ? {
       ...p,
+      id: profDbId,
+      userId: targetUserId,
       fotoPerfil: p.fotoPerfil || p.foto || null,
       bio: p.bio || '',
     } : {
       ...(existingProf?.rawProfessor || {}),
       ...p,
+      id: profDbId,
+      userId: targetUserId,
     };
 
     const result = await db.insert(schema.professores)
       .values({
-        id: existingProf?.id || id,
+        id: profDbId,
         userId: targetUserId,
         nome: p.nome || 'Professor Arena',
         email: p.email || null,
