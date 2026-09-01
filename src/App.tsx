@@ -2321,6 +2321,8 @@ export default function App() {
             const newStudent: Student = {
               id: syntheticId,
               usuarioId: uId !== null ? uId : syntheticId,
+              userId: u.uid || (uId !== null ? String(uId) : undefined),
+              uid: u.uid || (uId !== null ? String(uId) : undefined),
               nome: u.nome || 'Aluno Arena',
               email: u.email || '',
               cpf: u.cpf || '',
@@ -3294,6 +3296,8 @@ export default function App() {
       ...fields,
       id: novoId,
       usuarioId: linkedUserId,
+      userId: existingUser?.uid || String(linkedUserId),
+      uid: existingUser?.uid || String(linkedUserId),
       fotoPerfil: foto,
       checkins: [],
       pontosCompeticao: 0,
@@ -3782,6 +3786,8 @@ export default function App() {
           const updatedStudent: Student = {
             ...currentA,
             usuarioId: id,
+            userId: targetUser.uid || currentA.userId || currentA.uid || String(id),
+            uid: targetUser.uid || currentA.uid || currentA.userId || String(id),
             nome: cleanedFields.nome !== undefined ? cleanedFields.nome : currentA.nome,
             email: cleanedFields.email !== undefined ? cleanedFields.email : currentA.email,
             cpf: cleanedFields.cpf !== undefined ? cleanedFields.cpf : currentA.cpf,
@@ -3811,6 +3817,8 @@ export default function App() {
           const newStudent: Student = {
             id: getStableNumericId(targetUser, 2000),
             usuarioId: id,
+            userId: targetUser.uid || String(id),
+            uid: targetUser.uid || String(id),
             nome: targetUser.nome,
             email: targetUser.email || '',
             cpf: targetUser.cpf || '',
@@ -4961,6 +4969,8 @@ export default function App() {
           updatedStudentToSave = {
             ...existingStudent,
             usuarioId: targetUser.id,
+            userId: targetUser.uid || existingStudent.userId || existingStudent.uid || String(targetUser.id),
+            uid: targetUser.uid || existingStudent.uid || existingStudent.userId || String(targetUser.id),
             ativo: true,
             status: 'ativo' as const,
             dataAprovacao: existingStudent.dataAprovacao || todayStr,
@@ -4971,6 +4981,8 @@ export default function App() {
           updatedStudentToSave = {
             id: newStudentId,
             usuarioId: targetUser.id,
+            userId: targetUser.uid || String(targetUser.id),
+            uid: targetUser.uid || String(targetUser.id),
             nome: targetUser.nome,
             cpf: targetUser.cpf || '',
             dataNascimento: targetUser.dataNascimento || '',
@@ -5218,6 +5230,9 @@ export default function App() {
       if (linkedStudent) {
         const studentPayload = {
           ...linkedStudent,
+          usuarioId: u.id,
+          userId: u.uid || linkedStudent.userId || linkedStudent.uid || String(u.id),
+          uid: u.uid || linkedStudent.uid || linkedStudent.userId || String(u.id),
           nome: u.nome,
           email: u.email || linkedStudent.email,
           whatsapp: u.whatsapp,

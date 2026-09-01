@@ -53,7 +53,10 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       updated_at TIMESTAMP DEFAULT NOW()
     );`,
 
-    `CREATE UNIQUE INDEX IF NOT EXISTS idx_alunos_cpf_unique ON alunos (cpf) WHERE cpf IS NOT NULL AND cpf != '';`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_alunos_cpf_unique ON alunos (cpf) WHERE cpf IS NOT NULL AND cpf != '' AND cpf NOT LIKE 'INF-%' AND cpf NOT LIKE 'IIP-%';`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_cpf_unique ON users (cpf) WHERE cpf IS NOT NULL AND cpf != '' AND cpf NOT LIKE 'INF-%' AND cpf NOT LIKE 'IIP-%';`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (LOWER(email)) WHERE email IS NOT NULL AND email != '' AND email NOT LIKE '%@arena.com';`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_alunos_email_unique ON alunos (LOWER(email)) WHERE email IS NOT NULL AND email != '' AND email NOT LIKE '%@arena.com';`,
 
     `CREATE TABLE IF NOT EXISTS professores (
       id TEXT PRIMARY KEY,

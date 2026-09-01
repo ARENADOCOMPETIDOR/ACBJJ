@@ -2561,10 +2561,60 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
         }
       }
 
+      // Resolver o userId (users.uid) canônico para respeitar a foreign key alunos_user_id_users_uid_fk
+      let resolvedAlunosUserId: string | null = null;
+      const rawCandidateUid = a.userId ? String(a.userId).trim() : (a.uid ? String(a.uid).trim() : null);
+      if (rawCandidateUid && rawCandidateUid !== '0' && rawCandidateUid !== '') {
+        resolvedAlunosUserId = rawCandidateUid;
+      }
+
+      if (isDatabaseUrlConfigured) {
+        const uLookupConds = [];
+        if (resolvedAlunosUserId) {
+          uLookupConds.push(eq(schema.users.uid, resolvedAlunosUserId));
+          const numCandidate = parseInt(resolvedAlunosUserId, 10);
+          if (!isNaN(numCandidate)) uLookupConds.push(eq(schema.users.id, numCandidate));
+        }
+        if (a.usuarioId != null) {
+          const numUId = parseInt(String(a.usuarioId), 10);
+          if (!isNaN(numUId)) uLookupConds.push(eq(schema.users.id, numUId));
+        }
+        if (cleanCpf && cleanCpf !== '00000000000') {
+          uLookupConds.push(eq(schema.users.cpf, cleanCpf));
+        }
+        if (a.email && !String(a.email).endsWith('@arena.com')) {
+          uLookupConds.push(eq(schema.users.email, String(a.email).toLowerCase().trim()));
+        }
+
+        if (uLookupConds.length > 0) {
+          const matchedUsers = await db.select({ id: schema.users.id, uid: schema.users.uid })
+            .from(schema.users)
+            .where(or(...uLookupConds))
+            .limit(1)
+            .catch(() => []);
+          
+          if (matchedUsers.length > 0 && matchedUsers[0]?.uid) {
+            resolvedAlunosUserId = matchedUsers[0].uid;
+          }
+        }
+
+        // Se resolvedAlunosUserId não for encontrado em users.uid, validar se existe no banco para evitar violação de FK 23503
+        if (resolvedAlunosUserId) {
+          const checkExists = await db.select({ uid: schema.users.uid })
+            .from(schema.users)
+            .where(eq(schema.users.uid, resolvedAlunosUserId))
+            .limit(1)
+            .catch(() => []);
+          if (checkExists.length === 0) {
+            resolvedAlunosUserId = null;
+          }
+        }
+      }
+
       const result = await db.insert(schema.alunos)
         .values({
           id,
-          userId: a.userId ? String(a.userId) : id,
+          userId: resolvedAlunosUserId,
           nome: a.nome || 'Aluno Arena',
           cpf: cleanCpf || a.cpf || null,
           rg: a.rg || null,
@@ -2582,7 +2632,7 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
         .onConflictDoUpdate({
           target: schema.alunos.id,
           set: {
-            userId: a.userId ? String(a.userId) : id,
+            userId: resolvedAlunosUserId,
             nome: a.nome || 'Aluno Arena',
             cpf: cleanCpf || a.cpf || null,
             rg: a.rg || null,
@@ -2710,6 +2760,15 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
     const errCode = err?.code || err?.cause?.code;
     const constraint = String(err?.constraint || err?.cause?.constraint || '');
     const detail = String(err?.detail || err?.cause?.detail || err?.message || '');
+
+    if (errCode === '23503' || constraint.includes('foreign') || constraint.includes('fk') || constraint.includes('alunos_user_id_users_uid_fk') || detail.includes('foreign key') || detail.includes('is not present in table "users"')) {
+      return res.status(400).json({
+        success: false,
+        error: 'Usuário vinculado não encontrado (uid inválido para chave estrangeira).',
+        code: 'FOREIGN_KEY_VIOLATION',
+        detail,
+      });
+    }
 
     if (errCode === '23505' || constraint.includes('unique') || detail.includes('already exists') || detail.includes('duplicate key') || detail.includes('unique constraint')) {
       if (constraint.includes('cpf') || detail.includes('cpf') || detail.includes('alunos_cpf_unique') || detail.includes('idx_alunos_cpf_unique')) {

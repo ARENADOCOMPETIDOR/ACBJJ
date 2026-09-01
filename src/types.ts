@@ -115,6 +115,8 @@ export interface User {
 export interface Student {
   id: number;
   usuarioId: number | null;
+  userId?: string;
+  uid?: string;
   nome: string;
   email?: string;
   cpf: string;
