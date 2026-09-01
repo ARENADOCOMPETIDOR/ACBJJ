@@ -5634,10 +5634,7 @@ export default function App() {
             renewalRecords={registrosRenovacao}
             retentionRecords={registrosRetencao}
             sentExams={provasEnviadas}
-            onNavigateToTab={(tabId, subTabId) => {
-              if (subTabId && tabId === 'comunicacaoRetencao') {
-                // handles subtab navigation
-              }
+            onNavigateToTab={(tabId) => {
               setActiveAdminTab(tabId);
             }}
           />

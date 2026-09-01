@@ -822,7 +822,7 @@ export function calculateManagementIntelligence(params: {
       titulo: `${alunosRiscoAlto} ${alunosRiscoAlto === 1 ? 'aluno em risco alto' : 'alunos em risco alto de evasão'}`,
       descricao: 'Alunos sem treinar há mais de 14 dias ou com queda drástica de presença identificados pelo motor preditivo.',
       acaoTexto: 'Ver Alunos em Risco',
-      targetTab: 'comunicacaoRetencao',
+      targetTab: 'gestaoInteligencia',
       targetSubTab: 'retencao',
       count: alunosRiscoAlto,
     });
@@ -836,8 +836,8 @@ export function calculateManagementIntelligence(params: {
       titulo: `${renovacoesVencendo7Dias} ${renovacoesVencendo7Dias === 1 ? 'contrato vencendo em 7 dias' : 'contratos vencendo em até 7 dias'}`,
       descricao: 'Alunos que necessitam de contato imediato para renovação de matrícula antes do vencimento.',
       acaoTexto: 'Acessar Renovações',
-      targetTab: 'comunicacaoRetencao',
-      targetSubTab: 'renovacao',
+      targetTab: 'gestaoInteligencia',
+      targetSubTab: 'retencao',
       count: renovacoesVencendo7Dias,
     });
   }
@@ -889,7 +889,7 @@ export function calculateManagementIntelligence(params: {
       titulo: `${alunosRecuperados} ${alunosRecuperados === 1 ? 'aluno recuperado com sucesso' : 'alunos recuperados com sucesso'}`,
       descricao: 'Alunos que estavam em risco e retornaram aos tatames após as ações de retenção do Bloco 1.',
       acaoTexto: 'Ver Histórico',
-      targetTab: 'comunicacaoRetencao',
+      targetTab: 'gestaoInteligencia',
       targetSubTab: 'retencao',
       count: alunosRecuperados,
     });

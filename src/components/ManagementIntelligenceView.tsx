@@ -281,9 +281,15 @@ export default function ManagementIntelligenceView({
                   </p>
                 </div>
 
-                {onNavigateToTab && (
+                {(onNavigateToTab || alert.targetTab === 'gestaoInteligencia') && (
                   <button
-                    onClick={() => onNavigateToTab(alert.targetTab, alert.targetSubTab)}
+                    onClick={() => {
+                      if (alert.targetTab === 'gestaoInteligencia' && alert.targetSubTab) {
+                        setActiveAnalyticsSubTab(alert.targetSubTab as any);
+                      } else if (onNavigateToTab) {
+                        onNavigateToTab(alert.targetTab, alert.targetSubTab);
+                      }
+                    }}
                     className="flex items-center justify-between w-full py-2 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-xs font-bold text-white transition group cursor-pointer"
                   >
                     <span>{alert.acaoTexto}</span>
