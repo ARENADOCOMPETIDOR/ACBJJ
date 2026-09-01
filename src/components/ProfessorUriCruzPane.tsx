@@ -290,9 +290,7 @@ export default function ProfessorUriCruzPane({
               {uriCruzTurmas.length > 0 ? (
                 <div className="space-y-2.5">
                   {uriCruzTurmas.map((turma) => {
-                    const alunosDaTurma = uriCruzAlunos.filter(
-                      (a) => a.turma && a.turma.trim().toLowerCase() === turma.nome.trim().toLowerCase()
-                    );
+                    const alunosDaTurma = uriCruzAlunos.filter((a) => isAlunoInTurma(a, turma));
 
                     return (
                       <div key={turma.id} className="bg-[#1a1a1a] p-3.5 rounded-2xl border border-neutral-850 flex items-center justify-between">
