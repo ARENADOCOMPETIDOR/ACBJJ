@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckSquare,
   Square,
@@ -747,7 +748,7 @@ export default function FilaTarefasPane({
       )}
 
       {/* MODAL: Create / Edit Task */}
-      {showNewTaskModal && (
+      {showNewTaskModal && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-xl bg-[#141414] border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -937,7 +938,8 @@ export default function FilaTarefasPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

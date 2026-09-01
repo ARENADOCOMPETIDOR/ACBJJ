@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ScanLine,
   ShieldCheck,
@@ -3163,7 +3164,7 @@ export default function TerminalPresencaStandalone({
       {/* ------------------------------------------------------------------ */}
       {/* SETTINGS MODAL — CONFIGURAÇÕES DO TERMINAL DE PORTARIA             */}
       {/* ------------------------------------------------------------------ */}
-      {showSettingsModal && (
+      {showSettingsModal && createPortal(
         <div className="fixed inset-0 z-[9999999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-5 shadow-2xl relative text-left animate-in zoom-in-95 duration-150">
             <button
@@ -3311,7 +3312,8 @@ export default function TerminalPresencaStandalone({
               <span>Salvar & Voltar</span>
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

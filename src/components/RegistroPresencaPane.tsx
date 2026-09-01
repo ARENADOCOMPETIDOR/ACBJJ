@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ScanLine,
   UserCheck,
@@ -2871,7 +2872,7 @@ export default function RegistroPresencaPane({
       {/* ------------------------------------------------------------------ */}
       {/* SETTINGS MODAL                                                    */}
       {/* ------------------------------------------------------------------ */}
-      {showSettingsModal && (
+      {showSettingsModal && createPortal(
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-6 shadow-2xl relative text-left">
             <button
@@ -3000,11 +3001,12 @@ export default function RegistroPresencaPane({
               Salvar & Voltar
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL / ALTERNATIVA SE O POPUP FOR BLOQUEADO PELO NAVEGADOR */}
-      {showPopupBlockedModal && (
+      {showPopupBlockedModal && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] border border-orange-500/40 rounded-3xl p-6 sm:p-8 max-w-lg w-full text-center space-y-6 shadow-2xl relative animate-scale-in">
             <button
@@ -3047,7 +3049,8 @@ export default function RegistroPresencaPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

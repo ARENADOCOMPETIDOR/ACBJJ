@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { PublicidadeItem } from '../types';
 import {
   Megaphone,
@@ -693,7 +694,7 @@ export default function CentralPublicidadePane({
       )}
 
       {/* MODAL 1: WIZARD DE CRIAÇÃO EM 6 ETAPAS */}
-      {showWizard && (
+      {showWizard && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-[#141414] border-2 border-orange-500/40 rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl relative text-left animate-scale-in my-8">
             {/* WIZARD HEADER */}
@@ -1003,11 +1004,12 @@ export default function CentralPublicidadePane({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL 2: INDIVIDUAL CAMPAIGN METRICS DASHBOARD */}
-      {selectedMetricsCampaign && (
+      {selectedMetricsCampaign && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-[#141414] border-2 border-neutral-800 rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl relative text-left animate-scale-in my-8 space-y-6">
             <div className="flex items-center justify-between border-b border-neutral-850 pb-4">
@@ -1110,11 +1112,12 @@ export default function CentralPublicidadePane({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL 3: EDIÇÃO DE CAMPANHA */}
-      {editingCampaign && (
+      {editingCampaign && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-[#141414] border-2 border-neutral-800 rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl relative text-left animate-scale-in my-8 space-y-5">
             <div className="flex items-center justify-between border-b border-neutral-850 pb-4">
@@ -1267,11 +1270,12 @@ export default function CentralPublicidadePane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: CONFIGURAÇÕES DA CENTRAL DE PUBLICIDADE */}
-      {showConfigModal && (
+      {showConfigModal && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 sm:p-7 max-w-lg w-full border border-neutral-800 shadow-2xl text-left space-y-6 animate-scale-in relative">
             <button
@@ -1366,11 +1370,12 @@ export default function CentralPublicidadePane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: CONFIRMAÇÃO DE LIMPEZA DE MÉTRICAS */}
-      {showResetConfirmModal && (
+      {showResetConfirmModal && createPortal(
         <div className="fixed inset-0 bg-black/90 backdrop-blur-lg z-[10000] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border-2 border-red-500/40 shadow-2xl text-left space-y-4 animate-scale-in">
             <div className="flex items-center gap-3 text-red-500">
@@ -1424,11 +1429,12 @@ export default function CentralPublicidadePane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL 4: CONFIRMAÇÃO DE EXCLUSÃO */}
-      {deletingCampaignId && (
+      {deletingCampaignId && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl text-left space-y-4 animate-scale-in">
             <h3 className="text-base font-bold text-white flex items-center gap-2 text-red-500">
@@ -1458,7 +1464,8 @@ export default function CentralPublicidadePane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

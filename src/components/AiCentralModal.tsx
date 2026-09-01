@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { updateSystemStateKey } from '../lib/systemState';
 
 const savePersistentState = (key: string, data: any, forceImmediate = false) => {
@@ -88,7 +89,7 @@ export default function AiCentralModal({ onClose, currentUser }: AiCentralModalP
   const isAdmin = currentUser?.tipo === 'admin' || currentUser?.role === 'admin' || userRoleDisplay === 'ADMIN';
 
   if (!isAdmin) {
-    return (
+    return createPortal(
       <div className="fixed inset-0 bg-black/90 backdrop-blur-xl z-[9999] flex items-center justify-center p-4">
         <div className="bg-[#141414] border border-red-500/30 rounded-3xl p-6 max-w-md w-full text-center space-y-4 shadow-2xl relative animate-scale-in">
           <button
@@ -111,7 +112,8 @@ export default function AiCentralModal({ onClose, currentUser }: AiCentralModalP
             Fechar
           </button>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
@@ -686,7 +688,7 @@ Estou aqui como o seu suporte técnico para tirar dúvidas sobre cadastros, recu
     });
   };
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[1200] flex items-center justify-center p-2 sm:p-4">
       <div className="bg-[#141414] rounded-3xl max-w-3xl w-full border border-neutral-800 shadow-2xl flex flex-col h-[90vh] max-h-[780px] relative overflow-hidden animate-scale-in text-left">
         
@@ -1449,6 +1451,7 @@ Estou aqui como o seu suporte técnico para tirar dúvidas sobre cadastros, recu
         )}
 
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

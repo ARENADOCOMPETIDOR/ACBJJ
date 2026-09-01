@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ClassUnit, Student, User } from '../types';
 import { isStrictAdmin, canUserViewTurma, canUserDeleteTurma } from '../utils/authorizationUtils';
 import { Calendar, Trash2, Plus, Clock, Shield, Check, Lock, Unlock, AlertTriangle, UserCheck } from 'lucide-react';
@@ -469,7 +470,7 @@ export default function TurmasPane({
           </div>
         </div>
 
-      {turmaToDelete !== null && (
+      {turmaToDelete !== null && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
             <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2 text-red-500">
@@ -497,7 +498,8 @@ export default function TurmasPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

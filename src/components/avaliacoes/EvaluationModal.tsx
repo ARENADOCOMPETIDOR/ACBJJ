@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Student,
   CheckinRequest,
@@ -156,7 +157,7 @@ export default function EvaluationModal({
 
   const hasCustomPhoto = student.fotoPerfil && !student.fotoPerfil.includes('unsplash.com');
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 md:p-6 overflow-y-auto animate-fade-in select-none">
       <div className="bg-[#121212] border border-neutral-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl my-auto text-left flex flex-col max-h-[92vh]">
         {/* MODAL HEADER */}
@@ -528,6 +529,7 @@ export default function EvaluationModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

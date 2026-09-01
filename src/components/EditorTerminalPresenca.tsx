@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Save,
@@ -2742,7 +2743,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
       </div>
 
       {/* CONFIRMATION MODAL FOR FULL RESET */}
-      {showResetConfirmModal && (
+      {showResetConfirmModal && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] border border-red-500/40 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center space-y-5 shadow-2xl relative animate-scale-in">
             <button
@@ -2781,7 +2782,8 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

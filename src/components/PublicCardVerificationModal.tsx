@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { ShieldCheck, ShieldAlert, CheckCircle2, XCircle, User, QrCode, Award, ExternalLink } from 'lucide-react';
 import { verifyCredentialQuery, verifyCarteirinhaRemoteCloudSQL } from '../utils/carteirinhaUtils';
 import { CarteirinhaCredential } from '../types';
@@ -81,7 +82,7 @@ export const PublicCardVerificationModal: React.FC<PublicCardVerificationModalPr
     };
   }, [code]);
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 overflow-y-auto animate-fadeIn">
       <div className="bg-neutral-900 border border-neutral-700 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl my-auto text-white">
         
@@ -213,7 +214,8 @@ export const PublicCardVerificationModal: React.FC<PublicCardVerificationModalPr
         </div>
 
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

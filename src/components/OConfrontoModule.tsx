@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { updateSystemStateKey } from '../lib/systemState';
 import { getAuthHeaders } from '../utils/authHeaders';
@@ -972,7 +973,7 @@ export default function OConfrontoModule({
           </div>
 
           {/* Mobile Fullscreen Overlay Menu */}
-          {mobileConfrontoMenuOpen && (
+          {mobileConfrontoMenuOpen && createPortal(
             <div className="fixed inset-0 bg-black/95 backdrop-blur-xl z-[9999] flex flex-col justify-start p-6 overflow-y-auto animate-fade-in text-left">
               <div className="flex items-center justify-between border-b border-neutral-900 pb-4 mb-6">
                 <div className="flex items-center gap-2">
@@ -1019,7 +1020,8 @@ export default function OConfrontoModule({
                   );
                 })}
               </div>
-            </div>
+            </div>,
+            document.body
           )}
         </>
       )}
@@ -2122,7 +2124,7 @@ export default function OConfrontoModule({
               </div>
 
               {/* Mobile Admin Fullscreen Overlay Menu */}
-              {mobileAdminSubMenuOpen && (
+              {mobileAdminSubMenuOpen && createPortal(
                 <div className="fixed inset-0 bg-black/95 backdrop-blur-xl z-[9999] flex flex-col justify-start p-6 overflow-y-auto animate-fade-in text-left">
                   <div className="flex items-center justify-between border-b border-neutral-900 pb-4 mb-6">
                     <div className="flex items-center gap-2">
@@ -2171,7 +2173,8 @@ export default function OConfrontoModule({
                       );
                     })}
                   </div>
-                </div>
+                </div>,
+                document.body
               )}
 
               {adminSubTab === 'campeonatos' && (
@@ -2791,7 +2794,7 @@ export default function OConfrontoModule({
       </main>
 
       {/* MODAL DE VISUALIZAÇÃO DE DOCUMENTO DE CAMPEONATO */}
-      {documentoParaVisualizar && (
+      {documentoParaVisualizar && createPortal(
         <div className="fixed inset-0 z-[1200] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-[#141414] border border-neutral-800 rounded-3xl max-w-3xl w-full p-6 space-y-6 shadow-2xl relative max-h-[88vh] overflow-y-auto text-left">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-4">
@@ -2838,11 +2841,12 @@ export default function OConfrontoModule({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* WARNING POPUP IF MAINTENANCE IS ACTIVE */}
-      {showManutencaoModal && (
+      {showManutencaoModal && createPortal(
         <div className="fixed inset-0 bg-black/90 backdrop-blur-md z-[10000] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-8 max-w-sm w-full border border-neutral-800 shadow-2xl relative text-center">
             <div className="w-16 h-16 bg-red-600/10 text-red-500 border border-red-500/20 rounded-full flex items-center justify-center mx-auto mb-5 animate-bounce">
@@ -2862,7 +2866,8 @@ export default function OConfrontoModule({
               Retornar à Arena
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

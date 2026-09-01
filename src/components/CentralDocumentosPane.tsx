@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FileText,
   Upload,
@@ -771,7 +772,7 @@ export default function CentralDocumentosPane({
       </div>
 
       {/* MODAL: Upload / Add Document */}
-      {showUploadModal && (
+      {showUploadModal && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-xl bg-[#141414] border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -944,11 +945,12 @@ export default function CentralDocumentosPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: Request Document from Student */}
-      {showRequestModal && (
+      {showRequestModal && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-[#141414] border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -1060,11 +1062,12 @@ export default function CentralDocumentosPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: Reject Reason */}
-      {showRejectModal && (
+      {showRejectModal && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-[#141414] border border-red-500/30 rounded-2xl shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -1111,11 +1114,12 @@ export default function CentralDocumentosPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: Custom Delete Confirmation */}
-      {docToDelete && (
+      {docToDelete && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-[#141414] border border-red-500/40 rounded-3xl shadow-2xl overflow-hidden p-6 space-y-4 animate-scale-in text-left">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -1188,11 +1192,12 @@ export default function CentralDocumentosPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: View Document / PDF / Image */}
-      {showViewerModal && (
+      {showViewerModal && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-4xl bg-[#141414] border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
             <div className="p-4 border-b border-neutral-800 flex items-center justify-between bg-[#181818]">
@@ -1259,7 +1264,8 @@ export default function CentralDocumentosPane({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

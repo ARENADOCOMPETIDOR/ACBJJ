@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Notification, Student, User } from '../types';
 import { Bell, Send, Users, ShieldAlert, Trash2, AlertTriangle } from 'lucide-react';
 
@@ -152,7 +153,7 @@ export default function ChatPane({ user, alunos, notificacoes, onEnviarNotificac
         </div>
       </div>
 
-      {notifToExclude !== null && (
+      {notifToExclude !== null && createPortal(
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
             <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2 text-red-500">
@@ -182,7 +183,8 @@ export default function ChatPane({ user, alunos, notificacoes, onEnviarNotificac
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

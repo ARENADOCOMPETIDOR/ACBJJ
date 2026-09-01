@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   EvaluationCycle,
   EvaluationSettings,
@@ -349,7 +350,7 @@ export default function AbaConfiguracoes({
       </div>
 
       {/* CONFIRMATION MODAL FOR ENCERRAMENTO DO CICLO */}
-      {showEncerrarModal && (
+      {showEncerrarModal && createPortal(
         <div className="fixed inset-0 z-[999999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in select-none">
           <div className="bg-[#141414] border border-orange-500/30 rounded-3xl w-full max-w-lg p-6 space-y-5 shadow-2xl text-left">
             <div className="flex items-center gap-3 border-b border-neutral-800 pb-4">
@@ -405,11 +406,12 @@ export default function AbaConfiguracoes({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* CONFIRMATION MODAL FOR DELETING A CRITERION */}
-      {deletingCrit && (
+      {deletingCrit && createPortal(
         <div className="fixed inset-0 z-[999999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in select-none">
           <div className="bg-[#141414] border border-red-500/40 rounded-3xl w-full max-w-md p-6 space-y-5 shadow-2xl text-left">
             <div className="flex items-center gap-3 border-b border-neutral-800 pb-4">
@@ -448,7 +450,8 @@ export default function AbaConfiguracoes({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

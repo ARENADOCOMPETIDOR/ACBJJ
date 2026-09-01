@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Student,
   CheckinRequest,
@@ -1258,7 +1259,7 @@ export default function DashboardPane({
 
 
 
-      {userToReject !== null && (
+      {userToReject !== null && createPortal(
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
             <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2 text-red-500">
@@ -1286,10 +1287,11 @@ export default function DashboardPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {scheduleToDelete !== null && (
+      {scheduleToDelete !== null && createPortal(
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
             <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2 text-red-500">
@@ -1317,10 +1319,11 @@ export default function DashboardPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {notifToDelete !== null && (
+      {notifToDelete !== null && createPortal(
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
             <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2 text-red-500">
@@ -1350,10 +1353,11 @@ export default function DashboardPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {pubToDelete !== null && (
+      {pubToDelete !== null && createPortal(
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
             <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2 text-red-500">
@@ -1381,7 +1385,8 @@ export default function DashboardPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

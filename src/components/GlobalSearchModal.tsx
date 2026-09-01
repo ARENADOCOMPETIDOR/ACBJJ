@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   X,
@@ -402,7 +403,7 @@ export default function GlobalSearchModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
       id="global-search-modal"
       className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-start justify-center p-4 pt-16 sm:pt-24 animate-fade-in"
@@ -587,6 +588,7 @@ export default function GlobalSearchModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

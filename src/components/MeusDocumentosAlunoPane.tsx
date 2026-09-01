@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { User, Student, StudentDocumentItem, CategoriaDocumentoAluno, DocumentHistoryEntry } from '../types';
 import { uploadDocumentFile } from '../services/documentService';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
@@ -798,7 +799,7 @@ export default function MeusDocumentosAlunoPane({
       )}
 
       {/* MODAL: SUBMIT / RESUBMIT DOCUMENT */}
-      {(uploadModalDoc || isVoluntaryUpload) && (
+      {(uploadModalDoc || isVoluntaryUpload) && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-[#141414] border border-neutral-800 rounded-3xl shadow-2xl overflow-hidden p-6 sm:p-7 space-y-4 max-h-[92vh] overflow-y-auto animate-scale-in text-left">
             <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
@@ -978,11 +979,12 @@ export default function MeusDocumentosAlunoPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: VIEW DOCUMENT PREVIEW */}
-      {showViewerModal && (
+      {showViewerModal && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-4xl bg-[#141414] border border-neutral-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
             <div className="p-4 border-b border-neutral-800 flex items-center justify-between bg-[#181818]">
@@ -1044,11 +1046,12 @@ export default function MeusDocumentosAlunoPane({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: DOCUMENT HISTORY & TIMELINE */}
-      {showHistoryModal && (
+      {showHistoryModal && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-[#141414] border border-neutral-800 rounded-3xl shadow-2xl p-6 space-y-4 max-h-[85vh] overflow-y-auto text-left">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -1123,7 +1126,8 @@ export default function MeusDocumentosAlunoPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

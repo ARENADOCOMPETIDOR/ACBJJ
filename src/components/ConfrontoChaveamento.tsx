@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   Trophy, Shield, Check, RefreshCw, Layers, Award, Medal, CircleDot, 
   PlusCircle, UserPlus, Trash2, Shuffle, Settings, ChevronRight, X, AlertCircle, Edit2,
@@ -2396,7 +2397,7 @@ export default function ConfrontoChaveamento({
       )}
 
       {/* MANUAL ATHLETE ADD MODAL / SLIDE-IN */}
-      {showManualAdd && (
+      {showManualAdd && createPortal(
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-[999]">
           <div className="bg-[#141414] border border-neutral-850 rounded-3xl p-6 w-full max-w-md space-y-4 text-left">
             <div className="flex justify-between items-center border-b border-neutral-900 pb-3">
@@ -2500,11 +2501,12 @@ export default function ConfrontoChaveamento({
               </button>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* DECLARE WINNER DETAILED MODAL */}
-      {declaringWinnerMatchId && (
+      {declaringWinnerMatchId && createPortal(
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-[999]">
           <div className="bg-[#141414] border border-neutral-850 rounded-3xl p-6 w-full max-w-md space-y-4 text-left">
             <div className="flex justify-between items-center border-b border-neutral-900 pb-3">
@@ -2596,7 +2598,8 @@ export default function ConfrontoChaveamento({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
     </div>

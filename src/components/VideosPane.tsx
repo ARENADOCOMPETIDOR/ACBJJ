@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { VideoItem, User, LiveStreamItem, LiveSponsor, Student, ClassUnit } from '../types';
 import { getSaoPauloDateTimeLocal } from '../utils/scheduleUtils';
 import {
@@ -1441,7 +1442,7 @@ export default function VideosPane({
       {/* ========================================================================= */}
       {/* MODAL: CRIAR / EDITAR TRANSMISSÃO AO VIVO (ADMIN)                        */}
       {/* ========================================================================= */}
-      {isCreatingStreamModal && (
+      {isCreatingStreamModal && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[9999] flex items-center justify-center p-3 md:p-6 overflow-y-auto animate-fade-in text-left">
           <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-5 sm:p-8 max-w-5xl lg:max-w-6xl w-full shadow-2xl relative my-auto max-h-[92vh] flex flex-col justify-between">
             {/* HEADER */}
@@ -1776,9 +1777,10 @@ export default function VideosPane({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
-      {selectedActiveViewerStream && (
+      {selectedActiveViewerStream && createPortal(
         <div className="fixed inset-0 bg-black/95 backdrop-blur-2xl z-[99999] flex flex-col items-center justify-between p-3 md:p-6 overflow-y-auto text-left animate-fade-in">
           {/* HEADER TOP BAR */}
           <div className="w-full max-w-6xl flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-neutral-850">
@@ -2397,13 +2399,14 @@ export default function VideosPane({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ========================================================================= */}
       {/* MODAL 0: CONFIRMAÇÃO OBRIGATÓRIA PARA AÇÕES CRÍTICAS NA SALA               */}
       {/* ========================================================================= */}
-      {confirmModal.open && (
+      {confirmModal.open && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[999999] flex items-center justify-center p-4 animate-fade-in text-left">
           <div className="bg-[#141414] border border-amber-500/40 rounded-3xl p-6 max-w-md w-full shadow-2xl relative space-y-5">
             <div className="flex items-center gap-3">
@@ -2437,13 +2440,14 @@ export default function VideosPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ========================================================================= */}
       {/* MODAL 1: EXCLUSÃO PERMANENTE DA TRANSMISSÃO (DRIVE E SISTEMA)             */}
       {/* ========================================================================= */}
-      {deletingStreamConfirmItem && (
+      {deletingStreamConfirmItem && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99999] flex items-center justify-center p-4 animate-fade-in text-left">
           <div className="bg-[#141414] border border-red-500/40 rounded-3xl p-6 max-w-lg w-full shadow-2xl relative space-y-5">
             <div className="flex items-center gap-3">
@@ -2495,13 +2499,14 @@ export default function VideosPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ========================================================================= */}
       {/* MODAL 2: GERENCIAR PATROCINADORES EM TEMPO REAL (WITH FILE UPLOAD & URL)  */}
       {/* ========================================================================= */}
-      {(managingSponsorsStreamId || isLiveSponsorsDrawerOpen) && (
+      {(managingSponsorsStreamId || isLiveSponsorsDrawerOpen) && createPortal(
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[99999] flex items-center justify-center p-4 overflow-y-auto animate-fade-in text-left">
           <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-6 max-w-xl w-full shadow-2xl relative my-8">
             <div className="flex items-center justify-between pb-4 border-b border-neutral-850 mb-6">
@@ -2649,7 +2654,8 @@ export default function VideosPane({
               })()}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

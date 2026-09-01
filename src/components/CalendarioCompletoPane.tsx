@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -1277,7 +1278,7 @@ export default function CalendarioCompletoPane({
       )}
 
       {/* MODAL: Day Details Breakdown */}
-      {selectedDayDetails && (
+      {selectedDayDetails && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-2xl bg-[#141414] border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
             <div className="p-4 border-b border-neutral-800 flex items-center justify-between bg-[#181818]">
@@ -1420,11 +1421,12 @@ export default function CalendarioCompletoPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: Cancel Class Specific Occurrence */}
-      {cancellingEvent && (
+      {cancellingEvent && createPortal(
         <div className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-[#141414] border border-red-500/40 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4 animate-fade-in">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -1537,11 +1539,12 @@ export default function CalendarioCompletoPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: Revert Cancellation Confirmation */}
-      {revertingTarget && (
+      {revertingTarget && createPortal(
         <div className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-[#141414] border border-emerald-500/40 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4 animate-fade-in">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -1596,11 +1599,12 @@ export default function CalendarioCompletoPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: New Custom Event */}
-      {showNewEventModal && (
+      {showNewEventModal && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-[#141414] border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -1712,7 +1716,8 @@ export default function CalendarioCompletoPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

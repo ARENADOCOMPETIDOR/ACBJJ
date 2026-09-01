@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   MessageSquare,
   Send,
@@ -1315,7 +1316,7 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
       </div>
 
       {/* 4. AUDIT RECEIPTS MODAL */}
-      {selectedPersistentReceipts && (
+      {selectedPersistentReceipts && createPortal(
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
           role="dialog"
@@ -1423,11 +1424,12 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 5. CUSTOM MODAL: EXCLUSÃO DE COMUNICAÇÃO PERSISTENTE */}
-      {notifToDelete && (
+      {notifToDelete && createPortal(
         <div
           className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
           role="dialog"
@@ -1501,7 +1503,8 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

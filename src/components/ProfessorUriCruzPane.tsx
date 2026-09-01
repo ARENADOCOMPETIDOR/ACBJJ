@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { User, ClassUnit, Student, CheckinRequest, JustificativaFalta, TrainingSchedule } from '../types';
 import { isAlunoOperacional, isAlunoInTurma, normalizeText } from '../utils/operationalEligibility';
 import { isTurmaOwnedByProfessor } from '../utils/authorizationUtils';
@@ -837,7 +838,7 @@ export default function ProfessorUriCruzPane({
       {/* --------------------------------------------------------------------- */}
       {/* MODAL ANALISAR JUSTIFICATIVA */}
       {/* --------------------------------------------------------------------- */}
-      {selectedJustification && (
+      {selectedJustification && createPortal(
         <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1300] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-lg w-full border border-neutral-800 shadow-2xl space-y-4 text-left animate-scale-in">
             <div className="flex items-center gap-3 border-b border-neutral-850 pb-3">
@@ -913,11 +914,12 @@ export default function ProfessorUriCruzPane({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* CONFIRM DELETE MODAL (WITHOUT window.confirm) */}
-      {confirmDeleteId && (
+      {confirmDeleteId && createPortal(
         <div className="fixed inset-0 z-[10000] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in text-left">
           <div className="bg-[#141414] border border-red-500/40 rounded-3xl p-6 max-w-md w-full space-y-5 shadow-2xl">
             <div className="flex items-center gap-3">
@@ -961,10 +963,11 @@ export default function ProfessorUriCruzPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
       {/* MODAL: CALENDÁRIO / GRADE DE FREQUÊNCIA DO ALUNO */}
-      {studentCalendarModal && (
+      {studentCalendarModal && createPortal(
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
@@ -1039,7 +1042,8 @@ export default function ProfessorUriCruzPane({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
