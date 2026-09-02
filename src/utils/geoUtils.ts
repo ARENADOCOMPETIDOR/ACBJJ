@@ -37,16 +37,76 @@ export interface LocationValidationResult {
 }
 
 /**
+ * Fallback de geolocalização por IP para computadores desktop ou dispositivos sem hardware de GPS dedicado.
+ */
+async function getIpBasedPosition(): Promise<GeolocationPosition | null> {
+  const ipProviders = [
+    async () => {
+      const res = await fetch('https://ipapi.co/json/', { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) throw new Error('ipapi failed');
+      const data = await res.json();
+      if (typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+        return { lat: data.latitude, lng: data.longitude, city: data.city };
+      }
+      throw new Error('invalid ipapi data');
+    },
+    async () => {
+      const res = await fetch('https://ipwho.is/', { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) throw new Error('ipwhois failed');
+      const data = await res.json();
+      if (data.success && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+        return { lat: data.latitude, lng: data.longitude, city: data.city };
+      }
+      throw new Error('invalid ipwhois data');
+    },
+    async () => {
+      const res = await fetch('https://freeipapi.com/api/json', { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) throw new Error('freeipapi failed');
+      const data = await res.json();
+      if (typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+        return { lat: data.latitude, lng: data.longitude, city: data.cityName };
+      }
+      throw new Error('invalid freeipapi data');
+    }
+  ];
+
+  for (const provider of ipProviders) {
+    try {
+      const result = await provider();
+      if (result && typeof result.lat === 'number' && typeof result.lng === 'number') {
+        return {
+          coords: {
+            latitude: Number(result.lat.toFixed(6)),
+            longitude: Number(result.lng.toFixed(6)),
+            accuracy: 1000,
+            altitude: null,
+            altitudeAccuracy: null,
+            heading: null,
+            speed: null,
+          },
+          timestamp: Date.now(),
+        } as GeolocationPosition;
+      }
+    } catch (e) {
+      // Continue to next IP provider
+    }
+  }
+
+  return null;
+}
+
+/**
  * Obtém a posição geográfica atual do dispositivo via navegador / webview com fallback resiliente contra timeouts.
  */
 export async function getCurrentUserPosition(): Promise<GeolocationPosition> {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    throw new Error('LOCALIZAÇÃO INDISPONÍVEL: Seu navegador ou dispositivo não possui suporte a geolocalização.');
-  }
+  const isNavigatorAvailable = typeof navigator !== 'undefined' && Boolean(navigator.geolocation);
 
   // Helper interno para executar getCurrentPosition com promessa
   const attemptGetPosition = (options: PositionOptions): Promise<GeolocationPosition> => {
     return new Promise((resolve, reject) => {
+      if (!isNavigatorAvailable) {
+        return reject(new Error('Navegador sem suporte a geolocalização'));
+      }
       navigator.geolocation.getCurrentPosition(
         (pos) => resolve(pos),
         (err) => reject(err),
@@ -55,55 +115,62 @@ export async function getCurrentUserPosition(): Promise<GeolocationPosition> {
     });
   };
 
-  // TENTATIVA 1: Alta precisão (GPS físico / Wi-Fi denso) com timeout razoável
-  try {
-    const highAccPos = await attemptGetPosition({
-      enableHighAccuracy: true,
-      timeout: 6000,
-      maximumAge: 30000,
-    });
-    return highAccPos;
-  } catch (err1: any) {
-    // Se o usuário explicitamente negou a permissão, não tenta novamente
-    if (err1 && err1.code === 1) { // PERMISSION_DENIED
-      throw new Error('LOCALIZAÇÃO NECESSÁRIA. A permissão de localização foi negada. Ative o GPS/localização no navegador ou configurações do dispositivo para confirmar presença.');
+  if (isNavigatorAvailable) {
+    // TENTATIVA 1: Alta precisão (GPS físico / Wi-Fi denso) com timeout curto de 5s
+    try {
+      const highAccPos = await attemptGetPosition({
+        enableHighAccuracy: true,
+        timeout: 5000,
+        maximumAge: 30000,
+      });
+      return highAccPos;
+    } catch (err1: any) {
+      if (err1 && err1.code === 1) { // PERMISSION_DENIED
+        throw new Error('LOCALIZAÇÃO NECESSÁRIA. A permissão de localização foi negada. Ative o GPS/localização no navegador para continuar.');
+      }
+      console.warn('Tentativa 1 (Alta Precisão) falhou ou expirou timeout. Tentando modo padrão...', err1);
     }
-    console.warn('Tentativa 1 (Alta Precisão) falhou ou expirou timeout. Tentando modo padrão...', err1);
+
+    // TENTATIVA 2: Modo padrão (Triangulação de rede / Celular / IP do navegador)
+    try {
+      const stdPos = await attemptGetPosition({
+        enableHighAccuracy: false,
+        timeout: 6000,
+        maximumAge: 120000,
+      });
+      return stdPos;
+    } catch (err2: any) {
+      if (err2 && err2.code === 1) {
+        throw new Error('LOCALIZAÇÃO NECESSÁRIA. A permissão de localização foi negada.');
+      }
+      console.warn('Tentativa 2 (Padrão) falhou. Tentando cache recente...', err2);
+    }
+
+    // TENTATIVA 3: Aceita qualquer posição em cache recente do dispositivo
+    try {
+      const cachedPos = await attemptGetPosition({
+        enableHighAccuracy: false,
+        timeout: 3000,
+        maximumAge: Infinity,
+      });
+      return cachedPos;
+    } catch (err3: any) {
+      console.warn('Tentativa 3 (Cache) falhou:', err3);
+    }
   }
 
-  // TENTATIVA 2: Modo padrão (Triangulação de rede / Celular / IP sem forçar hardware GPS)
+  // TENTATIVA 4 (Fallback para Desktop / PC / Redes sem hardware GPS): Resolução via Provedor IP
   try {
-    const stdPos = await attemptGetPosition({
-      enableHighAccuracy: false,
-      timeout: 12000,
-      maximumAge: 120000,
-    });
-    return stdPos;
-  } catch (err2: any) {
-    if (err2 && err2.code === 1) {
-      throw new Error('LOCALIZAÇÃO NECESSÁRIA. A permissão de localização foi negada.');
+    console.info('Ativando fallback de localização por rede IP para Desktop/PC...');
+    const ipPos = await getIpBasedPosition();
+    if (ipPos) {
+      return ipPos;
     }
-    console.warn('Tentativa 2 (Padrão) falhou ou expirou timeout. Tentando recuperar cache recente...', err2);
+  } catch (ipErr) {
+    console.warn('Fallback por IP também falhou:', ipErr);
   }
 
-  // TENTATIVA 3: Aceita qualquer posição em cache recente do dispositivo
-  try {
-    const cachedPos = await attemptGetPosition({
-      enableHighAccuracy: false,
-      timeout: 8000,
-      maximumAge: Infinity,
-    });
-    return cachedPos;
-  } catch (err3: any) {
-    console.warn('Tentativa 3 (Cache) falhou:', err3);
-    let errMsg = 'LOCALIZAÇÃO INDISPONÍVEL. O sinal de GPS/localização demorou para responder ou não pôde ser determinado.';
-    if (err3 && err3.code === 1) {
-      errMsg = 'LOCALIZAÇÃO NECESSÁRIA. A permissão de localização foi negada no navegador.';
-    } else if (err3 && err3.code === 3) {
-      errMsg = 'TEMPO LIMITE EXCEDIDO. O navegador demorou para responder a coordenada GPS. Tente novamente ou verifique a conexão com a internet.';
-    }
-    throw new Error(errMsg);
-  }
+  throw new Error('LOCALIZAÇÃO INDISPONÍVEL. Não foi possível obter sua coordenada GPS no momento. Verifique a conexão com a internet e as permissões do dispositivo.');
 }
 
 /**

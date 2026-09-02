@@ -26,6 +26,11 @@ import { CheckinLocation, User } from '../types';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { calculateDistanceMeters, getCurrentUserPosition } from '../utils/geoUtils';
 
+// Default Coordinates: São Luís - Maranhão (Capital)
+const SAO_LUIS_DEFAULT_LAT = -2.53874;
+const SAO_LUIS_DEFAULT_LNG = -44.2825;
+const SAO_LUIS_DEFAULT_ZOOM = 12;
+
 interface CheckinLocationsPaneProps {
   currentUser: User;
   locations?: CheckinLocation[];
@@ -155,8 +160,8 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   const [formData, setFormData] = useState({
     id: '',
     nome: '',
-    latitude: -23.55052,
-    longitude: -46.633308,
+    latitude: SAO_LUIS_DEFAULT_LAT,
+    longitude: SAO_LUIS_DEFAULT_LNG,
     raioMetros: 100,
     ativo: true,
   });
@@ -190,12 +195,12 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
 
     if (!overviewMapInstanceRef.current) {
       const defaultCenter: [number, number] = activeLocationsList.length > 0
-        ? [activeLocationsList[0].latitude, activeLocationsList[0].longitude]
-        : [-23.55052, -46.633308];
+        ? [Number(activeLocationsList[0].latitude), Number(activeLocationsList[0].longitude)]
+        : [SAO_LUIS_DEFAULT_LAT, SAO_LUIS_DEFAULT_LNG];
 
       const map = L.map(overviewMapContainerRef.current, {
         center: defaultCenter,
-        zoom: activeLocationsList.length > 0 ? 15 : 12,
+        zoom: activeLocationsList.length > 0 ? 15 : SAO_LUIS_DEFAULT_ZOOM,
         zoomControl: true,
       });
 
@@ -379,16 +384,15 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   const handleOpenNewModal = () => {
     setEditingLocation(null);
 
-    // Default coords: last location or current GPS or default Aracaju / SP
-    let lat = -23.55052;
-    let lng = -46.633308;
-    if (activeLocationsList.length > 0) {
-      lat = activeLocationsList[0].latitude;
-      lng = activeLocationsList[0].longitude;
-    }
+    // Default coords: user's current GPS or existing first unit or São Luís - MA
+    let lat = SAO_LUIS_DEFAULT_LAT;
+    let lng = SAO_LUIS_DEFAULT_LNG;
     if (userCurrentGps) {
       lat = userCurrentGps.lat;
       lng = userCurrentGps.lng;
+    } else if (activeLocationsList.length > 0) {
+      lat = Number(activeLocationsList[0].latitude);
+      lng = Number(activeLocationsList[0].longitude);
     }
 
     setFormData({
@@ -454,7 +458,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
           longitude: Number(lon.toFixed(6)),
         }));
         if (mapInstanceRef.current) {
-          mapInstanceRef.current.flyTo([lat, lon], 17);
+          mapInstanceRef.current.flyTo([lat, lon], 16);
         }
       }
     } catch (err) {
@@ -464,7 +468,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
     }
   };
 
-  // Use Admin's Current GPS
+  // Use Admin's Current GPS (resolves on PC / mobile seamlessly)
   const handleUseCurrentGps = async () => {
     setProbingUserLocation(true);
     try {
@@ -478,7 +482,10 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
         longitude: lng,
       }));
       if (mapInstanceRef.current) {
-        mapInstanceRef.current.flyTo([lat, lng], 18);
+        mapInstanceRef.current.flyTo([lat, lng], 17);
+      }
+      if (overviewMapInstanceRef.current) {
+        overviewMapInstanceRef.current.flyTo([lat, lng], 16);
       }
     } catch (err: any) {
       console.warn('GPS Error in handleUseCurrentGps:', err);
@@ -858,36 +865,36 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
 
       {/* Modal: New / Edit Location */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="bg-neutral-900 border border-neutral-700 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl animate-fade-in my-8">
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl animate-fade-in my-auto overflow-hidden">
             {/* Modal Header */}
-            <div className="px-6 py-4 bg-neutral-950 border-b border-neutral-800 flex items-center justify-between">
+            <div className="px-4 sm:px-6 py-4 bg-neutral-950 border-b border-neutral-800 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-orange-600/20 border border-orange-500/40 flex items-center justify-center text-orange-400">
+                <div className="w-10 h-10 rounded-xl bg-orange-600/20 border border-orange-500/40 flex items-center justify-center text-orange-400 shrink-0">
                   <MapPin className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-black text-white uppercase tracking-wider">
+                  <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
                     {editingLocation ? 'Editar Unidade' : 'Cadastrar Nova Unidade'}
                   </h3>
-                  <p className="text-xs text-neutral-400">
-                    Posicione o marcador no local exato e ajuste o raio de cobertura em metros.
+                  <p className="text-xs text-neutral-400 line-clamp-1">
+                    Posicione o marcador no local exato e ajuste o raio de presença.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleCloseModal}
-                className="p-2 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 transition"
+                className="p-2 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 transition shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleSubmitSave} className="p-6 space-y-5">
+            <form onSubmit={handleSubmitSave} className="overflow-y-auto p-4 sm:p-6 space-y-4 flex-1 custom-scrollbar">
               {/* Unit Name & Status */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div className="sm:col-span-2 space-y-1.5">
                   <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
                     Nome da Unidade *
@@ -898,7 +905,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
                     placeholder="Ex: Unidade Centro, Unidade Praia, Matriz ACBJJ"
                     value={formData.nome}
                     onChange={(e) => setFormData({ ...formData, nome: e.target.value })}
-                    className="w-full px-4 py-2.5 bg-neutral-950 border border-neutral-700 focus:border-orange-500 rounded-xl text-neutral-100 placeholder-neutral-500 text-sm focus:outline-none focus:ring-1 focus:ring-orange-500 transition"
+                    className="w-full px-3.5 py-2.5 bg-neutral-950 border border-neutral-700 focus:border-orange-500 rounded-xl text-neutral-100 placeholder-neutral-500 text-sm focus:outline-none focus:ring-1 focus:ring-orange-500 transition"
                   />
                 </div>
 
@@ -909,26 +916,26 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
                   <select
                     value={formData.ativo ? 'ativo' : 'inativo'}
                     onChange={(e) => setFormData({ ...formData, ativo: e.target.value === 'ativo' })}
-                    className="w-full px-4 py-2.5 bg-neutral-950 border border-neutral-700 focus:border-orange-500 rounded-xl text-neutral-100 text-sm focus:outline-none focus:ring-1 focus:ring-orange-500 transition"
+                    className="w-full px-3.5 py-2.5 bg-neutral-950 border border-neutral-700 focus:border-orange-500 rounded-xl text-neutral-100 text-sm focus:outline-none focus:ring-1 focus:ring-orange-500 transition cursor-pointer"
                   >
-                    <option value="ativo">Ativa (Check-in Liberado)</option>
+                    <option value="ativo">Ativa (Liberada)</option>
                     <option value="inativo">Inativa (Pausada)</option>
                   </select>
                 </div>
               </div>
 
               {/* Address Search Tool */}
-              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3 space-y-2">
+              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3 sm:p-4 space-y-2.5">
                 <div className="flex items-center gap-2">
                   <Search className="w-4 h-4 text-orange-400" />
                   <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
                     Buscar Endereço (OpenStreetMap)
                   </span>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
-                    placeholder="Digite o endereço, rua, bairro ou cidade..."
+                    placeholder="Digite a rua, bairro, cidade ou ponto de referência..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onKeyDown={(e) => {
@@ -937,27 +944,29 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
                         handleSearchAddress();
                       }
                     }}
-                    className="flex-1 px-3 py-2 bg-neutral-900 border border-neutral-700 rounded-lg text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-orange-500"
+                    className="w-full sm:flex-1 px-3.5 py-2.5 bg-neutral-900 border border-neutral-700 rounded-xl text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-orange-500"
                   />
-                  <button
-                    type="button"
-                    onClick={handleSearchAddress}
-                    disabled={isSearchingAddress}
-                    className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-bold rounded-lg border border-neutral-700 transition flex items-center gap-1.5"
-                  >
-                    {isSearchingAddress ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                    <span>Buscar</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleUseCurrentGps}
-                    disabled={probingUserLocation}
-                    className="px-3 py-2 bg-blue-950/60 hover:bg-blue-900/80 text-blue-300 text-xs font-bold rounded-lg border border-blue-500/40 transition flex items-center gap-1.5"
-                    title="Preencher com sua localização GPS atual"
-                  >
-                    <Crosshair className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Meu GPS</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSearchAddress}
+                      disabled={isSearchingAddress}
+                      className="flex-1 sm:flex-initial px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-bold rounded-xl border border-neutral-700 transition flex items-center justify-center gap-1.5 min-h-[38px]"
+                    >
+                      {isSearchingAddress ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                      <span>Buscar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleUseCurrentGps}
+                      disabled={probingUserLocation}
+                      className="flex-1 sm:flex-initial px-3.5 py-2.5 bg-blue-950/70 hover:bg-blue-900/80 text-blue-300 text-xs font-bold rounded-xl border border-blue-500/40 transition flex items-center justify-center gap-1.5 min-h-[38px]"
+                      title="Preencher com sua localização atual"
+                    >
+                      <Crosshair className="w-3.5 h-3.5" />
+                      <span>{probingUserLocation ? 'Buscando...' : 'Meu GPS'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {searchResults.length > 0 && (
@@ -979,7 +988,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
                           }
                           setSearchResults([]);
                         }}
-                        className="w-full text-left p-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs border border-neutral-800 transition"
+                        className="w-full text-left p-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs border border-neutral-800 transition truncate"
                       >
                         📍 {res.display_name}
                       </button>
@@ -990,29 +999,29 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
 
               {/* Interactive Modal Leaflet Map */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                   <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
                     <MapPin className="w-4 h-4 text-orange-400" />
                     Posição no Mapa (Clique ou arraste o marcador)
                   </label>
-                  <span className="text-[11px] text-neutral-400">
+                  <span className="text-[11px] text-neutral-400 bg-neutral-950 px-2.5 py-0.5 rounded-md border border-neutral-800 w-fit">
                     Lat: <strong className="text-neutral-200">{formData.latitude}</strong> | Lng:{' '}
                     <strong className="text-neutral-200">{formData.longitude}</strong>
                   </span>
                 </div>
-                <div className="w-full h-64 rounded-xl overflow-hidden border border-neutral-700 bg-neutral-950 relative">
+                <div className="w-full h-56 sm:h-64 rounded-xl overflow-hidden border border-neutral-700 bg-neutral-950 relative">
                   <div ref={mapContainerRef} className="w-full h-full z-0" />
                 </div>
               </div>
 
               {/* Radius Controller (Slider + Input synchronized) */}
-              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
+              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3.5 sm:p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
                     <Sliders className="w-4 h-4 text-orange-400" />
-                    Raio Permitido de Presença (Metros)
+                    Raio Permitido de Presença
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <input
                       type="number"
                       min={10}
@@ -1025,7 +1034,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
                           raioMetros: Math.max(10, Math.min(5000, Number(e.target.value) || 10)),
                         })
                       }
-                      className="w-24 px-3 py-1.5 bg-neutral-900 border border-neutral-700 focus:border-orange-500 rounded-lg text-right font-black text-orange-400 text-sm focus:outline-none"
+                      className="w-20 px-2.5 py-1.5 bg-neutral-900 border border-neutral-700 focus:border-orange-500 rounded-lg text-right font-black text-orange-400 text-sm focus:outline-none"
                     />
                     <span className="text-xs font-bold text-neutral-400">metros</span>
                   </div>
@@ -1042,39 +1051,41 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
                   className="w-full accent-orange-500 cursor-pointer h-2 bg-neutral-800 rounded-lg"
                 />
 
-                {/* Quick Presets */}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="text-[11px] text-neutral-500 font-semibold">Atalhos rápidos:</span>
-                  {[30, 50, 100, 150, 250, 500].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setFormData({ ...formData, raioMetros: preset })}
-                      className={`px-2.5 py-1 rounded-md text-xs font-bold border transition ${
-                        formData.raioMetros === preset
-                          ? 'bg-orange-600 text-white border-orange-500 shadow-sm'
-                          : 'bg-neutral-900 text-neutral-400 border-neutral-800 hover:text-neutral-200'
-                      }`}
-                    >
-                      {preset}m
-                    </button>
-                  ))}
+                {/* Quick Presets Grid */}
+                <div className="space-y-1.5 pt-1">
+                  <span className="text-[11px] text-neutral-500 font-semibold block">Atalhos rápidos:</span>
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                    {[30, 50, 100, 150, 250, 500].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setFormData({ ...formData, raioMetros: preset })}
+                        className={`w-full py-1.5 px-2 rounded-lg text-xs font-bold border transition text-center ${
+                          formData.raioMetros === preset
+                            ? 'bg-orange-600 text-white border-orange-500 shadow-sm'
+                            : 'bg-neutral-900 text-neutral-400 border-neutral-800 hover:text-neutral-200 hover:border-neutral-700'
+                        }`}
+                      >
+                        {preset}m
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
               {/* Modal Actions */}
-              <div className="pt-2 flex items-center justify-end gap-3 border-t border-neutral-800">
+              <div className="pt-3 flex items-center justify-end gap-3 border-t border-neutral-800 shrink-0">
                 <button
                   type="button"
                   onClick={handleCloseModal}
-                  className="px-5 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-sm rounded-xl transition"
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs sm:text-sm rounded-xl transition"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white font-bold text-sm rounded-xl shadow-lg shadow-orange-600/20 transition active:scale-95 disabled:opacity-50"
+                  className="flex items-center gap-2 px-5 sm:px-6 py-2.5 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg shadow-orange-600/20 transition active:scale-95 disabled:opacity-50"
                 >
                   {isSaving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                   <span>Salvar Unidade</span>
