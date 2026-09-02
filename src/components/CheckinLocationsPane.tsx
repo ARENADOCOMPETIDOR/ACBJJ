@@ -108,11 +108,31 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   onToggleLocationAtivo,
   onRefreshLocations,
 }) => {
+  // Safe parse and normalize a location object
+  const sanitizeLocation = (raw: any): CheckinLocation | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const actual = raw.location && typeof raw.location === 'object' ? raw.location : raw;
+    if (!actual.id || !actual.nome) return null;
+    const lat = Number(actual.latitude);
+    const lng = Number(actual.longitude);
+    return {
+      id: String(actual.id),
+      nome: String(actual.nome),
+      latitude: isFinite(lat) ? lat : SAO_LUIS_DEFAULT_LAT,
+      longitude: isFinite(lng) ? lng : SAO_LUIS_DEFAULT_LNG,
+      raioMetros: Math.max(10, Number(actual.raioMetros) || 100),
+      ativo: actual.ativo !== undefined ? Boolean(actual.ativo) : true,
+    };
+  };
+
   // Internal locations state if not controlled via props
   const [internalLocations, setInternalLocations] = useState<CheckinLocation[]>(() => {
     try {
       const raw = localStorage.getItem('arena_checkin_locations');
-      return raw ? JSON.parse(raw) : [];
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.locations) ? parsed.locations : []);
+      return list.map(sanitizeLocation).filter(Boolean) as CheckinLocation[];
     } catch {
       return [];
     }
@@ -128,13 +148,13 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) {
-          setInternalLocations(data);
-          try {
-            localStorage.setItem('arena_checkin_locations', JSON.stringify(data));
-          } catch (e) {
-            console.warn('Failed to cache checkin locations:', e);
-          }
+        const list = Array.isArray(data) ? data : (Array.isArray(data?.locations) ? data.locations : []);
+        const sanitized = list.map(sanitizeLocation).filter(Boolean) as CheckinLocation[];
+        setInternalLocations(sanitized);
+        try {
+          localStorage.setItem('arena_checkin_locations', JSON.stringify(sanitized));
+        } catch (e) {
+          console.warn('Failed to cache checkin locations:', e);
         }
       }
     } catch (err) {
@@ -151,9 +171,12 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   }, [locations]);
 
   // Safe resolved locations array
-  const activeLocationsList: CheckinLocation[] = Array.isArray(locations)
+  const rawList = Array.isArray(locations)
     ? locations
     : (Array.isArray(internalLocations) ? internalLocations : []);
+  const activeLocationsList: CheckinLocation[] = rawList
+    .map(sanitizeLocation)
+    .filter(Boolean) as CheckinLocation[];
 
   // Modal / Form state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -222,11 +245,15 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       const bounds: L.LatLngBounds = L.latLngBounds([]);
 
       activeLocationsList.forEach((loc) => {
+        const lat = Number(loc.latitude);
+        const lng = Number(loc.longitude);
+        if (!isFinite(lat) || !isFinite(lng)) return;
+
         const isSelected = loc.id === selectedLocationId;
         const color = loc.ativo ? (isSelected ? '#3b82f6' : '#ea580c') : '#64748b';
         const circleColor = loc.ativo ? (isSelected ? '#3b82f6' : '#f97316') : '#94a3b8';
 
-        const latLng: [number, number] = [Number(loc.latitude), Number(loc.longitude)];
+        const latLng: [number, number] = [lat, lng];
         bounds.extend(latLng);
 
         // Marker
@@ -262,7 +289,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       });
 
       // If user GPS is available, show user marker on overview
-      if (userCurrentGps) {
+      if (userCurrentGps && isFinite(userCurrentGps.lat) && isFinite(userCurrentGps.lng)) {
         const userMarker = L.marker([userCurrentGps.lat, userCurrentGps.lng], {
           icon: L.divIcon({
             className: 'user-gps-marker',
@@ -286,7 +313,11 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       }
 
       if (activeLocationsList.length > 0 && bounds.isValid()) {
-        overviewMapInstanceRef.current.fitBounds(bounds.pad(0.2));
+        try {
+          overviewMapInstanceRef.current.fitBounds(bounds.pad(0.2));
+        } catch (e) {
+          console.warn('Could not fit overview bounds:', e);
+        }
       }
     }
   }, [activeLocationsList, selectedLocationId, userCurrentGps]);
@@ -372,13 +403,21 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   useEffect(() => {
     if (!mapInstanceRef.current || !markerRef.current || !circleRef.current) return;
 
-    const newPos: [number, number] = [formData.latitude, formData.longitude];
-    markerRef.current.setLatLng(newPos);
-    circleRef.current.setLatLng(newPos);
-    circleRef.current.setRadius(formData.raioMetros);
+    const lat = Number(formData.latitude);
+    const lng = Number(formData.longitude);
+    if (!isFinite(lat) || !isFinite(lng)) return;
 
-    // Update pin label
-    markerRef.current.setIcon(createCustomPinIcon('#ea580c', formData.nome || 'Local da Academia'));
+    const newPos: [number, number] = [lat, lng];
+    try {
+      markerRef.current.setLatLng(newPos);
+      circleRef.current.setLatLng(newPos);
+      circleRef.current.setRadius(formData.raioMetros || 100);
+
+      // Update pin label
+      markerRef.current.setIcon(createCustomPinIcon('#ea580c', formData.nome || 'Local da Academia'));
+    } catch (e) {
+      console.warn('Could not sync modal map marker position:', e);
+    }
   }, [formData.latitude, formData.longitude, formData.raioMetros, formData.nome]);
 
   // Handle open modal for new unit
@@ -388,12 +427,16 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
     // Default coords: user's current GPS or existing first unit or São Luís - MA
     let lat = SAO_LUIS_DEFAULT_LAT;
     let lng = SAO_LUIS_DEFAULT_LNG;
-    if (userCurrentGps) {
+    if (userCurrentGps && isFinite(userCurrentGps.lat) && isFinite(userCurrentGps.lng)) {
       lat = userCurrentGps.lat;
       lng = userCurrentGps.lng;
     } else if (activeLocationsList.length > 0) {
-      lat = Number(activeLocationsList[0].latitude);
-      lng = Number(activeLocationsList[0].longitude);
+      const firstLat = Number(activeLocationsList[0].latitude);
+      const firstLng = Number(activeLocationsList[0].longitude);
+      if (isFinite(firstLat) && isFinite(firstLng)) {
+        lat = firstLat;
+        lng = firstLng;
+      }
     }
 
     setFormData({
@@ -412,13 +455,15 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   // Handle open modal for edit
   const handleOpenEditModal = (loc: CheckinLocation) => {
     setEditingLocation(loc);
+    const lat = Number(loc.latitude);
+    const lng = Number(loc.longitude);
     setFormData({
       id: loc.id,
-      nome: loc.nome,
-      latitude: Number(loc.latitude),
-      longitude: Number(loc.longitude),
-      raioMetros: loc.raioMetros || 100,
-      ativo: loc.ativo !== undefined ? loc.ativo : true,
+      nome: loc.nome || '',
+      latitude: isFinite(lat) ? lat : SAO_LUIS_DEFAULT_LAT,
+      longitude: isFinite(lng) ? lng : SAO_LUIS_DEFAULT_LNG,
+      raioMetros: Number(loc.raioMetros) || 100,
+      ativo: loc.ativo !== undefined ? Boolean(loc.ativo) : true,
     });
     setSearchQuery('');
     setSearchResults([]);
@@ -509,8 +554,8 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       const locToSave: CheckinLocation = {
         id: formData.id,
         nome: formData.nome.trim(),
-        latitude: formData.latitude,
-        longitude: formData.longitude,
+        latitude: isFinite(Number(formData.latitude)) ? Number(formData.latitude) : SAO_LUIS_DEFAULT_LAT,
+        longitude: isFinite(Number(formData.longitude)) ? Number(formData.longitude) : SAO_LUIS_DEFAULT_LNG,
         raioMetros: Math.max(10, Number(formData.raioMetros) || 100),
         ativo: formData.ativo,
       };
@@ -528,13 +573,22 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
           body: JSON.stringify(locToSave),
         });
         if (res.ok) {
-          const saved = await res.json();
+          const resJson = await res.json();
+          const raw = resJson?.location || (resJson?.success ? locToSave : resJson);
+          const clean = sanitizeLocation(raw) || locToSave;
           setInternalLocations((prev) => {
-            const exists = prev.some((l) => l.id === locToSave.id);
-            const next = exists ? prev.map((l) => (l.id === locToSave.id ? saved : l)) : [...prev, saved];
-            localStorage.setItem('arena_checkin_locations', JSON.stringify(next));
+            const exists = prev.some((l) => l.id === clean.id);
+            const next = exists ? prev.map((l) => (l.id === clean.id ? clean : l)) : [...prev, clean];
+            try {
+              localStorage.setItem('arena_checkin_locations', JSON.stringify(next));
+            } catch (e) {
+              console.warn('Failed to cache checkin locations:', e);
+            }
             return next;
           });
+        } else {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.error || 'Erro ao salvar no servidor');
         }
       }
 
@@ -543,7 +597,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       handleCloseModal();
     } catch (err: any) {
       console.error('Error saving location:', err);
-      setActionMessage({ type: 'error', text: 'Erro ao salvar unidade.' });
+      setActionMessage({ type: 'error', text: err?.message || 'Erro ao salvar unidade.' });
     } finally {
       setIsSaving(false);
     }
@@ -568,7 +622,9 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
         });
         setInternalLocations((prev) => {
           const next = prev.filter((l) => l.id !== loc.id);
-          localStorage.setItem('arena_checkin_locations', JSON.stringify(next));
+          try {
+            localStorage.setItem('arena_checkin_locations', JSON.stringify(next));
+          } catch (e) {}
           return next;
         });
       }
@@ -585,15 +641,18 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       if (onToggleLocationAtivo) {
         await onToggleLocationAtivo(loc.id);
       } else {
-        const res = await fetch(`/api/cloudsql/checkin-locations/${loc.id}/toggle`, {
+        const res = await fetch(`/api/cloudsql/checkin-locations/${loc.id}/toggle-ativo`, {
           method: 'POST',
           headers: { ...getAuthHeaders() },
         });
         if (res.ok) {
           const updated = await res.json();
+          const novoAtivo = typeof updated?.ativo === 'boolean' ? updated.ativo : !loc.ativo;
           setInternalLocations((prev) => {
-            const next = prev.map((l) => (l.id === loc.id ? { ...l, ativo: updated.ativo } : l));
-            localStorage.setItem('arena_checkin_locations', JSON.stringify(next));
+            const next = prev.map((l) => (l.id === loc.id ? { ...l, ativo: novoAtivo } : l));
+            try {
+              localStorage.setItem('arena_checkin_locations', JSON.stringify(next));
+            } catch (e) {}
             return next;
           });
         }

@@ -46,6 +46,7 @@ export interface GhostAbsencesAuditReport {
   };
   alunosAfetados: StudentGhostAbsenceSummary[];
   alteracoesExecutadas?: {
+    backupId?: string;
     justificativasRemovidas: number;
     notificacoesRemovidasOuArquivadas: number;
     alertasRemovidos: number;

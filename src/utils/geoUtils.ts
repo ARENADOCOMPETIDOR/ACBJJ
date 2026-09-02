@@ -233,15 +233,34 @@ export function validateLocationProximity(
  * Busca a lista de localizações de check-in ativas da API ou cache local.
  */
 export async function fetchActiveCheckinLocations(): Promise<CheckinLocation[]> {
+  const sanitize = (raw: any): CheckinLocation | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const actual = raw.location && typeof raw.location === 'object' ? raw.location : raw;
+    if (!actual.id || !actual.nome) return null;
+    const lat = Number(actual.latitude);
+    const lng = Number(actual.longitude);
+    if (!isFinite(lat) || !isFinite(lng)) return null;
+    return {
+      id: String(actual.id),
+      nome: String(actual.nome),
+      latitude: lat,
+      longitude: lng,
+      raioMetros: Math.max(10, Number(actual.raioMetros) || 100),
+      ativo: actual.ativo !== undefined ? Boolean(actual.ativo) : true,
+    };
+  };
+
   try {
     const res = await fetch('/api/cloudsql/checkin-locations');
     if (res.ok) {
       const data = await res.json();
-      if (data.success && Array.isArray(data.locations)) {
+      const list = Array.isArray(data) ? data : (Array.isArray(data?.locations) ? data.locations : []);
+      const sanitized = list.map(sanitize).filter(Boolean) as CheckinLocation[];
+      if (sanitized.length > 0 || (data.success && Array.isArray(data.locations))) {
         try {
-          localStorage.setItem('arena_checkin_locations', JSON.stringify(data.locations));
+          localStorage.setItem('arena_checkin_locations', JSON.stringify(sanitized));
         } catch (e) {}
-        return data.locations;
+        return sanitized;
       }
     }
   } catch (err) {
@@ -250,7 +269,10 @@ export async function fetchActiveCheckinLocations(): Promise<CheckinLocation[]> 
 
   try {
     const cached = localStorage.getItem('arena_checkin_locations');
-    return cached ? JSON.parse(cached) : [];
+    if (!cached) return [];
+    const parsed = JSON.parse(cached);
+    const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.locations) ? parsed.locations : []);
+    return list.map(sanitize).filter(Boolean) as CheckinLocation[];
   } catch {
     return [];
   }
