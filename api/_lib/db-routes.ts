@@ -16,7 +16,7 @@ import {
 } from './master-admin-guard.js';
 import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
-import { eq, or, and, like, sql, ne, inArray } from 'drizzle-orm';
+import { eq, or, and, like, sql, ne, inArray, desc } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
 import { INITIAL_REWARDS } from './initial-data.js';
 import { validatePersonName, validateCPF } from './input-validation.js';
@@ -10189,6 +10189,114 @@ router.post('/gamificacao/achievements/unlock', async (req: Request, res: Respon
     return res.status(500).json({
       success: false,
       error: 'Erro ao registrar conquista',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4b. Histórico de Medalhas: Adicionar
+router.post('/gamificacao/medalhas/add', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { id, alunoId, tipo, evento, pontosXP, concedidoPor, dataConcessao } = req.body || {};
+    if (!alunoId || !tipo || !evento) {
+      return res.status(400).json({ success: false, error: 'alunoId, tipo e evento são obrigatórios' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        await db.insert(schema.historicoMedalhas).values({
+          alunoId: Number(alunoId),
+          tipo: String(tipo),
+          evento: String(evento),
+          pontosXP: Number(pontosXP) || (tipo === 'ouro' ? 300 : tipo === 'prata' ? 200 : 150),
+          concedidoPor: concedidoPor ? String(concedidoPor) : null,
+          dataConcessao: dataConcessao ? new Date(dataConcessao) : new Date(),
+        });
+      } catch (dbErr) {
+        console.warn('[Gamification] Cloud SQL medal insert notice:', dbErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      message: 'Medalha registrada no histórico com sucesso!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/medalhas/add:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao registrar histórico de medalha',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4c. Histórico de Medalhas: Excluir / Reverter
+router.post('/gamificacao/medalhas/delete', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { id, alunoId } = req.body || {};
+    if (!id && !alunoId) {
+      return res.status(400).json({ success: false, error: 'id da medalha ou alunoId é obrigatório' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        if (id) {
+          await db.delete(schema.historicoMedalhas).where(eq(schema.historicoMedalhas.id, Number(id)));
+        } else if (alunoId) {
+          await db.delete(schema.historicoMedalhas).where(eq(schema.historicoMedalhas.alunoId, Number(alunoId)));
+        }
+      } catch (dbErr) {
+        console.warn('[Gamification] Cloud SQL medal delete notice:', dbErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      message: 'Medalha removida do histórico com sucesso!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/medalhas/delete:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao remover medalha do histórico',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4d. Histórico de Medalhas: Listar por Aluno
+router.get('/gamificacao/medalhas/:alunoId', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { alunoId } = req.params;
+    if (!alunoId) {
+      return res.status(400).json({ success: false, error: 'alunoId é obrigatório' });
+    }
+
+    let medalhas: any[] = [];
+    if (isDatabaseUrlConfigured) {
+      try {
+        medalhas = await db.select()
+          .from(schema.historicoMedalhas)
+          .where(eq(schema.historicoMedalhas.alunoId, Number(alunoId)))
+          .orderBy(desc(schema.historicoMedalhas.dataConcessao));
+      } catch (dbErr) {
+        console.warn('[Gamification] Cloud SQL medals fetch notice:', dbErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      medalhas,
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/medalhas/:alunoId:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao buscar medalhas',
       details: err?.message || String(err),
     });
   }

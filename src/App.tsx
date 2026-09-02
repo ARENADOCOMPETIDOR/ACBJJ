@@ -44,6 +44,7 @@ import {
   OperationalTask,
   CalendarEventItem,
   getRandomHonorQuote,
+  HistoricoMedalha,
 } from './types';
 import { sanitizeDocumentsForStorage, migrateLegacyDocuments, deleteDocumentFromServer, saveDocumentToServer } from './services/documentService';
 import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
@@ -504,6 +505,7 @@ export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
     medalhasBronze: typeof a.medalhasBronze === 'number' ? a.medalhasBronze : 0,
     presencas: typeof a.presencas === 'number' ? a.presencas : 0,
     historicoGraduacoes: Array.isArray(a.historicoGraduacoes) ? a.historicoGraduacoes : [],
+    historicoMedalhas: Array.isArray(a.historicoMedalhas) ? a.historicoMedalhas : [],
     dataCadastro: cleanDataCadastro,
     dataInicioTreino: a.dataInicioTreino || cleanDataCadastro,
     createdAt: cleanCreatedAt,
@@ -4292,17 +4294,29 @@ export default function App() {
     if (medalhaTipo === 'ouro') pontos = 300;
     else if (medalhaTipo === 'prata') pontos = 200;
 
+    const novaMedalha: HistoricoMedalha = {
+      id: Date.now(),
+      alunoId: Number(alunoId),
+      tipo: medalhaTipo,
+      evento: evento || 'Torneio Oficial ACBJJ',
+      pontosXP: pontos,
+      concedidoPor: usuarioLogado?.nome || 'PROFESSOR YURI CRUZ',
+      dataConcessao: new Date().toISOString(),
+    };
+
     let updatedStudent: Student | null = null;
 
     setAlunos((prev) =>
       prev.map((a) => {
         if (Number(a.id) === Number(alunoId)) {
+          const currentHistorico = Array.isArray(a.historicoMedalhas) ? a.historicoMedalhas : [];
           const updated: Student = {
             ...a,
             pontosCompeticao: (a.pontosCompeticao || 0) + pontos,
             medalhasOuro: medalhaTipo === 'ouro' ? (a.medalhasOuro || 0) + 1 : (a.medalhasOuro || 0),
             medalhasPrata: medalhaTipo === 'prata' ? (a.medalhasPrata || 0) + 1 : (a.medalhasPrata || 0),
             medalhasBronze: medalhaTipo === 'bronze' ? (a.medalhasBronze || 0) + 1 : (a.medalhasBronze || 0),
+            historicoMedalhas: [novaMedalha, ...currentHistorico],
           };
           updatedStudent = updated;
           return updated;
@@ -4319,6 +4333,12 @@ export default function App() {
         headers: getAuthHeaders(),
         body: JSON.stringify(updatedStudent),
       }).catch((err) => console.warn('Cloud SQL student medal update save notice:', err));
+
+      fetch('/api/cloudsql/gamificacao/medalhas/add', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(novaMedalha),
+      }).catch((err) => console.warn('[Gamification] Cloud SQL medal insert notice:', err));
     }
 
     const targetObj = updatedStudent || alunos.find((a) => Number(a.id) === Number(alunoId));
@@ -4332,10 +4352,58 @@ export default function App() {
         texto: `🏆 CONQUISTA NA ARENA! O atleta ${studentName} conquistou a medalha de ${medalIcon} ${medalhaTipo.toUpperCase()} no evento "${evento}" somando +${pontos} pontos no ranking! Parabéns! 🥋🔥`,
         data: new Date().toLocaleString('pt-BR'),
         para: 'Enviar para todos',
-        de: 'PROFESSOR YURI CRUZ',
+        de: usuarioLogado?.nome || 'PROFESSOR YURI CRUZ',
       },
       ...prev,
     ]);
+  };
+
+  // Admin: Medal removing helper with cascade reversal
+  const handleRemoverMedalha = (historicoId: number, alunoId?: number) => {
+    let updatedStudent: Student | null = null;
+
+    setAlunos((prev) =>
+      prev.map((a) => {
+        const matchesStudent =
+          alunoId !== undefined
+            ? Number(a.id) === Number(alunoId)
+            : Array.isArray(a.historicoMedalhas) && a.historicoMedalhas.some((m) => Number(m.id) === Number(historicoId));
+        if (!matchesStudent) return a;
+
+        const currentHistorico = Array.isArray(a.historicoMedalhas) ? a.historicoMedalhas : [];
+        const targetMedal = currentHistorico.find((m) => Number(m.id) === Number(historicoId));
+        if (!targetMedal) return a;
+
+        const pontosToDeduct = targetMedal.pontosXP || (targetMedal.tipo === 'ouro' ? 300 : targetMedal.tipo === 'prata' ? 200 : 150);
+
+        const updated: Student = {
+          ...a,
+          pontosCompeticao: Math.max(0, (a.pontosCompeticao || 0) - pontosToDeduct),
+          medalhasOuro: targetMedal.tipo === 'ouro' ? Math.max(0, (a.medalhasOuro || 0) - 1) : (a.medalhasOuro || 0),
+          medalhasPrata: targetMedal.tipo === 'prata' ? Math.max(0, (a.medalhasPrata || 0) - 1) : (a.medalhasPrata || 0),
+          medalhasBronze: targetMedal.tipo === 'bronze' ? Math.max(0, (a.medalhasBronze || 0) - 1) : (a.medalhasBronze || 0),
+          historicoMedalhas: currentHistorico.filter((m) => Number(m.id) !== Number(historicoId)),
+        };
+        updatedStudent = updated;
+        return updated;
+      })
+    );
+
+    lastLocalUpdateRef.current['alunos'] = Date.now();
+
+    if (updatedStudent) {
+      fetch('/api/cloudsql/students/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(updatedStudent),
+      }).catch((err) => console.warn('Cloud SQL student medal delete save notice:', err));
+
+      fetch('/api/cloudsql/gamificacao/medalhas/delete', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ id: historicoId, alunoId: (updatedStudent as Student).id }),
+      }).catch((err) => console.warn('[Gamification] Cloud SQL medal delete notice:', err));
+    }
   };
 
   // Admin: Saved evaluations saver
@@ -5875,11 +5943,11 @@ export default function App() {
         );
       }
       case 'rankings':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} initialTab="ranking" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} initialTab="ranking" />;
       case 'gamificacao':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} />;
       case 'rankingPresenca':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} initialTab="frequencia" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} initialTab="frequencia" />;
       case 'avaliacoes':
       case 'provas':
         return (

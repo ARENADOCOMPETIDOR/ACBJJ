@@ -637,6 +637,17 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       updated_at TIMESTAMP DEFAULT NOW()
     );`,
     `CREATE INDEX IF NOT EXISTS idx_checkin_locations_ativo ON checkin_locations(ativo);`,
+
+    `CREATE TABLE IF NOT EXISTS historico_medalhas (
+      id SERIAL PRIMARY KEY,
+      aluno_id INTEGER NOT NULL,
+      tipo TEXT NOT NULL,
+      evento TEXT NOT NULL,
+      pontos_xp INTEGER NOT NULL,
+      concedido_por TEXT,
+      data_concessao TIMESTAMP DEFAULT NOW()
+    );`,
+    `CREATE INDEX IF NOT EXISTS idx_historico_medalhas_aluno ON historico_medalhas(aluno_id);`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS professor_id TEXT;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_id TEXT;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_nome TEXT;`,

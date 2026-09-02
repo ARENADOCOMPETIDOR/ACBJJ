@@ -168,10 +168,21 @@ export interface Student {
   cpfProvisorioAnterior?: string;
   historicoProvas?: any[];
   historicoGraduacoes?: any[];
+  historicoMedalhas?: HistoricoMedalha[];
   dataAprovacao?: string;
   dataCadastro?: string;
   createdAt?: string;
   isHistorico?: boolean;
+}
+
+export interface HistoricoMedalha {
+  id: number;
+  alunoId: number;
+  tipo: 'ouro' | 'prata' | 'bronze';
+  evento: string;
+  pontosXP: number;
+  concedidoPor?: string;
+  dataConcessao: string;
 }
 
 export interface Professor {

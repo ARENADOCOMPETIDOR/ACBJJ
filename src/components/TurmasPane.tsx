@@ -218,8 +218,8 @@ export default function TurmasPane({
                   required
                   placeholder="Adulto No-Gi Avançado"
                   value={nomeTurma}
-                  onChange={(e) => setNomeTurma(e.target.value)}
-                  className={`w-full bg-[#1a1a1a] text-white text-xs border border-neutral-800 rounded-lg py-2 px-3 outline-none transition ${themeStyles.focus}`}
+                  onChange={(e) => setNomeTurma(e.target.value.toUpperCase())}
+                  className={`w-full bg-[#1a1a1a] text-white text-xs border border-neutral-800 rounded-lg py-2 px-3 outline-none transition uppercase placeholder:normal-case ${themeStyles.focus}`}
                 />
               </div>
 

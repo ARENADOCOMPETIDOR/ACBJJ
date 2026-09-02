@@ -637,5 +637,16 @@ export const checkinLocations = pgTable('checkin_locations', {
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 
+// 36. HISTÓRICO DE MEDALHAS
+export const historicoMedalhas = pgTable('historico_medalhas', {
+  id: serial('id').primaryKey(),
+  alunoId: integer('aluno_id').notNull(),
+  tipo: text('tipo').notNull(), // 'ouro' | 'prata' | 'bronze'
+  evento: text('evento').notNull(),
+  pontosXP: integer('pontos_xp').notNull(), // 300 ouro / 200 prata / 150 bronze
+  concedidoPor: text('concedido_por'),
+  dataConcessao: timestamp('data_concessao').notNull().defaultNow(),
+});
+
 
 
