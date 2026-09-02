@@ -10194,6 +10194,39 @@ router.post('/gamificacao/achievements/unlock', async (req: Request, res: Respon
   }
 });
 
+// 4a-2. Revogar / Remover Conquista
+router.post('/gamificacao/achievements/revoke', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { id, alunoId } = req.body || {};
+    if (!id || !alunoId) {
+      return res.status(400).json({ success: false, error: 'id e alunoId são obrigatórios' });
+    }
+
+    const recId = `${alunoId}_${id}`;
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        await db.delete(schema.studentAchievements).where(eq(schema.studentAchievements.id, recId));
+      } catch (dbErr) {
+        console.warn('[Gamification] Cloud SQL achievement revoke notice:', dbErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      message: 'Conquista revogada com sucesso!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/achievements/revoke:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao revogar conquista',
+      details: err?.message || String(err),
+    });
+  }
+});
+
 // 4b. Histórico de Medalhas: Adicionar
 router.post('/gamificacao/medalhas/add', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');

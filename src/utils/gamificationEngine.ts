@@ -616,8 +616,12 @@ export function calculateGamificationProfile(
       };
     }
 
-    const isUnlocked = Boolean(saved?.desbloqueado || checkResult.unlocked);
-    const progresso = saved?.desbloqueado ? def.progressoTotal : checkResult.progresso;
+    let isUnlocked = checkResult.unlocked;
+    if (saved) {
+      if (saved.desbloqueado === true) isUnlocked = true;
+      else if (saved.desbloqueado === false) isUnlocked = false;
+    }
+    const progresso = isUnlocked ? def.progressoTotal : (saved?.progressoAtual !== undefined ? saved.progressoAtual : checkResult.progresso);
 
     return {
       id: def.id,
@@ -637,6 +641,22 @@ export function calculateGamificationProfile(
     };
   });
 
+  const unlockedCount = processedAchievements.filter((a) => a.desbloqueado).length;
+  const unlockedAchievementsXP = processedAchievements
+    .filter((a) => a.desbloqueado)
+    .reduce((sum, a) => sum + (a.pontosXP || 0), 0);
+
+  if (unlockedAchievementsXP > 0) {
+    historicoXP.push({
+      id: `xp-achievements-${student.id}`,
+      acao: 'Mural de Conquistas',
+      xp: unlockedAchievementsXP,
+      data: spInfo.dateStr,
+      descricao: `${unlockedCount} conquista(s) desbloqueada(s)`,
+      tipo: 'conquista',
+    });
+  }
+
   // Calculate Total XP
   const xpTotal = historicoXP.reduce((sum, item) => sum + item.xp, 0);
 
@@ -651,8 +671,6 @@ export function calculateGamificationProfile(
   const xpNivelAtual = xpTotal - currentLevel.minXP;
   const xpProximoNivel = currentLevel.maxXP < 999999 ? (currentLevel.maxXP - currentLevel.minXP + 1) : 1000;
   const progressoNivelPercent = Math.min(100, Math.round((xpNivelAtual / xpProximoNivel) * 100));
-
-  const unlockedCount = processedAchievements.filter((a) => a.desbloqueado).length;
 
   return {
     alunoId: student.id,

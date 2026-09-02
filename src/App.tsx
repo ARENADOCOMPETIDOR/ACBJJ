@@ -4406,6 +4406,48 @@ export default function App() {
     }
   };
 
+  // Admin: Direct adjustment for medal counts (e.g. legacy records or manual corrections)
+  const handleAjustarContadorMedalhas = (
+    alunoId: number,
+    deltaOuro: number,
+    deltaPrata: number,
+    deltaBronze: number,
+    deltaPontos?: number
+  ) => {
+    let updatedStudent: Student | null = null;
+    const computedPointsDelta =
+      deltaPontos !== undefined
+        ? deltaPontos
+        : deltaOuro * 300 + deltaPrata * 200 + deltaBronze * 150;
+
+    setAlunos((prev) =>
+      prev.map((a) => {
+        if (Number(a.id) === Number(alunoId)) {
+          const updated: Student = {
+            ...a,
+            medalhasOuro: Math.max(0, (a.medalhasOuro || 0) + deltaOuro),
+            medalhasPrata: Math.max(0, (a.medalhasPrata || 0) + deltaPrata),
+            medalhasBronze: Math.max(0, (a.medalhasBronze || 0) + deltaBronze),
+            pontosCompeticao: Math.max(0, (a.pontosCompeticao || 0) + computedPointsDelta),
+          };
+          updatedStudent = updated;
+          return updated;
+        }
+        return a;
+      })
+    );
+
+    lastLocalUpdateRef.current['alunos'] = Date.now();
+
+    if (updatedStudent) {
+      fetch('/api/cloudsql/students/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(updatedStudent),
+      }).catch((err) => console.warn('Cloud SQL student medal adjust save notice:', err));
+    }
+  };
+
   // Admin: Saved evaluations saver
   const handleSaveAvaliacao = (alunoId: number, media: number, detalheAvaliacao?: any) => {
     setAlunos((prev) =>
@@ -5943,11 +5985,11 @@ export default function App() {
         );
       }
       case 'rankings':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} initialTab="ranking" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="ranking" />;
       case 'gamificacao':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} />;
       case 'rankingPresenca':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} initialTab="frequencia" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="frequencia" />;
       case 'avaliacoes':
       case 'provas':
         return (

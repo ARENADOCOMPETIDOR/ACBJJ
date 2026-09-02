@@ -3407,6 +3407,7 @@ export default function AlunoArea({
             <div className="space-y-6 animate-fade-in text-left">
               <GamificacaoPane
                 currentUser={user}
+                targetStudent={currentStudent}
                 alunos={alunos}
                 initialTab={(activeTab as any) === 'competicao' ? 'competicao' : (activeTab as any) === 'rankingPresenca' ? 'frequencia' : 'visao_geral'}
               />

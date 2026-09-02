@@ -53,6 +53,9 @@ import {
   FileText,
   RefreshCw,
   CheckCircle2,
+  UserCheck,
+  Sliders,
+  Lock,
 } from 'lucide-react';
 import {
   calculateGamificationProfile,
@@ -75,11 +78,13 @@ export type GamificacaoSubTab =
 
 interface GamificacaoPaneProps {
   currentUser?: User;
+  targetStudent?: Student;
   alunos: Student[];
   onSaveGoal?: (goal: StudentGoalItem) => void;
   onCompleteGoal?: (goalId: string, alunoId: number) => void;
   onAdicionarMedalha?: (alunoId: number, medalhaTipo: 'ouro' | 'prata' | 'bronze', evento: string) => void;
   onRemoverMedalha?: (historicoId: number, alunoId?: number) => void;
+  onAjustarMedalhas?: (alunoId: number, deltaOuro: number, deltaPrata: number, deltaBronze: number, deltaPontos?: number) => void;
   initialTab?: GamificacaoSubTab | 'painel' | 'rankingPresenca';
 }
 
@@ -162,11 +167,13 @@ export const REWARDS_CATALOG: RewardItem[] = [
 
 export default function GamificacaoPane({
   currentUser,
+  targetStudent,
   alunos,
   onSaveGoal,
   onCompleteGoal,
   onAdicionarMedalha,
   onRemoverMedalha,
+  onAjustarMedalhas,
   initialTab = 'visao_geral',
 }: GamificacaoPaneProps) {
   // Normalize initialTab for backward compatibility
@@ -180,9 +187,11 @@ export default function GamificacaoPane({
 
   // Selected student for Admin/Teacher inspect
   const isTeacherOrAdmin = currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor';
+  const isAlunoDirectMode = Boolean(targetStudent) || currentUser?.tipo === 'aluno';
 
   // Find current student object - ONLY if the logged in user is actually a student
   const currentStudent = useMemo(() => {
+    if (targetStudent) return targetStudent;
     if (!currentUser || currentUser.tipo !== 'aluno') return null;
     const cleanUserCpf = currentUser.cpf ? currentUser.cpf.replace(/\D/g, '') : '';
     return (
@@ -194,38 +203,44 @@ export default function GamificacaoPane({
         return false;
       }) || null
     );
-  }, [currentUser, alunos]);
+  }, [targetStudent, currentUser, alunos]);
 
-  const [inspectedStudentId, setInspectedStudentId] = useState<number | null>(() => {
+  // For Admin/Teacher inspector, persist the selected athlete id without resetting on re-render
+  const [selectedAdminStudentId, setSelectedAdminStudentId] = useState<number | null>(() => {
+    if (targetStudent?.id) return targetStudent.id;
     if (currentStudent?.id) return currentStudent.id;
-    return alunos[0]?.id || null;
+    return alunos[0]?.id ?? null;
   });
 
-  // Keep inspectedStudentId strictly synchronized with alunos list
-  useEffect(() => {
-    if (alunos.length === 0) {
-      if (inspectedStudentId !== null) setInspectedStudentId(null);
-      return;
-    }
-    if (currentStudent) {
-      if (inspectedStudentId !== currentStudent.id) {
-        setInspectedStudentId(currentStudent.id);
-      }
-      return;
-    }
-    const exists = alunos.some((a) => a.id === inspectedStudentId);
-    if (!exists && alunos[0]) {
-      setInspectedStudentId(alunos[0].id);
-    }
-  }, [alunos, currentStudent, inspectedStudentId]);
+  const [studentSearchTerm, setStudentSearchTerm] = useState<string>('');
 
+  // Effective inspected student
   const inspectedStudent = useMemo(() => {
-    if (inspectedStudentId === null || inspectedStudentId === undefined) return null;
-    return alunos.find((a) => a.id === inspectedStudentId) || null;
-  }, [alunos, inspectedStudentId]);
+    if (isAlunoDirectMode) {
+      if (targetStudent) return targetStudent;
+      if (currentStudent) {
+        const fresh = alunos.find((a) => a.id === currentStudent.id);
+        return fresh || currentStudent;
+      }
+      return null;
+    }
+    // Admin / Professor mode
+    if (selectedAdminStudentId !== null && selectedAdminStudentId !== undefined) {
+      const found = alunos.find((a) => a.id === selectedAdminStudentId);
+      if (found) return found;
+    }
+    return alunos[0] || null;
+  }, [isAlunoDirectMode, targetStudent, currentStudent, selectedAdminStudentId, alunos]);
 
   // Medal deletion modal state
   const [medalToDelete, setMedalToDelete] = useState<HistoricoMedalha | null>(null);
+
+  // Medal adjust counters modal state
+  const [showAdjustMedalsModal, setShowAdjustMedalsModal] = useState<boolean>(false);
+  const [adjustOuro, setAdjustOuro] = useState<number>(0);
+  const [adjustPrata, setAdjustPrata] = useState<number>(0);
+  const [adjustBronze, setAdjustBronze] = useState<number>(0);
+  const [adjustPontos, setAdjustPontos] = useState<number>(0);
 
   // Local Goals & Achievements State
   const [customGoals, setCustomGoals] = useState<StudentGoalItem[]>([]);
@@ -464,6 +479,108 @@ export default function GamificacaoPane({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
     }).catch((err) => console.warn('[Gamification] Goal complete notice:', err));
+  };
+
+  // Fetch custom goals and unlocked/revoked achievements whenever the inspected student changes
+  useEffect(() => {
+    if (!inspectedStudent?.id) return;
+    const loadStudentGamificationData = async () => {
+      try {
+        const res = await fetch(`/api/cloudsql/gamificacao/aluno/${inspectedStudent.id}`);
+        const data = await res.json();
+        if (data?.success) {
+          if (Array.isArray(data.goals)) {
+            setCustomGoals(data.goals);
+          }
+          if (Array.isArray(data.achievements)) {
+            setCustomAchievements(data.achievements);
+          }
+        }
+      } catch (err) {
+        console.warn('[Gamification] Student data load notice:', err);
+      }
+    };
+    loadStudentGamificationData();
+  }, [inspectedStudent?.id]);
+
+  const handleGrantAchievement = async (ach: AchievementItem) => {
+    if (!inspectedStudent) return;
+    const grantedAch: AchievementItem = {
+      ...ach,
+      alunoId: inspectedStudent.id,
+      desbloqueado: true,
+      progressoAtual: ach.progressoTotal,
+      dataDesbloqueio: new Date().toISOString(),
+    };
+
+    setCustomAchievements((prev) => {
+      const without = prev.filter((a) => !(a.id === ach.id && a.alunoId === inspectedStudent.id));
+      return [...without, grantedAch];
+    });
+
+    try {
+      await fetch('/api/cloudsql/gamificacao/achievements/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(grantedAch),
+      });
+    } catch (err) {
+      console.warn('[Gamification] Grant achievement notice:', err);
+    }
+  };
+
+  const handleRevokeAchievement = async (ach: AchievementItem) => {
+    if (!inspectedStudent) return;
+    const lockedAch: AchievementItem = {
+      ...ach,
+      alunoId: inspectedStudent.id,
+      desbloqueado: false,
+      progressoAtual: 0,
+      dataDesbloqueio: undefined,
+    };
+
+    setCustomAchievements((prev) => {
+      const without = prev.filter((a) => !(a.id === ach.id && a.alunoId === inspectedStudent.id));
+      return [...without, lockedAch];
+    });
+
+    try {
+      await fetch('/api/cloudsql/gamificacao/achievements/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: ach.id, alunoId: inspectedStudent.id }),
+      });
+    } catch (err) {
+      console.warn('[Gamification] Revoke achievement notice:', err);
+    }
+  };
+
+  const handleOpenAdjustMedals = () => {
+    if (!inspectedStudent) return;
+    setAdjustOuro(inspectedStudent.medalhasOuro || 0);
+    setAdjustPrata(inspectedStudent.medalhasPrata || 0);
+    setAdjustBronze(inspectedStudent.medalhasBronze || 0);
+    setAdjustPontos(inspectedStudent.pontosCompeticao || 0);
+    setShowAdjustMedalsModal(true);
+  };
+
+  const handleSaveAdjustMedalsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inspectedStudent) return;
+    const currentOuro = inspectedStudent.medalhasOuro || 0;
+    const currentPrata = inspectedStudent.medalhasPrata || 0;
+    const currentBronze = inspectedStudent.medalhasBronze || 0;
+    const currentPontos = inspectedStudent.pontosCompeticao || 0;
+
+    const deltaOuro = Number(adjustOuro) - currentOuro;
+    const deltaPrata = Number(adjustPrata) - currentPrata;
+    const deltaBronze = Number(adjustBronze) - currentBronze;
+    const deltaPontos = Number(adjustPontos) - currentPontos;
+
+    if (onAjustarMedalhas) {
+      onAjustarMedalhas(inspectedStudent.id, deltaOuro, deltaPrata, deltaBronze, deltaPontos);
+    }
+    setShowAdjustMedalsModal(false);
   };
 
   const handleAddMedalSubmit = (e: React.FormEvent) => {
@@ -724,28 +841,57 @@ export default function GamificacaoPane({
       </div>
 
       {/* Admin / Professor Student Inspector */}
-      {isTeacherOrAdmin && alunos.length > 0 && (
-        <div className="bg-neutral-900/60 p-3.5 rounded-2xl border border-neutral-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-neutral-300">
-            <Info className="w-4 h-4 text-orange-400 shrink-0" />
-            <span className="font-semibold">Visualizando perfil de desempenho de:</span>
+      {isTeacherOrAdmin && !isAlunoDirectMode && alunos.length > 0 && (
+        <div className="bg-neutral-900/80 p-4 rounded-2xl border border-neutral-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs shadow-lg">
+          <div className="flex items-center gap-2.5 text-neutral-200">
+            <div className="p-2 bg-orange-500/10 rounded-xl border border-orange-500/20 text-orange-400">
+              <UserCheck className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="font-extrabold uppercase tracking-wider block text-white text-[11px]">
+                Atleta Inspecionado
+              </span>
+              <span className="text-[10px] text-neutral-400">
+                Selecione o aluno para auditar XP, medalhas, histórico e conquistas
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <select
-              value={inspectedStudentId ?? ''}
-              onChange={(e) => setInspectedStudentId(Number(e.target.value))}
-              className="bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-1.5 text-xs font-bold outline-none focus:border-orange-500 transition w-full sm:w-64"
-            >
-              {alunos.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.nome} ({a.faixa || 'Faixa Branca'})
-                </option>
-              ))}
-            </select>
+
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            <div className="relative flex-1 md:w-72">
+              <select
+                value={selectedAdminStudentId ?? inspectedStudent?.id ?? ''}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setSelectedAdminStudentId(val);
+                }}
+                className="bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3.5 py-2 text-xs font-bold outline-none focus:border-orange-500 transition w-full cursor-pointer shadow-inner"
+              >
+                {alunos.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.nome} • {a.faixa || 'Faixa Branca'} ({a.pontosCompeticao || 0} pts)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {onAjustarMedalhas && inspectedStudent && (
+              <button
+                type="button"
+                onClick={handleOpenAdjustMedals}
+                className="py-2 px-3 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold rounded-xl border border-neutral-700 hover:border-neutral-600 transition flex items-center gap-1.5 shrink-0 cursor-pointer text-xs"
+                title="Ajustar contadores de medalhas e pontos"
+              >
+                <Sliders className="w-3.5 h-3.5 text-orange-400" />
+                <span>Ajustar Medalhas</span>
+              </button>
+            )}
+
             {onAdicionarMedalha && inspectedStudent && (
               <button
+                type="button"
                 onClick={() => setShowAddMedalModal(true)}
-                className="py-1.5 px-3 bg-gradient-to-r from-amber-500 to-orange-600 hover:brightness-110 text-black font-extrabold rounded-xl transition flex items-center gap-1 shrink-0 cursor-pointer shadow-md"
+                className="py-2 px-3.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:brightness-110 text-black font-extrabold rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer shadow-md text-xs"
               >
                 <Medal className="w-3.5 h-3.5" />
                 <span>Atribuir Medalha</span>
@@ -1043,9 +1189,9 @@ export default function GamificacaoPane({
                       <p className="text-xs text-neutral-400 leading-relaxed">{ach.descricao}</p>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-neutral-850 space-y-1.5">
+                    <div className="mt-4 pt-3 border-t border-neutral-850 space-y-2">
                       <div className="flex justify-between items-center text-[10px] font-bold">
-                        <span className={ach.desbloqueado ? 'text-emerald-400' : 'text-neutral-400'}>
+                        <span className={ach.desbloqueado ? 'text-emerald-400 font-extrabold' : 'text-neutral-400'}>
                           {ach.desbloqueado ? 'Conquistado ✓' : `Progresso: ${ach.progressoAtual}/${ach.progressoTotal}`}
                         </span>
                         <span className="text-neutral-400">{percent}%</span>
@@ -1058,6 +1204,33 @@ export default function GamificacaoPane({
                           style={{ width: `${percent}%` }}
                         />
                       </div>
+
+                      {/* Admin / Professor Controls for Individual Achievement */}
+                      {isTeacherOrAdmin && inspectedStudent && (
+                        <div className="pt-2 border-t border-neutral-850/60 flex items-center justify-end gap-2">
+                          {ach.desbloqueado ? (
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeAchievement(ach)}
+                              className="py-1 px-2.5 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-400 border border-red-800/50 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                              title="Revogar e bloquear esta conquista para o aluno"
+                            >
+                              <Lock className="w-3 h-3" />
+                              <span>Revogar Conquista</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleGrantAchievement(ach)}
+                              className="py-1 px-2.5 rounded-lg bg-purple-900/40 hover:bg-purple-800/60 text-purple-300 border border-purple-700/50 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer shadow-sm"
+                              title="Conceder e desbloquear imediatamente esta conquista (+XP)"
+                            >
+                              <Sparkles className="w-3 h-3 text-purple-400" />
+                              <span>Conceder (+{ach.pontosXP} XP)</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -1527,10 +1700,36 @@ export default function GamificacaoPane({
           </div>
 
           {/* Minhas Medalhas Conquistadas Grid */}
-          <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
-            <h4 className="text-xs font-extrabold text-neutral-400 uppercase tracking-widest mb-4">
-              Minhas Medalhas Conquistadas ({inspectedStudent?.nome || 'Atleta'})
-            </h4>
+          <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md space-y-4">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <h4 className="text-xs font-extrabold text-neutral-400 uppercase tracking-widest">
+                Minhas Medalhas Conquistadas ({inspectedStudent?.nome || 'Atleta'})
+              </h4>
+              {isTeacherOrAdmin && inspectedStudent && (
+                <div className="flex items-center gap-2">
+                  {onAjustarMedalhas && (
+                    <button
+                      type="button"
+                      onClick={handleOpenAdjustMedals}
+                      className="py-1 px-2.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-750 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Sliders className="w-3 h-3 text-orange-400" />
+                      <span>Ajustar Contadores</span>
+                    </button>
+                  )}
+                  {onAdicionarMedalha && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddMedalModal(true)}
+                      className="py-1 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Adicionar Medalha</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             <div className="grid grid-cols-3 gap-4">
               <div className="bg-gradient-to-br from-[#ffd700]/10 to-transparent p-5 rounded-2xl border border-[#ffd700]/20 text-center">
                 <Trophy className="w-10 h-10 text-yellow-500 mx-auto mb-3 drop-shadow-[0_2px_4px_rgba(250,204,21,0.3)]" />
@@ -1979,6 +2178,9 @@ export default function GamificacaoPane({
                     <th className="py-3 px-4 text-center">Treinos</th>
                     <th className="py-3 px-4 text-center">Medalhas</th>
                     <th className="py-3 px-4 text-right">Pontuação</th>
+                    {isTeacherOrAdmin && !isAlunoDirectMode && (
+                      <th className="py-3 px-4 text-center w-24">Ações</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-850 font-medium">
@@ -1986,8 +2188,10 @@ export default function GamificacaoPane({
                     <tr
                       key={st.alunoId}
                       className={`transition ${
-                        st.isCurrentUser
-                          ? 'bg-orange-500/10 hover:bg-orange-500/15 border-l-4 border-l-orange-500'
+                        st.alunoId === inspectedStudent?.id
+                          ? 'bg-orange-500/15 hover:bg-orange-500/20 border-l-4 border-l-orange-500'
+                          : st.isCurrentUser
+                          ? 'bg-neutral-800/50 hover:bg-neutral-800/80'
                           : 'hover:bg-neutral-900/60'
                       }`}
                     >
@@ -2012,6 +2216,11 @@ export default function GamificacaoPane({
                           <div>
                             <span className="font-bold text-white block">
                               {st.nome} {st.isCurrentUser && <span className="text-orange-400 text-[10px] font-black uppercase">(Você)</span>}
+                              {isTeacherOrAdmin && !isAlunoDirectMode && st.alunoId === inspectedStudent?.id && (
+                                <span className="ml-1.5 text-[9px] font-extrabold text-orange-400 bg-orange-500/20 border border-orange-500/30 px-1.5 py-0.5 rounded">
+                                  Inspecionado
+                                </span>
+                              )}
                             </span>
                             <span className="text-[10px] text-neutral-500">{st.streakSemanas} sem. de chama</span>
                           </div>
@@ -2057,6 +2266,23 @@ export default function GamificacaoPane({
                           <span className="text-blue-400 text-sm">{st.totalTreinos} treinos</span>
                         )}
                       </td>
+
+                      {/* Action Button for Teacher/Admin */}
+                      {isTeacherOrAdmin && !isAlunoDirectMode && (
+                        <td className="py-3 px-4 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedAdminStudentId(st.alunoId)}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition cursor-pointer border ${
+                              st.alunoId === inspectedStudent?.id
+                                ? 'bg-orange-500 text-black border-orange-400 shadow'
+                                : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border-neutral-700'
+                            }`}
+                          >
+                            {st.alunoId === inspectedStudent?.id ? 'Ativo' : 'Inspecionar'}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -2214,7 +2440,22 @@ export default function GamificacaoPane({
                         </div>
                       </div>
                     </div>
-                    <span className="font-extrabold text-orange-500 text-sm">{aluno.checkins?.length || 0} treinos</span>
+                    <div className="flex items-center gap-3">
+                      <span className="font-extrabold text-orange-500 text-sm">{aluno.checkins?.length || 0} treinos</span>
+                      {isTeacherOrAdmin && !isAlunoDirectMode && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAdminStudentId(aluno.id)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-black transition cursor-pointer border ${
+                            aluno.id === inspectedStudent?.id
+                              ? 'bg-orange-500 text-black border-orange-400'
+                              : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border-neutral-700'
+                          }`}
+                        >
+                          {aluno.id === inspectedStudent?.id ? 'Ativo' : 'Inspecionar'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -2384,8 +2625,8 @@ export default function GamificacaoPane({
                     Atleta Selecionado *
                   </label>
                   <select
-                    value={inspectedStudentId}
-                    onChange={(e) => setInspectedStudentId(Number(e.target.value))}
+                    value={inspectedStudent?.id || alunos[0]?.id}
+                    onChange={(e) => setSelectedAdminStudentId(Number(e.target.value))}
                     className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-yellow-500 font-bold"
                   >
                     {alunos.map((a) => (
@@ -2520,6 +2761,113 @@ export default function GamificacaoPane({
                 className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl transition cursor-pointer shadow-lg shadow-red-600/30"
               >
                 Confirmar Exclusão
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: AJUSTAR CONTADORES DE MEDALHAS */}
+      {showAdjustMedalsModal && inspectedStudent && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative text-left">
+            <button
+              onClick={() => setShowAdjustMedalsModal(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-2.5 text-orange-400 mb-4 pb-3 border-b border-neutral-900">
+              <Sliders className="w-6 h-6 text-orange-400" />
+              <div>
+                <h3 className="text-lg font-black text-white">Ajustar Contadores de Medalhas</h3>
+                <p className="text-xs text-neutral-400">Atleta: <span className="text-white font-bold">{inspectedStudent.nome}</span></p>
+              </div>
+            </div>
+
+            <div className="space-y-4 my-4">
+              <div className="p-3 bg-neutral-900/60 rounded-xl border border-neutral-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl">🥇</span>
+                    <div>
+                      <span className="text-xs font-bold text-yellow-400 block">Medalhas de Ouro</span>
+                      <span className="text-[10px] text-neutral-400">+300 XP por medalha</span>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="999"
+                    value={adjustOuro}
+                    onChange={(e) => setAdjustOuro(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="w-20 bg-[#1c1c1c] text-white font-bold text-center border border-neutral-700 rounded-lg px-2 py-1.5 text-sm outline-none focus:border-yellow-500"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl">🥈</span>
+                    <div>
+                      <span className="text-xs font-bold text-neutral-300 block">Medalhas de Prata</span>
+                      <span className="text-[10px] text-neutral-400">+200 XP por medalha</span>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="999"
+                    value={adjustPrata}
+                    onChange={(e) => setAdjustPrata(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="w-20 bg-[#1c1c1c] text-white font-bold text-center border border-neutral-700 rounded-lg px-2 py-1.5 text-sm outline-none focus:border-neutral-400"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl">🥉</span>
+                    <div>
+                      <span className="text-xs font-bold text-amber-600 block">Medalhas de Bronze</span>
+                      <span className="text-[10px] text-neutral-400">+150 XP por medalha</span>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="999"
+                    value={adjustBronze}
+                    onChange={(e) => setAdjustBronze(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="w-20 bg-[#1c1c1c] text-white font-bold text-center border border-neutral-700 rounded-lg px-2 py-1.5 text-sm outline-none focus:border-amber-600"
+                  />
+                </div>
+              </div>
+
+              <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-300/90 text-[11px]">
+                <p className="flex items-center gap-1 font-bold">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  Recálculo Automático:
+                </p>
+                <p className="text-neutral-400 mt-0.5">
+                  Ao salvar, os pontos de competição e o XP total do atleta serão recalculados instantaneamente com base nos novos valores.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAdjustMedalsModal(false)}
+                className="flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-400 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveAdjustMedalsSubmit}
+                className="flex-1 py-2.5 bg-gradient-to-r from-orange-500 to-amber-600 hover:brightness-110 text-black font-extrabold text-xs rounded-xl transition cursor-pointer shadow-lg shadow-orange-500/20"
+              >
+                Salvar Contadores
               </button>
             </div>
           </div>
