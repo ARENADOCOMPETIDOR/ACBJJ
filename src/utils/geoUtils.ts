@@ -37,34 +37,73 @@ export interface LocationValidationResult {
 }
 
 /**
- * Obtém a posição geográfica atual do dispositivo via navegador / webview.
+ * Obtém a posição geográfica atual do dispositivo via navegador / webview com fallback resiliente contra timeouts.
  */
 export async function getCurrentUserPosition(): Promise<GeolocationPosition> {
-  if (!navigator.geolocation) {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
     throw new Error('LOCALIZAÇÃO INDISPONÍVEL: Seu navegador ou dispositivo não possui suporte a geolocalização.');
   }
 
-  return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve(pos),
-      (err) => {
-        let errMsg = 'LOCALIZAÇÃO NECESSÁRIA. Ative a permissão de localização no navegador para confirmar presença.';
-        if (err.code === err.PERMISSION_DENIED) {
-          errMsg = 'LOCALIZAÇÃO NECESSÁRIA. A permissão de localização foi negada. Ative o GPS/localização no navegador ou configurações do app para confirmar presença.';
-        } else if (err.code === err.POSITION_UNAVAILABLE) {
-          errMsg = 'LOCALIZAÇÃO INDISPONÍVEL. O sinal de GPS/localização não pôde ser determinado no momento. Tente novamente em alguns instantes.';
-        } else if (err.code === err.TIMEOUT) {
-          errMsg = 'TEMPO LIMITE EXCEDIDO. O tempo para obter sua localização esgotou. Tente novamente.';
-        }
-        reject(new Error(errMsg));
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 10000,
-      }
-    );
-  });
+  // Helper interno para executar getCurrentPosition com promessa
+  const attemptGetPosition = (options: PositionOptions): Promise<GeolocationPosition> => {
+    return new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve(pos),
+        (err) => reject(err),
+        options
+      );
+    });
+  };
+
+  // TENTATIVA 1: Alta precisão (GPS físico / Wi-Fi denso) com timeout razoável
+  try {
+    const highAccPos = await attemptGetPosition({
+      enableHighAccuracy: true,
+      timeout: 6000,
+      maximumAge: 30000,
+    });
+    return highAccPos;
+  } catch (err1: any) {
+    // Se o usuário explicitamente negou a permissão, não tenta novamente
+    if (err1 && err1.code === 1) { // PERMISSION_DENIED
+      throw new Error('LOCALIZAÇÃO NECESSÁRIA. A permissão de localização foi negada. Ative o GPS/localização no navegador ou configurações do dispositivo para confirmar presença.');
+    }
+    console.warn('Tentativa 1 (Alta Precisão) falhou ou expirou timeout. Tentando modo padrão...', err1);
+  }
+
+  // TENTATIVA 2: Modo padrão (Triangulação de rede / Celular / IP sem forçar hardware GPS)
+  try {
+    const stdPos = await attemptGetPosition({
+      enableHighAccuracy: false,
+      timeout: 12000,
+      maximumAge: 120000,
+    });
+    return stdPos;
+  } catch (err2: any) {
+    if (err2 && err2.code === 1) {
+      throw new Error('LOCALIZAÇÃO NECESSÁRIA. A permissão de localização foi negada.');
+    }
+    console.warn('Tentativa 2 (Padrão) falhou ou expirou timeout. Tentando recuperar cache recente...', err2);
+  }
+
+  // TENTATIVA 3: Aceita qualquer posição em cache recente do dispositivo
+  try {
+    const cachedPos = await attemptGetPosition({
+      enableHighAccuracy: false,
+      timeout: 8000,
+      maximumAge: Infinity,
+    });
+    return cachedPos;
+  } catch (err3: any) {
+    console.warn('Tentativa 3 (Cache) falhou:', err3);
+    let errMsg = 'LOCALIZAÇÃO INDISPONÍVEL. O sinal de GPS/localização demorou para responder ou não pôde ser determinado.';
+    if (err3 && err3.code === 1) {
+      errMsg = 'LOCALIZAÇÃO NECESSÁRIA. A permissão de localização foi negada no navegador.';
+    } else if (err3 && err3.code === 3) {
+      errMsg = 'TEMPO LIMITE EXCEDIDO. O navegador demorou para responder a coordenada GPS. Tente novamente ou verifique a conexão com a internet.';
+    }
+    throw new Error(errMsg);
+  }
 }
 
 /**

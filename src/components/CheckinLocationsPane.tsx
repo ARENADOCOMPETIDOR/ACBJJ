@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { CheckinLocation, User } from '../types';
 import { getAuthHeaders } from '../utils/authHeaders';
-import { calculateDistanceMeters } from '../utils/geoUtils';
+import { calculateDistanceMeters, getCurrentUserPosition } from '../utils/geoUtils';
 
 interface CheckinLocationsPaneProps {
   currentUser: User;
@@ -465,34 +465,27 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   };
 
   // Use Admin's Current GPS
-  const handleUseCurrentGps = () => {
-    if (!navigator.geolocation) {
-      alert('Geolocalização não é suportada por este navegador.');
-      return;
-    }
+  const handleUseCurrentGps = async () => {
     setProbingUserLocation(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        setUserCurrentGps({ lat, lng });
-        setFormData((prev) => ({
-          ...prev,
-          latitude: lat,
-          longitude: lng,
-        }));
-        if (mapInstanceRef.current) {
-          mapInstanceRef.current.flyTo([lat, lng], 18);
-        }
-        setProbingUserLocation(false);
-      },
-      (err) => {
-        console.warn('GPS Error:', err);
-        alert('Não foi possível obter sua localização atual. Verifique as permissões de GPS.');
-        setProbingUserLocation(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    try {
+      const pos = await getCurrentUserPosition();
+      const lat = Number(pos.coords.latitude.toFixed(6));
+      const lng = Number(pos.coords.longitude.toFixed(6));
+      setUserCurrentGps({ lat, lng });
+      setFormData((prev) => ({
+        ...prev,
+        latitude: lat,
+        longitude: lng,
+      }));
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.flyTo([lat, lng], 18);
+      }
+    } catch (err: any) {
+      console.warn('GPS Error in handleUseCurrentGps:', err);
+      alert(err.message || 'Não foi possível obter sua localização atual. Verifique as permissões de GPS.');
+    } finally {
+      setProbingUserLocation(false);
+    }
   };
 
   // Submit Save
