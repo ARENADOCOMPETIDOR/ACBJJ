@@ -15,7 +15,12 @@
   "dir": "ltr",
   "iarc_rating_id": "e84b3e59-a6e0-47d3-b261-267d31298418",
   "prefer_related_applications": false,
-  "related_applications": [],
+  "related_applications": [
+    {
+      "platform": "play",
+      "id": "br.com.arenadocompetidor.twa"
+    }
+  ],
   "icons": [
     {
       "src": "/icon-192x192.png",
