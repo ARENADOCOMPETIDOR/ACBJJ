@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
@@ -864,237 +865,239 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       </div>
 
       {/* Modal: New / Edit Location */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl animate-fade-in my-auto overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-4 sm:px-6 py-4 bg-neutral-950 border-b border-neutral-800 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-orange-600/20 border border-orange-500/40 flex items-center justify-center text-orange-400 shrink-0">
-                  <MapPin className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
-                    {editingLocation ? 'Editar Unidade' : 'Cadastrar Nova Unidade'}
-                  </h3>
-                  <p className="text-xs text-neutral-400 line-clamp-1">
-                    Posicione o marcador no local exato e ajuste o raio de presença.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleCloseModal}
-                className="p-2 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 transition shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Form */}
-            <form onSubmit={handleSubmitSave} className="overflow-y-auto p-4 sm:p-6 space-y-4 flex-1 custom-scrollbar">
-              {/* Unit Name & Status */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-                <div className="sm:col-span-2 space-y-1.5">
-                  <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                    Nome da Unidade *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Ex: Unidade Centro, Unidade Praia, Matriz ACBJJ"
-                    value={formData.nome}
-                    onChange={(e) => setFormData({ ...formData, nome: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-neutral-950 border border-neutral-700 focus:border-orange-500 rounded-xl text-neutral-100 placeholder-neutral-500 text-sm focus:outline-none focus:ring-1 focus:ring-orange-500 transition"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                    Status de Operação
-                  </label>
-                  <select
-                    value={formData.ativo ? 'ativo' : 'inativo'}
-                    onChange={(e) => setFormData({ ...formData, ativo: e.target.value === 'ativo' })}
-                    className="w-full px-3.5 py-2.5 bg-neutral-950 border border-neutral-700 focus:border-orange-500 rounded-xl text-neutral-100 text-sm focus:outline-none focus:ring-1 focus:ring-orange-500 transition cursor-pointer"
-                  >
-                    <option value="ativo">Ativa (Liberada)</option>
-                    <option value="inativo">Inativa (Pausada)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Address Search Tool */}
-              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3 sm:p-4 space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <Search className="w-4 h-4 text-orange-400" />
-                  <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                    Buscar Endereço (OpenStreetMap)
-                  </span>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    placeholder="Digite a rua, bairro, cidade ou ponto de referência..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleSearchAddress();
-                      }
-                    }}
-                    className="w-full sm:flex-1 px-3.5 py-2.5 bg-neutral-900 border border-neutral-700 rounded-xl text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-orange-500"
-                  />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleSearchAddress}
-                      disabled={isSearchingAddress}
-                      className="flex-1 sm:flex-initial px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-bold rounded-xl border border-neutral-700 transition flex items-center justify-center gap-1.5 min-h-[38px]"
-                    >
-                      {isSearchingAddress ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                      <span>Buscar</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleUseCurrentGps}
-                      disabled={probingUserLocation}
-                      className="flex-1 sm:flex-initial px-3.5 py-2.5 bg-blue-950/70 hover:bg-blue-900/80 text-blue-300 text-xs font-bold rounded-xl border border-blue-500/40 transition flex items-center justify-center gap-1.5 min-h-[38px]"
-                      title="Preencher com sua localização atual"
-                    >
-                      <Crosshair className="w-3.5 h-3.5" />
-                      <span>{probingUserLocation ? 'Buscando...' : 'Meu GPS'}</span>
-                    </button>
+      {isModalOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
+            <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl animate-fade-in my-auto overflow-hidden relative z-[100000]">
+              {/* Modal Header */}
+              <div className="px-4 sm:px-6 py-4 bg-neutral-950 border-b border-neutral-800 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-orange-600/20 border border-orange-500/40 flex items-center justify-center text-orange-400 shrink-0">
+                    <MapPin className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
+                      {editingLocation ? 'Editar Unidade' : 'Cadastrar Nova Unidade'}
+                    </h3>
+                    <p className="text-xs text-neutral-400 line-clamp-1">
+                      Posicione o marcador no local exato e ajuste o raio de presença.
+                    </p>
                   </div>
                 </div>
-
-                {searchResults.length > 0 && (
-                  <div className="mt-2 space-y-1 max-h-32 overflow-y-auto pr-1 custom-scrollbar">
-                    {searchResults.map((res, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => {
-                          const lat = parseFloat(res.lat);
-                          const lon = parseFloat(res.lon);
-                          setFormData((prev) => ({
-                            ...prev,
-                            latitude: Number(lat.toFixed(6)),
-                            longitude: Number(lon.toFixed(6)),
-                          }));
-                          if (mapInstanceRef.current) {
-                            mapInstanceRef.current.flyTo([lat, lon], 17);
-                          }
-                          setSearchResults([]);
-                        }}
-                        className="w-full text-left p-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs border border-neutral-800 transition truncate"
-                      >
-                        📍 {res.display_name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Interactive Modal Leaflet Map */}
-              <div className="space-y-1.5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                  <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <MapPin className="w-4 h-4 text-orange-400" />
-                    Posição no Mapa (Clique ou arraste o marcador)
-                  </label>
-                  <span className="text-[11px] text-neutral-400 bg-neutral-950 px-2.5 py-0.5 rounded-md border border-neutral-800 w-fit">
-                    Lat: <strong className="text-neutral-200">{formData.latitude}</strong> | Lng:{' '}
-                    <strong className="text-neutral-200">{formData.longitude}</strong>
-                  </span>
-                </div>
-                <div className="w-full h-56 sm:h-64 rounded-xl overflow-hidden border border-neutral-700 bg-neutral-950 relative">
-                  <div ref={mapContainerRef} className="w-full h-full z-0" />
-                </div>
-              </div>
-
-              {/* Radius Controller (Slider + Input synchronized) */}
-              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3.5 sm:p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <Sliders className="w-4 h-4 text-orange-400" />
-                    Raio Permitido de Presença
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min={10}
-                      max={5000}
-                      step={5}
-                      value={formData.raioMetros}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          raioMetros: Math.max(10, Math.min(5000, Number(e.target.value) || 10)),
-                        })
-                      }
-                      className="w-20 px-2.5 py-1.5 bg-neutral-900 border border-neutral-700 focus:border-orange-500 rounded-lg text-right font-black text-orange-400 text-sm focus:outline-none"
-                    />
-                    <span className="text-xs font-bold text-neutral-400">metros</span>
-                  </div>
-                </div>
-
-                {/* Range Slider */}
-                <input
-                  type="range"
-                  min={10}
-                  max={1000}
-                  step={5}
-                  value={formData.raioMetros > 1000 ? 1000 : formData.raioMetros}
-                  onChange={(e) => setFormData({ ...formData, raioMetros: Number(e.target.value) })}
-                  className="w-full accent-orange-500 cursor-pointer h-2 bg-neutral-800 rounded-lg"
-                />
-
-                {/* Quick Presets Grid */}
-                <div className="space-y-1.5 pt-1">
-                  <span className="text-[11px] text-neutral-500 font-semibold block">Atalhos rápidos:</span>
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                    {[30, 50, 100, 150, 250, 500].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setFormData({ ...formData, raioMetros: preset })}
-                        className={`w-full py-1.5 px-2 rounded-lg text-xs font-bold border transition text-center ${
-                          formData.raioMetros === preset
-                            ? 'bg-orange-600 text-white border-orange-500 shadow-sm'
-                            : 'bg-neutral-900 text-neutral-400 border-neutral-800 hover:text-neutral-200 hover:border-neutral-700'
-                        }`}
-                      >
-                        {preset}m
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Modal Actions */}
-              <div className="pt-3 flex items-center justify-end gap-3 border-t border-neutral-800 shrink-0">
                 <button
                   type="button"
                   onClick={handleCloseModal}
-                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs sm:text-sm rounded-xl transition"
+                  className="p-2 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 transition shrink-0"
                 >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="flex items-center gap-2 px-5 sm:px-6 py-2.5 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg shadow-orange-600/20 transition active:scale-95 disabled:opacity-50"
-                >
-                  {isSaving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                  <span>Salvar Unidade</span>
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+
+              {/* Modal Form */}
+              <form onSubmit={handleSubmitSave} className="overflow-y-auto p-4 sm:p-6 space-y-4 flex-1 custom-scrollbar">
+                {/* Unit Name & Status */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                      Nome da Unidade *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ex: Unidade Centro, Unidade Praia, Matriz ACBJJ"
+                      value={formData.nome}
+                      onChange={(e) => setFormData({ ...formData, nome: e.target.value })}
+                      className="w-full px-3.5 py-2.5 bg-neutral-950 border border-neutral-700 focus:border-orange-500 rounded-xl text-neutral-100 placeholder-neutral-500 text-sm focus:outline-none focus:ring-1 focus:ring-orange-500 transition"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                      Status de Operação
+                    </label>
+                    <select
+                      value={formData.ativo ? 'ativo' : 'inativo'}
+                      onChange={(e) => setFormData({ ...formData, ativo: e.target.value === 'ativo' })}
+                      className="w-full px-3.5 py-2.5 bg-neutral-950 border border-neutral-700 focus:border-orange-500 rounded-xl text-neutral-100 text-sm focus:outline-none focus:ring-1 focus:ring-orange-500 transition cursor-pointer"
+                    >
+                      <option value="ativo">Ativa (Liberada)</option>
+                      <option value="inativo">Inativa (Pausada)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Address Search Tool */}
+                <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3 sm:p-4 space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <Search className="w-4 h-4 text-orange-400" />
+                    <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                      Buscar Endereço (OpenStreetMap)
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      placeholder="Digite a rua, bairro, cidade ou ponto de referência..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSearchAddress();
+                        }
+                      }}
+                      className="w-full sm:flex-1 px-3.5 py-2.5 bg-neutral-900 border border-neutral-700 rounded-xl text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-orange-500"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSearchAddress}
+                        disabled={isSearchingAddress}
+                        className="flex-1 sm:flex-initial px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-bold rounded-xl border border-neutral-700 transition flex items-center justify-center gap-1.5 min-h-[38px]"
+                      >
+                        {isSearchingAddress ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                        <span>Buscar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleUseCurrentGps}
+                        disabled={probingUserLocation}
+                        className="flex-1 sm:flex-initial px-3.5 py-2.5 bg-blue-950/70 hover:bg-blue-900/80 text-blue-300 text-xs font-bold rounded-xl border border-blue-500/40 transition flex items-center justify-center gap-1.5 min-h-[38px]"
+                        title="Preencher com sua localização atual"
+                      >
+                        <Crosshair className="w-3.5 h-3.5" />
+                        <span>{probingUserLocation ? 'Buscando...' : 'Meu GPS'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {searchResults.length > 0 && (
+                    <div className="mt-2 space-y-1 max-h-32 overflow-y-auto pr-1 custom-scrollbar">
+                      {searchResults.map((res, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => {
+                            const lat = parseFloat(res.lat);
+                            const lon = parseFloat(res.lon);
+                            setFormData((prev) => ({
+                              ...prev,
+                              latitude: Number(lat.toFixed(6)),
+                              longitude: Number(lon.toFixed(6)),
+                            }));
+                            if (mapInstanceRef.current) {
+                              mapInstanceRef.current.flyTo([lat, lon], 17);
+                            }
+                            setSearchResults([]);
+                          }}
+                          className="w-full text-left p-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs border border-neutral-800 transition truncate"
+                        >
+                          📍 {res.display_name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Interactive Modal Leaflet Map */}
+                <div className="space-y-1.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4 text-orange-400" />
+                      Posição no Mapa (Clique ou arraste o marcador)
+                    </label>
+                    <span className="text-[11px] text-neutral-400 bg-neutral-950 px-2.5 py-0.5 rounded-md border border-neutral-800 w-fit">
+                      Lat: <strong className="text-neutral-200">{formData.latitude}</strong> | Lng:{' '}
+                      <strong className="text-neutral-200">{formData.longitude}</strong>
+                    </span>
+                  </div>
+                  <div className="w-full h-56 sm:h-64 rounded-xl overflow-hidden border border-neutral-700 bg-neutral-950 relative">
+                    <div ref={mapContainerRef} className="w-full h-full z-0" />
+                  </div>
+                </div>
+
+                {/* Radius Controller (Slider + Input synchronized) */}
+                <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3.5 sm:p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sliders className="w-4 h-4 text-orange-400" />
+                      Raio Permitido de Presença
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={10}
+                        max={5000}
+                        step={5}
+                        value={formData.raioMetros}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            raioMetros: Math.max(10, Math.min(5000, Number(e.target.value) || 10)),
+                          })
+                        }
+                        className="w-20 px-2.5 py-1.5 bg-neutral-900 border border-neutral-700 focus:border-orange-500 rounded-lg text-right font-black text-orange-400 text-sm focus:outline-none"
+                      />
+                      <span className="text-xs font-bold text-neutral-400">metros</span>
+                    </div>
+                  </div>
+
+                  {/* Range Slider */}
+                  <input
+                    type="range"
+                    min={10}
+                    max={1000}
+                    step={5}
+                    value={formData.raioMetros > 1000 ? 1000 : formData.raioMetros}
+                    onChange={(e) => setFormData({ ...formData, raioMetros: Number(e.target.value) })}
+                    className="w-full accent-orange-500 cursor-pointer h-2 bg-neutral-800 rounded-lg"
+                  />
+
+                  {/* Quick Presets Grid */}
+                  <div className="space-y-1.5 pt-1">
+                    <span className="text-[11px] text-neutral-500 font-semibold block">Atalhos rápidos:</span>
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                      {[30, 50, 100, 150, 250, 500].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setFormData({ ...formData, raioMetros: preset })}
+                          className={`w-full py-1.5 px-2 rounded-lg text-xs font-bold border transition text-center ${
+                            formData.raioMetros === preset
+                              ? 'bg-orange-600 text-white border-orange-500 shadow-sm'
+                              : 'bg-neutral-900 text-neutral-400 border-neutral-800 hover:text-neutral-200 hover:border-neutral-700'
+                          }`}
+                        >
+                          {preset}m
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Modal Actions */}
+                <div className="pt-3 flex items-center justify-end gap-3 border-t border-neutral-800 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCloseModal}
+                    className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs sm:text-sm rounded-xl transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSaving}
+                    className="flex items-center gap-2 px-5 sm:px-6 py-2.5 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg shadow-orange-600/20 transition active:scale-95 disabled:opacity-50"
+                  >
+                    {isSaving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                    <span>Salvar Unidade</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
