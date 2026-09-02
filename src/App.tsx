@@ -2898,7 +2898,7 @@ export default function App() {
 
   // Justificativas de Falta / Ausência
   const handleJustificarFalta = (
-    alunoId: number,
+    alunoId: number | string,
     alunoNome: string,
     data: string,
     motivo: string,
@@ -2907,13 +2907,14 @@ export default function App() {
     professorNome?: string,
     status: 'pendente' | 'aprovada' | 'rejeitada' = 'pendente'
   ) => {
-    // Check if there is already a justification for this date
-    if (justificativasFaltas.some(j => j.alunoId === alunoId && j.data === data)) {
+    // Normalizar ID e verificar se já existe justificativa para este aluno nesta data
+    const alunoIdStr = String(alunoId);
+    if (justificativasFaltas.some(j => String(j.alunoId) === alunoIdStr && j.data === data)) {
       return;
     }
     const newJust: JustificativaFalta = {
       id: `just_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      alunoId,
+      alunoId: typeof alunoId === 'number' ? alunoId : Number(alunoId) || (alunoId as any),
       alunoNome,
       turma: turma || '',
       horario: horario || '',
@@ -2927,26 +2928,39 @@ export default function App() {
 
     if (status === 'pendente') {
       const notificationText = `⚠️ ALUNO(A) ${alunoNome.toUpperCase()} JUSTIFICOU AUSÊNCIA NO DIA ${data}: "${motivo}"`;
-      const newNotif = {
-        id: Date.now().toString(),
-        de: 'Sistema de Frequência',
-        texto: notificationText,
-        data: new Date().toLocaleDateString('pt-BR'),
-        para: professorNome || 'Enviar para todos',
-        visualizada: false
-      };
-      setNotificacoes(prev => [newNotif, ...prev]);
+      setNotificacoes(prev => {
+        // Prevenir duplicação de notificação de justificativa para a mesma data e aluno
+        const jaExiste = prev.some(n => 
+          (n.para === (professorNome || 'Enviar para todos') || n.texto.includes(alunoNome.toUpperCase())) &&
+          n.texto.includes(`NO DIA ${data}:`)
+        );
+        if (jaExiste) return prev;
+        return [
+          {
+            id: Date.now().toString(),
+            de: 'Sistema de Frequência',
+            texto: notificationText,
+            data: new Date().toLocaleDateString('pt-BR'),
+            para: professorNome || 'Enviar para todos',
+            visualizada: false
+          },
+          ...prev
+        ];
+      });
     }
   };
 
   const handleAprovarJustificativa = (id: string, resposta?: string, analisadoPor?: string) => {
-    const targetJust = justificativasFaltas.find(j => j.id === id);
+    const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
     if (!targetJust) return;
+    // Guard de idempotência: se já estiver aprovada, não disparar novamente
+    if (targetJust.status === 'aprovada') return;
 
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
+    const targetAlunoIdStr = String(targetJust.alunoId);
 
     setJustificativasFaltas(prev => prev.map(j => {
-      if (j.id === id) {
+      if (String(j.id) === String(id)) {
         return {
           ...j,
           status: 'aprovada',
@@ -2960,34 +2974,47 @@ export default function App() {
 
     // Auto-add presence to student checkins upon approval (Presença Justificada / Abono)
     setAlunos(prev => prev.map(a => {
-      if (a.id === targetJust.alunoId && !a.checkins.includes(targetJust.data)) {
+      if (String(a.id) === targetAlunoIdStr && !a.checkins.includes(targetJust.data)) {
         return { ...a, checkins: [...a.checkins, targetJust.data] };
       }
       return a;
     }));
 
-    // Notify student
-    setNotificacoes(prev => [
-      {
-        id: Date.now().toString(),
-        de: nomeAnalista,
-        texto: `✅ Sua justificativa para a aula do dia ${targetJust.data} foi APROVADA por ${nomeAnalista}! Sua presença foi abonada.`,
-        data: new Date().toLocaleString('pt-BR'),
-        para: targetJust.alunoNome,
-        visualizada: false
-      },
-      ...prev
-    ]);
+    // Notify student com guard de duplicidade
+    const notifText = `✅ Sua justificativa para a aula do dia ${targetJust.data} foi APROVADA por ${nomeAnalista}! Sua presença foi abonada.`;
+    setNotificacoes(prev => {
+      const alunoNomeNorm = targetJust.alunoNome.toUpperCase().trim();
+      const jaNotificado = prev.some(n => 
+        (n.para.toUpperCase().trim() === alunoNomeNorm || n.texto.toUpperCase().includes(alunoNomeNorm)) &&
+        n.texto.includes(`aula do dia ${targetJust.data}`) &&
+        n.texto.includes('APROVADA')
+      );
+      if (jaNotificado) return prev;
+
+      return [
+        {
+          id: Date.now().toString(),
+          de: nomeAnalista,
+          texto: notifText,
+          data: new Date().toLocaleString('pt-BR'),
+          para: targetJust.alunoNome,
+          visualizada: false
+        },
+        ...prev
+      ];
+    });
   };
 
   const handleRejeitarJustificativa = (id: string, resposta?: string, analisadoPor?: string) => {
-    const targetJust = justificativasFaltas.find(j => j.id === id);
+    const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
     if (!targetJust) return;
+    // Guard de idempotência: se já estiver rejeitada, não disparar novamente
+    if (targetJust.status === 'rejeitada') return;
 
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
 
     setJustificativasFaltas(prev => prev.map(j => {
-      if (j.id === id) {
+      if (String(j.id) === String(id)) {
         return {
           ...j,
           status: 'rejeitada',
@@ -2999,18 +3026,29 @@ export default function App() {
       return j;
     }));
 
-    // Notify student
-    setNotificacoes(prev => [
-      {
-        id: Date.now().toString(),
-        de: nomeAnalista,
-        texto: `❌ Sua justificativa para a aula do dia ${targetJust.data} foi REJEITADA. A falta foi mantida nos registros.`,
-        data: new Date().toLocaleString('pt-BR'),
-        para: targetJust.alunoNome,
-        visualizada: false
-      },
-      ...prev
-    ]);
+    // Notify student com guard de duplicidade
+    const notifText = `❌ Sua justificativa para a aula do dia ${targetJust.data} foi REJEITADA. A falta foi mantida nos registros.`;
+    setNotificacoes(prev => {
+      const alunoNomeNorm = targetJust.alunoNome.toUpperCase().trim();
+      const jaNotificado = prev.some(n => 
+        (n.para.toUpperCase().trim() === alunoNomeNorm || n.texto.toUpperCase().includes(alunoNomeNorm)) &&
+        n.texto.includes(`aula do dia ${targetJust.data}`) &&
+        n.texto.includes('REJEITADA')
+      );
+      if (jaNotificado) return prev;
+
+      return [
+        {
+          id: Date.now().toString(),
+          de: nomeAnalista,
+          texto: notifText,
+          data: new Date().toLocaleString('pt-BR'),
+          para: targetJust.alunoNome,
+          visualizada: false
+        },
+        ...prev
+      ];
+    });
   };
 
   const handleExcluirJustificativa = async (id: string) => {

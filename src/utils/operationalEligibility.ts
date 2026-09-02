@@ -1,5 +1,58 @@
 import { Student, User, ClassUnit, UserRole, Professor } from '../types';
 
+export const SYSTEM_LAUNCH_DATE = '2026-08-31';
+
+/**
+ * Retorna a data de corte oficial e segura para um aluno.
+ * Regra: maior data entre SYSTEM_LAUNCH_DATE ('2026-08-31') e a data real de cadastro/criação do aluno no sistema.
+ * O cálculo de frequência e faltas NUNCA pode considerar dias letivos anteriores a essa data de corte.
+ */
+export function getStudentEffectiveCutoffDate(student?: any, user?: any): string {
+  if (!student && !user) return SYSTEM_LAUNCH_DATE;
+
+  const candidateDates: string[] = [];
+
+  const addValidDate = (val: any) => {
+    if (!val) return;
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      candidateDates.push(val.toISOString().split('T')[0]);
+      return;
+    }
+    const s = String(val).trim();
+    if (s.length >= 10 && /^\d{4}-\d{2}-\d{2}/.test(s)) {
+      const iso = s.slice(0, 10);
+      if (!iso.startsWith('2025-01-01') && !iso.startsWith('2020-')) {
+        candidateDates.push(iso);
+      }
+    }
+  };
+
+  // 1. Verificar propriedades diretas do aluno
+  addValidDate(student?.createdAt);
+  addValidDate(student?.dataCadastro);
+  addValidDate(student?.dataAprovacao);
+
+  // 2. Verificar usuário vinculado
+  addValidDate(user?.createdAt);
+  addValidDate(user?.dataCadastro);
+  addValidDate(user?.dataAprovacao);
+  addValidDate(user?.dataInscricao);
+
+  // 3. dataInicioTreino só conta como início de sistema se for >= SYSTEM_LAUNCH_DATE
+  if (student?.dataInicioTreino && String(student.dataInicioTreino).slice(0, 10) >= SYSTEM_LAUNCH_DATE) {
+    addValidDate(student.dataInicioTreino);
+  }
+  if (user?.dataInicioTreino && String(user.dataInicioTreino).slice(0, 10) >= SYSTEM_LAUNCH_DATE) {
+    addValidDate(user.dataInicioTreino);
+  }
+
+  candidateDates.sort();
+  const realEntryDate = candidateDates.length > 0 ? candidateDates[0] : SYSTEM_LAUNCH_DATE;
+
+  // A data de corte é a MAIOR entre a data de lançamento do sistema (2026-08-31) e a data real do cadastro
+  return realEntryDate > SYSTEM_LAUNCH_DATE ? realEntryDate : SYSTEM_LAUNCH_DATE;
+}
+
 /**
  * Normaliza strings para comparação insensível a acentos, maiúsculas e espaços.
  */

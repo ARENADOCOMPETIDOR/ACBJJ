@@ -16,6 +16,7 @@ import {
 } from '../types';
 import { getSaoPauloDateInfo } from './scheduleUtils';
 import { formatProfessorDisplayName } from './professorUtils';
+import { getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE } from './operationalEligibility';
 
 // ============================================================================
 // 1. MODELOS DE COMUNICAÇÃO PADRÃO COM PLACEHOLDERS
@@ -228,7 +229,7 @@ export function calculateRetentionRisks(
           .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())
       : [];
 
-    let diasSemTreino = 999;
+    let diasSemTreino = 0;
     let ultimaPresenca: string | undefined = undefined;
 
     if (checkinDates.length > 0) {
@@ -239,14 +240,12 @@ export function calculateRetentionRisks(
         diasSemTreino = Math.max(0, Math.floor(diffTime / (1000 * 60 * 60 * 24)));
       }
     } else {
-      // If student has no checkin, measure from registration date if available
-      const regDateStr = student.dataCadastro || student.createdAt || user?.dataCadastro || user?.createdAt;
-      if (regDateStr) {
-        const regDate = new Date(regDateStr);
-        if (!isNaN(regDate.getTime())) {
-          const diffTime = todayDate.getTime() - regDate.getTime();
-          diasSemTreino = Math.max(0, Math.floor(diffTime / (1000 * 60 * 60 * 24)));
-        }
+      // Se o aluno não possui checkin, mede o tempo estritamente a partir da data de corte oficial de entrada
+      const regDateStr = getStudentEffectiveCutoffDate(student, user);
+      const regDate = new Date(regDateStr);
+      if (!isNaN(regDate.getTime())) {
+        const diffTime = todayDate.getTime() - regDate.getTime();
+        diasSemTreino = Math.max(0, Math.floor(diffTime / (1000 * 60 * 60 * 24)));
       }
     }
 
@@ -283,8 +282,8 @@ export function calculateRetentionRisks(
     let diasAteVencimentoContrato: number | undefined = undefined;
     let statusContrato = user?.statusMensalidade || user?.statusAnuidade || 'Em Dia';
 
-    // Mock/approximate standard annual contract cycle from registration date
-    const startContractStr = student.dataInicioTreino || student.dataCadastro || student.createdAt || '2025-01-01';
+    // Ciclo anual a partir da data de corte do aluno
+    const startContractStr = getStudentEffectiveCutoffDate(student, user);
     const startDate = new Date(startContractStr);
     if (!isNaN(startDate.getTime())) {
       // Assuming 1-year renewal period
@@ -444,7 +443,7 @@ export function calculateRenewals(
     // Estimate expiration date (from registration or custom)
     let dataVencimentoStr = existing?.dataVencimento;
     if (!dataVencimentoStr) {
-      const regDateStr = student.dataInicioTreino || student.dataCadastro || student.createdAt || '2025-01-01';
+      const regDateStr = getStudentEffectiveCutoffDate(student, user);
       const regDate = new Date(regDateStr);
       if (!isNaN(regDate.getTime())) {
         const exp = new Date(regDate);
@@ -554,8 +553,7 @@ export function filterStudentsBySegment(
         break;
 
       case 'novos': {
-        const regDateStr = student.dataCadastro || student.createdAt;
-        if (!regDateStr) return false;
+        const regDateStr = getStudentEffectiveCutoffDate(student);
         const regTime = new Date(regDateStr).getTime();
         const maxDays = filtro.recemCadastradosDias || 30;
         const diffDays = (Date.now() - regTime) / (1000 * 60 * 60 * 24);

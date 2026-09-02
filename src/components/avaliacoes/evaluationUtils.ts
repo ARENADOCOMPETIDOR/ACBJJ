@@ -8,6 +8,7 @@ import {
   SentExam,
 } from '../../types';
 import { getSaoPauloDateInfo } from '../../utils/scheduleUtils';
+import { getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE } from '../../utils/operationalEligibility';
 
 export const DEFAULT_EVALUATION_SETTINGS: EvaluationSettings = {
   notaMinima: 7.0,
@@ -275,13 +276,7 @@ export const calculateStudentAttendance = (
     .toLowerCase()
     .trim();
 
-  const rawEntryDate =
-    student.dataInicioTreino ||
-    student.dataAprovacao ||
-    student.dataCadastro ||
-    student.createdAt ||
-    getSaoPauloDateInfo().dateStr;
-  const cleanEntryDate = rawEntryDate.slice(0, 10);
+  const cleanEntryDate = getStudentEffectiveCutoffDate(student);
 
   const sameTurmaDates = new Set<string>();
 

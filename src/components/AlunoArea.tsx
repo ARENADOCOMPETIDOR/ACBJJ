@@ -28,7 +28,7 @@ import {
   isNotificationReadByUser,
   markNotificationAsReadRemotely,
 } from '../utils/notificationUtils';
-import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText } from '../utils/operationalEligibility';
+import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText, getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE } from '../utils/operationalEligibility';
 import { formatProfessorDisplayName, getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
 import { isExamExpired, getExamDateRange, applyExpiredExamZeroGrades } from '../utils/examUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
@@ -499,18 +499,8 @@ export default function AlunoArea({
     const [tYear, tMonth, tDay] = todayStr.split('-').map(Number);
     const baseToday = new Date(tYear, tMonth - 1, tDay, 12, 0, 0);
 
-    // Effective entry date in class/system - absences and pending items start ONLY from this date
-    const rawEntryDate =
-      currentStudent.dataInicioTreino ||
-      (currentStudent as any).dataAprovacao ||
-      (currentStudent as any).dataCadastro ||
-      (currentStudent as any).createdAt ||
-      user.dataInicioTreino ||
-      user.dataAprovacao ||
-      user.dataCadastro ||
-      user.createdAt ||
-      todayStr;
-    const effectiveApprovalDate = rawEntryDate.slice(0, 10);
+    // Data de corte oficial no sistema - faltas e pendências contam ESTRITAMENTE a partir dessa data (nunca antes do lançamento ou do cadastro)
+    const effectiveApprovalDate = getStudentEffectiveCutoffDate(currentStudent, user);
 
     // Search past dates up to 30 days back (yesterday back to 30 days ago), but never earlier than effective approval date
     for (let i = 30; i >= 1; i--) {
@@ -1181,18 +1171,8 @@ export default function AlunoArea({
     return dates;
   }, [currentStudent, justificativasFaltas]);
 
-  // Account effective start/approval date
-  const rawEntryDate =
-    currentStudent?.dataInicioTreino ||
-    (currentStudent as any)?.dataAprovacao ||
-    (currentStudent as any)?.dataCadastro ||
-    (currentStudent as any)?.createdAt ||
-    user.dataInicioTreino ||
-    user.dataAprovacao ||
-    user.dataCadastro ||
-    user.createdAt ||
-    hojeStr;
-  const effectiveApprovalDate = rawEntryDate.slice(0, 10);
+  // Data de corte oficial no sistema - presença e aproveitamento contam ESTRITAMENTE a partir dessa data
+  const effectiveApprovalDate = getStudentEffectiveCutoffDate(currentStudent, user);
 
   // Function to evaluate attendance in a given date range [startDateStr, endDateStr]
   const calculateAttendanceForRange = React.useCallback(
