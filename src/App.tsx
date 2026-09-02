@@ -1054,7 +1054,7 @@ export default function App() {
 
   const [professorCheckins, setProfessorCheckins] = useState<ProfessorCheckinRecord[]>(() => safeStorageParse('arena_professorCheckins', []));
 
-  const [checkinSubTab, setCheckinSubTab] = useState<'competidores' | 'professores' | 'professorUriCruz'>('competidores');
+  const [checkinSubTab, setCheckinSubTab] = useState<'competidores' | 'professores' | 'professorUriCruz' | 'locaisCheckin'>('competidores');
 
   const [alertQueue, setAlertQueue] = useState<{ id: string; message: string }[]>([]);
 
@@ -5762,6 +5762,21 @@ export default function App() {
                   <span>PROFESSOR YURI CRUZ</span>
                 </button>
               )}
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setCheckinSubTab('locaisCheckin')}
+                  className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    checkinSubTab === 'locaisCheckin'
+                      ? 'bg-gradient-to-r from-teal-500 to-emerald-600 text-white shadow-md'
+                      : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <MapPin className="w-4 h-4 text-teal-400" />
+                  <span>Locais de Check-in (GPS)</span>
+                </button>
+              )}
             </div>
 
             {checkinSubTab === 'competidores' ? (
@@ -5793,6 +5808,11 @@ export default function App() {
                 onAprovarCheckin={handleAprovarProfessorCheckin}
                 onRejeitarCheckin={handleRejeitarProfessorCheckin}
                 onDeleteCheckin={handleDeleteProfessorCheckin}
+                themeKey={themeKey}
+              />
+            ) : checkinSubTab === 'locaisCheckin' ? (
+              <CheckinLocationsPane
+                currentUser={usuarioLogado!}
                 themeKey={themeKey}
               />
             ) : (
@@ -7386,6 +7406,7 @@ export default function App() {
                         ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' ? [{ id: 'registroPresenca', label: 'Registro de Presença' }] : []),
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'placar', label: 'Placar e Cronômetro (CBJJ)' }] : []),
                         { id: 'checkin', label: 'Check-in' },
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'checkinLocations', label: 'Locais de Check-in (GPS)' }] : []),
                         { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas' },
                         { id: 'provas', label: 'Provas & Avaliações' },
                         { id: 'videos', label: 'VÍDEO AULAS / AO VIVO' },
@@ -7599,11 +7620,25 @@ export default function App() {
                         </button>
                       )}
 
+                      {usuarioLogado?.tipo === 'admin' && (
+                        <button
+                          onClick={() => {
+                            setActiveAdminTab('checkinLocations');
+                            setMobileMenuOpen(false);
+                          }}
+                          className="col-span-2 sm:col-span-3 flex items-center justify-center p-4 rounded-2xl border border-teal-500/40 bg-gradient-to-r from-teal-500/10 to-emerald-500/10 hover:bg-teal-500/20 text-teal-400 font-extrabold text-xs uppercase tracking-wider gap-2 shadow-lg transition active:scale-95 cursor-pointer"
+                        >
+                          <MapPin className="w-5 h-5 text-teal-400 animate-pulse" />
+                          <span>LOCAIS DE CHECK-IN (GPS / RAIO)</span>
+                        </button>
+                      )}
+
                       {[
                         { id: 'dashboard', label: 'Dashboard', icon: Grid },
                         { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas', icon: Zap },
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'placar', label: 'Placar e Cronômetro (CBJJ)', icon: Timer }] : []),
                         { id: 'checkin', label: 'Check-in', icon: Clock },
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'checkinLocations', label: 'Locais de Check-in (GPS)', icon: MapPin }] : []),
                         { id: 'provas', label: 'Provas & Avaliações', icon: BookOpen },
                         { id: 'videos', label: 'VÍDEO AULAS / AO VIVO', icon: PlayCircle },
                         { id: 'certificados', label: 'Certificados e Contratos', icon: FileText },
