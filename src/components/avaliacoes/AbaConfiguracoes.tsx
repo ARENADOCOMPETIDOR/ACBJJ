@@ -54,14 +54,19 @@ export default function AbaConfiguracoes({
   // Delete Criterion Confirmation Modal state
   const [deletingCrit, setDeletingCrit] = useState<{ id: string; nome: string } | null>(null);
 
+  // Reopen Cycle Confirmation Modal state
+  const [cicloToReopen, setCicloToReopen] = useState<EvaluationCycle | null>(null);
+  const [configError, setConfigError] = useState<string | null>(null);
+
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
 
     if (criterios.length === 0) {
-      alert('Você deve manter ao menos um critério de avaliação!');
+      setConfigError('Você deve manter ao menos um critério de avaliação!');
       return;
     }
+    setConfigError(null);
 
     onUpdateSettings({
       notaMinima: Number(notaMinima),
@@ -260,6 +265,13 @@ export default function AbaConfiguracoes({
             </div>
           </div>
 
+          {configError && (
+            <div className="p-3 bg-red-950/40 border border-red-500/30 rounded-xl text-xs text-red-400 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{configError}</span>
+            </div>
+          )}
+
           {isAdmin && (
             <button
               type="submit"
@@ -324,10 +336,12 @@ export default function AbaConfiguracoes({
                     Reabrir ciclo encerrado:
                   </span>
                   <select
+                    value=""
                     onChange={(e) => {
                       if (e.target.value) {
-                        if (confirm('Tem certeza de que deseja reabrir este ciclo para edição?')) {
-                          onReabrirCiclo(e.target.value);
+                        const found = allCycles.find((c) => c.id === e.target.value);
+                        if (found) {
+                          setCicloToReopen(found);
                         }
                       }
                     }}
@@ -447,6 +461,55 @@ export default function AbaConfiguracoes({
               >
                 <Trash2 className="w-4 h-4" />
                 <span>Sim, Excluir</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* CONFIRMATION MODAL FOR REOPENING CYCLE */}
+      {cicloToReopen && createPortal(
+        <div className="fixed inset-0 z-[999999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in select-none">
+          <div className="bg-[#141414] border border-orange-500/30 rounded-3xl w-full max-w-md p-6 space-y-5 shadow-2xl text-left">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-orange-500/10 border border-orange-500/20 text-orange-400 flex items-center justify-center shrink-0">
+                <RotateCcw className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white uppercase tracking-wider">
+                  Reabrir Ciclo
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  Confirmar reabertura do ciclo encerrado.
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-neutral-300 leading-relaxed bg-[#181818] p-4 rounded-2xl border border-neutral-850">
+              Tem certeza de que deseja reabrir o ciclo <strong className="text-white font-bold">"{cicloToReopen.nome}"</strong> para edição?
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-850">
+              <button
+                type="button"
+                onClick={() => setCicloToReopen(null)}
+                className="px-4 py-2.5 rounded-xl border border-neutral-700 text-neutral-300 text-xs font-bold hover:bg-neutral-800 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onReabrirCiclo) {
+                    onReabrirCiclo(cicloToReopen.id);
+                  }
+                  setCicloToReopen(null);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white text-xs font-extrabold shadow-lg transition cursor-pointer flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Sim, Reabrir Ciclo</span>
               </button>
             </div>
           </div>

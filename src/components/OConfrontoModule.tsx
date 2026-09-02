@@ -265,6 +265,8 @@ export default function OConfrontoModule({
 
   const [modalityName, setModalityName] = useState('');
   const [editingModalityId, setEditingModalityId] = useState<string | null>(null);
+  const [modalityToDelete, setModalityToDelete] = useState<{ id: string; nome: string } | null>(null);
+  const [couponToDelete, setCouponToDelete] = useState<{ id: string; code: string } | null>(null);
 
   const [formErrors, setFormErrors] = useState<{ [key: string]: string }>({});
 
@@ -2369,17 +2371,7 @@ export default function OConfrontoModule({
 
                               {/* Remove */}
                               <button
-                                onClick={() => {
-                                  if (confirm(`Tem certeza de que deseja remover a modalidade "${m.nome}"?`)) {
-                                    const updated = modalidades.filter(mod => mod.id !== m.id);
-                                    setModalidades(updated);
-                                    addAuditLog('Remover Modalidade', `Modalidade removida: ${m.nome}`);
-                                    if (editingModalityId === m.id) {
-                                      setEditingModalityId(null);
-                                      setModalityName('');
-                                    }
-                                  }
-                                }}
+                                onClick={() => setModalityToDelete({ id: m.id, nome: m.nome })}
                                 className="p-1.5 hover:bg-red-950/20 text-neutral-400 hover:text-red-400 rounded-lg transition border border-neutral-850 hover:border-red-900/50 cursor-pointer"
                                 title="Excluir"
                               >
@@ -2546,14 +2538,8 @@ export default function OConfrontoModule({
                                 <Edit className="w-3.5 h-3.5" />
                               </button>
                               <button
-                                onClick={() => {
-                                  if (confirm(`Deseja realmente excluir o cupom "${c.code}"?`)) {
-                                    const filtered = cupons.filter(item => item.id !== c.id);
-                                    setCupons(filtered);
-                                    addAuditLog('Exclusão de Cupom', `Excluiu o cupom: ${c.code}`);
-                                  }
-                                }}
-                                className="p-1.5 bg-red-600/10 hover:bg-red-600/25 border border-red-500/20 text-red-400 rounded-lg transition"
+                                onClick={() => setCouponToDelete({ id: c.id, code: c.code })}
+                                className="p-1.5 bg-red-600/10 hover:bg-red-600/25 border border-red-500/20 text-red-400 rounded-lg transition cursor-pointer"
                                 title="Excluir"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -2869,6 +2855,132 @@ export default function OConfrontoModule({
         </div>,
         document.body
       )}
+
+      {/* Confirmation Modal for Deleting Modality */}
+      {modalityToDelete &&
+        createPortal(
+          <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto animate-fade-in">
+            <div
+              className="bg-neutral-900 border border-neutral-700/90 rounded-2xl w-full max-w-md p-6 shadow-2xl shadow-black/90 flex flex-col gap-5 relative z-[1000000]"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-red-950/80 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0 shadow-lg shadow-red-950/50">
+                  <Trash2 className="w-6 h-6" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-base font-bold text-neutral-100 leading-snug">
+                    Remover Modalidade
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+                    Tem certeza de que deseja remover a modalidade{' '}
+                    <strong className="text-white font-bold">"{modalityToDelete.nome}"</strong>?
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-neutral-950/90 border border-neutral-800/90 rounded-xl text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 text-amber-400 font-semibold text-[11px]">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Aviso de Configuração:
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-400">
+                  Esta modalidade deixará de ser uma opção de escolha nos formulários de inscrição de novos campeonatos.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => setModalityToDelete(null)}
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-700 transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const updated = modalidades.filter(mod => mod.id !== modalityToDelete.id);
+                    setModalidades(updated);
+                    addAuditLog('Remover Modalidade', `Modalidade removida: ${modalityToDelete.nome}`);
+                    if (editingModalityId === modalityToDelete.id) {
+                      setEditingModalityId(null);
+                      setModalityName('');
+                    }
+                    setModalityToDelete(null);
+                  }}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white font-bold text-xs rounded-xl shadow-lg shadow-red-950/50 transition active:scale-95"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Confirmar Remoção</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Confirmation Modal for Deleting Coupon */}
+      {couponToDelete &&
+        createPortal(
+          <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto animate-fade-in">
+            <div
+              className="bg-neutral-900 border border-neutral-700/90 rounded-2xl w-full max-w-md p-6 shadow-2xl shadow-black/90 flex flex-col gap-5 relative z-[1000000]"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-red-950/80 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0 shadow-lg shadow-red-950/50">
+                  <Trash2 className="w-6 h-6" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-base font-bold text-neutral-100 leading-snug">
+                    Excluir Cupom Promocional
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+                    Deseja realmente excluir o cupom{' '}
+                    <strong className="text-amber-400 font-bold">"{couponToDelete.code}"</strong>?
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-neutral-950/90 border border-neutral-800/90 rounded-xl text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 text-amber-400 font-semibold text-[11px]">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Aviso:
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-400">
+                  Este cupom será invalidado e não concederá mais desconto aos atletas.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => setCouponToDelete(null)}
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-700 transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const filtered = cupons.filter(item => item.id !== couponToDelete.id);
+                    setCupons(filtered);
+                    addAuditLog('Exclusão de Cupom', `Excluiu o cupom: ${couponToDelete.code}`);
+                    setCouponToDelete(null);
+                  }}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white font-bold text-xs rounded-xl shadow-lg shadow-red-950/50 transition active:scale-95"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Confirmar Exclusão</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

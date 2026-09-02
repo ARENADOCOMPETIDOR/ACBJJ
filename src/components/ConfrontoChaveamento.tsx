@@ -75,6 +75,7 @@ export default function ConfrontoChaveamento({
   const [newAthletePeso, setNewAthletePeso] = useState('');
   const [newAthleteCategoria, setNewAthleteCategoria] = useState('');
   const [newAthleteGenero, setNewAthleteGenero] = useState('Masculino');
+  const [athleteToRemove, setAthleteToRemove] = useState<Athlete | null>(null);
 
   // Match method declaration modal/state
   const [declaringWinnerMatchId, setDeclaringWinnerMatchId] = useState<string | null>(null);
@@ -889,11 +890,14 @@ export default function ConfrontoChaveamento({
   // Remove Athlete from bracket and registrations definitively
   const handleRemoveAthlete = (athleteId: string) => {
     const athlete = currentDiv?.athletes.find(a => a.id === athleteId);
-    const athleteName = athlete ? athlete.nome : 'este atleta';
-
-    if (!window.confirm(`Deseja realmente EXCLUIR DEFINITIVAMENTE a inscrição de ${athleteName}? Esta ação é irreversível, cancelará a inscrição do atleta no campeonato e o removerá do chaveamento.`)) {
-      return;
+    if (athlete) {
+      setAthleteToRemove(athlete);
     }
+  };
+
+  const handleConfirmRemoveAthlete = () => {
+    if (!athleteToRemove) return;
+    const athleteId = athleteToRemove.id;
     
     const updatedChaves = divisions.map(div => {
       const newAthletes = div.athletes.filter(a => a.id !== athleteId);
@@ -920,6 +924,7 @@ export default function ConfrontoChaveamento({
       ...championship,
       chaves: updatedChaves
     });
+    setAthleteToRemove(null);
   };
 
   // Shuffle / Reface draws randomly
@@ -2601,6 +2606,62 @@ export default function ConfrontoChaveamento({
         </div>,
         document.body
       )}
+
+      {/* Confirmation Modal for Removing Athlete */}
+      {athleteToRemove &&
+        createPortal(
+          <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto animate-fade-in">
+            <div
+              className="bg-neutral-900 border border-neutral-700/90 rounded-2xl w-full max-w-md p-6 shadow-2xl shadow-black/90 flex flex-col gap-5 relative z-[1000000]"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-red-950/80 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0 shadow-lg shadow-red-950/50">
+                  <Trash2 className="w-6 h-6" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-base font-bold text-neutral-100 leading-snug">
+                    Remover Inscrição do Chaveamento
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+                    Deseja realmente remover a inscrição de{' '}
+                    <strong className="text-white font-bold">{athleteToRemove.nome}</strong>?
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-neutral-950/90 border border-neutral-800/90 rounded-xl text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 text-amber-400 font-semibold text-[11px]">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  Ação Irreversível:
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-400">
+                  Esta ação cancelará a inscrição do atleta no campeonato e o removerá de todas as chaves de combate.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => setAthleteToRemove(null)}
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-700 transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmRemoveAthlete}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white font-bold text-xs rounded-xl shadow-lg shadow-red-950/50 transition active:scale-95"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Confirmar Remoção</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
     </div>
   );

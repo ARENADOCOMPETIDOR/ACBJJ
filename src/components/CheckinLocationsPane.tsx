@@ -201,6 +201,10 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  // Deletion modal state
+  const [locationToDelete, setLocationToDelete] = useState<CheckinLocation | null>(null);
+  const [isDeletingLocation, setIsDeletingLocation] = useState(false);
+
   // Map refs
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -535,7 +539,11 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       }
     } catch (err: any) {
       console.warn('GPS Error in handleUseCurrentGps:', err);
-      alert(err.message || 'Não foi possível obter sua localização atual. Verifique as permissões de GPS.');
+      setActionMessage({
+        type: 'error',
+        text: err.message || 'Não foi possível obter sua localização atual. Verifique as permissões de GPS.',
+      });
+      setTimeout(() => setActionMessage(null), 5000);
     } finally {
       setProbingUserLocation(false);
     }
@@ -545,7 +553,11 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   const handleSubmitSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.nome.trim()) {
-      alert('Por favor, informe o nome da unidade.');
+      setActionMessage({
+        type: 'error',
+        text: 'Por favor, informe o nome da unidade.',
+      });
+      setTimeout(() => setActionMessage(null), 4000);
       return;
     }
 
@@ -603,15 +615,16 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
     }
   };
 
-  // Handle Delete
-  const handleDelete = async (loc: CheckinLocation) => {
-    if (
-      !window.confirm(
-        `Tem certeza que deseja excluir a unidade "${loc.nome}"? Alunos e professores não poderão mais validar presença nesta área.`
-      )
-    ) {
-      return;
-    }
+  // Handle Prompt Delete
+  const handlePromptDelete = (loc: CheckinLocation) => {
+    setLocationToDelete(loc);
+  };
+
+  // Handle Confirm Delete
+  const handleConfirmDelete = async () => {
+    if (!locationToDelete) return;
+    const loc = locationToDelete;
+    setIsDeletingLocation(true);
     try {
       if (onDeleteLocation) {
         await onDeleteLocation(loc.id);
@@ -630,8 +643,12 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       }
       setActionMessage({ type: 'success', text: `Unidade "${loc.nome}" excluída com sucesso.` });
       setTimeout(() => setActionMessage(null), 4000);
-    } catch (err) {
+      setLocationToDelete(null);
+    } catch (err: any) {
       console.error('Error deleting location:', err);
+      setActionMessage({ type: 'error', text: err?.message || 'Erro ao excluir unidade.' });
+    } finally {
+      setIsDeletingLocation(false);
     }
   };
 
@@ -907,7 +924,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDelete(loc)}
+                          onClick={() => handlePromptDelete(loc)}
                           className="p-1.5 bg-neutral-800 hover:bg-red-950/60 hover:text-red-400 text-neutral-400 rounded-lg border border-neutral-700 hover:border-red-500/40 transition"
                           title="Excluir unidade"
                         >
@@ -922,6 +939,67 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
           )}
         </div>
       </div>
+
+      {/* Modal: Confirmation for Deleting Location */}
+      {locationToDelete &&
+        createPortal(
+          <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto animate-fade-in">
+            <div
+              className="bg-neutral-900 border border-neutral-700/90 rounded-2xl w-full max-w-md p-6 shadow-2xl shadow-black/90 flex flex-col gap-5 relative z-[1000000]"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-red-950/80 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0 shadow-lg shadow-red-950/50">
+                  <Trash2 className="w-6 h-6" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-base font-bold text-neutral-100 leading-snug">
+                    Excluir Unidade de Check-in
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+                    Tem certeza que deseja remover a unidade <strong className="text-orange-400 font-bold">"{locationToDelete.nome}"</strong>?
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-neutral-950/90 border border-neutral-800/90 rounded-xl text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 text-amber-400 font-semibold text-[11px]">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Impacto da exclusão:
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-400">
+                  Alunos e professores não poderão mais validar presença física nesta área de GPS (raio de {locationToDelete.raioMetros}m).
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+                <button
+                  type="button"
+                  disabled={isDeletingLocation}
+                  onClick={() => setLocationToDelete(null)}
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-700 transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingLocation}
+                  onClick={handleConfirmDelete}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white font-bold text-xs rounded-xl shadow-lg shadow-red-950/50 transition active:scale-95 disabled:opacity-50"
+                >
+                  {isDeletingLocation ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>Confirmar Exclusão</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Modal: New / Edit Location */}
       {isModalOpen &&

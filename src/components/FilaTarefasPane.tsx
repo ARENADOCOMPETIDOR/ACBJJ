@@ -99,6 +99,7 @@ export default function FilaTarefasPane({
   // Modals
   const [showNewTaskModal, setShowNewTaskModal] = useState<boolean>(false);
   const [editingTask, setEditingTask] = useState<OperationalTask | null>(null);
+  const [taskToDelete, setTaskToDelete] = useState<OperationalTask | null>(null);
 
   // Form states for Create/Edit
   const [formTitulo, setFormTitulo] = useState('');
@@ -503,11 +504,7 @@ export default function FilaTarefasPane({
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() => {
-                          if (confirm(`Excluir a tarefa "${task.titulo}"?`)) {
-                            onDeleteTask(task.id);
-                          }
-                        }}
+                        onClick={() => setTaskToDelete(task)}
                         title="Excluir"
                         className="p-1 rounded text-neutral-500 hover:text-red-400 hover:bg-neutral-800"
                       >
@@ -729,9 +726,7 @@ export default function FilaTarefasPane({
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
                           <button
-                            onClick={() => {
-                              if (confirm(`Excluir "${task.titulo}"?`)) onDeleteTask(task.id);
-                            }}
+                            onClick={() => setTaskToDelete(task)}
                             className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-750 text-neutral-500 hover:text-red-400"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -941,6 +936,65 @@ export default function FilaTarefasPane({
         </div>,
         document.body
       )}
+
+      {/* Confirmation Modal for Deleting Task */}
+      {taskToDelete &&
+        createPortal(
+          <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto animate-fade-in">
+            <div
+              className="bg-neutral-900 border border-neutral-700/90 rounded-2xl w-full max-w-md p-6 shadow-2xl shadow-black/90 flex flex-col gap-5 relative z-[1000000]"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-red-950/80 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0 shadow-lg shadow-red-950/50">
+                  <Trash2 className="w-6 h-6" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-base font-bold text-neutral-100 leading-snug">
+                    Excluir Tarefa
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+                    Tem certeza que deseja excluir a tarefa{' '}
+                    <strong className="text-white font-bold">"{taskToDelete.titulo}"</strong>?
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-neutral-950/90 border border-neutral-800/90 rounded-xl text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 text-amber-400 font-semibold text-[11px]">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  Aviso:
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-400">
+                  Esta ação removerá a tarefa definitivamente da fila de tarefas da equipe.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => setTaskToDelete(null)}
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-700 transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteTask(taskToDelete.id);
+                    setTaskToDelete(null);
+                  }}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white font-bold text-xs rounded-xl shadow-lg shadow-red-950/50 transition active:scale-95"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Confirmar Exclusão</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

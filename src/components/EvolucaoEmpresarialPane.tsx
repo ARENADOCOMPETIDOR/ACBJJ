@@ -220,6 +220,7 @@ export default function EvolucaoEmpresarialPane({
   const [mensalidadeFilterStatus, setMensalidadeFilterStatus] = useState<string>('Todos');
   const [mensalidadeSearch, setMensalidadeSearch] = useState<string>('');
   const [selectedMensalidadeHistory, setSelectedMensalidadeHistory] = useState<{ id: string; logs: any[] } | null>(null);
+  const [mensalidadeActionConfirm, setMensalidadeActionConfirm] = useState<{ type: 'estornar' | 'cancelar' | 'excluir'; mensalidade: MensalidadeAluno } | null>(null);
   const [showMensalidadeModal, setShowMensalidadeModal] = useState<boolean>(false);
   const [showPayModal, setShowPayModal] = useState<MensalidadeAluno | null>(null);
   const [mensalidadeForm, setMensalidadeForm] = useState(() => {
@@ -1589,13 +1590,7 @@ export default function EvolucaoEmpresarialPane({
                                   {m.status === 'Pago' && (
                                     <button
                                       type="button"
-                                      onClick={async () => {
-                                        if (confirm(`Estornar pagamento da mensalidade de ${m.alunoNome}?`)) {
-                                          if (onEstornarMensalidade) {
-                                            await onEstornarMensalidade(m.id, 'Estorno solicitado via painel admin');
-                                          }
-                                        }
-                                      }}
+                                      onClick={() => setMensalidadeActionConfirm({ type: 'estornar', mensalidade: m })}
                                       className="bg-purple-500/20 hover:bg-purple-500 text-purple-400 hover:text-white font-bold px-2 py-1 rounded text-[10px] uppercase transition cursor-pointer"
                                       title="Estornar Pagamento"
                                     >
@@ -1606,13 +1601,7 @@ export default function EvolucaoEmpresarialPane({
                                   {m.status !== 'Cancelado' && m.status !== 'Estornado' && m.status !== 'Pago' && (
                                     <button
                                       type="button"
-                                      onClick={async () => {
-                                        if (confirm(`Cancelar cobrança de ${m.alunoNome}?`)) {
-                                          if (onCancelarMensalidade) {
-                                            await onCancelarMensalidade(m.id, 'Cancelado via painel admin');
-                                          }
-                                        }
-                                      }}
+                                      onClick={() => setMensalidadeActionConfirm({ type: 'cancelar', mensalidade: m })}
                                       className="bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold px-2 py-1 rounded text-[10px] uppercase transition cursor-pointer"
                                       title="Cancelar Cobrança"
                                     >
@@ -1643,13 +1632,7 @@ export default function EvolucaoEmpresarialPane({
 
                                   <button
                                     type="button"
-                                    onClick={async () => {
-                                      if (confirm(`⚠️ ATENÇÃO: Tem certeza que deseja excluir FISICAMENTE a mensalidade de ${m.alunoNome} do Cloud SQL? Esta ação é irreversível.`)) {
-                                        if (onExcluirMensalidade) {
-                                          await onExcluirMensalidade(m.id);
-                                        }
-                                      }
-                                    }}
+                                    onClick={() => setMensalidadeActionConfirm({ type: 'excluir', mensalidade: m })}
                                     className="bg-red-500/20 hover:bg-red-500 text-red-400 hover:text-white font-bold px-2 py-1 rounded text-[10px] uppercase transition cursor-pointer"
                                     title="Excluir do Banco de Dados"
                                   >
@@ -3158,6 +3141,91 @@ export default function EvolucaoEmpresarialPane({
                 className="bg-neutral-800 hover:bg-neutral-700 text-white font-bold text-xs py-2 px-4 rounded-xl transition cursor-pointer"
               >
                 Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE CONFIRMAÇÃO DE AÇÕES DE MENSALIDADE */}
+      {mensalidadeActionConfirm && (
+        <div className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl relative animate-fade-in">
+            <div className="flex items-start gap-4">
+              <div
+                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border ${
+                  mensalidadeActionConfirm.type === 'estornar'
+                    ? 'bg-purple-950/80 border-purple-500/40 text-purple-400'
+                    : mensalidadeActionConfirm.type === 'cancelar'
+                    ? 'bg-amber-950/80 border-amber-500/40 text-amber-400'
+                    : 'bg-red-950/80 border-red-500/40 text-red-400'
+                }`}
+              >
+                {mensalidadeActionConfirm.type === 'estornar' && <RotateCcw className="w-6 h-6" />}
+                {mensalidadeActionConfirm.type === 'cancelar' && <XCircle className="w-6 h-6" />}
+                {mensalidadeActionConfirm.type === 'excluir' && <Trash2 className="w-6 h-6" />}
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3 className="text-base font-bold text-neutral-100">
+                  {mensalidadeActionConfirm.type === 'estornar' && 'Estornar Pagamento'}
+                  {mensalidadeActionConfirm.type === 'cancelar' && 'Cancelar Cobrança'}
+                  {mensalidadeActionConfirm.type === 'excluir' && 'Excluir Mensalidade'}
+                </h3>
+                <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+                  {mensalidadeActionConfirm.type === 'estornar' && (
+                    <>
+                      Confirmar estorno do pagamento de{' '}
+                      <strong className="text-white">{mensalidadeActionConfirm.mensalidade.alunoNome}</strong> (Competência{' '}
+                      {mensalidadeActionConfirm.mensalidade.mesCompetencia})?
+                    </>
+                  )}
+                  {mensalidadeActionConfirm.type === 'cancelar' && (
+                    <>
+                      Confirmar cancelamento da cobrança de{' '}
+                      <strong className="text-white">{mensalidadeActionConfirm.mensalidade.alunoNome}</strong> (Competência{' '}
+                      {mensalidadeActionConfirm.mensalidade.mesCompetencia})?
+                    </>
+                  )}
+                  {mensalidadeActionConfirm.type === 'excluir' && (
+                    <>
+                      Tem certeza que deseja <strong className="text-red-400">excluir definitivamente</strong> a mensalidade de{' '}
+                      <strong className="text-white">{mensalidadeActionConfirm.mensalidade.alunoNome}</strong>? Esta ação é irreversível.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-neutral-800">
+              <button
+                type="button"
+                onClick={() => setMensalidadeActionConfirm(null)}
+                className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-700 transition"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const { type, mensalidade } = mensalidadeActionConfirm;
+                  setMensalidadeActionConfirm(null);
+                  if (type === 'estornar' && onEstornarMensalidade) {
+                    await onEstornarMensalidade(mensalidade.id, 'Estorno solicitado via painel admin');
+                  } else if (type === 'cancelar' && onCancelarMensalidade) {
+                    await onCancelarMensalidade(mensalidade.id, 'Cancelado via painel admin');
+                  } else if (type === 'excluir' && onExcluirMensalidade) {
+                    await onExcluirMensalidade(mensalidade.id);
+                  }
+                }}
+                className={`px-5 py-2 text-white font-bold text-xs rounded-xl shadow-lg transition active:scale-95 ${
+                  mensalidadeActionConfirm.type === 'estornar'
+                    ? 'bg-purple-600 hover:bg-purple-500 shadow-purple-950/50'
+                    : mensalidadeActionConfirm.type === 'cancelar'
+                    ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-950/50'
+                    : 'bg-red-600 hover:bg-red-500 shadow-red-950/50'
+                }`}
+              >
+                Confirmar
               </button>
             </div>
           </div>

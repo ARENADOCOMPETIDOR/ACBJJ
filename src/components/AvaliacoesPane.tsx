@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Student, CheckinRequest, TrainingSchedule, SentExam, ClassUnit } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import {
@@ -20,6 +21,7 @@ import {
   Calculator,
   HelpCircle,
   CheckCircle,
+  X,
 } from 'lucide-react';
 
 const formatNota = (nota: number) => {
@@ -52,6 +54,8 @@ export default function AvaliacoesPane({
   const [pratica, setPratica] = useState<number>(8);
 
   const [previewMedia, setPreviewMedia] = useState<number | null>(null);
+  const [showTheoryConfirmModal, setShowTheoryConfirmModal] = useState(false);
+  const [feedbackToast, setFeedbackToast] = useState<{ type: 'success' | 'warning' | 'error'; message: string } | null>(null);
 
   // Selected Student Object
   const currentStudent = useMemo(() => {
@@ -232,26 +236,15 @@ export default function AvaliacoesPane({
   // Handlers
   const handleVerPrevia = () => {
     if (!currentStudent) {
-      alert('Selecione um aluno primeiro!');
+      setFeedbackToast({ type: 'warning', message: 'Selecione um aluno primeiro!' });
+      setTimeout(() => setFeedbackToast(null), 4000);
       return;
     }
     setPreviewMedia(calculatedMedia);
   };
 
-  const handleSalvar = () => {
-    if (!currentStudent) {
-      alert('Selecione um aluno primeiro!');
-      return;
-    }
-
-    // Check if student hasn't taken theoretical exam
-    if (!theoryCalc.temProva) {
-      const confirmSave = window.confirm(
-        `⚠️ ATENÇÃO: O aluno ${currentStudent.nome} ainda NÃO realizou a Prova Teórica no sistema.\n\nA nota de "Teoria e Conceitos" será lançada como 0,00.\n\nDeseja continuar e salvar a avaliação assim mesmo?`
-      );
-      if (!confirmSave) return;
-    }
-
+  const executeSave = () => {
+    if (!currentStudent) return;
     const detalheAvaliacao = {
       alunoId: currentStudent.id,
       alunoNome: currentStudent.nome,
@@ -270,12 +263,29 @@ export default function AvaliacoesPane({
     };
 
     onSaveAvaliacao(currentStudent.id, calculatedMedia, detalheAvaliacao);
-    alert(
-      `✅ Avaliação salva com sucesso para ${currentStudent.nome}!\n\nMédia Geral de Tatame: ${formatNota(
-        calculatedMedia
-      )}`
-    );
+    setFeedbackToast({
+      type: 'success',
+      message: `Avaliação salva com sucesso para ${currentStudent.nome}! Média Geral: ${formatNota(calculatedMedia)}`,
+    });
+    setTimeout(() => setFeedbackToast(null), 5000);
     setPreviewMedia(null);
+    setShowTheoryConfirmModal(false);
+  };
+
+  const handleSalvar = () => {
+    if (!currentStudent) {
+      setFeedbackToast({ type: 'warning', message: 'Selecione um aluno primeiro!' });
+      setTimeout(() => setFeedbackToast(null), 4000);
+      return;
+    }
+
+    // Check if student hasn't taken theoretical exam
+    if (!theoryCalc.temProva) {
+      setShowTheoryConfirmModal(true);
+      return;
+    }
+
+    executeSave();
   };
 
   // Status Styling
@@ -697,6 +707,91 @@ export default function AvaliacoesPane({
           </div>
         </div>
       </div>
+
+      {/* Floating Feedback Toast */}
+      {feedbackToast && (
+        <div className="fixed bottom-6 right-6 z-[99999] max-w-md animate-fade-in">
+          <div
+            className={`p-4 rounded-xl border shadow-2xl flex items-center gap-3 backdrop-blur-md ${
+              feedbackToast.type === 'success'
+                ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200'
+                : feedbackToast.type === 'warning'
+                ? 'bg-amber-950/90 border-amber-500/50 text-amber-200'
+                : 'bg-red-950/90 border-red-500/50 text-red-200'
+            }`}
+          >
+            {feedbackToast.type === 'success' && <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />}
+            {feedbackToast.type === 'warning' && <AlertTriangle className="w-5 h-5 shrink-0 text-amber-400" />}
+            {feedbackToast.type === 'error' && <XCircle className="w-5 h-5 shrink-0 text-red-400" />}
+            <span className="text-xs font-semibold leading-relaxed">{feedbackToast.message}</span>
+            <button
+              type="button"
+              onClick={() => setFeedbackToast(null)}
+              className="p-1 hover:bg-white/10 rounded-lg text-neutral-400 hover:text-white transition ml-auto"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Missing Theory Exam Confirmation Modal */}
+      {showTheoryConfirmModal &&
+        currentStudent &&
+        createPortal(
+          <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto animate-fade-in">
+            <div
+              className="bg-neutral-900 border border-neutral-700/90 rounded-2xl w-full max-w-md p-6 shadow-2xl shadow-black/90 flex flex-col gap-5 relative z-[1000000]"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-amber-950/80 border border-amber-500/40 text-amber-400 flex items-center justify-center shrink-0 shadow-lg shadow-amber-950/50">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-base font-bold text-neutral-100 leading-snug">
+                    Prova Teórica Pendente
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+                    O aluno <strong className="text-white font-bold">{currentStudent.nome}</strong> ainda{' '}
+                    <span className="text-amber-400 font-semibold">não realizou a Prova Teórica</span> no sistema.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-neutral-950/90 border border-neutral-800/90 rounded-xl text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 text-amber-400 font-semibold text-[11px]">
+                  <Info className="w-3.5 h-3.5 shrink-0" />
+                  Regra de Lançamento:
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-400">
+                  A nota do critério <strong>"Teoria e Conceitos"</strong> será computada como{' '}
+                  <strong className="text-amber-400">0,00</strong> na média geral.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => setShowTheoryConfirmModal(false)}
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-700 transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={executeSave}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-orange-950/50 transition active:scale-95"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Salvar Mesmo Assim</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

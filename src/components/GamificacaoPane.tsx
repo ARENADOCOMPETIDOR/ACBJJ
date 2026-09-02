@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Student,
   User,
@@ -212,6 +213,8 @@ export default function GamificacaoPane({
   // Admin Modals State
   const [showRewardModal, setShowRewardModal] = useState<boolean>(false);
   const [editingReward, setEditingReward] = useState<RewardItem | null>(null);
+  const [rewardToDelete, setRewardToDelete] = useState<RewardItem | null>(null);
+  const [isDeletingReward, setIsDeletingReward] = useState<boolean>(false);
   const [showRedemptionsModal, setShowRedemptionsModal] = useState<boolean>(false);
   const [redemptionFilterStatus, setRedemptionFilterStatus] = useState<string>('todas');
   const [isSavingReward, setIsSavingReward] = useState<boolean>(false);
@@ -556,9 +559,14 @@ export default function GamificacaoPane({
     }
   };
 
-  const handleDeleteReward = async (rew: RewardItem) => {
-    if (!window.confirm(`Tem certeza que deseja excluir/desativar a gratificação "${rew.titulo}"?`)) return;
+  const handleDeleteReward = (rew: RewardItem) => {
+    setRewardToDelete(rew);
+  };
 
+  const handleConfirmDeleteReward = async () => {
+    if (!rewardToDelete) return;
+    const rew = rewardToDelete;
+    setIsDeletingReward(true);
     setRewardsList((prev) => prev.filter((r) => r.id !== rew.id));
 
     try {
@@ -568,6 +576,9 @@ export default function GamificacaoPane({
       });
     } catch (err) {
       console.warn('[Gamification] Delete reward notice:', err);
+    } finally {
+      setIsDeletingReward(false);
+      setRewardToDelete(null);
     }
   };
 
@@ -2742,6 +2753,64 @@ export default function GamificacaoPane({
           </div>
         </div>
       )}
+
+      {/* Custom Confirmation Modal for Deleting Reward */}
+      {rewardToDelete &&
+        createPortal(
+          <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto animate-fade-in">
+            <div
+              className="bg-neutral-900 border border-neutral-700/90 rounded-2xl w-full max-w-md p-6 shadow-2xl shadow-black/90 flex flex-col gap-5 relative z-[1000000]"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-red-950/80 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0 shadow-lg shadow-red-950/50">
+                  <Trash2 className="w-6 h-6" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-base font-bold text-neutral-100 leading-snug">
+                    Excluir Gratificação
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+                    Tem certeza que deseja desativar/excluir a recompensa{' '}
+                    <strong className="text-amber-400 font-bold">"{rewardToDelete.titulo}"</strong>?
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-neutral-950/90 border border-neutral-800/90 rounded-xl text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 text-amber-400 font-semibold text-[11px]">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  Aviso de Catálogo:
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-400">
+                  A recompensa não aparecerá mais para resgate pelos alunos na loja de XP.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+                <button
+                  type="button"
+                  disabled={isDeletingReward}
+                  onClick={() => setRewardToDelete(null)}
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-700 transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingReward}
+                  onClick={handleConfirmDeleteReward}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white font-bold text-xs rounded-xl shadow-lg shadow-red-950/50 transition active:scale-95 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Confirmar Exclusão</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
     </div>
   );
