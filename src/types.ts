@@ -171,7 +171,6 @@ export interface Student {
   dataAprovacao?: string;
   dataCadastro?: string;
   createdAt?: string;
-  uid?: string;
   isHistorico?: boolean;
 }
 
@@ -205,6 +204,17 @@ export interface CheckinRequest {
   tipoCheckin?: string;
   turmaId?: string;
   userId?: string;
+}
+
+export interface CheckinLocation {
+  id: string;
+  nome: string;
+  latitude: number;
+  longitude: number;
+  raioMetros: number;
+  ativo: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ProfessorCheckinRecord {

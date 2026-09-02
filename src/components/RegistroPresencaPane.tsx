@@ -43,6 +43,7 @@ import { verifyCredentialQuery, getCarteirinhaCredentialsMap, formatFaixaDisplay
 import { getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { getContractLogoConfig } from '../utils/contractLogoUtils';
+import { getCurrentUserPosition, validateLocationProximity, fetchActiveCheckinLocations } from '../utils/geoUtils';
 import { getSaoPauloDateInfo, getStudentClassesForToday, validateStudentCheckinWindow, validateProfessorCheckinWindow } from '../utils/scheduleUtils';
 import EditorTerminalPresenca from './EditorTerminalPresenca';
 
@@ -1026,6 +1027,78 @@ export default function RegistroPresencaPane({
         inputRef.current?.focus();
       }, settings.autoResetSeconds * 1000);
       return;
+    }
+
+    // 2.3 Geolocation Proximity Validation (trava de localização no navegador/app)
+    try {
+      const locations = await fetchActiveCheckinLocations();
+      const activeLocations = (locations || []).filter((l) => l.ativo);
+      if (activeLocations.length > 0) {
+        let pos: GeolocationPosition;
+        try {
+          pos = await getCurrentUserPosition();
+        } catch (geoErr: any) {
+          if (settings.soundEnabled) playAudioFeedback('warning');
+          setScanResult({
+            status: 'NOT_FOUND' as any,
+            message: 'LOCALIZAÇÃO NECESSÁRIA',
+            details: {
+              nome: resolvedHolderNome,
+              tipo: String(cred.userTipo || 'aluno').toUpperCase(),
+              cpf: maskCpf(resolvedHolderCpf),
+              turma: resolvedTurma,
+              professorResponsavel: resolvedProfessor,
+              diaSemana: resolvedDiaSemana,
+              faixaCargo: resolvedHolderPerfil,
+              statusConta: 'Ative a permissão de localização no navegador para confirmar presença.',
+              horario: horarioStr,
+              data: dataStr,
+              foto: resolvedHolderFoto,
+            },
+          });
+          isProcessingScanRef.current = false;
+          autoResetTimeoutRef.current = setTimeout(() => {
+            setScanResult({ status: 'WAITING' });
+            inputRef.current?.focus();
+          }, settings.autoResetSeconds * 1000);
+          return;
+        }
+
+        const proxCheck = validateLocationProximity(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          activeLocations
+        );
+
+        if (!proxCheck.allowed) {
+          if (settings.soundEnabled) playAudioFeedback('warning');
+          setScanResult({
+            status: 'NOT_FOUND' as any,
+            message: 'FORA DA ÁREA DA ACADEMIA',
+            details: {
+              nome: resolvedHolderNome,
+              tipo: String(cred.userTipo || 'aluno').toUpperCase(),
+              cpf: maskCpf(resolvedHolderCpf),
+              turma: resolvedTurma,
+              professorResponsavel: resolvedProfessor,
+              diaSemana: resolvedDiaSemana,
+              faixaCargo: resolvedHolderPerfil,
+              statusConta: proxCheck.message || 'Você precisa estar no local para confirmar presença.',
+              horario: horarioStr,
+              data: dataStr,
+              foto: resolvedHolderFoto,
+            },
+          });
+          isProcessingScanRef.current = false;
+          autoResetTimeoutRef.current = setTimeout(() => {
+            setScanResult({ status: 'WAITING' });
+            inputRef.current?.focus();
+          }, settings.autoResetSeconds * 1000);
+          return;
+        }
+      }
+    } catch (geoErr) {
+      console.warn('Geolocation check bypassed on error:', geoErr);
     }
 
     // STATE 2: REGISTRANDO PRESENÇA...

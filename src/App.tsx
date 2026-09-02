@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Zap } from 'lucide-react';
+import { Zap, MapPin } from 'lucide-react';
 import {
   User,
   Student,
@@ -97,6 +97,7 @@ import CentralDocumentosPane from './components/CentralDocumentosPane';
 import FilaTarefasPane from './components/FilaTarefasPane';
 import CalendarioCompletoPane from './components/CalendarioCompletoPane';
 import GamificacaoPane from './components/GamificacaoPane';
+import CheckinLocationsPane from './components/CheckinLocationsPane';
 import PasswordStrengthMeter from './components/PasswordStrengthMeter';
 import { getCarteirinhaConfig, getUserCarteirinhaData, removeCarteirinhaFromLocalCache, updateUserCarteirinhaStatus, getOrCreateUserCredential, saveSingleCredentialCloudSQL } from './utils/carteirinhaUtils';
 import {
@@ -6646,6 +6647,15 @@ export default function App() {
             themeKey={themeKey}
           />
         );
+      case 'checkinLocations':
+      case 'locaisCheckin':
+      case 'geolocalizacao':
+        return (
+          <CheckinLocationsPane
+            currentUser={usuarioLogado!}
+            themeKey={themeKey}
+          />
+        );
       default:
         return null;
     }
@@ -7508,13 +7518,25 @@ export default function App() {
                           </div>
                         )}
 
-                        <button
-                          onClick={() => setActiveAdminTab('registroPresenca')}
-                          className="w-full py-4 px-6 rounded-2xl border-2 border-emerald-500 bg-[#0f1f15] hover:bg-[#14281c] text-emerald-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(16,185,129,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
-                        >
-                          <ScanLine className="w-5 h-5 text-emerald-400 animate-pulse" />
-                          <span>REGISTRO DE PRESENÇA</span>
-                        </button>
+                        <div className={`grid gap-3 ${usuarioLogado.tipo === 'admin' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                          <button
+                            onClick={() => setActiveAdminTab('registroPresenca')}
+                            className="w-full py-4 px-6 rounded-2xl border-2 border-emerald-500 bg-[#0f1f15] hover:bg-[#14281c] text-emerald-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(16,185,129,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
+                          >
+                            <ScanLine className="w-5 h-5 text-emerald-400 animate-pulse" />
+                            <span>REGISTRO DE PRESENÇA</span>
+                          </button>
+
+                          {usuarioLogado.tipo === 'admin' && (
+                            <button
+                              onClick={() => setActiveAdminTab('checkinLocations')}
+                              className="w-full py-4 px-6 rounded-2xl border-2 border-teal-500 bg-[#0c1c1a] hover:bg-[#112926] text-teal-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(20,184,166,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
+                            >
+                              <MapPin className="w-5 h-5 text-teal-400 animate-pulse" />
+                              <span>LOCAIS DE CHECK-IN (GPS)</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>

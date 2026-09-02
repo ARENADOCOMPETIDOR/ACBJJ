@@ -625,4 +625,17 @@ export const aulasCanceladas = pgTable('aulas_canceladas', {
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 
+// 35. CHECKIN LOCATIONS (GEOLOCALIZAÇÃO / UNIDADES COM RAIO DE PRESENÇA)
+export const checkinLocations = pgTable('checkin_locations', {
+  id: text('id').primaryKey(),
+  nome: text('nome').notNull(), // ex: "Unidade Centro", "Unidade Aracaju"
+  latitude: real('latitude').notNull(),
+  longitude: real('longitude').notNull(),
+  raioMetros: integer('raio_metros').notNull().default(100),
+  ativo: boolean('ativo').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+
 

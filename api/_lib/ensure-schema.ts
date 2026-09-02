@@ -625,6 +625,18 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     );`,
     `CREATE INDEX IF NOT EXISTS idx_aulas_canceladas_turma_data ON aulas_canceladas(turma_id, data);`,
     `CREATE INDEX IF NOT EXISTS idx_aulas_canceladas_data ON aulas_canceladas(data);`,
+
+    `CREATE TABLE IF NOT EXISTS checkin_locations (
+      id TEXT PRIMARY KEY,
+      nome TEXT NOT NULL,
+      latitude REAL NOT NULL,
+      longitude REAL NOT NULL,
+      raio_metros INTEGER NOT NULL DEFAULT 100,
+      ativo BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `CREATE INDEX IF NOT EXISTS idx_checkin_locations_ativo ON checkin_locations(ativo);`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS professor_id TEXT;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_id TEXT;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_nome TEXT;`,

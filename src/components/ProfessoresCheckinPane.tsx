@@ -3,6 +3,7 @@ import { User, ProfessorCheckinRecord, TrainingSchedule, Turma, JustificativaFal
 import { getSaoPauloDateInfo, getProfessorClassesForToday } from '../utils/scheduleUtils';
 import { getUserCredential } from '../utils/carteirinhaUtils';
 import { normalizeText } from '../utils/operationalEligibility';
+import { getCurrentUserPosition, validateLocationProximity, fetchActiveCheckinLocations } from '../utils/geoUtils';
 import {
   Clock,
   CheckCircle,
@@ -29,6 +30,8 @@ import {
   Trash2,
   AlertTriangle,
   ScanLine,
+  Loader2,
+  MapPin,
 } from 'lucide-react';
 
 interface ProfessoresCheckinPaneProps {
@@ -204,33 +207,72 @@ export default function ProfessoresCheckinPane({
   );
 
   // Registration Handler
-  const handleRegistrarMinhaPresenca = () => {
+  const [isLocating, setIsLocating] = useState(false);
+
+  const handleRegistrarMinhaPresenca = async () => {
     if (userCheckinHoje) {
       alert(`⚠️ Você já registrou sua presença hoje (${hojeStr})!\nStatus atual: ${userCheckinHoje.status}`);
       return;
     }
 
-    const spInfo = getSaoPauloDateInfo();
-    const horaFormatada = spInfo.timeStr;
+    setIsLocating(true);
 
-    let cargoStr: 'professor' | 'instrutor' = 'professor';
-    if (currentUser.tipo === 'instrutor' || currentUser.perfilLabel?.toLowerCase().includes('instrutor')) {
-      cargoStr = 'instrutor';
+    try {
+      // 1. Fetch active check-in locations
+      const locations = await fetchActiveCheckinLocations();
+      const activeLocations = (locations || []).filter((l) => l.ativo);
+
+      // 2. Validate GPS coordinates if active locations exist
+      if (activeLocations.length > 0) {
+        let pos: GeolocationPosition;
+        try {
+          pos = await getCurrentUserPosition();
+        } catch (geoErr: any) {
+          setIsLocating(false);
+          alert(geoErr?.message || 'LOCALIZAÇÃO NECESSÁRIA. Ative a permissão de localização no navegador para confirmar presença.');
+          return;
+        }
+
+        const proxValidation = validateLocationProximity(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          activeLocations
+        );
+
+        if (!proxValidation.allowed) {
+          setIsLocating(false);
+          alert(proxValidation.message || 'FORA DA ÁREA DA ACADEMIA. Você precisa estar no local para confirmar presença.');
+          return;
+        }
+      }
+
+      const spInfo = getSaoPauloDateInfo();
+      const horaFormatada = spInfo.timeStr;
+
+      let cargoStr: 'professor' | 'instrutor' = 'professor';
+      if (currentUser.tipo === 'instrutor' || currentUser.perfilLabel?.toLowerCase().includes('instrutor')) {
+        cargoStr = 'instrutor';
+      }
+
+      const newRecord: ProfessorCheckinRecord = {
+        id: `chk-prof-${currentUser.id}-${spInfo.dateStr}`,
+        usuarioId: currentUser.id,
+        nome: currentUser.nome,
+        cargo: cargoStr,
+        data: spInfo.dateStr,
+        hora: horaFormatada,
+        timestamp: Date.now(),
+        status: 'PENDENTE',
+      };
+
+      onAddCheckin(newRecord);
+      alert('✓ Presença registrada com sucesso!\nSua solicitação foi enviada ao Administrador Principal para homologação.');
+    } catch (err: any) {
+      console.error('Error during teacher checkin registration:', err);
+      alert('⚠️ Ocorreu um erro ao processar sua presença. Tente novamente.');
+    } finally {
+      setIsLocating(false);
     }
-
-    const newRecord: ProfessorCheckinRecord = {
-      id: `chk-prof-${currentUser.id}-${spInfo.dateStr}`,
-      usuarioId: currentUser.id,
-      nome: currentUser.nome,
-      cargo: cargoStr,
-      data: spInfo.dateStr,
-      hora: horaFormatada,
-      timestamp: Date.now(),
-      status: 'PENDENTE',
-    };
-
-    onAddCheckin(newRecord);
-    alert('✓ Presença registrada com sucesso!\nSua solicitação foi enviada ao Administrador Principal para homologação.');
   };
 
   // Rejection Submission Handler
@@ -352,14 +394,21 @@ export default function ProfessoresCheckinPane({
           <button
             type="button"
             onClick={handleRegistrarMinhaPresenca}
-            disabled={Boolean(userCheckinHoje)}
+            disabled={Boolean(userCheckinHoje) || isLocating}
             className={`py-3 px-5 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition cursor-pointer shadow-lg active:scale-95 ${
               userCheckinHoje
                 ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 cursor-not-allowed'
+                : isLocating
+                ? 'bg-neutral-800 text-neutral-400 border border-neutral-700 cursor-wait'
                 : 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-orange-500/20'
             }`}
           >
-            {userCheckinHoje ? (
+            {isLocating ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin shrink-0 text-orange-400" />
+                <span>Verificando Localização GPS...</span>
+              </>
+            ) : userCheckinHoje ? (
               <>
                 <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>Presença Hoje ({userCheckinHoje.status})</span>

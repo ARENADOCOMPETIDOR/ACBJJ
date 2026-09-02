@@ -1002,6 +1002,7 @@ export default function TerminalPresencaStandalone({
     const spInfo = getSaoPauloDateInfo(now);
     const dataStr = spInfo.dateStr;
     const horarioStr = spInfo.timeStr;
+    const formattedDataPtBr = spInfo.dateStr.split('-').reverse().join('/');
 
     // STATE 1: IDENTIFICANDO CARTEIRINHA...
     setScanResult({
@@ -1192,9 +1193,6 @@ export default function TerminalPresencaStandalone({
     const rawFaixa = matchedStudentObj?.faixa || (matchedUserObj as any)?.faixa || verification.holderPerfilLabel || cred.userTipo || '';
     const resolvedFaixaDisplay = isStudent ? formatFaixaDisplay(rawFaixa) : (verification.holderPerfilLabel || cred.userTipo || 'Professor');
     const resolvedHolderPerfil = resolvedFaixaDisplay;
-
-    // Timezone America/Sao_Paulo info
-    const formattedDataPtBr = `${spInfo.dateStr.split('-')[2]}/${spInfo.dateStr.split('-')[1]}/${spInfo.dateStr.split('-')[0]}`;
 
     // Helper to extract original time/date from existing checkin/presenca
     const formatOriginalDateTime = (recDate?: string, recDataHora?: string, recHorario?: string) => {

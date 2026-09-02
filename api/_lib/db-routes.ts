@@ -11252,6 +11252,138 @@ router.post('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
 router.post('/gamificacao/goals/save', handleSaveGoal);
 router.post('/gamificacao/goals/complete', handleCompleteGoal);
 
+// --- 8. CHECKIN LOCATIONS (GEOLOCALIZAÇÃO / UNIDADES COM RAIO) ---
+const handleGetCheckinLocations = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    let locations: any[] = [];
+    if (isDatabaseUrlConfigured) {
+      locations = await db.select().from(schema.checkinLocations).orderBy(schema.checkinLocations.nome);
+    }
+    return res.status(200).json({ success: true, locations });
+  } catch (err: any) {
+    console.error('[Checkin Locations Get] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao buscar unidades de checkin', details: err?.message || String(err) });
+  }
+};
+
+const handleSaveCheckinLocation = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const data = req.body || {};
+    if (!data.nome || data.latitude == null || data.longitude == null) {
+      return res.status(400).json({ success: false, error: 'Nome, latitude e longitude são obrigatórios' });
+    }
+
+    const id = String(data.id || `loc-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`);
+    const nome = String(data.nome).trim();
+    const latitude = Number(data.latitude);
+    const longitude = Number(data.longitude);
+    const raioMetros = Math.max(10, Number(data.raioMetros) || 100);
+    const ativo = data.ativo !== undefined ? Boolean(data.ativo) : true;
+
+    if (isNaN(latitude) || isNaN(longitude)) {
+      return res.status(400).json({ success: false, error: 'Latitude e longitude devem ser números válidos.' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.checkinLocations)
+        .values({
+          id,
+          nome,
+          latitude,
+          longitude,
+          raioMetros,
+          ativo,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: schema.checkinLocations.id,
+          set: {
+            nome,
+            latitude,
+            longitude,
+            raioMetros,
+            ativo,
+            updatedAt: new Date(),
+          },
+        });
+    }
+
+    return res.status(200).json({
+      success: true,
+      location: {
+        id,
+        nome,
+        latitude,
+        longitude,
+        raioMetros,
+        ativo,
+      },
+    });
+  } catch (err: any) {
+    console.error('[Checkin Location Save] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao salvar unidade de checkin', details: err?.message || String(err) });
+  }
+};
+
+const handleDeleteCheckinLocation = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const id = String(req.params.id || req.body?.id || '');
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'ID da unidade é obrigatório' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      await db.delete(schema.checkinLocations).where(eq(schema.checkinLocations.id, id));
+    }
+
+    return res.status(200).json({ success: true, id });
+  } catch (err: any) {
+    console.error('[Checkin Location Delete] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao excluir unidade', details: err?.message || String(err) });
+  }
+};
+
+const handleToggleCheckinLocationAtivo = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const id = String(req.params.id || req.body?.id || '');
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'ID da unidade é obrigatório' });
+    }
+
+    let newStatus = true;
+    if (isDatabaseUrlConfigured) {
+      const existing = await db.select().from(schema.checkinLocations).where(eq(schema.checkinLocations.id, id)).limit(1);
+      if (existing && existing.length > 0) {
+        newStatus = !existing[0].ativo;
+        await db.update(schema.checkinLocations).set({
+          ativo: newStatus,
+          updatedAt: new Date(),
+        }).where(eq(schema.checkinLocations.id, id));
+      }
+    }
+
+    return res.status(200).json({ success: true, id, ativo: newStatus });
+  } catch (err: any) {
+    console.error('[Checkin Location Toggle] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao alterar status da unidade', details: err?.message || String(err) });
+  }
+};
+
+router.get('/checkin-locations', handleGetCheckinLocations);
+router.get('/checkin/locations', handleGetCheckinLocations);
+router.post('/checkin-locations', handleSaveCheckinLocation);
+router.post('/checkin-locations/save', handleSaveCheckinLocation);
+router.put('/checkin-locations/:id', handleSaveCheckinLocation);
+router.post('/checkin-locations/:id/toggle-ativo', handleToggleCheckinLocationAtivo);
+router.patch('/checkin-locations/:id/toggle-ativo', handleToggleCheckinLocationAtivo);
+router.delete('/checkin-locations/:id', handleDeleteCheckinLocation);
+router.post('/checkin-locations/:id/delete', handleDeleteCheckinLocation);
+router.post('/checkin-locations/delete', handleDeleteCheckinLocation);
+
 // --- 7. CONTAMINATED STUDENTS SCAN & CLEANUP AUDIT ---
 router.get('/audit/contaminated-students-scan', requireStrictAdmin, async (req: Request, res: Response) => {
   try {

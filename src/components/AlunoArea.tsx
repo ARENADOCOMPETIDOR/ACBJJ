@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote } from '../types';
-import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck } from 'lucide-react';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
 import VideosPane from './VideosPane';
@@ -12,6 +12,7 @@ import CalendarioCompletoPane from './CalendarioCompletoPane';
 import { calculateGamificationProfile } from '../utils/gamificationEngine';
 import { getCarteirinhaConfig, getUserCarteirinhaData, getUserCredential } from '../utils/carteirinhaUtils';
 import { getStudentClassesForToday, getSaoPauloDateInfo, parseScheduleDayIndices, validateStudentCheckinWindow } from '../utils/scheduleUtils';
+import { getCurrentUserPosition, validateLocationProximity, fetchActiveCheckinLocations } from '../utils/geoUtils';
 import { maskPhone, formatDateBR } from '../utils/formatters';
 import { processAndResizeUploadedImage } from '../utils/imageUtils';
 import {
@@ -986,7 +987,9 @@ export default function AlunoArea({
     return null;
   };
 
-  const handleCheckinClick = () => {
+  const [isLocatingCheckin, setIsLocatingCheckin] = useState(false);
+
+  const handleCheckinClick = async () => {
     const spInfo = getSaoPauloDateInfo();
     const hojeStr = spInfo.dateStr;
 
@@ -1069,7 +1072,42 @@ export default function AlunoArea({
       return;
     }
 
-    onSolicitarCheckin();
+    // Geolocation Validation (Cumulativa com a janela de horário)
+    setIsLocatingCheckin(true);
+    try {
+      const locations = await fetchActiveCheckinLocations();
+      const activeLocations = (locations || []).filter((l) => l.ativo);
+
+      if (activeLocations.length > 0) {
+        let pos: GeolocationPosition;
+        try {
+          pos = await getCurrentUserPosition();
+        } catch (geoErr: any) {
+          setIsLocatingCheckin(false);
+          alert(geoErr?.message || 'LOCALIZAÇÃO NECESSÁRIA. Ative a permissão de localização no navegador para confirmar presença.');
+          return;
+        }
+
+        const proxValidation = validateLocationProximity(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          activeLocations
+        );
+
+        if (!proxValidation.allowed) {
+          setIsLocatingCheckin(false);
+          alert(proxValidation.message || 'FORA DA ÁREA DA ACADEMIA. Você precisa estar no local para confirmar presença.');
+          return;
+        }
+      }
+
+      onSolicitarCheckin();
+    } catch (err) {
+      console.error('Error during student checkin geolocation validation:', err);
+      alert('⚠️ Ocorreu um erro ao verificar sua localização. Tente novamente.');
+    } finally {
+      setIsLocatingCheckin(false);
+    }
   };
 
   // SÃO PAULO DATE INFO & UNIFIED PRESENCE SETS
@@ -1664,9 +1702,21 @@ export default function AlunoArea({
           </div>
           <button
             onClick={handleCheckinClick}
-            className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg shadow cursor-pointer active:scale-95 transition"
+            disabled={isLocatingCheckin}
+            className={`w-full font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg shadow cursor-pointer active:scale-95 transition flex items-center justify-center gap-1.5 ${
+              isLocatingCheckin
+                ? 'bg-neutral-800 text-neutral-400 border border-neutral-700 cursor-wait'
+                : 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white'
+            }`}
           >
-            Confirmar Presença Agora
+            {isLocatingCheckin ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-400" />
+                <span>Verificando Localização GPS...</span>
+              </>
+            ) : (
+              <span>Confirmar Presença Agora</span>
+            )}
           </button>
         </div>
       );
