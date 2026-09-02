@@ -28,11 +28,12 @@ import { calculateDistanceMeters } from '../utils/geoUtils';
 
 interface CheckinLocationsPaneProps {
   currentUser: User;
-  locations: CheckinLocation[];
-  onSaveLocation: (loc: CheckinLocation) => Promise<boolean | void>;
-  onDeleteLocation: (id: string) => Promise<boolean | void>;
-  onToggleLocationAtivo: (id: string) => Promise<boolean | void>;
+  locations?: CheckinLocation[];
+  onSaveLocation?: (loc: CheckinLocation) => Promise<boolean | void>;
+  onDeleteLocation?: (id: string) => Promise<boolean | void>;
+  onToggleLocationAtivo?: (id: string) => Promise<boolean | void>;
   onRefreshLocations?: () => void;
+  themeKey?: string;
 }
 
 // Custom Leaflet DivIcon for pins
@@ -101,6 +102,53 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   onToggleLocationAtivo,
   onRefreshLocations,
 }) => {
+  // Internal locations state if not controlled via props
+  const [internalLocations, setInternalLocations] = useState<CheckinLocation[]>(() => {
+    try {
+      const raw = localStorage.getItem('arena_checkin_locations');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isLoadingLocations, setIsLoadingLocations] = useState(false);
+
+  // Fetch locations from backend API if not provided in props
+  const fetchLocationsFromApi = async () => {
+    setIsLoadingLocations(true);
+    try {
+      const res = await fetch('/api/cloudsql/checkin-locations', {
+        headers: { ...getAuthHeaders() },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setInternalLocations(data);
+          try {
+            localStorage.setItem('arena_checkin_locations', JSON.stringify(data));
+          } catch (e) {
+            console.warn('Failed to cache checkin locations:', e);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Could not fetch checkin locations from server:', err);
+    } finally {
+      setIsLoadingLocations(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!locations) {
+      fetchLocationsFromApi();
+    }
+  }, [locations]);
+
+  // Safe resolved locations array
+  const activeLocationsList: CheckinLocation[] = Array.isArray(locations)
+    ? locations
+    : (Array.isArray(internalLocations) ? internalLocations : []);
+
   // Modal / Form state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingLocation, setEditingLocation] = useState<CheckinLocation | null>(null);
@@ -141,13 +189,13 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
     if (!overviewMapContainerRef.current) return;
 
     if (!overviewMapInstanceRef.current) {
-      const defaultCenter: [number, number] = locations.length > 0
-        ? [locations[0].latitude, locations[0].longitude]
+      const defaultCenter: [number, number] = activeLocationsList.length > 0
+        ? [activeLocationsList[0].latitude, activeLocationsList[0].longitude]
         : [-23.55052, -46.633308];
 
       const map = L.map(overviewMapContainerRef.current, {
         center: defaultCenter,
-        zoom: locations.length > 0 ? 15 : 12,
+        zoom: activeLocationsList.length > 0 ? 15 : 12,
         zoomControl: true,
       });
 
@@ -167,7 +215,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
 
       const bounds: L.LatLngBounds = L.latLngBounds([]);
 
-      locations.forEach((loc) => {
+      activeLocationsList.forEach((loc) => {
         const isSelected = loc.id === selectedLocationId;
         const color = loc.ativo ? (isSelected ? '#3b82f6' : '#ea580c') : '#64748b';
         const circleColor = loc.ativo ? (isSelected ? '#3b82f6' : '#f97316') : '#94a3b8';
@@ -231,11 +279,11 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
         bounds.extend([userCurrentGps.lat, userCurrentGps.lng]);
       }
 
-      if (locations.length > 0 && bounds.isValid()) {
+      if (activeLocationsList.length > 0 && bounds.isValid()) {
         overviewMapInstanceRef.current.fitBounds(bounds.pad(0.2));
       }
     }
-  }, [locations, selectedLocationId, userCurrentGps]);
+  }, [activeLocationsList, selectedLocationId, userCurrentGps]);
 
   // Clean up overview map on unmount
   useEffect(() => {
@@ -334,9 +382,9 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
     // Default coords: last location or current GPS or default Aracaju / SP
     let lat = -23.55052;
     let lng = -46.633308;
-    if (locations.length > 0) {
-      lat = locations[0].latitude;
-      lng = locations[0].longitude;
+    if (activeLocationsList.length > 0) {
+      lat = activeLocationsList[0].latitude;
+      lng = activeLocationsList[0].longitude;
     }
     if (userCurrentGps) {
       lat = userCurrentGps.lat;
@@ -466,7 +514,29 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
         ativo: formData.ativo,
       };
 
-      await onSaveLocation(locToSave);
+      if (onSaveLocation) {
+        await onSaveLocation(locToSave);
+      } else {
+        // Direct API save fallback
+        const res = await fetch('/api/cloudsql/checkin-locations', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAuthHeaders(),
+          },
+          body: JSON.stringify(locToSave),
+        });
+        if (res.ok) {
+          const saved = await res.json();
+          setInternalLocations((prev) => {
+            const exists = prev.some((l) => l.id === locToSave.id);
+            const next = exists ? prev.map((l) => (l.id === locToSave.id ? saved : l)) : [...prev, saved];
+            localStorage.setItem('arena_checkin_locations', JSON.stringify(next));
+            return next;
+          });
+        }
+      }
+
       setActionMessage({ type: 'success', text: `Unidade "${locToSave.nome}" salva com sucesso!` });
       setTimeout(() => setActionMessage(null), 4000);
       handleCloseModal();
@@ -488,7 +558,19 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
       return;
     }
     try {
-      await onDeleteLocation(loc.id);
+      if (onDeleteLocation) {
+        await onDeleteLocation(loc.id);
+      } else {
+        await fetch(`/api/cloudsql/checkin-locations/${loc.id}`, {
+          method: 'DELETE',
+          headers: { ...getAuthHeaders() },
+        });
+        setInternalLocations((prev) => {
+          const next = prev.filter((l) => l.id !== loc.id);
+          localStorage.setItem('arena_checkin_locations', JSON.stringify(next));
+          return next;
+        });
+      }
       setActionMessage({ type: 'success', text: `Unidade "${loc.nome}" excluída com sucesso.` });
       setTimeout(() => setActionMessage(null), 4000);
     } catch (err) {
@@ -499,7 +581,22 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
   // Handle Toggle Ativo
   const handleToggle = async (loc: CheckinLocation) => {
     try {
-      await onToggleLocationAtivo(loc.id);
+      if (onToggleLocationAtivo) {
+        await onToggleLocationAtivo(loc.id);
+      } else {
+        const res = await fetch(`/api/cloudsql/checkin-locations/${loc.id}/toggle`, {
+          method: 'POST',
+          headers: { ...getAuthHeaders() },
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          setInternalLocations((prev) => {
+            const next = prev.map((l) => (l.id === loc.id ? { ...l, ativo: updated.ativo } : l));
+            localStorage.setItem('arena_checkin_locations', JSON.stringify(next));
+            return next;
+          });
+        }
+      }
     } catch (err) {
       console.error('Error toggling location active state:', err);
     }
@@ -541,16 +638,14 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
           </div>
 
           <div className="flex items-center gap-3">
-            {onRefreshLocations && (
-              <button
-                type="button"
-                onClick={onRefreshLocations}
-                className="p-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-xl border border-neutral-700 transition"
-                title="Recarregar unidades"
-              >
-                <RefreshCw className="w-4 h-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onRefreshLocations || fetchLocationsFromApi}
+              className="p-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-xl border border-neutral-700 transition"
+              title="Recarregar unidades"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoadingLocations ? 'animate-spin' : ''}`} />
+            </button>
             <button
               type="button"
               id="btn-nova-unidade"
@@ -608,11 +703,11 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
             <div className="flex items-center gap-2 text-xs text-neutral-400">
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-orange-500 inline-block"></span>
-                Ativa ({locations.filter((l) => l.ativo).length})
+                Ativa ({activeLocationsList.filter((l) => l.ativo).length})
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-neutral-500 inline-block"></span>
-                Inativa ({locations.filter((l) => !l.ativo).length})
+                Inativa ({activeLocationsList.filter((l) => !l.ativo).length})
               </span>
             </div>
           </div>
@@ -645,7 +740,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
             <div className="flex items-center gap-2">
               <Building2 className="w-5 h-5 text-orange-400" />
               <h3 className="text-sm font-bold text-neutral-200 uppercase tracking-wider">
-                Unidades Cadastradas ({locations.length})
+                Unidades Cadastradas ({activeLocationsList.length})
               </h3>
             </div>
             <button
@@ -658,7 +753,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
             </button>
           </div>
 
-          {locations.length === 0 ? (
+          {activeLocationsList.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center py-12 text-center text-neutral-500">
               <MapPin className="w-12 h-12 text-neutral-600 mb-3 stroke-1" />
               <p className="font-semibold text-neutral-300">Nenhuma unidade cadastrada</p>
@@ -675,7 +770,7 @@ export const CheckinLocationsPane: React.FC<CheckinLocationsPaneProps> = ({
             </div>
           ) : (
             <div className="space-y-3 overflow-y-auto max-h-[460px] pr-1 custom-scrollbar">
-              {locations.map((loc) => {
+              {activeLocationsList.map((loc) => {
                 const isSelected = loc.id === selectedLocationId;
                 return (
                   <div
