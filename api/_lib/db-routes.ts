@@ -11396,6 +11396,99 @@ const handleCompleteGoal = async (req: Request, res: Response) => {
   }
 };
 
+// 6k. Reverter Conclusão de Meta (Revogar / Estornar)
+const handleRevokeGoal = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { goalId, id: bodyId } = req.body || {};
+    const id = goalId || bodyId || req.params?.id;
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      const existing = await db.select().from(schema.metasAlunos).where(eq(schema.metasAlunos.id, id));
+      if (existing && existing.length > 0) {
+        const raw = (existing[0].rawGoal as any) || {};
+        const updatedRaw = { ...raw, status: 'em_andamento', dataConclusao: null };
+        await db.update(schema.metasAlunos).set({
+          status: 'em_andamento',
+          dataConclusao: null,
+          rawGoal: updatedRaw,
+          updatedAt: new Date(),
+        }).where(eq(schema.metasAlunos.id, id));
+      }
+    }
+
+    return res.status(200).json({ success: true, goalId: id, status: 'em_andamento' });
+  } catch (err: any) {
+    console.error('[Gamificacao Goal Revoke] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao reverter meta', details: err?.message || String(err) });
+  }
+};
+
+// 6l. Excluir Meta Personalizada
+const handleDeleteGoal = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { goalId, id: bodyId } = req.body || {};
+    const id = goalId || bodyId || req.params?.id;
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      await db.delete(schema.metasAlunos).where(eq(schema.metasAlunos.id, id));
+      try {
+        await db.delete(schema.studentGoals).where(eq(schema.studentGoals.id, id));
+      } catch (sgErr) {
+        // ignore
+      }
+    }
+
+    return res.status(200).json({ success: true, goalId: id, deleted: true });
+  } catch (err: any) {
+    console.error('[Gamificacao Goal Delete] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao excluir meta', details: err?.message || String(err) });
+  }
+};
+
+// 6m. Estornar / Cancelar Resgate de Recompensa
+const handleEstornoResgate = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { id: bodyId, resgateId } = req.body || {};
+    const id = req.params?.id || resgateId || bodyId;
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'ID do resgate é obrigatório' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      const existing = await db.select().from(schema.resgatesRecompensas).where(eq(schema.resgatesRecompensas.id, id));
+      if (existing && existing.length > 0) {
+        const raw = (existing[0].rawResgate as any) || {};
+        const updatedRaw = {
+          ...raw,
+          status: 'estornado',
+          observacoes: (raw.observacoes ? `${raw.observacoes} - ` : '') + 'Resgate estornado/cancelado pelo administrador',
+          updatedAt: new Date().toISOString(),
+        };
+        await db.update(schema.resgatesRecompensas).set({
+          status: 'estornado',
+          observacoes: updatedRaw.observacoes,
+          rawResgate: updatedRaw,
+          updatedAt: new Date(),
+        }).where(eq(schema.resgatesRecompensas.id, id));
+      }
+    }
+
+    return res.status(200).json({ success: true, id, status: 'estornado' });
+  } catch (err: any) {
+    console.error('[Gamificacao Resgate Estorno] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao estornar resgate', details: err?.message || String(err) });
+  }
+};
+
 // Gamification Endpoints Registration
 router.get('/gamificacao/recompensas', handleGetRecompensas);
 router.get('/recompensas', handleGetRecompensas);
@@ -11417,9 +11510,15 @@ router.get('/gamificacao/resgates', handleGetResgates);
 router.get('/resgates-recompensas', handleGetResgates);
 router.patch('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
 router.post('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
+router.post('/gamificacao/resgates/:id/estorno', handleEstornoResgate);
+router.post('/gamificacao/resgates/estorno', handleEstornoResgate);
 
 router.post('/gamificacao/goals/save', handleSaveGoal);
 router.post('/gamificacao/goals/complete', handleCompleteGoal);
+router.post('/gamificacao/goals/revoke', handleRevokeGoal);
+router.post('/gamificacao/goals/:id/revoke', handleRevokeGoal);
+router.post('/gamificacao/goals/delete', handleDeleteGoal);
+router.delete('/gamificacao/goals/:id', handleDeleteGoal);
 
 // --- 8. CHECKIN LOCATIONS (GEOLOCALIZAÇÃO / UNIDADES COM RAIO) ---
 const handleGetCheckinLocations = async (req: Request, res: Response) => {

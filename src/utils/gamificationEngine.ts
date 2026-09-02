@@ -476,7 +476,7 @@ export function calculateGamificationProfile(
   const silver = Number(student.medalhasPrata) || 0;
   const bronze = Number(student.medalhasBronze) || 0;
   const totalMedalhas = gold + silver + bronze;
-  const pontosComp = Number(student.pontosCompeticao) || (gold * 3 + silver * 2 + bronze * 1);
+  const pontosComp = Number(student.pontosCompeticao) || (gold * 300 + silver * 200 + bronze * 150);
 
   // XP History Log
   const historicoXP: XPHistoryItem[] = [];
@@ -519,9 +519,9 @@ export function calculateGamificationProfile(
     historicoXP.push({
       id: `xp-bronze-${student.id}`,
       acao: 'Medalhas de Bronze',
-      xp: bronze * 100,
+      xp: bronze * 150,
       data: spInfo.dateStr,
-      descricao: `${bronze} medalha(s) de Bronze (+100 XP cada)`,
+      descricao: `${bronze} medalha(s) de Bronze (+150 XP cada)`,
       tipo: 'medalha',
     });
   }
@@ -736,7 +736,7 @@ export function calculateMultiCriteriaRankings(
     const gold = Number(a.medalhasOuro) || 0;
     const silver = Number(a.medalhasPrata) || 0;
     const bronze = Number(a.medalhasBronze) || 0;
-    const pontosComp = Number(a.pontosCompeticao) || (gold * 3 + silver * 2 + bronze * 1);
+    const pontosComp = Number(a.pontosCompeticao) || (gold * 300 + silver * 200 + bronze * 150);
 
     const streaks = calculateStudentStreaks(checkinDates);
     const profile = calculateGamificationProfile(a, checkinDates);

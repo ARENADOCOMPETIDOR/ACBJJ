@@ -55,6 +55,7 @@ import {
   CheckCircle2,
   UserCheck,
   Sliders,
+  RotateCcw,
   Lock,
 } from 'lucide-react';
 import {
@@ -245,7 +246,6 @@ export default function GamificacaoPane({
   // Local Goals & Achievements State
   const [customGoals, setCustomGoals] = useState<StudentGoalItem[]>([]);
   const [customAchievements, setCustomAchievements] = useState<AchievementItem[]>([]);
-  const [resgatesRealizados, setResgatesRealizados] = useState<Record<string, boolean>>({});
 
   // Dynamic Rewards & Redemptions State
   const [rewardsList, setRewardsList] = useState<RewardItem[]>(REWARDS_CATALOG);
@@ -254,6 +254,23 @@ export default function GamificacaoPane({
   const [rewardCategoryFilter, setRewardCategoryFilter] = useState<string>('todas');
   const [rewardStatusFilter, setRewardStatusFilter] = useState<'todas' | 'ativas' | 'inativas'>('todas');
   const [rewardSearchQuery, setRewardSearchQuery] = useState<string>('');
+
+  // Per-student derived resgates map (Never leaks between athletes)
+  const resgatesRealizados = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    if (!inspectedStudent) return map;
+    const targetIdStr = String(inspectedStudent.id);
+    const targetCpfClean = inspectedStudent.cpf ? inspectedStudent.cpf.replace(/\D/g, '') : '';
+
+    redemptionsList.forEach((rg) => {
+      const matchId = rg.alunoId != null && String(rg.alunoId) === targetIdStr;
+      const matchCpf = Boolean(targetCpfClean && rg.alunoCpf && rg.alunoCpf.replace(/\D/g, '') === targetCpfClean);
+      if ((matchId || matchCpf) && rg.status !== 'estornado' && rg.status !== 'cancelado') {
+        map[rg.recompensaId] = true;
+      }
+    });
+    return map;
+  }, [redemptionsList, inspectedStudent]);
 
   // Admin Modals State
   const [showRewardModal, setShowRewardModal] = useState<boolean>(false);
@@ -291,18 +308,6 @@ export default function GamificacaoPane({
       }
       if (resResg?.success && Array.isArray(resResg.resgates)) {
         setRedemptionsList(resResg.resgates);
-        const map: Record<string, boolean> = {};
-        resResg.resgates.forEach((rg: RewardRedemptionItem) => {
-          if (
-            rg.alunoId &&
-            (String(rg.alunoId) === String(inspectedStudent?.id) ||
-              String(rg.alunoId) === String(currentUser?.id) ||
-              (currentUser?.cpf && rg.alunoCpf && rg.alunoCpf.replace(/\D/g, '') === currentUser.cpf.replace(/\D/g, '')))
-          ) {
-            map[rg.recompensaId] = true;
-          }
-        });
-        setResgatesRealizados((prev) => ({ ...prev, ...map }));
       }
     } catch (err) {
       console.warn('[Gamification] Sync notice:', err);
@@ -313,7 +318,7 @@ export default function GamificacaoPane({
 
   useEffect(() => {
     fetchRewardsAndRedemptions();
-  }, [inspectedStudent?.id, currentUser?.id]);
+  }, []);
 
 
   // Calculate profile for active inspected student
@@ -481,9 +486,40 @@ export default function GamificacaoPane({
     }).catch((err) => console.warn('[Gamification] Goal complete notice:', err));
   };
 
+  const handleRevokeGoalClick = (goalId: string) => {
+    if (!inspectedStudent) return;
+    setCustomGoals((prev) =>
+      prev.map((g) => (g.id === goalId ? { ...g, status: 'em_andamento', dataConclusao: undefined } : g))
+    );
+
+    fetch('/api/cloudsql/gamificacao/goals/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
+    }).catch((err) => console.warn('[Gamification] Goal revoke notice:', err));
+  };
+
+  const handleDeleteGoalClick = (goalId: string) => {
+    if (!inspectedStudent) return;
+    if (!window.confirm('Deseja realmente excluir esta meta personalizada do atleta?')) return;
+    setCustomGoals((prev) => prev.filter((g) => g.id !== goalId));
+
+    fetch('/api/cloudsql/gamificacao/goals/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
+    }).catch((err) => console.warn('[Gamification] Goal delete notice:', err));
+  };
+
   // Fetch custom goals and unlocked/revoked achievements whenever the inspected student changes
   useEffect(() => {
-    if (!inspectedStudent?.id) return;
+    if (!inspectedStudent?.id) {
+      setCustomGoals([]);
+      setCustomAchievements([]);
+      return;
+    }
+    setCustomGoals([]);
+    setCustomAchievements([]);
     const loadStudentGamificationData = async () => {
       try {
         const res = await fetch(`/api/cloudsql/gamificacao/aluno/${inspectedStudent.id}`);
@@ -731,7 +767,17 @@ export default function GamificacaoPane({
 
   const handleResgatarRecompensa = async (rewId: string) => {
     const targetReward = rewardsList.find((r) => r.id === rewId);
-    setResgatesRealizados((prev) => ({ ...prev, [rewId]: true }));
+    if (!targetReward) return;
+    const targetStudentObj = inspectedStudent || (currentStudent || null);
+    if (!targetStudentObj) {
+      alert('Nenhum atleta selecionado para solicitação de resgate.');
+      return;
+    }
+
+    if (profile && profile.nivel < targetReward.nivelRequerido && profile.xpTotal < targetReward.xpRequerido) {
+      alert(`Nível ou XP insuficiente! Esta gratificação requer Nível ${targetReward.nivelRequerido} ou ${targetReward.xpRequerido} XP. O atleta ${targetStudentObj.nome} está no Nível ${profile.nivel} (${profile.xpTotal} XP).`);
+      return;
+    }
 
     try {
       const res = await fetch('/api/cloudsql/gamificacao/recompensas/resgatar', {
@@ -739,21 +785,21 @@ export default function GamificacaoPane({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           recompensaId: rewId,
-          alunoId: inspectedStudent?.id || currentUser?.id || 0,
-          alunoNome: inspectedStudent?.nome || currentUser?.nome || 'Atleta',
-          alunoCpf: inspectedStudent?.cpf || currentUser?.cpf || '',
+          alunoId: targetStudentObj.id,
+          alunoNome: targetStudentObj.nome,
+          alunoCpf: targetStudentObj.cpf || '',
         }),
       });
       const data = await res.json();
       if (data?.resgate) {
-        setRedemptionsList((prev) => [data.resgate, ...prev]);
+        setRedemptionsList((prev) => [data.resgate, ...prev.filter((r) => r.id !== data.resgate.id)]);
       }
     } catch (err) {
       console.warn('[Gamification] Redemption notice:', err);
     }
 
     alert(
-      `Reconhecimento "${targetReward?.titulo || 'Gratificação'}" solicitado com sucesso! A coordenação técnica e a secretaria foram notificadas para preparação da entrega.`
+      `Reconhecimento "${targetReward.titulo}" solicitado com sucesso para o atleta ${targetStudentObj.nome}! A coordenação técnica e a secretaria foram notificadas para preparação da entrega.`
     );
   };
 
@@ -778,6 +824,23 @@ export default function GamificacaoPane({
       });
     } catch (err) {
       console.warn('[Gamification] Update redemption status notice:', err);
+    }
+  };
+
+  const handleEstornoResgate = async (redemptionId: string) => {
+    if (!window.confirm('Deseja estornar/cancelar esta solicitação de resgate? O benefício voltará a ficar disponível para o atleta no catálogo.')) return;
+    setRedemptionsList((prev) =>
+      prev.map((rg) => (rg.id === redemptionId ? { ...rg, status: 'cancelado', observacoes: (rg.observacoes ? `${rg.observacoes} - ` : '') + 'Cancelado/Estornado pela Administração' } : rg))
+    );
+
+    try {
+      await fetch('/api/cloudsql/gamificacao/resgates/estorno', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: redemptionId }),
+      });
+    } catch (err) {
+      console.warn('[Gamification] Estorno redemption notice:', err);
     }
   };
 
@@ -1324,17 +1387,46 @@ export default function GamificacaoPane({
                       />
                     </div>
 
-                    {!isDone && (
-                      <div className="pt-2 flex justify-end">
-                        <button
-                          onClick={() => handleCompleteGoalClick(goal.id)}
-                          className="py-1.5 px-3 bg-neutral-850 hover:bg-neutral-800 text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
-                        >
-                          <CheckCircle className="w-3.5 h-3.5" />
-                          <span>Marcar como Concluída</span>
-                        </button>
+                    <div className="pt-2 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="text-[10px] text-neutral-400">
+                        {isDone && goal.dataConclusao && (
+                          <span className="text-emerald-400 font-semibold">Concluída em {goal.dataConclusao}</span>
+                        )}
                       </div>
-                    )}
+
+                      <div className="flex items-center gap-1.5 ml-auto">
+                        {!isDone ? (
+                          <button
+                            onClick={() => handleCompleteGoalClick(goal.id)}
+                            className="py-1.5 px-3 bg-neutral-850 hover:bg-neutral-800 text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
+                          >
+                            <CheckCircle className="w-3.5 h-3.5" />
+                            <span>Marcar como Concluída</span>
+                          </button>
+                        ) : (
+                          isTeacherOrAdmin && (
+                            <button
+                              onClick={() => handleRevokeGoalClick(goal.id)}
+                              className="py-1 px-2.5 bg-neutral-850 hover:bg-neutral-800 text-yellow-400 hover:text-yellow-300 border border-yellow-500/30 rounded-xl text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
+                              title="Reabrir meta em andamento"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Reverter Conclusão</span>
+                            </button>
+                          )
+                        )}
+
+                        {isTeacherOrAdmin && (
+                          <button
+                            onClick={() => handleDeleteGoalClick(goal.id)}
+                            className="py-1 px-2 bg-neutral-850 hover:bg-red-950/40 text-neutral-400 hover:text-red-400 border border-neutral-800 rounded-xl text-[10px] transition cursor-pointer"
+                            title="Excluir meta"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               );
@@ -3258,17 +3350,18 @@ export default function GamificacaoPane({
                           </button>
                         )}
 
-                        {rg.status !== 'cancelado' && (
+                        {rg.status !== 'cancelado' && rg.status !== 'estornado' ? (
                           <button
-                            onClick={() => {
-                              const motivo = window.prompt('Motivo do cancelamento/estorno:') || undefined;
-                              handleUpdateRedemptionStatus(rg.id, 'cancelado', motivo);
-                            }}
+                            onClick={() => handleEstornoResgate(rg.id)}
                             className="py-1.5 px-2.5 bg-neutral-900 hover:bg-red-950/40 text-neutral-400 hover:text-red-400 border border-neutral-800 rounded-xl text-xs transition cursor-pointer"
-                            title="Cancelar solicitação"
+                            title="Estornar/cancelar solicitação e liberar benefício para o atleta"
                           >
-                            Cancelar
+                            Estornar / Cancelar
                           </button>
+                        ) : (
+                          <span className="text-[10px] text-neutral-500 font-bold px-2 py-1 bg-neutral-900 rounded-lg">
+                            Estornado / Liberado
+                          </span>
                         )}
                       </div>
                     </div>
