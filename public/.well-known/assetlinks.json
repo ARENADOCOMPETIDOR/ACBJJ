@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "br.com.arenadocompetidor.twa",
+    "sha256_cert_fingerprints": ["20:AB:C1:3A:D3:F8:4F:84:D4:D7:B6:C7:3E:50:F8:96:65:D0:C8:8A:5E:32:ED:31:DC:F8:3A:D0:D9:54:0B:EB"]
+  }
+}]

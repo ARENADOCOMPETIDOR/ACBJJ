@@ -28,3 +28,10 @@ O sistema utiliza uma tabela `checkins` compartilhada (`tipo_checkin = 'aluno' |
 
 ## 5. SEPARAÇÃO NO MÓDULO PROFESSOR YURI CRUZ
 - O módulo do PROFESSOR YURI CRUZ (que acumula papel de admin + professor) deve ter as confirmações de presença de ALUNOS dele dentro de `ProfessorUriCruzPane.tsx` (`onAprovarCheckin` de aluno), e as confirmações de presença DELE MESMO como professor dentro de `ProfessoresCheckinPane.tsx` — os dois fluxos nunca devem se misturar.
+
+## 6. VERIFICAÇÃO TWA / DIGITAL ASSET LINKS (APK Android)
+- O arquivo `public/.well-known/assetlinks.json` deve existir e ser servido publicamente como JSON puro sem autenticação e sem passar por SPA fallback.
+- `public/manifest.json` DEVE manter `"display": "standalone"`.
+- O rewrite de SPA em `vercel.json` DEVE manter a exclusão de arquivos com ponto `/((?!api/|assets/|.*\\..*).*)`.
+- NUNCA remover ou renomear `public/.well-known/`. Se o `package_name` ou fingerprints do APK mudarem no PWABuilder/Keystore, atualizar o arquivo `public/.well-known/assetlinks.json` no mesmo commit.
+

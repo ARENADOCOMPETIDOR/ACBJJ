@@ -13,6 +13,19 @@ const PORT = 3000;
 app.use(express.json({ limit: '50mb' }));
 
 // Serve PWA assets with correct headers
+app.get('/.well-known/assetlinks.json', (req, res) => {
+  let filePath = path.join(process.cwd(), 'public', '.well-known', 'assetlinks.json');
+  if (!fs.existsSync(filePath)) {
+    filePath = path.join(process.cwd(), 'dist', '.well-known', 'assetlinks.json');
+  }
+  if (fs.existsSync(filePath)) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.sendFile(filePath);
+  }
+  res.status(404).json({ error: 'assetlinks.json not found' });
+});
+
 app.get('/sw.js', (req, res, next) => {
   res.setHeader('Service-Worker-Allowed', '/');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -151,7 +164,7 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { dotfiles: 'allow' }));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
