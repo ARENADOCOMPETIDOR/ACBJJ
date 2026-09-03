@@ -214,6 +214,30 @@ export default function GamificacaoPane({
   });
 
   const [studentSearchTerm, setStudentSearchTerm] = useState<string>('');
+  const [turmaFilter, setTurmaFilter] = useState<string>('todas');
+
+  const turmasDisponiveis = useMemo(() => {
+    const set = new Set<string>();
+    alunos.forEach((a) => {
+      if (a.turma && a.turma.trim()) set.add(a.turma.trim());
+    });
+    return Array.from(set).sort();
+  }, [alunos]);
+
+  const filteredInspectorStudents = useMemo(() => {
+    if (turmaFilter === 'todas') return alunos;
+    return alunos.filter((a) => a.turma?.trim() === turmaFilter);
+  }, [alunos, turmaFilter]);
+
+  const handleTurmaFilterChange = (novaTurma: string) => {
+    setTurmaFilter(novaTurma);
+    if (novaTurma !== 'todas') {
+      const match = alunos.find((a) => a.turma?.trim() === novaTurma);
+      if (match) {
+        setSelectedAdminStudentId(match.id);
+      }
+    }
+  };
 
   // Effective inspected student
   const inspectedStudent = useMemo(() => {
@@ -321,17 +345,30 @@ export default function GamificacaoPane({
   }, []);
 
 
+  // Fetched checkins from database for inspected student
+  const [fetchedCheckins, setFetchedCheckins] = useState<string[]>([]);
+
+  // Effective union of checkins for inspected student
+  const effectiveCheckins = useMemo(() => {
+    const base = Array.isArray(inspectedStudent?.checkins) ? inspectedStudent.checkins : [];
+    const set = new Set(base);
+    for (const c of fetchedCheckins) {
+      if (c) set.add(c);
+    }
+    return Array.from(set);
+  }, [inspectedStudent?.checkins, fetchedCheckins]);
+
   // Calculate profile for active inspected student
   const profile = useMemo(() => {
     if (!inspectedStudent) return null;
     return calculateGamificationProfile(
       inspectedStudent,
-      inspectedStudent.checkins,
+      effectiveCheckins,
       inspectedStudent.historicoProvas || [],
-      customGoals.filter((g) => g.alunoId === inspectedStudent.id),
-      customAchievements.filter((a) => a.alunoId === inspectedStudent.id)
+      customGoals.filter((g) => String(g.alunoId) === String(inspectedStudent.id)),
+      customAchievements.filter((a) => String(a.alunoId) === String(inspectedStudent.id))
     );
-  }, [inspectedStudent, customGoals, customAchievements]);
+  }, [inspectedStudent, effectiveCheckins, customGoals, customAchievements]);
 
   // Ranking states
   const [rankingCriterio, setRankingCriterio] = useState<TipoCriterioRanking>('xp');
@@ -394,13 +431,15 @@ export default function GamificacaoPane({
   // Frequency 30 Days Calculation
   const calculate30DaysPresence = (student?: Student | null) => {
     const target = student || inspectedStudent;
-    if (!target || !target.checkins) return '0%';
+    if (!target) return '0%';
+    const checkinList = !student && effectiveCheckins.length > 0 ? effectiveCheckins : (target.checkins || []);
+    if (!checkinList.length) return '0%';
     const spInfo = getSaoPauloDateInfo();
     const hoje = new Date(spInfo.year, spInfo.month - 1, spInfo.day);
     const data30DiasAtras = new Date(hoje);
     data30DiasAtras.setDate(hoje.getDate() - 30);
 
-    const treinosUltimos30Dias = target.checkins.filter((c: string) => {
+    const treinosUltimos30Dias = checkinList.filter((c: string) => {
       const dataTreino = new Date(c);
       return dataTreino >= data30DiasAtras && dataTreino <= hoje;
     }).length;
@@ -412,10 +451,10 @@ export default function GamificacaoPane({
 
   // My rank placement in Competition and Frequency
   const myCompIndex = sortedComp.findIndex((a) => a.id === inspectedStudent?.id);
-  const myLeaderboardRank = myCompIndex >= 0 ? getSharedRankComp(myCompIndex, sortedComp) : 1;
+  const myLeaderboardRank = myCompIndex >= 0 ? getSharedRankComp(myCompIndex, sortedComp) : null;
 
   const myFreqIndex = sortedFreq.findIndex((a) => a.id === inspectedStudent?.id);
-  const myFreqSharedRank = myFreqIndex >= 0 ? getSharedRankFreq(myFreqIndex, sortedFreq) : 1;
+  const myFreqSharedRank = myFreqIndex >= 0 ? getSharedRankFreq(myFreqIndex, sortedFreq) : null;
 
   // Achievement Filter
   const [achievementCatFilter, setAchievementCatFilter] = useState<string>('todas');
@@ -472,31 +511,102 @@ export default function GamificacaoPane({
     setNewGoalDescricao('');
   };
 
-  const handleCompleteGoalClick = (goalId: string) => {
+  const handleCompleteGoalClick = async (goalId: string) => {
     if (!inspectedStudent) return;
-    setCustomGoals((prev) =>
-      prev.map((g) => (g.id === goalId ? { ...g, status: 'concluida', dataConclusao: new Date().toISOString().split('T')[0] } : g))
-    );
+    const currentGoal = profile?.metas?.find((g) => g.id === goalId) || customGoals.find((g) => g.id === goalId);
+    const prevProgress = currentGoal?.progressoAtual !== undefined ? currentGoal.progressoAtual : 0;
+    const completedGoal: StudentGoalItem = {
+      ...(currentGoal || {
+        id: goalId,
+        alunoId: inspectedStudent.id,
+        titulo: 'Meta',
+        tipo: 'semanal',
+        metaAlvo: 1,
+        unidade: 'treinos',
+        recompensaXP: 100,
+        automatica: false,
+      }),
+      id: goalId,
+      alunoId: inspectedStudent.id,
+      progressoAntesDaConclusao: prevProgress,
+      progressoAtual: currentGoal?.metaAlvo || prevProgress,
+      status: 'concluida',
+      dataConclusao: new Date().toISOString().split('T')[0],
+    };
+
+    setCustomGoals((prev) => {
+      const exists = prev.some((g) => g.id === goalId);
+      if (exists) {
+        return prev.map((g) => (g.id === goalId ? { ...g, ...completedGoal } : g));
+      }
+      return [...prev, completedGoal];
+    });
+
     if (onCompleteGoal) onCompleteGoal(goalId, inspectedStudent.id);
 
-    fetch('/api/cloudsql/gamificacao/goals/complete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
-    }).catch((err) => console.warn('[Gamification] Goal complete notice:', err));
+    try {
+      const res = await fetch('/api/cloudsql/gamificacao/goals/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ goalId, alunoId: inspectedStudent.id, goal: completedGoal }),
+      });
+      const data = await res.json();
+      if (data?.success && data.goal) {
+        setCustomGoals((prev) => prev.map((g) => (g.id === goalId ? { ...g, ...data.goal } : g)));
+      }
+    } catch (err) {
+      console.warn('[Gamification] Goal complete notice:', err);
+    }
   };
 
-  const handleRevokeGoalClick = (goalId: string) => {
+  const handleRevokeGoalClick = async (goalId: string) => {
     if (!inspectedStudent) return;
-    setCustomGoals((prev) =>
-      prev.map((g) => (g.id === goalId ? { ...g, status: 'em_andamento', dataConclusao: undefined } : g))
-    );
+    const currentGoal = profile?.metas?.find((g) => g.id === goalId) || customGoals.find((g) => g.id === goalId);
+    const metaAlvo = Number(currentGoal?.metaAlvo) || 1;
+    const restoredProgresso =
+      currentGoal?.progressoAntesDaConclusao !== undefined && currentGoal.progressoAntesDaConclusao !== null
+        ? Number(currentGoal.progressoAntesDaConclusao)
+        : Math.max(0, metaAlvo - 1);
 
-    fetch('/api/cloudsql/gamificacao/goals/revoke', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
-    }).catch((err) => console.warn('[Gamification] Goal revoke notice:', err));
+    const revokedGoal: StudentGoalItem = {
+      ...(currentGoal || {
+        id: goalId,
+        alunoId: inspectedStudent.id,
+        titulo: 'Meta',
+        tipo: 'semanal',
+        metaAlvo: 1,
+        unidade: 'treinos',
+        recompensaXP: 100,
+        automatica: false,
+      }),
+      id: goalId,
+      alunoId: inspectedStudent.id,
+      status: 'em_andamento',
+      dataConclusao: undefined,
+      progressoAtual: restoredProgresso,
+    };
+
+    setCustomGoals((prev) => {
+      const exists = prev.some((g) => g.id === goalId);
+      if (exists) {
+        return prev.map((g) => (g.id === goalId ? { ...g, ...revokedGoal } : g));
+      }
+      return [...prev, revokedGoal];
+    });
+
+    try {
+      const res = await fetch('/api/cloudsql/gamificacao/goals/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ goalId, alunoId: inspectedStudent.id, goal: revokedGoal }),
+      });
+      const data = await res.json();
+      if (data?.success && data.goal) {
+        setCustomGoals((prev) => prev.map((g) => (g.id === goalId ? { ...g, ...data.goal } : g)));
+      }
+    } catch (err) {
+      console.warn('[Gamification] Goal revoke notice:', err);
+    }
   };
 
   const handleDeleteGoalClick = (goalId: string) => {
@@ -511,15 +621,17 @@ export default function GamificacaoPane({
     }).catch((err) => console.warn('[Gamification] Goal delete notice:', err));
   };
 
-  // Fetch custom goals and unlocked/revoked achievements whenever the inspected student changes
+  // Fetch custom goals, achievements and confirmed checkins whenever the inspected student changes
   useEffect(() => {
     if (!inspectedStudent?.id) {
       setCustomGoals([]);
       setCustomAchievements([]);
+      setFetchedCheckins([]);
       return;
     }
     setCustomGoals([]);
     setCustomAchievements([]);
+    setFetchedCheckins([]);
     const loadStudentGamificationData = async () => {
       try {
         const res = await fetch(`/api/cloudsql/gamificacao/aluno/${inspectedStudent.id}`);
@@ -530,6 +642,9 @@ export default function GamificacaoPane({
           }
           if (Array.isArray(data.achievements)) {
             setCustomAchievements(data.achievements);
+          }
+          if (Array.isArray(data.checkins)) {
+            setFetchedCheckins(data.checkins);
           }
         }
       } catch (err) {
@@ -921,6 +1036,24 @@ export default function GamificacaoPane({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            {turmasDisponiveis.length > 1 && (
+              <div className="relative w-full sm:w-40">
+                <select
+                  value={turmaFilter}
+                  onChange={(e) => handleTurmaFilterChange(e.target.value)}
+                  className="bg-[#1c1c1c] border border-neutral-750 text-neutral-300 rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:border-orange-500 transition w-full cursor-pointer shadow-inner"
+                  title="Filtrar atletas por turma"
+                >
+                  <option value="todas">Todas as Turmas</option>
+                  {turmasDisponiveis.map((t) => (
+                    <option key={t} value={t}>
+                      Turma {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="relative flex-1 md:w-72">
               <select
                 value={selectedAdminStudentId ?? inspectedStudent?.id ?? ''}
@@ -930,36 +1063,13 @@ export default function GamificacaoPane({
                 }}
                 className="bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3.5 py-2 text-xs font-bold outline-none focus:border-orange-500 transition w-full cursor-pointer shadow-inner"
               >
-                {alunos.map((a) => (
+                {filteredInspectorStudents.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.nome} • {a.faixa || 'Faixa Branca'} ({a.pontosCompeticao || 0} pts)
                   </option>
                 ))}
               </select>
             </div>
-
-            {onAjustarMedalhas && inspectedStudent && (
-              <button
-                type="button"
-                onClick={handleOpenAdjustMedals}
-                className="py-2 px-3 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold rounded-xl border border-neutral-700 hover:border-neutral-600 transition flex items-center gap-1.5 shrink-0 cursor-pointer text-xs"
-                title="Ajustar contadores de medalhas e pontos"
-              >
-                <Sliders className="w-3.5 h-3.5 text-orange-400" />
-                <span>Ajustar Medalhas</span>
-              </button>
-            )}
-
-            {onAdicionarMedalha && inspectedStudent && (
-              <button
-                type="button"
-                onClick={() => setShowAddMedalModal(true)}
-                className="py-2 px-3.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:brightness-110 text-black font-extrabold rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer shadow-md text-xs"
-              >
-                <Medal className="w-3.5 h-3.5" />
-                <span>Atribuir Medalha</span>
-              </button>
-            )}
           </div>
         </div>
       )}
@@ -1922,7 +2032,9 @@ export default function GamificacaoPane({
             <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md text-center flex flex-col justify-center items-center py-8">
               <Trophy className="w-12 h-12 text-orange-500 mb-3" />
               <span className="text-xs text-neutral-400 font-extrabold uppercase tracking-widest">Minha Colocação no Ranking de Competição</span>
-              <p className="text-5xl font-black text-orange-500 mt-4">#{myLeaderboardRank}</p>
+              <p className="text-5xl font-black text-orange-500 mt-4">
+                {(inspectedStudent?.pontosCompeticao || 0) > 0 && myLeaderboardRank ? `#${myLeaderboardRank}` : '—'}
+              </p>
               <p className="text-xs text-neutral-500 mt-2">Dentre os competidores ativos da Arena</p>
               <p className="text-xs text-neutral-400 font-semibold mt-4">Total Acumulado: {inspectedStudent?.pontosCompeticao || 0} pontos</p>
             </div>
@@ -1938,6 +2050,11 @@ export default function GamificacaoPane({
           {/* Pódio de Competição (Top 3) */}
           {sortedComp.length > 0 && (
             <div className="py-6 sm:py-8 px-3 sm:px-6 bg-neutral-950/60 rounded-3xl border border-neutral-900 max-w-2xl mx-auto">
+              <div className="text-center mb-4 pb-2 border-b border-neutral-900">
+                <span className="text-[11px] font-black text-amber-500 uppercase tracking-widest">
+                  🏆 Pódio Geral de Competição (Todos os Atletas da Academia)
+                </span>
+              </div>
               <div className="flex flex-row justify-center items-end gap-2 sm:gap-6 md:gap-10 pb-4">
                 {/* 2nd Place - Prata */}
                 {top3Comp[1] ? (
@@ -2027,7 +2144,9 @@ export default function GamificacaoPane({
 
           {/* Tabela Completa de Competidores */}
           <div className="space-y-2 max-w-xl mx-auto">
-            <h4 className="text-xs font-extrabold text-neutral-500 uppercase tracking-widest text-left mb-3">Tabela Geral de Atletas</h4>
+            <h4 className="text-xs font-extrabold text-neutral-400 uppercase tracking-widest text-left mb-3">
+              🏆 Tabela Geral de Atletas (Ranking Oficial de Competição da Academia)
+            </h4>
             {sortedComp.map((aluno, index) => {
               const sharedRank = getSharedRankComp(index, sortedComp);
               const isCurrent = aluno.id === inspectedStudent?.id;
@@ -2153,17 +2272,6 @@ export default function GamificacaoPane({
                   <option value="preta">Faixa Preta</option>
                   <option value="kids">Graduações Kids</option>
                 </select>
-
-                {isTeacherOrAdmin && onAdicionarMedalha && (
-                  <button
-                    onClick={() => setShowAddMedalModal(true)}
-                    className="py-2 px-3.5 bg-gradient-to-r from-yellow-500 to-amber-600 hover:brightness-110 text-black font-extrabold rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer shadow-md text-xs"
-                    title="Atribuir medalha a um aluno"
-                  >
-                    <Medal className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Adicionar Medalha</span>
-                  </button>
-                )}
               </div>
             </div>
           </div>
@@ -2413,42 +2521,52 @@ export default function GamificacaoPane({
               <div className="h-6 w-px bg-neutral-800" />
               <div>
                 <span className="text-[10px] text-neutral-400 font-bold uppercase block">Treinos Totais</span>
-                <span className="text-sm font-black text-orange-400">{inspectedStudent?.checkins?.length || 0} treinos</span>
+                <span className="text-sm font-black text-orange-400">{effectiveCheckins.length} treinos</span>
               </div>
             </div>
           </div>
 
-          {/* Encouragement Flashing Message */}
-          {myFreqSharedRank >= 4 ? (
+          {/* Status / Encouragement Message */}
+          {effectiveCheckins.length === 0 ? (
+            <div className="p-4 rounded-2xl border border-neutral-800 bg-neutral-900/60 text-center">
+              <p className="text-sm font-extrabold text-neutral-400 uppercase tracking-wider flex items-center justify-center gap-2">
+                <Flame className="w-4 h-4 text-neutral-500" />
+                Ainda Sem Treinos Registrados
+              </p>
+              <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
+                {inspectedStudent?.nome || 'O atleta'} ainda não possui presenças confirmadas no sistema. Realize o check-in nos treinos para subir no ranking de frequência!
+              </p>
+            </div>
+          ) : myFreqSharedRank && myFreqSharedRank >= 4 ? (
             <div className="p-4 rounded-2xl border border-orange-500/30 bg-orange-500/10 text-center animate-pulse">
               <p className="text-sm font-extrabold text-orange-400 uppercase tracking-wider flex items-center justify-center gap-2">
                 <Trophy className="w-4 h-4 text-orange-400" />
                 Força nos Treinos, Guerreiro!
               </p>
               <p className="text-xs text-neutral-300 mt-1.5 leading-relaxed">
-                Você está em <strong className="text-white">#{myFreqSharedRank}º lugar</strong> no ranking de presença. 
+                {inspectedStudent?.nome || 'Você'} está em <strong className="text-white">#{myFreqSharedRank}º lugar</strong> no ranking de presença. 
                 Aumente seu ritmo de treinos e conquiste também o seu lugar no pódio! Oss.
               </p>
             </div>
-          ) : (
+          ) : myFreqSharedRank ? (
             <div className="p-4 rounded-2xl border border-yellow-500/40 bg-yellow-500/10 text-center">
               <p className="text-sm font-extrabold text-yellow-400 uppercase tracking-wider flex items-center justify-center gap-2">
                 <Crown className="w-4 h-4 text-yellow-400" />
                 Parabéns, Campeão da Disciplina!
               </p>
               <p className="text-xs text-neutral-200 mt-1.5 leading-relaxed">
-                Você está no pódio de frequência em <strong className="text-yellow-400">#{myFreqSharedRank}º lugar</strong>! 
+                {inspectedStudent?.nome || 'Você'} está no pódio de frequência em <strong className="text-yellow-400">#{myFreqSharedRank}º lugar</strong>! 
                 Mantenha a chama do tatame sempre acesa com a sua constância. Oss! 🥋🔥
               </p>
             </div>
-          )}
+          ) : null}
 
           {/* Top 5 Frequência Cards */}
           <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
             <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
               <Flame className="w-5.5 h-5.5 text-orange-500" />
               <div>
-                <h3 className="text-base font-bold text-white uppercase tracking-wider">Top 5 - Destaques de Frequência</h3>
+                <h3 className="text-base font-bold text-white uppercase tracking-wider">Top 5 - Destaques Gerais de Frequência da Academia</h3>
                 <p className="text-xs text-neutral-400 mt-0.5">Alunos mais presentes nos tatames da Arena</p>
               </div>
             </div>
@@ -2479,8 +2597,8 @@ export default function GamificacaoPane({
 
           {/* Tabela Completa de Frequência */}
           <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
-            <h4 className="text-xs font-extrabold text-neutral-500 uppercase tracking-widest text-left mb-4">
-              Classificação Geral por Treinos Realizados
+            <h4 className="text-xs font-extrabold text-neutral-400 uppercase tracking-widest text-left mb-4">
+              🔥 Classificação Geral de Frequência (Todos os Atletas da Academia)
             </h4>
             <div className="space-y-2.5 max-w-xl mx-auto">
               {sortedFreq.map((aluno, idx) => {

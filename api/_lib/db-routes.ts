@@ -10104,37 +10104,80 @@ router.post('/gamificacao/goals/save', async (req: Request, res: Response) => {
   }
 });
 
-// 3. Completar Meta do Aluno
+// 3. Completar Meta do Aluno (com suporte a Upsert de Metas Padrão e histórico de progresso)
 router.post('/gamificacao/goals/complete', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    const { goalId, alunoId } = req.body || {};
-    if (!goalId) {
+    const { goalId, id: bodyId, alunoId, goal } = req.body || {};
+    const id = String(goalId || bodyId || req.params?.id || '');
+    if (!id) {
       return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
     }
 
     let updatedGoal: any = null;
+    const now = new Date().toISOString().split('T')[0];
+
     if (isDatabaseUrlConfigured) {
       try {
-        const existing = await db.select().from(schema.studentGoals).where(eq(schema.studentGoals.id, String(goalId))).limit(1);
+        const existing = await db.select().from(schema.studentGoals).where(eq(schema.studentGoals.id, id)).limit(1);
         if (existing.length > 0) {
-          const raw = (existing[0].rawGoal as any) || {};
+          const raw = (existing[0].rawGoal as any) || goal || {};
+          const prevProgress = raw.progressoAtual !== undefined ? raw.progressoAtual : (raw.metaAlvo || 1);
           updatedGoal = {
             ...raw,
+            id,
+            alunoId: String(alunoId || existing[0].alunoId || raw.alunoId),
+            progressoAntesDaConclusao: prevProgress,
+            progressoAtual: raw.metaAlvo || prevProgress,
             status: 'concluida',
-            dataConclusao: new Date().toISOString().split('T')[0],
+            dataConclusao: now,
           };
+
           await db.update(schema.studentGoals)
             .set({ rawGoal: updatedGoal })
-            .where(eq(schema.studentGoals.id, String(goalId)));
+            .where(eq(schema.studentGoals.id, id));
+        } else {
+          // Inserção Upsert se for uma meta padrão do sistema que ainda não existia no banco
+          const fallbackGoal = goal || {};
+          const prevProgress = fallbackGoal.progressoAtual !== undefined ? fallbackGoal.progressoAtual : 0;
+          updatedGoal = {
+            ...fallbackGoal,
+            id,
+            alunoId: String(alunoId || fallbackGoal.alunoId || ''),
+            progressoAntesDaConclusao: prevProgress,
+            progressoAtual: fallbackGoal.metaAlvo || prevProgress,
+            status: 'concluida',
+            dataConclusao: now,
+          };
+
+          await db.insert(schema.studentGoals)
+            .values({
+              id,
+              alunoId: String(alunoId || fallbackGoal.alunoId || ''),
+              rawGoal: updatedGoal,
+            })
+            .onConflictDoUpdate({
+              target: schema.studentGoals.id,
+              set: {
+                rawGoal: updatedGoal,
+              },
+            });
         }
       } catch (dbErr) {
         console.warn('[Gamification] Cloud SQL goals complete notice:', dbErr);
       }
+    } else {
+      updatedGoal = {
+        ...(goal || {}),
+        id,
+        status: 'concluida',
+        dataConclusao: now,
+      };
     }
 
     return res.json({
       success: true,
+      goalId: id,
       goal: updatedGoal,
       message: 'Meta concluída com sucesso!',
     });
@@ -10147,6 +10190,141 @@ router.post('/gamificacao/goals/complete', async (req: Request, res: Response) =
     });
   }
 });
+
+// 3a. Reverter / Revogar Conclusão de Meta (Restaura o estado anterior)
+const handleRevokeGoalAction = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { goalId, id: bodyId, alunoId, goal } = req.body || {};
+    const id = String(goalId || bodyId || req.params?.id || '');
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
+    }
+
+    let updatedGoal: any = null;
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        const existing = await db.select().from(schema.studentGoals).where(eq(schema.studentGoals.id, id)).limit(1);
+        if (existing.length > 0) {
+          const raw = (existing[0].rawGoal as any) || goal || {};
+          const metaAlvo = Number(raw.metaAlvo) || 1;
+          const restoredProgresso =
+            raw.progressoAntesDaConclusao !== undefined && raw.progressoAntesDaConclusao !== null
+              ? Number(raw.progressoAntesDaConclusao)
+              : Math.max(0, metaAlvo - 1);
+
+          updatedGoal = {
+            ...raw,
+            id,
+            alunoId: String(alunoId || existing[0].alunoId || raw.alunoId),
+            status: 'em_andamento',
+            dataConclusao: null,
+            progressoAtual: restoredProgresso,
+          };
+
+          await db.update(schema.studentGoals)
+            .set({ rawGoal: updatedGoal })
+            .where(eq(schema.studentGoals.id, id));
+        } else {
+          // Se for meta padrão que foi revertida
+          const fallbackGoal = goal || {};
+          const metaAlvo = Number(fallbackGoal.metaAlvo) || 1;
+          const restoredProgresso =
+            fallbackGoal.progressoAntesDaConclusao !== undefined && fallbackGoal.progressoAntesDaConclusao !== null
+              ? Number(fallbackGoal.progressoAntesDaConclusao)
+              : Math.max(0, metaAlvo - 1);
+
+          updatedGoal = {
+            ...fallbackGoal,
+            id,
+            alunoId: String(alunoId || fallbackGoal.alunoId || ''),
+            status: 'em_andamento',
+            dataConclusao: null,
+            progressoAtual: restoredProgresso,
+          };
+
+          await db.insert(schema.studentGoals)
+            .values({
+              id,
+              alunoId: String(alunoId || fallbackGoal.alunoId || ''),
+              rawGoal: updatedGoal,
+            })
+            .onConflictDoUpdate({
+              target: schema.studentGoals.id,
+              set: {
+                rawGoal: updatedGoal,
+              },
+            });
+        }
+      } catch (dbErr) {
+        console.warn('[Gamification] Cloud SQL goals revoke notice:', dbErr);
+      }
+    } else {
+      updatedGoal = {
+        ...(goal || {}),
+        id,
+        status: 'em_andamento',
+        dataConclusao: null,
+      };
+    }
+
+    return res.json({
+      success: true,
+      goalId: id,
+      goal: updatedGoal,
+      status: 'em_andamento',
+      message: 'Conclusão da meta revertida com sucesso!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/goals/revoke:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao reverter meta',
+      details: err?.message || String(err),
+    });
+  }
+};
+
+router.post('/gamificacao/goals/revoke', handleRevokeGoalAction);
+router.post('/gamificacao/goals/:id/revoke', handleRevokeGoalAction);
+
+// 3b. Excluir Meta Personalizada
+const handleDeleteGoalAction = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { goalId, id: bodyId } = req.body || {};
+    const id = String(goalId || bodyId || req.params?.id || '');
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        await db.delete(schema.studentGoals).where(eq(schema.studentGoals.id, id));
+      } catch (sgErr) {
+        console.warn('[Gamification] Cloud SQL studentGoals delete notice:', sgErr);
+      }
+      try {
+        await db.delete(schema.metasAlunos).where(eq(schema.metasAlunos.id, id));
+      } catch (maErr) {
+        // ignore
+      }
+    }
+
+    return res.status(200).json({ success: true, goalId: id, deleted: true });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/goals/delete:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao excluir meta',
+      details: err?.message || String(err),
+    });
+  }
+};
+
+router.post('/gamificacao/goals/delete', handleDeleteGoalAction);
+router.delete('/gamificacao/goals/:id', handleDeleteGoalAction);
 
 // 4. Registrar Desbloqueio de Conquista
 router.post('/gamificacao/achievements/unlock', async (req: Request, res: Response) => {
@@ -11293,166 +11471,6 @@ const handleUpdateResgateStatus = async (req: Request, res: Response) => {
   }
 };
 
-// 6i. Salvar Meta
-const handleSaveGoal = async (req: Request, res: Response) => {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  try {
-    const data = req.body || {};
-    if (!data.titulo || !data.alunoId) {
-      return res.status(400).json({ success: false, error: 'Título e alunoId são obrigatórios' });
-    }
-
-    const id = data.id || `goal-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-    const goalPayload = {
-      ...data,
-      id,
-      alunoId: Number(data.alunoId) || 0,
-      titulo: String(data.titulo).trim(),
-      tipo: data.tipo || 'semanal',
-      metaAlvo: Number(data.metaAlvo) || 1,
-      progressoAtual: Number(data.progressoAtual) || 0,
-      unidade: data.unidade || 'treinos',
-      recompensaXP: Number(data.recompensaXP) || 100,
-      status: data.status || 'em_andamento',
-      automatica: Boolean(data.automatica),
-      criadoPor: data.criadoPor || 'sistema',
-    };
-
-    if (isDatabaseUrlConfigured) {
-      await db.insert(schema.metasAlunos).values({
-        id,
-        alunoId: String(goalPayload.alunoId),
-        alunoNome: goalPayload.alunoNome || null,
-        titulo: goalPayload.titulo,
-        descricao: goalPayload.descricao || null,
-        tipo: goalPayload.tipo,
-        metaAlvo: goalPayload.metaAlvo,
-        progressoAtual: goalPayload.progressoAtual,
-        unidade: goalPayload.unidade,
-        dataInicio: goalPayload.dataInicio || new Date().toISOString().split('T')[0],
-        dataLimite: goalPayload.dataLimite || 'A Combinar',
-        dataConclusao: goalPayload.dataConclusao || null,
-        status: goalPayload.status,
-        recompensaXp: goalPayload.recompensaXP,
-        automatica: goalPayload.automatica,
-        criadoPor: goalPayload.criadoPor,
-        rawGoal: goalPayload,
-        updatedAt: new Date(),
-      }).onConflictDoUpdate({
-        target: schema.metasAlunos.id,
-        set: {
-          titulo: goalPayload.titulo,
-          descricao: goalPayload.descricao || null,
-          tipo: goalPayload.tipo,
-          metaAlvo: goalPayload.metaAlvo,
-          progressoAtual: goalPayload.progressoAtual,
-          unidade: goalPayload.unidade,
-          dataLimite: goalPayload.dataLimite || 'A Combinar',
-          dataConclusao: goalPayload.dataConclusao || null,
-          status: goalPayload.status,
-          recompensaXp: goalPayload.recompensaXP,
-          rawGoal: goalPayload,
-          updatedAt: new Date(),
-        },
-      });
-    }
-
-    return res.status(200).json({ success: true, goal: goalPayload });
-  } catch (err: any) {
-    console.error('[Gamificacao Goal Save] Error:', err);
-    return res.status(500).json({ success: false, error: 'Erro ao salvar meta', details: err?.message || String(err) });
-  }
-};
-
-// 6j. Concluir Meta
-const handleCompleteGoal = async (req: Request, res: Response) => {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  try {
-    const { goalId } = req.body || {};
-    const id = goalId || req.params?.id;
-    if (!id) {
-      return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
-    }
-
-    if (isDatabaseUrlConfigured) {
-      const existing = await db.select().from(schema.metasAlunos).where(eq(schema.metasAlunos.id, id));
-      if (existing && existing.length > 0) {
-        const raw = (existing[0].rawGoal as any) || {};
-        const now = new Date().toISOString().split('T')[0];
-        const updatedRaw = { ...raw, status: 'concluida', dataConclusao: now };
-        await db.update(schema.metasAlunos).set({
-          status: 'concluida',
-          dataConclusao: now,
-          rawGoal: updatedRaw,
-          updatedAt: new Date(),
-        }).where(eq(schema.metasAlunos.id, id));
-      }
-    }
-
-    return res.status(200).json({ success: true, goalId: id, status: 'concluida' });
-  } catch (err: any) {
-    console.error('[Gamificacao Goal Complete] Error:', err);
-    return res.status(500).json({ success: false, error: 'Erro ao concluir meta', details: err?.message || String(err) });
-  }
-};
-
-// 6k. Reverter Conclusão de Meta (Revogar / Estornar)
-const handleRevokeGoal = async (req: Request, res: Response) => {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  try {
-    const { goalId, id: bodyId } = req.body || {};
-    const id = goalId || bodyId || req.params?.id;
-    if (!id) {
-      return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
-    }
-
-    if (isDatabaseUrlConfigured) {
-      const existing = await db.select().from(schema.metasAlunos).where(eq(schema.metasAlunos.id, id));
-      if (existing && existing.length > 0) {
-        const raw = (existing[0].rawGoal as any) || {};
-        const updatedRaw = { ...raw, status: 'em_andamento', dataConclusao: null };
-        await db.update(schema.metasAlunos).set({
-          status: 'em_andamento',
-          dataConclusao: null,
-          rawGoal: updatedRaw,
-          updatedAt: new Date(),
-        }).where(eq(schema.metasAlunos.id, id));
-      }
-    }
-
-    return res.status(200).json({ success: true, goalId: id, status: 'em_andamento' });
-  } catch (err: any) {
-    console.error('[Gamificacao Goal Revoke] Error:', err);
-    return res.status(500).json({ success: false, error: 'Erro ao reverter meta', details: err?.message || String(err) });
-  }
-};
-
-// 6l. Excluir Meta Personalizada
-const handleDeleteGoal = async (req: Request, res: Response) => {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  try {
-    const { goalId, id: bodyId } = req.body || {};
-    const id = goalId || bodyId || req.params?.id;
-    if (!id) {
-      return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
-    }
-
-    if (isDatabaseUrlConfigured) {
-      await db.delete(schema.metasAlunos).where(eq(schema.metasAlunos.id, id));
-      try {
-        await db.delete(schema.studentGoals).where(eq(schema.studentGoals.id, id));
-      } catch (sgErr) {
-        // ignore
-      }
-    }
-
-    return res.status(200).json({ success: true, goalId: id, deleted: true });
-  } catch (err: any) {
-    console.error('[Gamificacao Goal Delete] Error:', err);
-    return res.status(500).json({ success: false, error: 'Erro ao excluir meta', details: err?.message || String(err) });
-  }
-};
-
 // 6m. Estornar / Cancelar Resgate de Recompensa
 const handleEstornoResgate = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -11512,13 +11530,6 @@ router.patch('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
 router.post('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
 router.post('/gamificacao/resgates/:id/estorno', handleEstornoResgate);
 router.post('/gamificacao/resgates/estorno', handleEstornoResgate);
-
-router.post('/gamificacao/goals/save', handleSaveGoal);
-router.post('/gamificacao/goals/complete', handleCompleteGoal);
-router.post('/gamificacao/goals/revoke', handleRevokeGoal);
-router.post('/gamificacao/goals/:id/revoke', handleRevokeGoal);
-router.post('/gamificacao/goals/delete', handleDeleteGoal);
-router.delete('/gamificacao/goals/:id', handleDeleteGoal);
 
 // --- 8. CHECKIN LOCATIONS (GEOLOCALIZAÇÃO / UNIDADES COM RAIO) ---
 const handleGetCheckinLocations = async (req: Request, res: Response) => {

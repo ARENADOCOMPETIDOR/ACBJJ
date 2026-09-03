@@ -554,26 +554,35 @@ export function calculateGamificationProfile(
 
   // Goals Evaluation
   const defaultGoals = generateDefaultGoals(student.id, student.nome);
-  const combinedGoals = savedGoals.length > 0 ? savedGoals : defaultGoals;
+  const savedIds = new Set(savedGoals.map((g) => g.id));
+  const combinedGoals = [
+    ...defaultGoals.filter((g) => !savedIds.has(g.id)),
+    ...savedGoals,
+  ];
 
   const evaluatedGoals: StudentGoalItem[] = combinedGoals.map((g) => {
     let currentProg = g.progressoAtual;
-    if (g.unidade === 'treinos') {
-      if (g.tipo === 'semanal') {
-        currentProg = Math.min(totalTreinos, g.metaAlvo);
-      } else if (g.tipo === 'mensal') {
-        currentProg = Math.min(treinosMesAtual, g.metaAlvo);
-      } else {
-        currentProg = Math.min(totalTreinos, g.metaAlvo);
+    const isExplicitlyRevokedOrInProgress = g.status === 'em_andamento';
+
+    if (!isExplicitlyRevokedOrInProgress) {
+      if (g.unidade === 'treinos') {
+        if (g.tipo === 'semanal') {
+          currentProg = Math.min(totalTreinos, g.metaAlvo);
+        } else if (g.tipo === 'mensal') {
+          currentProg = Math.min(treinosMesAtual, g.metaAlvo);
+        } else {
+          currentProg = Math.min(totalTreinos, g.metaAlvo);
+        }
+      } else if (g.unidade === 'medalhas') {
+        currentProg = Math.min(totalMedalhas, g.metaAlvo);
+      } else if (g.unidade === 'pontos') {
+        currentProg = Math.min(pontosComp, g.metaAlvo);
       }
-    } else if (g.unidade === 'medalhas') {
-      currentProg = Math.min(totalMedalhas, g.metaAlvo);
-    } else if (g.unidade === 'pontos') {
-      currentProg = Math.min(pontosComp, g.metaAlvo);
     }
 
-    const isCompleted = g.status === 'concluida' || currentProg >= g.metaAlvo;
-    const finalStatus = isCompleted ? 'concluida' : g.status;
+    const isExplicitlyCompleted = g.status === 'concluida';
+    const isCompleted = isExplicitlyCompleted || (!isExplicitlyRevokedOrInProgress && currentProg >= g.metaAlvo);
+    const finalStatus = isCompleted ? 'concluida' : (g.status || 'em_andamento');
 
     return {
       ...g,
