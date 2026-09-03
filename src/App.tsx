@@ -168,6 +168,34 @@ export interface SessionUser {
   faixa?: string;
 }
 
+// Helper to ensure an ID is never displayed as a class name
+export function resolveCleanTurmaName(rawTurma: any, rawTurmaId: any, turmasList: ClassUnit[] = []): string {
+  const tStr = rawTurma ? String(rawTurma).trim() : '';
+  const idStr = rawTurmaId ? String(rawTurmaId).trim() : '';
+
+  const isRawNumericId = /^\d{5,}$/.test(tStr);
+  const isTurmaWithId = /^turma\s+\d{5,}$/i.test(tStr);
+
+  if (tStr && !isRawNumericId && !isTurmaWithId) {
+    if (Array.isArray(turmasList) && turmasList.length > 0) {
+      const match = turmasList.find((t) => t && t.nome && t.nome.trim().toLowerCase() === tStr.toLowerCase());
+      if (match && match.nome) return match.nome.trim();
+    } else {
+      return tStr;
+    }
+  }
+
+  const targetId = idStr || (isRawNumericId ? tStr : isTurmaWithId ? tStr.replace(/turma\s*/i, '').trim() : '');
+  if (targetId && Array.isArray(turmasList) && turmasList.length > 0) {
+    const match = turmasList.find((t) => t && (String(t.id).trim() === targetId || (t.nome && t.nome.trim().toLowerCase() === targetId.toLowerCase())));
+    if (match && match.nome && match.nome.trim()) {
+      return match.nome.trim();
+    }
+  }
+
+  return '';
+}
+
 export function sanitizeSessionUser(u: any): SessionUser | null {
   if (!u || typeof u !== 'object') return null;
   const uid = String(u.uid || u.id || '');
@@ -195,7 +223,7 @@ export function sanitizeSessionUser(u: any): SessionUser | null {
     cpf: u.cpf ? String(u.cpf).trim() : (isMasterAdmin ? '00000000000' : ''),
     token: u.token || `token-${cleanUid}`,
     aprovado: isMasterAdmin ? true : (u.aprovado !== undefined && u.aprovado !== null ? Boolean(u.aprovado) : true),
-    turma: u.turma || u.turmaId || '',
+    turma: resolveCleanTurmaName(u.turma, u.turmaId),
     faixa: u.faixa || u.graduacao || (isMasterAdmin ? 'Faixa Preta' : ''),
   };
 }
@@ -346,7 +374,7 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
   // If approved is undefined or null, default to true for existing accounts so they are never locked out!
   const aprovado = u.aprovado !== undefined && u.aprovado !== null ? Boolean(u.aprovado) : true;
 
-  let userTurma = u.turma || u.turmaId || '';
+  let userTurma = resolveCleanTurmaName(u.turma, u.turmaId, turmas);
   let userFaixa = u.faixa || u.graduacao || (tipo === 'professor' ? 'Faixa Preta' : '');
   let userCpf = u.cpf ? String(u.cpf).trim() : '';
   let userWhatsapp = u.whatsapp || '';
@@ -365,7 +393,7 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
     });
 
     if (matchingStudent) {
-      if (!userTurma) userTurma = matchingStudent.turma || matchingStudent.turmaId || '';
+      if (!userTurma) userTurma = resolveCleanTurmaName(matchingStudent.turma, matchingStudent.turmaId, turmas);
       if (!userFaixa) userFaixa = matchingStudent.faixa || matchingStudent.graduacao || '';
       if (!userCpf) userCpf = matchingStudent.cpf || '';
       if (!userWhatsapp) userWhatsapp = matchingStudent.whatsapp || '';
@@ -391,7 +419,7 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
     cpf: finalCpf,
     rg: u.rg || '',
     turma: userTurma,
-    turmaId: u.turmaId || userTurma,
+    turmaId: u.turmaId ? String(u.turmaId) : '',
     graduacao: userFaixa || (tipo === 'professor' ? 'Faixa Preta' : 'Faixa Branca'),
     faixa: userFaixa || (tipo === 'professor' ? 'Faixa Preta' : 'Faixa Branca'),
     tratamento: u.tratamento || (tipo === 'instrutor' ? 'Instrutor' : (tipo === 'professor' ? 'Professor' : undefined)),
@@ -409,7 +437,7 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
   return JSON.parse(JSON.stringify(resUser));
 }
 
-export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
+export function ensureStudentSchema(a: any, usuarios: User[] = [], turmas: ClassUnit[] = []): Student {
   const currentIso = new Date().toISOString();
   const currentTodayStr = getSaoPauloDateInfo().dateStr;
 
@@ -448,7 +476,7 @@ export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
   }
 
   let usuarioId = a.usuarioId;
-  let studentTurma = a.turma || a.turmaId || '';
+  let studentTurma = resolveCleanTurmaName(a.turma, a.turmaId, turmas);
   let studentCpf = a.cpf || '';
   let studentFaixa = a.faixa || a.graduacao || 'Branca';
   let studentWhatsapp = a.whatsapp || '';
@@ -459,7 +487,7 @@ export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
 
     if (matchingUser) {
       if (!usuarioId) usuarioId = matchingUser.id;
-      if (!studentTurma) studentTurma = matchingUser.turma || matchingUser.turmaId || '';
+      if (!studentTurma) studentTurma = resolveCleanTurmaName(matchingUser.turma, matchingUser.turmaId, turmas);
       if (!studentFaixa) studentFaixa = matchingUser.faixa || matchingUser.graduacao || 'Branca';
       if (!studentCpf) studentCpf = matchingUser.cpf || '';
       if (!studentWhatsapp) studentWhatsapp = matchingUser.whatsapp || '';
@@ -485,7 +513,7 @@ export function ensureStudentSchema(a: any, usuarios: User[] = []): Student {
     faixa: studentFaixa,
     graduacao: studentFaixa,
     turma: studentTurma,
-    turmaId: a.turmaId || studentTurma,
+    turmaId: a.turmaId ? String(a.turmaId) : '',
     dataNascimento: a.dataNascimento || '',
     idade: typeof a.idade === 'number' ? a.idade : 18,
     endereco: a.endereco || '',
@@ -5985,11 +6013,11 @@ export default function App() {
         );
       }
       case 'rankings':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="ranking" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="ranking" />;
       case 'gamificacao':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} />;
       case 'rankingPresenca':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="frequencia" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="frequencia" />;
       case 'avaliacoes':
       case 'provas':
         return (

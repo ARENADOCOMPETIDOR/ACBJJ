@@ -11,6 +11,7 @@ import {
   RewardRedemptionItem,
   StatusResgate,
   HistoricoMedalha,
+  ClassUnit,
 } from '../types';
 import {
   Trophy,
@@ -81,6 +82,7 @@ interface GamificacaoPaneProps {
   currentUser?: User;
   targetStudent?: Student;
   alunos: Student[];
+  turmas?: ClassUnit[];
   onSaveGoal?: (goal: StudentGoalItem) => void;
   onCompleteGoal?: (goalId: string, alunoId: number) => void;
   onAdicionarMedalha?: (alunoId: number, medalhaTipo: 'ouro' | 'prata' | 'bronze', evento: string) => void;
@@ -170,6 +172,7 @@ export default function GamificacaoPane({
   currentUser,
   targetStudent,
   alunos,
+  turmas = [],
   onSaveGoal,
   onCompleteGoal,
   onAdicionarMedalha,
@@ -180,8 +183,9 @@ export default function GamificacaoPane({
   // Normalize initialTab for backward compatibility
   const normalizedInitialTab: GamificacaoSubTab = useMemo(() => {
     if (initialTab === 'painel') return 'visao_geral';
-    if (initialTab === 'rankingPresenca') return 'frequencia';
-    return initialTab as GamificacaoSubTab;
+    if (initialTab === 'rankingPresenca' || initialTab === 'frequencia') return 'ranking';
+    if (initialTab === 'competicao') return 'ranking';
+    return (initialTab as GamificacaoSubTab) || 'visao_geral';
   }, [initialTab]);
 
   const [activeTab, setActiveTab] = useState<GamificacaoSubTab>(normalizedInitialTab);
@@ -218,29 +222,70 @@ export default function GamificacaoPane({
 
   const turmasDisponiveis = useMemo(() => {
     const set = new Set<string>();
-    alunos.forEach((a) => {
-      if (a.turma && a.turma.trim()) set.add(a.turma.trim());
-    });
+    // Primary Source of Truth: Real turmas array
+    if (Array.isArray(turmas) && turmas.length > 0) {
+      turmas.forEach((t) => {
+        if (t && t.nome && t.nome.trim()) {
+          const cleanName = t.nome.trim();
+          // Never include raw numeric IDs or 'Turma <id>'
+          if (!/^\d{5,}$/.test(cleanName) && !/^turma\s+\d{5,}$/i.test(cleanName)) {
+            set.add(cleanName);
+          }
+        }
+      });
+    }
+    // Fallback only if turmas prop not present, filtering out raw IDs
+    if (set.size === 0 && Array.isArray(alunos)) {
+      alunos.forEach((a) => {
+        if (a.turma && a.turma.trim()) {
+          const raw = a.turma.trim();
+          if (!/^\d{5,}$/.test(raw) && !/^turma\s+\d{5,}$/i.test(raw)) {
+            set.add(raw);
+          }
+        }
+      });
+    }
     return Array.from(set).sort();
-  }, [alunos]);
+  }, [turmas, alunos]);
 
   const filteredInspectorStudents = useMemo(() => {
     if (turmaFilter === 'todas') return alunos;
-    return alunos.filter((a) => a.turma?.trim() === turmaFilter);
-  }, [alunos, turmaFilter]);
+    return alunos.filter((a) => {
+      if (!a) return false;
+      const cleanStudentTurma = (a.turma || '').trim();
+      if (cleanStudentTurma.toLowerCase() === turmaFilter.toLowerCase()) return true;
+      if (Array.isArray(turmas) && turmas.length > 0 && a.turmaId) {
+        const matched = turmas.find((t) => t && String(t.id).trim() === String(a.turmaId).trim());
+        if (matched && matched.nome && matched.nome.trim().toLowerCase() === turmaFilter.toLowerCase()) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }, [alunos, turmaFilter, turmas]);
 
   const handleTurmaFilterChange = (novaTurma: string) => {
     setTurmaFilter(novaTurma);
     if (novaTurma !== 'todas') {
-      const match = alunos.find((a) => a.turma?.trim() === novaTurma);
+      const match = alunos.find((a) => {
+        if (!a) return false;
+        if ((a.turma || '').trim().toLowerCase() === novaTurma.toLowerCase()) return true;
+        if (Array.isArray(turmas) && turmas.length > 0 && a.turmaId) {
+          const matched = turmas.find((t) => t && String(t.id).trim() === String(a.turmaId).trim());
+          if (matched && matched.nome && matched.nome.trim().toLowerCase() === novaTurma.toLowerCase()) {
+            return true;
+          }
+        }
+        return false;
+      });
       if (match) {
         setSelectedAdminStudentId(match.id);
       }
     }
   };
 
-  // Effective inspected student
-  const inspectedStudent = useMemo(() => {
+  // Base inspected student from selector
+  const baseInspectedStudent = useMemo(() => {
     if (isAlunoDirectMode) {
       if (targetStudent) return targetStudent;
       if (currentStudent) {
@@ -256,6 +301,23 @@ export default function GamificacaoPane({
     }
     return alunos[0] || null;
   }, [isAlunoDirectMode, targetStudent, currentStudent, selectedAdminStudentId, alunos]);
+
+  // Fetched checkins and live attributes from database for inspected student
+  const [fetchedCheckins, setFetchedCheckins] = useState<string[]>([]);
+  const [fetchedCheckinsPendentesCount, setFetchedCheckinsPendentesCount] = useState<number>(0);
+  const [fetchedStudentData, setFetchedStudentData] = useState<Partial<Student> | null>(null);
+
+  // Inspected student with real-time merged attributes from database
+  const inspectedStudent: Student | null = useMemo(() => {
+    if (!baseInspectedStudent) return null;
+    if (!fetchedStudentData) return baseInspectedStudent;
+    return {
+      ...baseInspectedStudent,
+      ...fetchedStudentData,
+      id: baseInspectedStudent.id,
+      nome: baseInspectedStudent.nome || fetchedStudentData.nome || 'Atleta',
+    };
+  }, [baseInspectedStudent, fetchedStudentData]);
 
   // Medal deletion modal state
   const [medalToDelete, setMedalToDelete] = useState<HistoricoMedalha | null>(null);
@@ -345,9 +407,6 @@ export default function GamificacaoPane({
   }, []);
 
 
-  // Fetched checkins from database for inspected student
-  const [fetchedCheckins, setFetchedCheckins] = useState<string[]>([]);
-
   // Effective union of checkins for inspected student
   const effectiveCheckins = useMemo(() => {
     const base = Array.isArray(inspectedStudent?.checkins) ? inspectedStudent.checkins : [];
@@ -371,7 +430,20 @@ export default function GamificacaoPane({
   }, [inspectedStudent, effectiveCheckins, customGoals, customAchievements]);
 
   // Ranking states
-  const [rankingCriterio, setRankingCriterio] = useState<TipoCriterioRanking>('xp');
+  const [rankingCriterio, setRankingCriterio] = useState<TipoCriterioRanking>(() => {
+    if (initialTab === 'competicao') return 'competicao';
+    if (initialTab === 'frequencia' || initialTab === 'rankingPresenca') return 'frequencia_total';
+    return 'xp';
+  });
+
+  useEffect(() => {
+    setActiveTab(normalizedInitialTab);
+    if (initialTab === 'competicao') {
+      setRankingCriterio('competicao');
+    } else if (initialTab === 'frequencia' || initialTab === 'rankingPresenca') {
+      setRankingCriterio('frequencia_total');
+    }
+  }, [initialTab, normalizedInitialTab]);
   const [rankingFaixaFilter, setRankingFaixaFilter] = useState<string>('todas');
   const [rankingSearch, setRankingSearch] = useState<string>('');
 
@@ -621,20 +693,24 @@ export default function GamificacaoPane({
     }).catch((err) => console.warn('[Gamification] Goal delete notice:', err));
   };
 
-  // Fetch custom goals, achievements and confirmed checkins whenever the inspected student changes
+  // Fetch custom goals, achievements, confirmed checkins, pending checkins count, and live student stats whenever the inspected student changes
   useEffect(() => {
-    if (!inspectedStudent?.id) {
+    if (!baseInspectedStudent?.id) {
       setCustomGoals([]);
       setCustomAchievements([]);
       setFetchedCheckins([]);
+      setFetchedCheckinsPendentesCount(0);
+      setFetchedStudentData(null);
       return;
     }
     setCustomGoals([]);
     setCustomAchievements([]);
     setFetchedCheckins([]);
+    setFetchedCheckinsPendentesCount(0);
+    setFetchedStudentData(null);
     const loadStudentGamificationData = async () => {
       try {
-        const res = await fetch(`/api/cloudsql/gamificacao/aluno/${inspectedStudent.id}`);
+        const res = await fetch(`/api/cloudsql/gamificacao/aluno/${baseInspectedStudent.id}`);
         const data = await res.json();
         if (data?.success) {
           if (Array.isArray(data.goals)) {
@@ -646,13 +722,21 @@ export default function GamificacaoPane({
           if (Array.isArray(data.checkins)) {
             setFetchedCheckins(data.checkins);
           }
+          if (typeof data.checkinsPendentesCount === 'number') {
+            setFetchedCheckinsPendentesCount(data.checkinsPendentesCount);
+          } else {
+            setFetchedCheckinsPendentesCount(0);
+          }
+          if (data.aluno && typeof data.aluno === 'object') {
+            setFetchedStudentData(data.aluno);
+          }
         }
       } catch (err) {
         console.warn('[Gamification] Student data load notice:', err);
       }
     };
     loadStudentGamificationData();
-  }, [inspectedStudent?.id]);
+  }, [baseInspectedStudent?.id]);
 
   const handleGrantAchievement = async (ach: AchievementItem) => {
     if (!inspectedStudent) return;
@@ -962,12 +1046,10 @@ export default function GamificacaoPane({
 
   const navTabs: Array<{ id: GamificacaoSubTab; label: string; icon: any }> = [
     { id: 'visao_geral', label: 'Visão Geral', icon: TrendingUp },
+    { id: 'ranking', label: 'Ranking & Competições', icon: Trophy },
     { id: 'conquistas', label: 'Conquistas', icon: Award },
     { id: 'metas', label: 'Metas', icon: Target },
     { id: 'recompensas', label: 'Gratificações & Recompensas', icon: Gift },
-    { id: 'competicao', label: 'Competição & Medalhas', icon: Trophy },
-    { id: 'ranking', label: 'Ranking', icon: Star },
-    { id: 'frequencia', label: 'Frequência', icon: Flame },
   ];
 
   return (
@@ -1037,7 +1119,7 @@ export default function GamificacaoPane({
 
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
             {turmasDisponiveis.length > 1 && (
-              <div className="relative w-full sm:w-40">
+              <div className="relative w-full sm:w-44">
                 <select
                   value={turmaFilter}
                   onChange={(e) => handleTurmaFilterChange(e.target.value)}
@@ -1047,7 +1129,7 @@ export default function GamificacaoPane({
                   <option value="todas">Todas as Turmas</option>
                   {turmasDisponiveis.map((t) => (
                     <option key={t} value={t}>
-                      Turma {t}
+                      {t.toLowerCase().startsWith('turma') ? t : `Turma: ${t}`}
                     </option>
                   ))}
                 </select>
@@ -1070,6 +1152,16 @@ export default function GamificacaoPane({
                 ))}
               </select>
             </div>
+
+            {fetchedCheckinsPendentesCount > 0 && (
+              <div
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-bold shadow-sm"
+                title={`${fetchedCheckinsPendentesCount} check-in(s) registrado(s) aguardando confirmação do professor`}
+              >
+                <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-pulse" />
+                <span>{fetchedCheckinsPendentesCount} pendente{fetchedCheckinsPendentesCount > 1 ? 's' : ''}</span>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1180,9 +1272,20 @@ export default function GamificacaoPane({
               </div>
               <div className="flex items-baseline gap-1">
                 <span className="text-2xl sm:text-3xl font-black text-white">{profile.totalTreinos}</span>
-                <span className="text-xs font-bold text-neutral-400">treinos</span>
+                <span className="text-xs font-bold text-neutral-400">confirmados</span>
               </div>
-              <p className="text-[10px] text-neutral-400 mt-1">{profile.treinosMesAtual} treinos no mês atual</p>
+              <p className="text-[10px] text-neutral-400 mt-1">{profile.treinosMesAtual} no mês atual</p>
+              {fetchedCheckinsPendentesCount > 0 && (
+                <div className="mt-2.5 pt-2 border-t border-amber-500/20 flex items-center justify-between text-[10px]">
+                  <span className="text-amber-400 font-bold flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-amber-400 animate-pulse" />
+                    Pendente:
+                  </span>
+                  <span className="font-extrabold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    +{fetchedCheckinsPendentesCount} aguardando
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Medalhas & Pontos de Competição */}
@@ -1200,6 +1303,28 @@ export default function GamificacaoPane({
                 <span className="text-neutral-300">🥈 {profile.medalhasPrata}</span>
                 <span className="text-amber-600">🥉 {profile.medalhasBronze}</span>
               </div>
+              {isTeacherOrAdmin && (
+                <div className="mt-2.5 pt-2 border-t border-neutral-800 flex items-center gap-2">
+                  {onAdicionarMedalha && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddMedalModal(true)}
+                      className="text-[10px] text-amber-400 hover:text-amber-300 font-bold flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <Plus className="w-3 h-3" /> Medalha
+                    </button>
+                  )}
+                  {onAjustarMedalhas && (
+                    <button
+                      type="button"
+                      onClick={handleOpenAdjustMedals}
+                      className="text-[10px] text-neutral-400 hover:text-neutral-200 font-bold flex items-center gap-1 ml-auto cursor-pointer transition"
+                    >
+                      <Sliders className="w-3 h-3" /> Ajustar
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Conquistas & Metas */}
@@ -1880,328 +2005,9 @@ export default function GamificacaoPane({
 
 
       {/* ========================================================================= */}
-      {/* ABA 5: COMPETIÇÃO & MEDALHAS (MÓDULO INCORPORADO)                          */}
+      {/* ABA UNIFICADA: RANKING OFICIAL MULTI-CRITÉRIOS                            */}
       {/* ========================================================================= */}
-      {activeTab === 'competicao' && (
-        <div className="space-y-6">
-          {/* Header do Módulo de Competição */}
-          <div className="bg-[#141414] p-5 rounded-3xl border border-neutral-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 bg-gradient-to-br from-amber-500 to-orange-600 rounded-2xl text-black font-black shadow-lg shadow-amber-500/20">
-                <Trophy className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-black text-white uppercase tracking-wider">
-                  Desempenho Competitivo & Medalhas
-                </h3>
-                <p className="text-xs text-neutral-400 mt-0.5">
-                  Quadro oficial de pódios, pontuação em torneios e histórico de conquistas
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Minhas Medalhas Conquistadas Grid */}
-          <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md space-y-4">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <h4 className="text-xs font-extrabold text-neutral-400 uppercase tracking-widest">
-                Minhas Medalhas Conquistadas ({inspectedStudent?.nome || 'Atleta'})
-              </h4>
-              {isTeacherOrAdmin && inspectedStudent && (
-                <div className="flex items-center gap-2">
-                  {onAjustarMedalhas && (
-                    <button
-                      type="button"
-                      onClick={handleOpenAdjustMedals}
-                      className="py-1 px-2.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-750 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
-                    >
-                      <Sliders className="w-3 h-3 text-orange-400" />
-                      <span>Ajustar Contadores</span>
-                    </button>
-                  )}
-                  {onAdicionarMedalha && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAddMedalModal(true)}
-                      className="py-1 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Adicionar Medalha</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-4">
-              <div className="bg-gradient-to-br from-[#ffd700]/10 to-transparent p-5 rounded-2xl border border-[#ffd700]/20 text-center">
-                <Trophy className="w-10 h-10 text-yellow-500 mx-auto mb-3 drop-shadow-[0_2px_4px_rgba(250,204,21,0.3)]" />
-                <p className="text-2xl sm:text-3xl font-black text-yellow-500">{inspectedStudent?.medalhasOuro || 0}</p>
-                <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block mt-1">Ouro (300 XP)</span>
-              </div>
-              <div className="bg-gradient-to-br from-[#c0c0c0]/10 to-transparent p-5 rounded-2xl border border-[#c0c0c0]/20 text-center">
-                <Trophy className="w-10 h-10 text-neutral-300 mx-auto mb-3 drop-shadow-[0_2px_4px_rgba(255,255,255,0.2)]" />
-                <p className="text-2xl sm:text-3xl font-black text-neutral-300">{inspectedStudent?.medalhasPrata || 0}</p>
-                <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block mt-1">Prata (200 XP)</span>
-              </div>
-              <div className="bg-gradient-to-br from-[#cd7f32]/10 to-transparent p-5 rounded-2xl border border-[#cd7f32]/20 text-center">
-                <Trophy className="w-10 h-10 text-amber-600 mx-auto mb-3 drop-shadow-[0_2px_4px_rgba(217,119,6,0.3)]" />
-                <p className="text-2xl sm:text-3xl font-black text-orange-600">{inspectedStudent?.medalhasBronze || 0}</p>
-                <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block mt-1">Bronze (150 XP)</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Histórico Detalhado de Medalhas */}
-          <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <History className="w-4 h-4 text-orange-400" />
-                <h4 className="text-xs font-extrabold text-neutral-300 uppercase tracking-wider">
-                  Histórico de Medalhas & Conquistas ({inspectedStudent?.nome || 'Atleta'})
-                </h4>
-              </div>
-              <span className="text-[10px] font-bold text-neutral-400">
-                {inspectedStudent?.historicoMedalhas?.length || 0} registro(s) no histórico
-              </span>
-            </div>
-
-            {inspectedStudent?.historicoMedalhas && inspectedStudent.historicoMedalhas.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {inspectedStudent.historicoMedalhas.map((item) => {
-                  const isOuro = item.tipo === 'ouro';
-                  const isPrata = item.tipo === 'prata';
-                  const medalBorder = isOuro ? 'border-yellow-500/30 bg-yellow-500/5' : isPrata ? 'border-neutral-400/30 bg-neutral-400/5' : 'border-amber-600/30 bg-amber-600/5';
-                  const badgeColor = isOuro ? 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30' : isPrata ? 'bg-neutral-300/20 text-neutral-200 border-neutral-300/30' : 'bg-amber-600/20 text-amber-400 border-amber-600/30';
-                  const medalEmoji = isOuro ? '🥇' : isPrata ? '🥈' : '🥉';
-                  const formattedDate = item.dataConcessao ? new Date(item.dataConcessao).toLocaleDateString('pt-BR') : 'Data não informada';
-
-                  return (
-                    <div
-                      key={item.id}
-                      className={`p-4 rounded-xl border ${medalBorder} flex items-start justify-between gap-3 shadow-sm transition`}
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <span className="text-2xl shrink-0 select-none">{medalEmoji}</span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border ${badgeColor}`}>
-                              {item.tipo} (+{item.pontosXP || (isOuro ? 300 : isPrata ? 200 : 150)} XP)
-                            </span>
-                            <span className="text-[10px] text-neutral-400 font-medium">
-                              {formattedDate}
-                            </span>
-                          </div>
-                          <p className="text-xs font-bold text-white mt-1 truncate">
-                            {item.evento}
-                          </p>
-                          {item.concedidoPor && (
-                            <p className="text-[10px] text-neutral-400 mt-0.5">
-                              Concedido por: <span className="text-neutral-300 font-medium">{item.concedidoPor}</span>
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {isTeacherOrAdmin && onRemoverMedalha && (
-                        <button
-                          type="button"
-                          onClick={() => setMedalToDelete(item)}
-                          title="Remover Medalha do Histórico"
-                          className="p-1.5 rounded-lg bg-neutral-900/80 hover:bg-red-950/60 text-neutral-400 hover:text-red-400 border border-neutral-800 hover:border-red-900/50 transition shrink-0 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="bg-neutral-900/40 p-4 rounded-xl border border-neutral-850/60 text-center space-y-1">
-                <p className="text-xs text-neutral-400">
-                  {((inspectedStudent?.medalhasOuro || 0) + (inspectedStudent?.medalhasPrata || 0) + (inspectedStudent?.medalhasBronze || 0) > 0)
-                    ? 'O atleta possui medalhas acumuladas no cadastro geral. Novos registros concedidos serão listados detalhadamente com opção de estorno.'
-                    : 'Nenhum registro de medalha cadastrado no histórico deste atleta.'}
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Colocação no Ranking & Desempenho */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md text-center flex flex-col justify-center items-center py-8">
-              <Trophy className="w-12 h-12 text-orange-500 mb-3" />
-              <span className="text-xs text-neutral-400 font-extrabold uppercase tracking-widest">Minha Colocação no Ranking de Competição</span>
-              <p className="text-5xl font-black text-orange-500 mt-4">
-                {(inspectedStudent?.pontosCompeticao || 0) > 0 && myLeaderboardRank ? `#${myLeaderboardRank}` : '—'}
-              </p>
-              <p className="text-xs text-neutral-500 mt-2">Dentre os competidores ativos da Arena</p>
-              <p className="text-xs text-neutral-400 font-semibold mt-4">Total Acumulado: {inspectedStudent?.pontosCompeticao || 0} pontos</p>
-            </div>
-
-            <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md text-center flex flex-col justify-center items-center py-8">
-              <Flame className="w-12 h-12 text-orange-500 mb-3" />
-              <span className="text-xs text-neutral-400 font-extrabold uppercase tracking-widest">Frequência dos últimos 30 dias</span>
-              <p className="text-5xl font-black text-emerald-500 mt-4">{calculate30DaysPresence()}</p>
-              <p className="text-xs text-neutral-500 mt-2">Comparecimento aos tatames da Arena</p>
-            </div>
-          </div>
-
-          {/* Pódio de Competição (Top 3) */}
-          {sortedComp.length > 0 && (
-            <div className="py-6 sm:py-8 px-3 sm:px-6 bg-neutral-950/60 rounded-3xl border border-neutral-900 max-w-2xl mx-auto">
-              <div className="text-center mb-4 pb-2 border-b border-neutral-900">
-                <span className="text-[11px] font-black text-amber-500 uppercase tracking-widest">
-                  🏆 Pódio Geral de Competição (Todos os Atletas da Academia)
-                </span>
-              </div>
-              <div className="flex flex-row justify-center items-end gap-2 sm:gap-6 md:gap-10 pb-4">
-                {/* 2nd Place - Prata */}
-                {top3Comp[1] ? (
-                  <div className="flex-1 flex flex-col items-center order-1">
-                    <div className="relative flex flex-col items-center group mb-2">
-                      <div className="relative w-12 h-12 sm:w-16 sm:h-16 bg-gradient-to-b from-neutral-200 via-neutral-300 to-neutral-500 rounded-2xl border-2 border-neutral-400 shadow-lg flex flex-col items-center justify-center">
-                        <Trophy className="w-6 h-6 sm:w-8 sm:h-8 text-neutral-900" />
-                        <span className="absolute -bottom-2 bg-neutral-300 text-neutral-900 text-[8px] sm:text-[9px] font-black px-1.5 sm:px-2 py-0.5 rounded-full border border-neutral-400 uppercase">
-                          Prata
-                        </span>
-                      </div>
-                    </div>
-                    <div className="text-center mt-3 max-w-[85px] sm:max-w-[120px]">
-                      <p className="font-bold text-neutral-200 text-[11px] sm:text-xs truncate">{top3Comp[1].nome}</p>
-                      <p className="text-[9px] sm:text-[10px] text-neutral-400 mt-0.5 font-semibold uppercase truncate">{top3Comp[1].faixa}</p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex-1 order-1" />
-                )}
-
-                {/* 1st Place - Ouro */}
-                {top3Comp[0] ? (
-                  <div className="flex-1 flex flex-col items-center order-2 -translate-y-2 sm:-translate-y-4">
-                    <div className="relative flex flex-col items-center group mb-2">
-                      <div className="absolute inset-0 bg-yellow-500/20 blur-xl rounded-full w-16 h-16 sm:w-24 sm:h-24 -translate-y-4 opacity-80 animate-pulse" />
-                      <div className="relative w-15 h-15 sm:w-20 sm:h-20 bg-gradient-to-b from-yellow-300 via-amber-400 to-yellow-600 rounded-2xl border-2 border-yellow-300 shadow-xl flex flex-col items-center justify-center">
-                        <Trophy className="w-8 h-8 sm:w-10 sm:h-10 text-yellow-950 animate-bounce" />
-                        <span className="absolute -bottom-2.5 bg-yellow-400 text-yellow-950 text-[9px] sm:text-[10px] font-black px-2 sm:px-2.5 py-0.5 rounded-full border border-yellow-300 uppercase shadow-lg">
-                          Ouro
-                        </span>
-                      </div>
-                    </div>
-                    <div className="text-center mt-3 max-w-[95px] sm:max-w-[130px]">
-                      <p className="font-extrabold text-white text-xs sm:text-sm truncate">{top3Comp[0].nome}</p>
-                      <p className="text-[9px] sm:text-[10px] text-yellow-500 font-semibold uppercase truncate">{top3Comp[0].faixa}</p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex-1 order-2" />
-                )}
-
-                {/* 3rd Place - Bronze */}
-                {top3Comp[2] ? (
-                  <div className="flex-1 flex flex-col items-center order-3">
-                    <div className="relative flex flex-col items-center group mb-2">
-                      <div className="relative w-12 h-12 sm:w-16 sm:h-16 bg-gradient-to-b from-amber-600 via-amber-700 to-amber-900 rounded-2xl border-2 border-amber-500 shadow-lg flex flex-col items-center justify-center">
-                        <Trophy className="w-6 h-6 sm:w-8 sm:h-8 text-amber-100" />
-                        <span className="absolute -bottom-2 bg-amber-700 text-amber-100 text-[8px] sm:text-[9px] font-black px-1.5 sm:px-2 py-0.5 rounded-full border border-amber-500 uppercase">
-                          Bronze
-                        </span>
-                      </div>
-                    </div>
-                    <div className="text-center mt-3 max-w-[85px] sm:max-w-[120px]">
-                      <p className="font-bold text-neutral-300 text-[11px] sm:text-xs truncate">{top3Comp[2].nome}</p>
-                      <p className="text-[9px] sm:text-[10px] text-neutral-400 mt-0.5 font-semibold uppercase truncate">{top3Comp[2].faixa}</p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex-1 order-3" />
-                )}
-              </div>
-
-              {/* Tabela de Pontos alinhada */}
-              <div className="mt-4 bg-[#1a1a1a]/85 border border-neutral-850 rounded-2xl p-4 grid grid-cols-3 divide-x divide-neutral-800 shadow-inner">
-                <div className="flex flex-col justify-center items-center">
-                  <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider">#2 Prata</span>
-                  <span className="text-base font-extrabold text-neutral-200 mt-0.5">
-                    {top3Comp[1] ? `${top3Comp[1].pontosCompeticao || 0} pts` : '—'}
-                  </span>
-                </div>
-                <div className="flex flex-col justify-center items-center">
-                  <span className="text-[10px] font-extrabold text-yellow-500 uppercase tracking-wider">#1 Ouro</span>
-                  <span className="text-lg font-black text-white mt-0.5">
-                    {top3Comp[0] ? `${top3Comp[0].pontosCompeticao || 0} pts` : '—'}
-                  </span>
-                </div>
-                <div className="flex flex-col justify-center items-center">
-                  <span className="text-[10px] font-bold text-orange-600 uppercase tracking-wider">#3 Bronze</span>
-                  <span className="text-base font-extrabold text-neutral-300 mt-0.5">
-                    {top3Comp[2] ? `${top3Comp[2].pontosCompeticao || 0} pts` : '—'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Tabela Completa de Competidores */}
-          <div className="space-y-2 max-w-xl mx-auto">
-            <h4 className="text-xs font-extrabold text-neutral-400 uppercase tracking-widest text-left mb-3">
-              🏆 Tabela Geral de Atletas (Ranking Oficial de Competição da Academia)
-            </h4>
-            {sortedComp.map((aluno, index) => {
-              const sharedRank = getSharedRankComp(index, sortedComp);
-              const isCurrent = aluno.id === inspectedStudent?.id;
-
-              return (
-                <div
-                  key={aluno.id}
-                  className={`p-3.5 rounded-xl border flex items-center justify-between shadow-sm transition ${
-                    isCurrent
-                      ? 'bg-orange-500/10 border-orange-500/40'
-                      : 'bg-[#1a1a1a] border-neutral-800 hover:border-neutral-700'
-                  }`}
-                >
-                  <div className="flex items-center gap-3.5 text-left">
-                    <span
-                      className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-black ${
-                        sharedRank === 1
-                          ? 'bg-yellow-500 text-black'
-                          : sharedRank === 2
-                          ? 'bg-neutral-400 text-black'
-                          : sharedRank === 3
-                          ? 'bg-amber-700 text-white'
-                          : 'bg-neutral-800 text-neutral-400'
-                      }`}
-                    >
-                      {sharedRank}
-                    </span>
-                    <div>
-                      <span className="font-bold text-white text-sm block">
-                        {aluno.nome} {isCurrent && <span className="text-[10px] text-orange-400 font-bold uppercase">(Você)</span>}
-                      </span>
-                      <div className="flex items-center gap-2 mt-1">
-                        <span className="text-[10px] text-neutral-400 bg-neutral-900 py-0.5 px-2 rounded-md font-bold uppercase">
-                          {aluno.faixa}
-                        </span>
-                        <span className="text-[10px] text-neutral-500">
-                          🥇 {aluno.medalhasOuro || 0}  🥈 {aluno.medalhasPrata || 0}  🥉 {aluno.medalhasBronze || 0}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="font-extrabold text-orange-500 text-sm">{aluno.pontosCompeticao || 0} pts</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* ABA 6: RANKING OFICIAL MULTI-CRITÉRIOS                                    */}
-      {/* ========================================================================= */}
-      {activeTab === 'ranking' && (
+      {(activeTab === 'ranking' || activeTab === 'competicao' || activeTab === 'frequencia') && (
         <div className="space-y-6">
           {/* Controls & Filter Bar */}
           <div className="bg-[#141414] p-5 rounded-3xl border border-neutral-800 space-y-4">
@@ -2220,7 +2026,7 @@ export default function GamificacaoPane({
               <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap gap-1.5 bg-neutral-900 p-1.5 rounded-2xl border border-neutral-800 w-full md:w-auto">
                 {[
                   { id: 'xp', label: 'Geral por XP', icon: Zap },
-                  { id: 'competicao', label: 'Competição', icon: Trophy },
+                  { id: 'competicao', label: 'Competição & Medalhas', icon: Trophy },
                   { id: 'frequencia_mes', label: 'Mês Atual', icon: Calendar },
                   { id: 'frequencia_total', label: 'Frequência Geral', icon: Flame },
                 ].map((crit) => {
@@ -2275,6 +2081,260 @@ export default function GamificacaoPane({
               </div>
             </div>
           </div>
+
+          {/* CRITÉRIO ATIVO: COMPETIÇÃO & MEDALHAS (Módulo Detalhado do Atleta) */}
+          {rankingCriterio === 'competicao' && (
+            <div className="space-y-6">
+              {/* Minhas Medalhas Conquistadas Grid */}
+              <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md space-y-4">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <h4 className="text-xs font-extrabold text-neutral-400 uppercase tracking-widest">
+                    Minhas Medalhas Conquistadas ({inspectedStudent?.nome || 'Atleta'})
+                  </h4>
+                  {isTeacherOrAdmin && inspectedStudent && (
+                    <div className="flex items-center gap-2">
+                      {onAjustarMedalhas && (
+                        <button
+                          type="button"
+                          onClick={handleOpenAdjustMedals}
+                          className="py-1 px-2.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-750 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Sliders className="w-3 h-3 text-orange-400" />
+                          <span>Ajustar Contadores</span>
+                        </button>
+                      )}
+                      {onAdicionarMedalha && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAddMedalModal(true)}
+                          className="py-1 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Adicionar Medalha</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-4">
+                  <div className="bg-gradient-to-br from-[#ffd700]/10 to-transparent p-5 rounded-2xl border border-[#ffd700]/20 text-center">
+                    <Trophy className="w-10 h-10 text-yellow-500 mx-auto mb-3 drop-shadow-[0_2px_4px_rgba(250,204,21,0.3)]" />
+                    <p className="text-2xl sm:text-3xl font-black text-yellow-500">{inspectedStudent?.medalhasOuro || 0}</p>
+                    <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block mt-1">Ouro (300 XP)</span>
+                  </div>
+                  <div className="bg-gradient-to-br from-[#c0c0c0]/10 to-transparent p-5 rounded-2xl border border-[#c0c0c0]/20 text-center">
+                    <Trophy className="w-10 h-10 text-neutral-300 mx-auto mb-3 drop-shadow-[0_2px_4px_rgba(255,255,255,0.2)]" />
+                    <p className="text-2xl sm:text-3xl font-black text-neutral-300">{inspectedStudent?.medalhasPrata || 0}</p>
+                    <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block mt-1">Prata (200 XP)</span>
+                  </div>
+                  <div className="bg-gradient-to-br from-[#cd7f32]/10 to-transparent p-5 rounded-2xl border border-[#cd7f32]/20 text-center">
+                    <Trophy className="w-10 h-10 text-amber-600 mx-auto mb-3 drop-shadow-[0_2px_4px_rgba(217,119,6,0.3)]" />
+                    <p className="text-2xl sm:text-3xl font-black text-orange-600">{inspectedStudent?.medalhasBronze || 0}</p>
+                    <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block mt-1">Bronze (150 XP)</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Histórico Detalhado de Medalhas */}
+              <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <History className="w-4 h-4 text-orange-400" />
+                    <h4 className="text-xs font-extrabold text-neutral-300 uppercase tracking-wider">
+                      Histórico de Medalhas & Conquistas ({inspectedStudent?.nome || 'Atleta'})
+                    </h4>
+                  </div>
+                  <span className="text-[10px] font-bold text-neutral-400">
+                    {inspectedStudent?.historicoMedalhas?.length || 0} registro(s) no histórico
+                  </span>
+                </div>
+
+                {inspectedStudent?.historicoMedalhas && inspectedStudent.historicoMedalhas.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {inspectedStudent.historicoMedalhas.map((item) => {
+                      const isOuro = item.tipo === 'ouro';
+                      const isPrata = item.tipo === 'prata';
+                      const medalBorder = isOuro ? 'border-yellow-500/30 bg-yellow-500/5' : isPrata ? 'border-neutral-400/30 bg-neutral-400/5' : 'border-amber-600/30 bg-amber-600/5';
+                      const badgeColor = isOuro ? 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30' : isPrata ? 'bg-neutral-300/20 text-neutral-200 border-neutral-300/30' : 'bg-amber-600/20 text-amber-400 border-amber-600/30';
+                      const medalEmoji = isOuro ? '🥇' : isPrata ? '🥈' : '🥉';
+                      const formattedDate = item.dataConcessao ? new Date(item.dataConcessao).toLocaleDateString('pt-BR') : 'Data não informada';
+
+                      return (
+                        <div
+                          key={item.id}
+                          className={`p-4 rounded-xl border ${medalBorder} flex items-start justify-between gap-3 shadow-sm transition`}
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <span className="text-2xl shrink-0 select-none">{medalEmoji}</span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border ${badgeColor}`}>
+                                  {item.tipo} (+{item.pontosXP || (isOuro ? 300 : isPrata ? 200 : 150)} XP)
+                                </span>
+                                <span className="text-[10px] text-neutral-400 font-medium">
+                                  {formattedDate}
+                                </span>
+                              </div>
+                              <p className="text-xs font-bold text-white mt-1 truncate">
+                                {item.evento}
+                              </p>
+                              {item.concedidoPor && (
+                                <p className="text-[10px] text-neutral-400 mt-0.5">
+                                  Concedido por: <span className="text-neutral-300 font-medium">{item.concedidoPor}</span>
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {isTeacherOrAdmin && onRemoverMedalha && (
+                            <button
+                              type="button"
+                              onClick={() => setMedalToDelete(item)}
+                              title="Remover Medalha do Histórico"
+                              className="p-1.5 rounded-lg bg-neutral-900/80 hover:bg-red-950/60 text-neutral-400 hover:text-red-400 border border-neutral-800 hover:border-red-900/50 transition shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="bg-neutral-900/40 p-4 rounded-xl border border-neutral-850/60 text-center space-y-1">
+                    <p className="text-xs text-neutral-400">
+                      {((inspectedStudent?.medalhasOuro || 0) + (inspectedStudent?.medalhasPrata || 0) + (inspectedStudent?.medalhasBronze || 0) > 0)
+                        ? 'O atleta possui medalhas acumuladas no cadastro geral. Novos registros concedidos serão listados detalhadamente com opção de estorno.'
+                        : 'Nenhum registro de medalha cadastrado no histórico deste atleta.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Colocação no Ranking & Desempenho */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md text-center flex flex-col justify-center items-center py-8">
+                  <Trophy className="w-12 h-12 text-orange-500 mb-3" />
+                  <span className="text-xs text-neutral-400 font-extrabold uppercase tracking-widest">Minha Colocação no Ranking de Competição</span>
+                  <p className="text-5xl font-black text-orange-500 mt-4">
+                    {(inspectedStudent?.pontosCompeticao || 0) > 0 && myLeaderboardRank ? `#${myLeaderboardRank}` : '—'}
+                  </p>
+                  <p className="text-xs text-neutral-500 mt-2">Dentre os competidores ativos da Arena</p>
+                  <p className="text-xs text-neutral-400 font-semibold mt-4">Total Acumulado: {inspectedStudent?.pontosCompeticao || 0} pontos</p>
+                </div>
+
+                <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md text-center flex flex-col justify-center items-center py-8">
+                  <Flame className="w-12 h-12 text-orange-500 mb-3" />
+                  <span className="text-xs text-neutral-400 font-extrabold uppercase tracking-widest">Frequência dos últimos 30 dias</span>
+                  <p className="text-5xl font-black text-emerald-500 mt-4">{calculate30DaysPresence()}</p>
+                  <p className="text-xs text-neutral-500 mt-2">Comparecimento aos tatames da Arena</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* CRITÉRIO ATIVO: FREQUÊNCIA (Header e Top 5 Destaques da Academia) */}
+          {(rankingCriterio === 'frequencia_total' || rankingCriterio === 'frequencia_mes') && (
+            <div className="space-y-6">
+              {/* Header de Frequência */}
+              <div className="bg-[#141414] p-5 rounded-3xl border border-neutral-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-3 bg-gradient-to-br from-orange-500 to-red-600 rounded-2xl text-white font-black shadow-lg shadow-orange-500/20">
+                    <Flame className="w-6 h-6 animate-pulse" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-black text-white uppercase tracking-wider">
+                      Quadro Geral de Frequência & Assiduidade
+                    </h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      Ranking geral e mensal por comparecimento, constância e treinos nos tatames
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-neutral-900 p-3 rounded-2xl border border-neutral-800 flex items-center gap-4">
+                  <div>
+                    <span className="text-[10px] text-neutral-400 font-bold uppercase block">Frequência 30 Dias</span>
+                    <span className="text-sm font-black text-emerald-400">{calculate30DaysPresence()}</span>
+                  </div>
+                  <div className="h-6 w-px bg-neutral-800" />
+                  <div>
+                    <span className="text-[10px] text-neutral-400 font-bold uppercase block">Treinos Confirmados</span>
+                    <span className="text-sm font-black text-orange-400">{effectiveCheckins.length} treinos</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Status / Encouragement Message */}
+              {effectiveCheckins.length === 0 ? (
+                <div className="p-4 rounded-2xl border border-neutral-800 bg-neutral-900/60 text-center">
+                  <p className="text-sm font-extrabold text-neutral-400 uppercase tracking-wider flex items-center justify-center gap-2">
+                    <Flame className="w-4 h-4 text-neutral-500" />
+                    Ainda Sem Treinos Registrados
+                  </p>
+                  <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
+                    {inspectedStudent?.nome || 'O atleta'} ainda não possui presenças confirmadas no sistema. Realize o check-in nos treinos para subir no ranking de frequência!
+                  </p>
+                </div>
+              ) : myFreqSharedRank && myFreqSharedRank >= 4 ? (
+                <div className="p-4 rounded-2xl border border-orange-500/30 bg-orange-500/10 text-center animate-pulse">
+                  <p className="text-sm font-extrabold text-orange-400 uppercase tracking-wider flex items-center justify-center gap-2">
+                    <Trophy className="w-4 h-4 text-orange-400" />
+                    Força nos Treinos, Guerreiro!
+                  </p>
+                  <p className="text-xs text-neutral-300 mt-1.5 leading-relaxed">
+                    {inspectedStudent?.nome || 'Você'} está em <strong className="text-white">#{myFreqSharedRank}º lugar</strong> no ranking de presença. 
+                    Aumente seu ritmo de treinos e conquiste também o seu lugar no pódio! Oss.
+                  </p>
+                </div>
+              ) : myFreqSharedRank ? (
+                <div className="p-4 rounded-2xl border border-yellow-500/40 bg-yellow-500/10 text-center">
+                  <p className="text-sm font-extrabold text-yellow-400 uppercase tracking-wider flex items-center justify-center gap-2">
+                    <Crown className="w-4 h-4 text-yellow-400" />
+                    Parabéns, Campeão da Disciplina!
+                  </p>
+                  <p className="text-xs text-neutral-200 mt-1.5 leading-relaxed">
+                    {inspectedStudent?.nome || 'Você'} está no pódio de frequência em <strong className="text-yellow-400">#{myFreqSharedRank}º lugar</strong>! 
+                    Mantenha a chama do tatame sempre acesa com a sua constância. Oss! 🥋🔥
+                  </p>
+                </div>
+              ) : null}
+
+              {/* Top 5 Frequência Cards */}
+              <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
+                <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
+                  <Flame className="w-5.5 h-5.5 text-orange-500" />
+                  <div>
+                    <h3 className="text-base font-bold text-white uppercase tracking-wider">Top 5 - Destaques Gerais de Frequência da Academia</h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">Alunos mais presentes nos tatames da Arena</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+                  {top5Freq.map((aluno, index) => (
+                    <div
+                      key={aluno.id}
+                      className={`p-4 rounded-xl border text-center relative overflow-hidden group transition-all shadow-md ${
+                        aluno.id === inspectedStudent?.id
+                          ? 'bg-orange-500/10 border-orange-500/40'
+                          : 'bg-[#1a1a1a] border-neutral-800/80 hover:border-orange-500/30'
+                      }`}
+                    >
+                      <div className="absolute top-2 left-2 w-5 h-5 rounded-full bg-orange-500/10 text-orange-400 flex items-center justify-center font-bold text-xs">
+                        #{index + 1}
+                      </div>
+                      <Flame className="w-8 h-8 text-orange-500 mx-auto mb-2 opacity-80 group-hover:scale-110 transition-transform" />
+                      <strong className="text-white text-xs block truncate mt-1">
+                        {aluno.nome} {aluno.id === inspectedStudent?.id && <span className="text-[10px] text-orange-400 block">(Você)</span>}
+                      </strong>
+                      <span className="text-[9px] text-neutral-400 font-bold uppercase block mt-1">{aluno.faixa}</span>
+                      <p className="text-orange-500 text-sm font-black mt-3">{aluno.checkins?.length || 0} treinos</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Podium Display for Top 3 */}
           {rankedStudents.length > 0 && (
@@ -2487,188 +2547,6 @@ export default function GamificacaoPane({
                   ))}
                 </tbody>
               </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* ABA 7: FREQUÊNCIA (RANKING DE PRESENÇA INCORPORADO)                       */}
-      {/* ========================================================================= */}
-      {activeTab === 'frequencia' && (
-        <div className="space-y-6">
-          {/* Header de Frequência */}
-          <div className="bg-[#141414] p-5 rounded-3xl border border-neutral-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 bg-gradient-to-br from-orange-500 to-red-600 rounded-2xl text-white font-black shadow-lg shadow-orange-500/20">
-                <Flame className="w-6 h-6 animate-pulse" />
-              </div>
-              <div>
-                <h3 className="text-base font-black text-white uppercase tracking-wider">
-                  Quadro Geral de Frequência & Assiduidade
-                </h3>
-                <p className="text-xs text-neutral-400 mt-0.5">
-                  Ranking geral e mensal por comparecimento, constância e treinos nos tatames
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-neutral-900 p-3 rounded-2xl border border-neutral-800 flex items-center gap-4">
-              <div>
-                <span className="text-[10px] text-neutral-400 font-bold uppercase block">Frequência 30 Dias</span>
-                <span className="text-sm font-black text-emerald-400">{calculate30DaysPresence()}</span>
-              </div>
-              <div className="h-6 w-px bg-neutral-800" />
-              <div>
-                <span className="text-[10px] text-neutral-400 font-bold uppercase block">Treinos Totais</span>
-                <span className="text-sm font-black text-orange-400">{effectiveCheckins.length} treinos</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Status / Encouragement Message */}
-          {effectiveCheckins.length === 0 ? (
-            <div className="p-4 rounded-2xl border border-neutral-800 bg-neutral-900/60 text-center">
-              <p className="text-sm font-extrabold text-neutral-400 uppercase tracking-wider flex items-center justify-center gap-2">
-                <Flame className="w-4 h-4 text-neutral-500" />
-                Ainda Sem Treinos Registrados
-              </p>
-              <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
-                {inspectedStudent?.nome || 'O atleta'} ainda não possui presenças confirmadas no sistema. Realize o check-in nos treinos para subir no ranking de frequência!
-              </p>
-            </div>
-          ) : myFreqSharedRank && myFreqSharedRank >= 4 ? (
-            <div className="p-4 rounded-2xl border border-orange-500/30 bg-orange-500/10 text-center animate-pulse">
-              <p className="text-sm font-extrabold text-orange-400 uppercase tracking-wider flex items-center justify-center gap-2">
-                <Trophy className="w-4 h-4 text-orange-400" />
-                Força nos Treinos, Guerreiro!
-              </p>
-              <p className="text-xs text-neutral-300 mt-1.5 leading-relaxed">
-                {inspectedStudent?.nome || 'Você'} está em <strong className="text-white">#{myFreqSharedRank}º lugar</strong> no ranking de presença. 
-                Aumente seu ritmo de treinos e conquiste também o seu lugar no pódio! Oss.
-              </p>
-            </div>
-          ) : myFreqSharedRank ? (
-            <div className="p-4 rounded-2xl border border-yellow-500/40 bg-yellow-500/10 text-center">
-              <p className="text-sm font-extrabold text-yellow-400 uppercase tracking-wider flex items-center justify-center gap-2">
-                <Crown className="w-4 h-4 text-yellow-400" />
-                Parabéns, Campeão da Disciplina!
-              </p>
-              <p className="text-xs text-neutral-200 mt-1.5 leading-relaxed">
-                {inspectedStudent?.nome || 'Você'} está no pódio de frequência em <strong className="text-yellow-400">#{myFreqSharedRank}º lugar</strong>! 
-                Mantenha a chama do tatame sempre acesa com a sua constância. Oss! 🥋🔥
-              </p>
-            </div>
-          ) : null}
-
-          {/* Top 5 Frequência Cards */}
-          <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
-            <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
-              <Flame className="w-5.5 h-5.5 text-orange-500" />
-              <div>
-                <h3 className="text-base font-bold text-white uppercase tracking-wider">Top 5 - Destaques Gerais de Frequência da Academia</h3>
-                <p className="text-xs text-neutral-400 mt-0.5">Alunos mais presentes nos tatames da Arena</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-              {top5Freq.map((aluno, index) => (
-                <div
-                  key={aluno.id}
-                  className={`p-4 rounded-xl border text-center relative overflow-hidden group transition-all shadow-md ${
-                    aluno.id === inspectedStudent?.id
-                      ? 'bg-orange-500/10 border-orange-500/40'
-                      : 'bg-[#1a1a1a] border-neutral-800/80 hover:border-orange-500/30'
-                  }`}
-                >
-                  <div className="absolute top-2 left-2 w-5 h-5 rounded-full bg-orange-500/10 text-orange-400 flex items-center justify-center font-bold text-xs">
-                    #{index + 1}
-                  </div>
-                  <Flame className="w-8 h-8 text-orange-500 mx-auto mb-2 opacity-80 group-hover:scale-110 transition-transform" />
-                  <strong className="text-white text-xs block truncate mt-1">
-                    {aluno.nome} {aluno.id === inspectedStudent?.id && <span className="text-[10px] text-orange-400 block">(Você)</span>}
-                  </strong>
-                  <span className="text-[9px] text-neutral-400 font-bold uppercase block mt-1">{aluno.faixa}</span>
-                  <p className="text-orange-500 text-sm font-black mt-3">{aluno.checkins?.length || 0} treinos</p>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Tabela Completa de Frequência */}
-          <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
-            <h4 className="text-xs font-extrabold text-neutral-400 uppercase tracking-widest text-left mb-4">
-              🔥 Classificação Geral de Frequência (Todos os Atletas da Academia)
-            </h4>
-            <div className="space-y-2.5 max-w-xl mx-auto">
-              {sortedFreq.map((aluno, idx) => {
-                const sharedRank = getSharedRankFreq(idx, sortedFreq);
-                const isCurrent = aluno.id === inspectedStudent?.id;
-
-                return (
-                  <div
-                    key={aluno.id}
-                    className={`p-3.5 rounded-xl border flex justify-between items-center transition ${
-                      isCurrent ? 'border-orange-500/40 bg-orange-500/10' : 'border-neutral-850 bg-[#1a1a1a] hover:border-neutral-750'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-black ${
-                          sharedRank === 1
-                            ? 'bg-yellow-500 text-black'
-                            : sharedRank === 2
-                            ? 'bg-neutral-400 text-black'
-                            : sharedRank === 3
-                            ? 'bg-amber-700 text-white'
-                            : 'bg-neutral-800 text-neutral-400'
-                        }`}
-                      >
-                        #{sharedRank}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {sharedRank === 1 && (
-                          <div className="bg-yellow-500/10 p-1.5 rounded-lg border border-yellow-500/20" title="1º Colocado (Ouro)">
-                            <Trophy className="w-4 h-4 text-yellow-400 drop-shadow-[0_0_4px_rgba(250,204,21,0.5)] animate-pulse" />
-                          </div>
-                        )}
-                        {sharedRank === 2 && (
-                          <div className="bg-neutral-400/10 p-1.5 rounded-lg border border-neutral-400/20" title="2º Colocado (Prata)">
-                            <Trophy className="w-4 h-4 text-neutral-300" />
-                          </div>
-                        )}
-                        {sharedRank === 3 && (
-                          <div className="bg-amber-750/10 p-1.5 rounded-lg border border-amber-750/20" title="3º Colocado (Bronze)">
-                            <Trophy className="w-4 h-4 text-amber-600" />
-                          </div>
-                        )}
-                        <div>
-                          <strong className="text-white text-sm block">
-                            {aluno.nome} {isCurrent && <span className="text-[10px] text-orange-400 font-bold uppercase">(Você)</span>}
-                          </strong>
-                          <span className="text-[9px] text-neutral-400 font-bold uppercase block mt-0.5">{aluno.faixa}</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-extrabold text-orange-500 text-sm">{aluno.checkins?.length || 0} treinos</span>
-                      {isTeacherOrAdmin && !isAlunoDirectMode && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedAdminStudentId(aluno.id)}
-                          className={`px-2 py-1 rounded-lg text-[10px] font-black transition cursor-pointer border ${
-                            aluno.id === inspectedStudent?.id
-                              ? 'bg-orange-500 text-black border-orange-400'
-                              : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border-neutral-700'
-                          }`}
-                        >
-                          {aluno.id === inspectedStudent?.id ? 'Ativo' : 'Inspecionar'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           </div>
         </div>

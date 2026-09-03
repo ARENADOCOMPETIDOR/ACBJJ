@@ -10010,33 +10010,89 @@ router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
     let goalsData: any[] = [];
     let achievementsData: any[] = [];
     let checkinDates: string[] = [];
+    let checkinsPendentesCount = 0;
 
     if (isDatabaseUrlConfigured) {
       try {
-        const alunoRows = await db.select().from(schema.alunos).where(eq(schema.alunos.id, alunoIdStr)).limit(1);
+        const alunoRows = await db.select().from(schema.alunos).where(
+          or(
+            eq(schema.alunos.id, alunoIdStr),
+            eq(schema.alunos.userId, alunoIdStr)
+          )
+        ).limit(1);
+
+        const candidateIds = new Set<string>();
+        candidateIds.add(alunoIdStr);
+
         if (alunoRows.length > 0) {
-          const raw = (alunoRows[0].rawStudent as any) || {};
-          alunoData = { ...raw, id: alunoRows[0].id, nome: alunoRows[0].nome, faixa: alunoRows[0].faixa, graus: alunoRows[0].graus };
+          const row = alunoRows[0];
+          if (row.id) candidateIds.add(String(row.id));
+          if (row.userId) candidateIds.add(String(row.userId));
+          const raw = (row.rawStudent as any) || {};
+          if (raw.id) candidateIds.add(String(raw.id));
+          if (raw.userId) candidateIds.add(String(raw.userId));
+          if (raw.usuarioId) candidateIds.add(String(raw.usuarioId));
+          if (raw.uid) candidateIds.add(String(raw.uid));
+
+          alunoData = { ...raw, id: row.id, nome: row.nome, faixa: row.faixa, graus: row.graus };
+
+          if (Array.isArray(raw.checkins)) {
+            raw.checkins.forEach((cDate: any) => {
+              if (cDate && typeof cDate === 'string') checkinDates.push(cDate);
+            });
+          }
         }
 
-        const goalsRows = await db.select().from(schema.studentGoals).where(eq(schema.studentGoals.alunoId, alunoIdStr));
+        const idsList = Array.from(candidateIds).filter(Boolean);
+
+        const goalsRows = await db.select().from(schema.studentGoals).where(
+          inArray(schema.studentGoals.alunoId, idsList)
+        );
         goalsData = goalsRows.map((g) => (g.rawGoal as any) || g);
 
-        const achRows = await db.select().from(schema.studentAchievements).where(eq(schema.studentAchievements.alunoId, alunoIdStr));
+        const achRows = await db.select().from(schema.studentAchievements).where(
+          inArray(schema.studentAchievements.alunoId, idsList)
+        );
         achievementsData = achRows.map((a) => (a.rawAchievement as any) || a);
 
         const checkinRows = await db.select().from(schema.checkins).where(
           and(
-            eq(schema.checkins.alunoId, alunoIdStr),
-            eq(schema.checkins.status, 'confirmado')
+            or(
+              inArray(schema.checkins.alunoId, idsList),
+              inArray(schema.checkins.userId, idsList)
+            ),
+            or(
+              eq(schema.checkins.status, 'confirmado'),
+              eq(schema.checkins.status, 'CONFIRMADO'),
+              eq(schema.checkins.status, 'aprovado'),
+              eq(schema.checkins.status, 'APROVADO')
+            )
           )
         );
-        checkinDates = checkinRows
-          .map((c) => {
-            const raw = (c.rawCheckin as any) || {};
-            return c.dataHora || raw.data || raw.dataHora || '';
-          })
-          .filter((d): d is string => Boolean(d));
+
+        for (const c of checkinRows) {
+          const raw = (c.rawCheckin as any) || {};
+          const d = c.dataHora || raw.data || raw.dataHora || '';
+          if (d) {
+            checkinDates.push(d);
+          }
+        }
+
+        checkinDates = Array.from(new Set(checkinDates.filter(Boolean)));
+
+        const pendingRows = await db.select().from(schema.checkins).where(
+          and(
+            or(
+              inArray(schema.checkins.alunoId, idsList),
+              inArray(schema.checkins.userId, idsList)
+            ),
+            or(
+              eq(schema.checkins.status, 'pendente'),
+              eq(schema.checkins.status, 'PENDENTE')
+            )
+          )
+        );
+        checkinsPendentesCount = pendingRows.length;
       } catch (dbErr) {
         console.warn('[Gamification] Cloud SQL read notice:', dbErr);
       }
@@ -10049,6 +10105,7 @@ router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
       goals: goalsData,
       achievements: achievementsData,
       checkins: checkinDates,
+      checkinsPendentesCount,
     });
   } catch (err: any) {
     console.error('[Gamification] Error in /gamificacao/aluno/:id:', err);
