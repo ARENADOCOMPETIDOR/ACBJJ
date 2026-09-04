@@ -76,6 +76,16 @@ export const usuarioTurmas = pgTable('usuario_turmas', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+// 4c. TURMAS × PROFESSORES / INSTRUTORES (RELAÇÃO N:N)
+export const turmaProfessores = pgTable('turma_professores', {
+  id: serial('id').primaryKey(),
+  turmaId: text('turma_id').notNull(),
+  professorId: text('professor_id').notNull(),
+  cargo: text('cargo').default('professor'),
+  isPrincipal: boolean('is_principal').default(false),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
 // 5. AGENDA / TRAINING SCHEDULES
 export const trainingSchedules = pgTable('training_schedules', {
   id: text('id').primaryKey(),

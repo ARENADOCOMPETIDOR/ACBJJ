@@ -63,7 +63,7 @@ function isValidCPFChecksum(cpf: string): boolean {
   return digit2 === parseInt(clean.charAt(10), 10);
 }
 
-function checkCpfStatus(cpf?: string | null): { isCorrupted: boolean; reason?: string } {
+export function checkCpfStatus(cpf?: string | null): { isCorrupted: boolean; reason?: string } {
   if (!cpf) return { isCorrupted: false };
   const raw = String(cpf).trim();
   if (!raw) return { isCorrupted: false };
@@ -93,7 +93,7 @@ function checkCpfStatus(cpf?: string | null): { isCorrupted: boolean; reason?: s
   return { isCorrupted: false };
 }
 
-function checkNameStatus(name?: string | null): { isCorrupted: boolean; isSuspiciousTest: boolean; reason?: string } {
+export function checkNameStatus(name?: string | null): { isCorrupted: boolean; isSuspiciousTest: boolean; reason?: string } {
   if (!name || String(name).trim() === '') {
     return { isCorrupted: true, isSuspiciousTest: false, reason: 'Nome em branco ou nulo.' };
   }

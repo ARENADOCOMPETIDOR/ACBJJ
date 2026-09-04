@@ -35,3 +35,17 @@ O sistema utiliza uma tabela `checkins` compartilhada (`tipo_checkin = 'aluno' |
 - O rewrite de SPA em `vercel.json` DEVE manter a exclusão de arquivos com ponto `/((?!api/|assets/|.*\\..*).*)`.
 - NUNCA remover ou renomear `public/.well-known/`. Se o `package_name` ou fingerprints do APK mudarem no PWABuilder/Keystore, atualizar o arquivo `public/.well-known/assetlinks.json` no mesmo commit.
 
+## 7. SALVAMENTO COESO E CONFIRMAÇÃO DE EDICÕES (NUNCA ATUALIZAR ESTADO LOCAL ANTES DO BACKEND)
+- NUNCA atualizar o estado local (setUsuarios/setAlunos) como se uma edição tivesse sido salva antes de o backend confirmar (response.ok && success !== false).
+- SEMPRE exibir ao usuário o erro real retornado pelo backend.
+- Toda edição que altere turmaIds/turmas DEVE sincronizar a tabela usuario_turmas chamando syncUsuarioTurmasServer.
+
+## 8. MÚLTIPLOS PROFESSORES/INSTRUTORES POR TURMA (TABELA TURMA_PROFESSORES)
+- A lista completa de professores/instrutores de uma turma vive em `turma_professores` (N:N), sincronizada por `syncTurmaProfessoresServer`.
+- Os campos singulares `professor`/`professorId` em `turmas` representam apenas o responsável principal e NUNCA devem ser tratados como a lista completa.
+
+## 9. RECONCILIAÇÃO DE REGISTROS ÓRFÃOS/FANTASMAS EM VALIDAÇÃO DE CPF DUPLICADO
+- Antes de retornar DUPLICATE_CPF em `/users/save`, SEMPRE checar se o registro conflitante é um órfão/fantasma via `orphan-scan-service.ts` / `contaminated-students-service.ts` antes de bloquear o cadastro legítimo.
+- SEMPRE registrar em `auditLogs` todo bloqueio de CPF duplicado, com os IDs de ambos os registros envolvidos.
+
+

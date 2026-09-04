@@ -95,6 +95,16 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     );`,
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_usuario_turmas_unique ON usuario_turmas (usuario_id, turma_id);`,
 
+    `CREATE TABLE IF NOT EXISTS turma_professores (
+      id SERIAL PRIMARY KEY,
+      turma_id TEXT NOT NULL,
+      professor_id TEXT NOT NULL,
+      cargo TEXT DEFAULT 'professor',
+      is_principal BOOLEAN DEFAULT FALSE,
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_turma_professores_unique ON turma_professores (turma_id, professor_id);`,
+
     `CREATE TABLE IF NOT EXISTS training_schedules (
       id TEXT PRIMARY KEY,
       turma_id TEXT,

@@ -21,6 +21,7 @@ import { migrateDataToCloudSQL } from './migration.js';
 import { INITIAL_REWARDS } from './initial-data.js';
 import { validatePersonName, validateCPF } from './input-validation.js';
 import { runContaminatedStudentsScan } from './contaminated-students-service.js';
+import { checkNameStatus, checkCpfStatus } from './orphan-scan-service.js';
 
 const router = Router();
 
@@ -659,6 +660,54 @@ export async function syncUsuarioTurmasServer(
   }
 }
 
+// --- HELPER: SYNCHRONIZE TURMA_PROFESSORES (N:N RELAÇÃO TURMAS × PROFESSORES/INSTRUTORES) ---
+export async function syncTurmaProfessoresServer(
+  turmaId: string | number,
+  professoresInput?: any[]
+) {
+  if (!isDatabaseUrlConfigured) return;
+  const tid = String(turmaId).trim();
+  if (!tid) return;
+
+  try {
+    // Delete existing links for this turma
+    await db.delete(schema.turmaProfessores).where(
+      eq(schema.turmaProfessores.turmaId, tid)
+    ).catch((err) => console.warn('[syncTurmaProfessoresServer delete error]:', err));
+
+    if (Array.isArray(professoresInput) && professoresInput.length > 0) {
+      for (let i = 0; i < professoresInput.length; i++) {
+        const item = professoresInput[i];
+        if (!item) continue;
+        const profId = typeof item === 'object' && item !== null
+          ? String(item.id || item.professorId || item.userId || item.uid || '').trim()
+          : String(item).trim();
+        if (!profId) continue;
+
+        const cargo = typeof item === 'object' && item !== null && item.cargo
+          ? String(item.cargo).trim()
+          : 'professor';
+        const isPrincipal = typeof item === 'object' && item !== null && item.isPrincipal !== undefined
+          ? Boolean(item.isPrincipal)
+          : i === 0;
+
+        await db
+          .insert(schema.turmaProfessores)
+          .values({
+            turmaId: tid,
+            professorId: profId,
+            cargo,
+            isPrincipal,
+          })
+          .onConflictDoNothing()
+          .catch((err) => console.warn('[syncTurmaProfessoresServer insert error]:', err));
+      }
+    }
+  } catch (err) {
+    console.warn('[syncTurmaProfessoresServer] Error updating turma_professores:', err);
+  }
+}
+
 export const inMemoryRegisteredUsers: any[] = [];
 
 router.post('/register', async (req: Request, res: Response) => {
@@ -1186,10 +1235,19 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
 
     const userTurmaIds = Array.isArray(user.turmaIds)
       ? user.turmaIds.map((t: any) => String(t))
-      : (Array.isArray(existingRawUser.turmaIds) ? existingRawUser.turmaIds.map((t: any) => String(t)) : (user.turmaId ? [String(user.turmaId)] : (existingRawUser.turmaId ? [String(existingRawUser.turmaId)] : [])));
+      : (user.turmaId !== undefined
+          ? (user.turmaId ? [String(user.turmaId)] : [])
+          : (Array.isArray(existingRawUser.turmaIds)
+              ? existingRawUser.turmaIds.map((t: any) => String(t))
+              : (existingRawUser.turmaId ? [String(existingRawUser.turmaId)] : [])));
+
     const userTurmaNames = Array.isArray(user.turmas)
       ? user.turmas.map((t: any) => String(t))
-      : (Array.isArray(existingRawUser.turmas) ? existingRawUser.turmas.map((t: any) => String(t)) : (user.turma ? [String(user.turma)] : (existingRawUser.turma ? [String(existingRawUser.turma)] : [])));
+      : (user.turma !== undefined
+          ? (user.turma ? [String(user.turma)] : [])
+          : (Array.isArray(existingRawUser.turmas)
+              ? existingRawUser.turmas.map((t: any) => String(t))
+              : (existingRawUser.turma ? [String(existingRawUser.turma)] : [])));
 
     const updatedRawUser = typeof user === 'object' ? {
       ...existingRawUser,
@@ -1200,8 +1258,10 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       status: userStatus,
       turmaIds: userTurmaIds,
       turmas: userTurmaNames,
-      ...(userTurmaNames.length > 0 && !user.turma ? { turma: userTurmaNames.join(', ') } : {}),
-      ...(userTurmaIds.length > 0 && !user.turmaId ? { turmaId: userTurmaIds[0] } : {}),
+      turma: user.turma !== undefined ? user.turma : (userTurmaNames.length > 0 ? userTurmaNames.join(', ') : ''),
+      turmaId: user.turmaId !== undefined ? user.turmaId : (userTurmaIds.length > 0 ? userTurmaIds[0] : ''),
+      contatoEmergenciaNome: user.contatoEmergenciaNome !== undefined ? user.contatoEmergenciaNome : (existingRawUser.contatoEmergenciaNome || ''),
+      contatoEmergenciaTelefone: user.contatoEmergenciaTelefone !== undefined ? user.contatoEmergenciaTelefone : (existingRawUser.contatoEmergenciaTelefone || ''),
       ...(finalSenha ? { senha: finalSenha } : {}),
     } : user;
 
@@ -1341,6 +1401,62 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
           if (!isNaN(parsed) && parsed > 0) userDbIdsToExclude.add(parsed);
         }
 
+        // Target resolution: If existingUserRecord wasn't directly found in users, find by matching aluno record
+        if (!existingUserRecord) {
+          const alunoMatches = await db.select().from(schema.alunos).where(
+            or(
+              eq(schema.alunos.id, incomingId || ''),
+              eq(schema.alunos.userId, incomingId || ''),
+              ...(incomingUid ? [eq(schema.alunos.id, incomingUid), eq(schema.alunos.userId, incomingUid)] : []),
+              ...(user.alunoId ? [eq(schema.alunos.id, String(user.alunoId))] : [])
+            )
+          ).limit(1).catch(() => []);
+
+          if (alunoMatches.length > 0) {
+            const al = alunoMatches[0];
+            if (al.id) userUidsToExclude.add(String(al.id));
+            if (al.userId) userUidsToExclude.add(String(al.userId));
+            const parsedAlId = parseInt(al.id, 10);
+            if (!isNaN(parsedAlId)) userDbIdsToExclude.add(parsedAlId);
+
+            if (al.userId) {
+              const uMatches = await db.select().from(schema.users).where(
+                or(
+                  eq(schema.users.uid, al.userId),
+                  eq(schema.users.id, parseInt(al.userId, 10) || -1)
+                )
+              ).limit(1).catch(() => []);
+              if (uMatches.length > 0) {
+                existingUserRecord = uMatches[0];
+                if (existingUserRecord.id != null) userDbIdsToExclude.add(existingUserRecord.id);
+                if (existingUserRecord.uid) userUidsToExclude.add(String(existingUserRecord.uid));
+              }
+            }
+          }
+        }
+
+        // Collect any linked aluno records for this target user so their IDs are also excluded
+        const linkedAlunos = await db.select().from(schema.alunos).where(
+          or(
+            ...(targetUid ? [eq(schema.alunos.userId, targetUid), eq(schema.alunos.id, targetUid)] : []),
+            ...(incomingId ? [eq(schema.alunos.id, incomingId), eq(schema.alunos.userId, incomingId)] : []),
+            ...(incomingUid ? [eq(schema.alunos.userId, incomingUid), eq(schema.alunos.id, incomingUid)] : []),
+            ...(user.alunoId ? [eq(schema.alunos.id, String(user.alunoId))] : [])
+          )
+        ).catch(() => []);
+        linkedAlunos.forEach(al => {
+          if (al.id) {
+            userUidsToExclude.add(String(al.id));
+            const p = parseInt(al.id, 10);
+            if (!isNaN(p)) userDbIdsToExclude.add(p);
+          }
+          if (al.userId) {
+            userUidsToExclude.add(String(al.userId));
+            const p = parseInt(al.userId, 10);
+            if (!isNaN(p)) userDbIdsToExclude.add(p);
+          }
+        });
+
         const targetUserEmail = user.email || user.rawUser?.email || existingUserRecord?.email || (existingUserRecord?.rawUser as any)?.email;
         const targetCleanEmail = targetUserEmail ? String(targetUserEmail).trim().toLowerCase() : '';
 
@@ -1353,31 +1469,43 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
         );
 
         // Filter: Keep only candidate users that are ACTUALLY DIFFERENT from the target user
-        const duplicateUsers = candidateUsers.filter(uRecord => {
+        const duplicateUsers: any[] = [];
+        for (const uRecord of candidateUsers) {
           // 1. Same DB integer ID
-          if (uRecord.id != null && userDbIdsToExclude.has(uRecord.id)) return false;
-          if (targetDbId != null && uRecord.id === targetDbId) return false;
+          if (uRecord.id != null && userDbIdsToExclude.has(uRecord.id)) continue;
+          if (targetDbId != null && uRecord.id === targetDbId) continue;
 
           // 2. Same UID
-          if (uRecord.uid && userUidsToExclude.has(String(uRecord.uid))) return false;
+          if (uRecord.uid && userUidsToExclude.has(String(uRecord.uid))) continue;
 
           // 3. Same rawUser.id / rawId / usuarioId
           const rawId = (uRecord.rawUser as any)?.id || (uRecord.rawUser as any)?.rawId || (uRecord.rawUser as any)?.usuarioId;
           if (rawId != null) {
-            if (userUidsToExclude.has(String(rawId))) return false;
+            if (userUidsToExclude.has(String(rawId))) continue;
             const parsed = parseInt(String(rawId), 10);
-            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) continue;
           }
 
           // 4. Same email (if valid and not generic arena.com)
           const recordEmail = uRecord.email ? String(uRecord.email).trim().toLowerCase() : ((uRecord.rawUser as any)?.email ? String((uRecord.rawUser as any).email).trim().toLowerCase() : '');
           if (targetCleanEmail && recordEmail && targetCleanEmail === recordEmail && !targetCleanEmail.endsWith('@arena.com')) {
-            return false;
+            continue;
+          }
+
+          // 5. REGRA 9: Checar se é órfão/fantasma/excluído/teste
+          const nameStatus = checkNameStatus(uRecord.name || (uRecord.rawUser as any)?.nome);
+          if (nameStatus.isCorrupted || nameStatus.isSuspiciousTest) {
+            console.warn(`[CPF Check] Ignorando usuário candidato ${uRecord.id} por nome corrompido/teste:`, nameStatus.reason);
+            continue;
+          }
+          if (uRecord.status === 'excluido' || (uRecord.rawUser as any)?.deleted === true) {
+            console.warn(`[CPF Check] Ignorando usuário candidato ${uRecord.id} por estar excluído`);
+            continue;
           }
 
           // If none of the identifiers match, it is indeed a duplicate account from someone else
-          return true;
-        });
+          duplicateUsers.push(uRecord);
+        }
 
         // Query candidate alunos with this clean CPF in both alunos.cpf and alunos.rawStudent->>'cpf'
         const candidateAlunos = await db.select().from(schema.alunos).where(
@@ -1388,51 +1516,95 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
         );
 
         // Filter: Keep only candidate alunos that are ACTUALLY DIFFERENT from the target user's student record
-        const duplicateAlunos = candidateAlunos.filter(alRecord => {
+        const duplicateAlunos: any[] = [];
+        for (const alRecord of candidateAlunos) {
           // 1. Aluno's userId matches target user's id/uid
           if (alRecord.userId != null) {
             const alUserKey = String(alRecord.userId);
-            if (userUidsToExclude.has(alUserKey)) return false;
+            if (userUidsToExclude.has(alUserKey)) continue;
             const parsed = parseInt(alUserKey, 10);
-            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) continue;
           }
 
           // 2. Aluno's id matches target user's id/uid
           if (alRecord.id != null) {
             const alIdStr = String(alRecord.id);
-            if (userUidsToExclude.has(alIdStr)) return false;
+            if (userUidsToExclude.has(alIdStr)) continue;
             const parsed = parseInt(alIdStr, 10);
-            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) continue;
           }
 
           // 3. Aluno's rawStudent fields
           const rawStUserId = (alRecord.rawStudent as any)?.usuarioId || (alRecord.rawStudent as any)?.userId;
           if (rawStUserId != null) {
             const rawStUserKey = String(rawStUserId);
-            if (userUidsToExclude.has(rawStUserKey)) return false;
+            if (userUidsToExclude.has(rawStUserKey)) continue;
             const parsed = parseInt(rawStUserKey, 10);
-            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) continue;
           }
 
           const rawStId = (alRecord.rawStudent as any)?.id || (alRecord.rawStudent as any)?.rawId;
           if (rawStId != null) {
             const rawStIdKey = String(rawStId);
-            if (userUidsToExclude.has(rawStIdKey)) return false;
+            if (userUidsToExclude.has(rawStIdKey)) continue;
             const parsed = parseInt(rawStIdKey, 10);
-            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) return false;
+            if (!isNaN(parsed) && userDbIdsToExclude.has(parsed)) continue;
           }
 
           // 4. Same email (if valid and not generic)
           const recordEmail = alRecord.email ? String(alRecord.email).trim().toLowerCase() : ((alRecord.rawStudent as any)?.email ? String((alRecord.rawStudent as any).email).trim().toLowerCase() : '');
           if (targetCleanEmail && recordEmail && targetCleanEmail === recordEmail && !targetCleanEmail.endsWith('@arena.com')) {
-            return false;
+            continue;
           }
 
-          return true;
-        });
+          // 5. REGRA 9: Checar se é aluno órfão sem parent user válido
+          if (!alRecord.userId || String(alRecord.userId).trim() === '') {
+            console.warn(`[CPF Check] Ignorando aluno órfão ${alRecord.id} sem userId`);
+            continue;
+          }
+          const parentUser = await db.select().from(schema.users).where(
+            or(
+              eq(schema.users.uid, String(alRecord.userId)),
+              eq(schema.users.id, parseInt(String(alRecord.userId), 10) || -1)
+            )
+          ).limit(1).catch(() => []);
+          if (parentUser.length === 0) {
+            console.warn(`[CPF Check] Ignorando aluno órfão ${alRecord.id} cujo parent user ${alRecord.userId} não existe`);
+            continue;
+          }
+          const nameStatus = checkNameStatus(alRecord.nome || (alRecord.rawStudent as any)?.nome);
+          if (nameStatus.isCorrupted || nameStatus.isSuspiciousTest) {
+            console.warn(`[CPF Check] Ignorando aluno candidato ${alRecord.id} por nome corrompido/teste:`, nameStatus.reason);
+            continue;
+          }
+          if (alRecord.status === 'excluido' || ((alRecord.rawStudent as any)?.ativo === false && ((alRecord.rawStudent as any)?.presencas || 0) === 0)) {
+            console.warn(`[CPF Check] Ignorando aluno fantasma inativo ${alRecord.id}`);
+            continue;
+          }
+
+          duplicateAlunos.push(alRecord);
+        }
 
         if (duplicateUsers.length > 0 || duplicateAlunos.length > 0) {
           const matchedName = duplicateUsers[0]?.name || duplicateAlunos[0]?.nome || 'outro usuário';
+
+          // REGRA 9: SEMPRE registrar em auditLogs todo bloqueio de CPF duplicado
+          await db.insert(schema.auditLogs).values({
+            id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+            userId: targetUid || null,
+            acao: 'DUPLICATE_CPF_BLOCKED',
+            detalhe: `Bloqueio de CPF duplicado (${cleanCpf}). Alvo: ID ${targetDbId || incomingId || 'novo'}, UID ${targetUid || 'novo'}. Conflito com Users [${duplicateUsers.map(u => u.id).join(', ')}], Alunos [${duplicateAlunos.map(a => a.id).join(', ')}]`,
+            rawLog: {
+              action: 'DUPLICATE_CPF_BLOCKED',
+              cpf: cleanCpf,
+              targetId: targetDbId || incomingId,
+              targetUid,
+              conflictingUsers: duplicateUsers.map(u => ({ id: u.id, uid: u.uid, name: u.name, email: u.email })),
+              conflictingAlunos: duplicateAlunos.map(a => ({ id: a.id, userId: a.userId, nome: a.nome, email: a.email })),
+            } as any,
+            createdAt: new Date(),
+          }).catch((err) => console.warn('[AuditLog Duplicate CPF Error]:', err));
+
           return res.status(409).json({
             success: false,
             error: `Não foi possível salvar/aprovar: o CPF ${cleanCpf} já pertence a outro usuário (${matchedName}).`,
@@ -1601,9 +1773,9 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
                 dataInicioTreino: user.dataInicioTreino || prevRawStudent.dataInicioTreino || user.dataCadastro || prevRawStudent.dataCadastro || todayIso,
                 dataCadastro: user.dataCadastro || prevRawStudent.dataCadastro || todayIso,
                 professorResponsavelId: user.professorResponsavelId !== undefined ? user.professorResponsavelId : prevRawStudent.professorResponsavelId,
-                professorResponsavelNome: user.professorResponsavelNome || prevRawStudent.professorResponsavelNome || '',
-                contatoEmergenciaNome: user.contatoEmergenciaNome || prevRawStudent.contatoEmergenciaNome || '',
-                contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || prevRawStudent.contatoEmergenciaTelefone || '',
+                professorResponsavelNome: user.professorResponsavelNome !== undefined ? user.professorResponsavelNome : (prevRawStudent.professorResponsavelNome || ''),
+                contatoEmergenciaNome: user.contatoEmergenciaNome !== undefined ? user.contatoEmergenciaNome : (prevRawStudent.contatoEmergenciaNome || ''),
+                contatoEmergenciaTelefone: user.contatoEmergenciaTelefone !== undefined ? user.contatoEmergenciaTelefone : (prevRawStudent.contatoEmergenciaTelefone || ''),
                 ativo: user.aprovado === true || user.status === 'ativo' || prevRawStudent.ativo === true,
                 status: (user.aprovado === true || user.status === 'ativo') ? 'ativo' : 'pendente',
                 tipo: 'aluno',
@@ -2729,9 +2901,9 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
               turmas: studentTurmaNames,
               dataInicioTreino: a.dataInicioTreino || currentRawUser.dataInicioTreino,
               professorResponsavelId: a.professorResponsavelId !== undefined ? a.professorResponsavelId : currentRawUser.professorResponsavelId,
-              professorResponsavelNome: a.professorResponsavelNome || currentRawUser.professorResponsavelNome,
-              contatoEmergenciaNome: a.contatoEmergenciaNome || currentRawUser.contatoEmergenciaNome,
-              contatoEmergenciaTelefone: a.contatoEmergenciaTelefone || currentRawUser.contatoEmergenciaTelefone,
+              professorResponsavelNome: a.professorResponsavelNome !== undefined ? a.professorResponsavelNome : (currentRawUser.professorResponsavelNome || ''),
+              contatoEmergenciaNome: a.contatoEmergenciaNome !== undefined ? a.contatoEmergenciaNome : (currentRawUser.contatoEmergenciaNome || ''),
+              contatoEmergenciaTelefone: a.contatoEmergenciaTelefone !== undefined ? a.contatoEmergenciaTelefone : (currentRawUser.contatoEmergenciaTelefone || ''),
               tipo: a.tipo || 'aluno',
               aprovado: studentStatus === 'ativo' ? true : currentRawUser.aprovado,
               status: studentStatus,
@@ -9004,7 +9176,16 @@ router.get('/turmas', async (req: Request, res: Response) => {
   try {
     if (isDatabaseUrlConfigured) {
       const records = await db.select().from(schema.turmas);
-      const list = records.map(r => (r.rawTurma as any) || r);
+      const allTurmaProfs = await db.select().from(schema.turmaProfessores).catch(() => []);
+      const list = records.map(r => {
+        const item = (r.rawTurma as any) || r;
+        const matchingProfs = allTurmaProfs.filter(tp => String(tp.turmaId) === String(r.id));
+        return {
+          ...item,
+          professores: matchingProfs,
+          professoresIds: matchingProfs.map(tp => String(tp.professorId)),
+        };
+      });
       return res.json({ success: true, turmas: list });
     }
     res.json({ success: true, turmas: [] });
@@ -9105,10 +9286,51 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
             rawTurma: fullObj,
           }
         });
+
+      // REGRA 8: Sincronizar turma_professores (N:N)
+      const incomingProfs = fullObj.professores || fullObj.professoresIds || fullObj.professorIds;
+      if (Array.isArray(incomingProfs) && incomingProfs.length > 0) {
+        await syncTurmaProfessoresServer(idStr, incomingProfs);
+      } else if (fullObj.professorId || fullObj.instrutorId) {
+        const defaultList: any[] = [];
+        if (fullObj.professorId) defaultList.push({ id: fullObj.professorId, cargo: 'professor', isPrincipal: true });
+        if (fullObj.instrutorId) defaultList.push({ id: fullObj.instrutorId, cargo: 'instrutor', isPrincipal: false });
+        await syncTurmaProfessoresServer(idStr, defaultList);
+      }
     }
     res.json({ success: true, turma: fullObj });
   } catch (error) {
     res.status(500).json({ error: 'Failed to save turma', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/turma-professores', async (req: Request, res: Response) => {
+  try {
+    if (isDatabaseUrlConfigured) {
+      const turmaId = req.query.turmaId as string;
+      if (turmaId) {
+        const records = await db.select().from(schema.turmaProfessores).where(eq(schema.turmaProfessores.turmaId, String(turmaId)));
+        return res.json({ success: true, turmaProfessores: records });
+      }
+      const records = await db.select().from(schema.turmaProfessores);
+      return res.json({ success: true, turmaProfessores: records });
+    }
+    res.json({ success: true, turmaProfessores: [] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch turma professores', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/turma-professores/sync', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { turmaId, professores } = req.body || {};
+    if (!turmaId) {
+      return res.status(400).json({ error: 'turmaId is required' });
+    }
+    await syncTurmaProfessoresServer(turmaId, professores);
+    res.json({ success: true, message: 'Turma professores sincronizados com sucesso' });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to sync turma professores', details: error instanceof Error ? error.message : String(error) });
   }
 });
 
@@ -9142,6 +9364,7 @@ const handleDeleteTurma = async (req: AuthRequest, res: Response) => {
       await db.delete(schema.turmas).where(eq(schema.turmas.id, idStr));
       await db.delete(schema.trainingSchedules).where(eq(schema.trainingSchedules.id, idStr));
       await db.delete(schema.usuarioTurmas).where(eq(schema.usuarioTurmas.turmaId, idStr)).catch(() => {});
+      await db.delete(schema.turmaProfessores).where(eq(schema.turmaProfessores.turmaId, idStr)).catch(() => {});
     }
     res.json({ success: true, id: idStr });
   } catch (error) {

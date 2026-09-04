@@ -3529,7 +3529,7 @@ export default function App() {
     }
   };
 
-  const handleUpdateAluno = (id: number, updatedFields: Partial<Student> & { tipo?: UserRole }) => {
+  const handleUpdateAluno = async (id: number, updatedFields: Partial<Student> & { tipo?: UserRole }): Promise<boolean> => {
     // Standardize name to upper case if present
     const cleanedFields = { ...updatedFields };
     if (cleanedFields.nome) {
@@ -3540,14 +3540,10 @@ export default function App() {
     }
 
     const targetStudent = alunos.find((a) => Number(a.id) === Number(id));
-    if (!targetStudent) return;
-
-    const updatedStudentData = { ...targetStudent, ...cleanedFields };
-    fetch('/api/cloudsql/students/save', {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(updatedStudentData),
-    }).catch((err) => console.warn('Cloud SQL student update save notice:', err));
+    if (!targetStudent) {
+      alert('Erro: Aluno não localizado no sistema.');
+      return false;
+    }
 
     const studentUsuarioId = targetStudent.usuarioId && Number(targetStudent.usuarioId) !== MASTER_ADMIN_USER_ID ? targetStudent.usuarioId : null;
     const oldCpfClean = targetStudent.cpf ? targetStudent.cpf.replace(/\D/g, '') : '';
@@ -3555,7 +3551,7 @@ export default function App() {
     const oldEmailClean = targetStudent.email ? targetStudent.email.trim().toLowerCase() : '';
     const newEmailClean = cleanedFields.email ? cleanedFields.email.trim().toLowerCase() : oldEmailClean;
 
-    // Find if a user already exists for this student using strict canonical matching (NEVER match Master Admin or use student ID/name)
+    // Find if a user already exists for this student using strict canonical matching
     const existingUser = usuarios.find((u) => {
       if (isProtectedMasterAdminUser(u) || u.id === MASTER_ADMIN_USER_ID || u.uid === MASTER_ADMIN_UID || u.tipo === 'admin') {
         return false;
@@ -3576,21 +3572,45 @@ export default function App() {
     // Resolve turma for aluno or clear for staff
     let resolvedTurmaNome = '';
     let resolvedTurmaId = '';
+    let resolvedTurmas: string[] = [];
+    let resolvedTurmaIds: string[] = [];
     let resolvedProfId = cleanedFields.professorResponsavelId || targetStudent.professorResponsavelId;
     let resolvedProfNome = cleanedFields.professorResponsavelNome || targetStudent.professorResponsavelNome;
 
     if (isAluno) {
-      const selectedTurmaId = (cleanedFields as any).turmaId || (cleanedFields as any).turma || targetStudent.turmaId || targetStudent.turma || '';
-      if (selectedTurmaId) {
-        const foundClass = turmas.find((t) => String(t.id) === String(selectedTurmaId) || t.nome.toLowerCase() === String(selectedTurmaId).toLowerCase());
-        if (foundClass) {
-          resolvedTurmaId = String(foundClass.id);
-          resolvedTurmaNome = foundClass.nome;
-          if (foundClass.professorNome) resolvedProfNome = foundClass.professorNome;
-          if (foundClass.professorId) resolvedProfId = foundClass.professorId;
-        } else {
-          resolvedTurmaId = String(selectedTurmaId);
-          resolvedTurmaNome = String(selectedTurmaId);
+      if (Array.isArray((cleanedFields as any).turmaIds) && (cleanedFields as any).turmaIds.length > 0) {
+        resolvedTurmaIds = (cleanedFields as any).turmaIds.map(String);
+        resolvedTurmas = resolvedTurmaIds.map((tid: string) => {
+          const found = turmas.find(t => String(t.id) === String(tid));
+          return found ? found.nome : tid;
+        });
+        resolvedTurmaId = resolvedTurmaIds[0] || '';
+        resolvedTurmaNome = resolvedTurmas[0] || '';
+      } else if (Array.isArray((cleanedFields as any).turmas) && (cleanedFields as any).turmas.length > 0) {
+        resolvedTurmas = (cleanedFields as any).turmas;
+        resolvedTurmaIds = resolvedTurmas.map((tName: string) => {
+          const found = turmas.find(t => t.nome === tName || String(t.id) === String(tName));
+          return found ? String(found.id) : tName;
+        });
+        resolvedTurmaId = resolvedTurmaIds[0] || '';
+        resolvedTurmaNome = resolvedTurmas[0] || '';
+      } else {
+        const selectedTurmaId = (cleanedFields as any).turmaId || (cleanedFields as any).turma || targetStudent.turmaId || targetStudent.turma || '';
+        if (selectedTurmaId) {
+          const foundClass = turmas.find((t) => String(t.id) === String(selectedTurmaId) || t.nome.toLowerCase() === String(selectedTurmaId).toLowerCase());
+          if (foundClass) {
+            resolvedTurmaId = String(foundClass.id);
+            resolvedTurmaNome = foundClass.nome;
+            resolvedTurmas = [foundClass.nome];
+            resolvedTurmaIds = [String(foundClass.id)];
+            if (foundClass.professorNome) resolvedProfNome = foundClass.professorNome;
+            if (foundClass.professorId) resolvedProfId = foundClass.professorId;
+          } else {
+            resolvedTurmaId = String(selectedTurmaId);
+            resolvedTurmaNome = String(selectedTurmaId);
+            resolvedTurmas = [String(selectedTurmaId)];
+            resolvedTurmaIds = [String(selectedTurmaId)];
+          }
         }
       }
     } else if (isInstrutor) {
@@ -3605,185 +3625,155 @@ export default function App() {
 
     const finalDataInicio = (cleanedFields as any).dataInicioTreino || targetStudent.dataInicioTreino || targetStudent.dataCadastro || getSaoPauloDateInfo().dateStr;
 
-    setAlunos((prev) => {
-      const next = prev.map((aluno) => {
-        if (Number(aluno.id) === Number(id)) {
-          const updated: Student = {
-            ...aluno,
-            ...cleanedFields,
-            tipo: newTipo,
-            turma: resolvedTurmaNome,
-            turmaId: resolvedTurmaId,
-            dataInicioTreino: finalDataInicio,
-            professorResponsavelId: resolvedProfId,
-            professorResponsavelNome: resolvedProfNome,
-            usuarioId: matchedUserId || (aluno.usuarioId && Number(aluno.usuarioId) !== MASTER_ADMIN_USER_ID ? aluno.usuarioId : null),
-            ativo: cleanedFields.ativo !== undefined ? cleanedFields.ativo : (aluno.ativo ?? true),
-          };
-          return updated;
-        }
-        return aluno;
-      });
-      persistLightweightAlunosCache(next);
-      return next;
-    });
+    const updatedStudentData: Student = {
+      ...targetStudent,
+      ...cleanedFields,
+      tipo: newTipo,
+      turma: resolvedTurmaNome,
+      turmaId: resolvedTurmaId,
+      turmas: resolvedTurmas,
+      turmaIds: resolvedTurmaIds,
+      dataInicioTreino: finalDataInicio,
+      professorResponsavelId: resolvedProfId,
+      professorResponsavelNome: resolvedProfNome,
+      usuarioId: matchedUserId || (targetStudent.usuarioId && Number(targetStudent.usuarioId) !== MASTER_ADMIN_USER_ID ? targetStudent.usuarioId : null),
+      ativo: cleanedFields.ativo !== undefined ? cleanedFields.ativo : (targetStudent.ativo ?? true),
+    };
 
-    if (existingUser && !isProtectedMasterAdminUser(existingUser) && existingUser.id !== MASTER_ADMIN_USER_ID) {
-      setUsuarios((currentUsers) => {
-        const next = currentUsers.map((u) => {
-          if (Number(u.id) === Number(existingUser.id)) {
-            const updatedUser: User = {
-              ...u,
-              nome: cleanedFields.nome !== undefined ? cleanedFields.nome : u.nome,
-              email: cleanedFields.email !== undefined ? cleanedFields.email : u.email,
-              cpf: cleanedFields.cpf !== undefined ? cleanedFields.cpf : u.cpf,
-              isCpfProvisorio: cleanedFields.isCpfProvisorio !== undefined ? cleanedFields.isCpfProvisorio : u.isCpfProvisorio,
-              cpfProvisorioSubstituidoEm: cleanedFields.cpfProvisorioSubstituidoEm !== undefined ? cleanedFields.cpfProvisorioSubstituidoEm : u.cpfProvisorioSubstituidoEm,
-              cpfProvisorioSubstituidoPor: cleanedFields.cpfProvisorioSubstituidoPor !== undefined ? cleanedFields.cpfProvisorioSubstituidoPor : u.cpfProvisorioSubstituidoPor,
-              cpfProvisorioAnterior: cleanedFields.cpfProvisorioAnterior !== undefined ? cleanedFields.cpfProvisorioAnterior : u.cpfProvisorioAnterior,
-              dataNascimento: cleanedFields.dataNascimento !== undefined ? cleanedFields.dataNascimento : u.dataNascimento,
-              whatsapp: cleanedFields.whatsapp !== undefined ? cleanedFields.whatsapp : u.whatsapp,
-              faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : u.faixa,
-              tipo: newTipo,
-              turma: resolvedTurmaNome,
-              turmaId: resolvedTurmaId,
-              contatoEmergenciaNome: cleanedFields.contatoEmergenciaNome !== undefined ? cleanedFields.contatoEmergenciaNome : u.contatoEmergenciaNome,
-              contatoEmergenciaTelefone: cleanedFields.contatoEmergenciaTelefone !== undefined ? cleanedFields.contatoEmergenciaTelefone : u.contatoEmergenciaTelefone,
-              professorResponsavelId: resolvedProfId,
-              professorResponsavelNome: resolvedProfNome,
-              aprovado: true,
-              status: 'ativo' as const,
-            };
-
-            if (
-              usuarioLogado &&
-              (Number(usuarioLogado.id) === Number(u.id) ||
-                (usuarioLogado.cpf && u.cpf && usuarioLogado.cpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, '')))
-            ) {
-              setUsuarioLogado(updatedUser);
-              persistSessionUser(updatedUser);
-            }
-
-            fetch('/api/cloudsql/users/save', {
-              method: 'POST',
-              headers: getAuthHeaders(),
-              body: JSON.stringify(updatedUser),
-            }).catch((err) => console.warn('Cloud SQL user update save notice:', err));
-
-            return updatedUser;
-          }
-          return u;
-        });
-        persistLightweightUsersCache(next);
-        return next;
-      });
-    } else {
-      let candidateId = Math.max(...usuarios.map((u) => u.id), 1000) + 1;
-      if (candidateId === MASTER_ADMIN_USER_ID) candidateId = MASTER_ADMIN_USER_ID + 1;
-      const newUserId = candidateId;
-      const newUser: User = {
-        id: newUserId,
-        senha: '1234567',
-        nome: cleanedFields.nome || targetStudent.nome,
-        email: cleanedFields.email || targetStudent.email || `aluno${id}@arena.com`,
-        cpf: cleanedFields.cpf || targetStudent.cpf || '',
-        dataNascimento: cleanedFields.dataNascimento || targetStudent.dataNascimento || '',
-        whatsapp: cleanedFields.whatsapp || targetStudent.whatsapp || '',
-        fotoPerfil: targetStudent.fotoPerfil || '',
-        endereco: '',
-        tipoSangue: '',
-        alergico: '',
-        faixa: cleanedFields.faixa || targetStudent.faixa || 'Faixa Branca',
-        tipo: newTipo,
-        turma: resolvedTurmaNome,
-        turmaId: resolvedTurmaId,
-        aprovado: true,
-        status: 'ativo',
-        contatoEmergenciaNome: cleanedFields.contatoEmergenciaNome || targetStudent.contatoEmergenciaNome || '',
-        contatoEmergenciaTelefone: cleanedFields.contatoEmergenciaTelefone || targetStudent.contatoEmergenciaTelefone || '',
-        professorResponsavelId: resolvedProfId,
-        professorResponsavelNome: resolvedProfNome,
-      };
-
-      setAlunos((prev) => {
-        const nextAlunos = prev.map((a) => (Number(a.id) === Number(id) ? { ...a, usuarioId: newUserId } : a));
-        persistLightweightAlunosCache(nextAlunos);
-        return nextAlunos;
-      });
-
-      setUsuarios((prev) => {
-        const nextUsers = [...prev, newUser];
-        persistLightweightUsersCache(nextUsers);
-        return nextUsers;
-      });
-
-      fetch('/api/cloudsql/users/save', {
+    try {
+      // REGRA 7: AWAIT backend confirmation before updating local state
+      const response = await fetch('/api/cloudsql/students/save', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify(newUser),
-      }).catch((err) => console.warn('Cloud SQL user save notice:', err));
-    }
-
-    // Also update professores array if matching or if type changed
-    setProfessores((prev) => {
-      let next = prev.map((p) => {
-        const matches =
-          (matchedUserId && Number(p.id) === Number(matchedUserId)) ||
-          Number(p.id) === Number(id);
-
-        if (matches) {
-          return {
-            ...p,
-            nome: cleanedFields.nome !== undefined ? cleanedFields.nome : p.nome,
-            email: cleanedFields.email !== undefined ? cleanedFields.email : p.email,
-            tipo: newTipo,
-            faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : p.faixa,
-          };
-        }
-        return p;
+        body: JSON.stringify(updatedStudentData),
       });
 
-      if (newTipo === 'professor' || newTipo === 'instrutor') {
-        const exists = next.some((p) => (matchedUserId && Number(p.id) === Number(matchedUserId)) || Number(p.id) === Number(id));
-        if (!exists) {
-          next.push({
-            id: matchedUserId || id,
-            nome: cleanedFields.nome || targetStudent.nome,
-            email: cleanedFields.email || targetStudent.email || '',
-            tipo: newTipo,
-            aprovado: true,
-          });
-        }
-      } else if (newTipo === 'aluno' || newTipo === 'admin') {
-        // Remove from professores if migrated away from teacher/instructor
-        next = next.filter((p) => Number(p.id) !== Number(id) && (matchedUserId ? Number(p.id) !== Number(matchedUserId) : true));
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        const errorMsg = data.error || data.details || 'Falha ao salvar ficha no servidor.';
+        alert(`Erro ao salvar cadastro do aluno: ${errorMsg}`);
+        return false;
       }
 
-      persistLightweightProfessoresCache(next);
-      return next;
-    });
+      // Also save corresponding user
+      if (existingUser && !isProtectedMasterAdminUser(existingUser) && existingUser.id !== MASTER_ADMIN_USER_ID) {
+        const updatedUser: User = {
+          ...existingUser,
+          nome: cleanedFields.nome !== undefined ? cleanedFields.nome : existingUser.nome,
+          email: cleanedFields.email !== undefined ? cleanedFields.email : existingUser.email,
+          cpf: cleanedFields.cpf !== undefined ? cleanedFields.cpf : existingUser.cpf,
+          isCpfProvisorio: cleanedFields.isCpfProvisorio !== undefined ? cleanedFields.isCpfProvisorio : existingUser.isCpfProvisorio,
+          cpfProvisorioSubstituidoEm: cleanedFields.cpfProvisorioSubstituidoEm !== undefined ? cleanedFields.cpfProvisorioSubstituidoEm : existingUser.cpfProvisorioSubstituidoEm,
+          cpfProvisorioSubstituidoPor: cleanedFields.cpfProvisorioSubstituidoPor !== undefined ? cleanedFields.cpfProvisorioSubstituidoPor : existingUser.cpfProvisorioSubstituidoPor,
+          cpfProvisorioAnterior: cleanedFields.cpfProvisorioAnterior !== undefined ? cleanedFields.cpfProvisorioAnterior : existingUser.cpfProvisorioAnterior,
+          dataNascimento: cleanedFields.dataNascimento !== undefined ? cleanedFields.dataNascimento : existingUser.dataNascimento,
+          whatsapp: cleanedFields.whatsapp !== undefined ? cleanedFields.whatsapp : existingUser.whatsapp,
+          faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : existingUser.faixa,
+          tipo: newTipo,
+          turma: resolvedTurmaNome,
+          turmaId: resolvedTurmaId,
+          turmas: resolvedTurmas,
+          turmaIds: resolvedTurmaIds,
+          contatoEmergenciaNome: cleanedFields.contatoEmergenciaNome !== undefined ? cleanedFields.contatoEmergenciaNome : existingUser.contatoEmergenciaNome,
+          contatoEmergenciaTelefone: cleanedFields.contatoEmergenciaTelefone !== undefined ? cleanedFields.contatoEmergenciaTelefone : existingUser.contatoEmergenciaTelefone,
+          professorResponsavelId: resolvedProfId,
+          professorResponsavelNome: resolvedProfNome,
+          aprovado: true,
+          status: 'ativo' as const,
+        };
 
-    // Audit log if profile changed
-    if (targetStudent.tipo && targetStudent.tipo !== newTipo) {
-      const newLog: AuditLog = {
-        id: `log_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-        timestamp: new Date().toISOString(),
-        usuarioId: usuarioLogado?.id || 349,
-        usuarioNome: usuarioLogado?.nome || 'Administrador',
-        usuarioEmail: usuarioLogado?.email || 'admin@admin.com',
-        acao: 'MIGRACAO_PERFIL',
-        modulo: 'Competidores',
-        descricao: `Perfil de ${targetStudent.nome} migrado de ${targetStudent.tipo} para ${newTipo}.`,
-        dadosAnteriores: { tipo: targetStudent.tipo, turma: targetStudent.turma },
-        dadosNovos: { tipo: newTipo, turma: resolvedTurmaNome, dataInicioTreino: finalDataInicio },
-      };
-      setAuditLogs((prev) => [newLog, ...prev]);
+        await fetch('/api/cloudsql/users/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(updatedUser),
+        }).catch((err) => console.warn('Cloud SQL user update save notice:', err));
+
+        setUsuarios((currentUsers) => {
+          const next = currentUsers.map((u) => (Number(u.id) === Number(existingUser.id) ? updatedUser : u));
+          if (
+            usuarioLogado &&
+            (Number(usuarioLogado.id) === Number(existingUser.id) ||
+              (usuarioLogado.cpf && existingUser.cpf && usuarioLogado.cpf.replace(/\D/g, '') === existingUser.cpf.replace(/\D/g, '')))
+          ) {
+            setUsuarioLogado(updatedUser);
+            persistSessionUser(updatedUser);
+          }
+          persistLightweightUsersCache(next);
+          return next;
+        });
+      }
+
+      setAlunos((prev) => {
+        const next = prev.map((aluno) => (Number(aluno.id) === Number(id) ? updatedStudentData : aluno));
+        persistLightweightAlunosCache(next);
+        return next;
+      });
+
+      // Update Professores list if necessary
+      setProfessores((prev) => {
+        let next = prev.map((p) => {
+          const matches =
+            (matchedUserId && Number(p.id) === Number(matchedUserId)) ||
+            Number(p.id) === Number(id);
+
+          if (matches) {
+            return {
+              ...p,
+              nome: cleanedFields.nome !== undefined ? cleanedFields.nome : p.nome,
+              email: cleanedFields.email !== undefined ? cleanedFields.email : p.email,
+              tipo: newTipo,
+              faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : p.faixa,
+            };
+          }
+          return p;
+        });
+
+        if (newTipo === 'professor' || newTipo === 'instrutor') {
+          const exists = next.some((p) => (matchedUserId && Number(p.id) === Number(matchedUserId)) || Number(p.id) === Number(id));
+          if (!exists) {
+            next.push({
+              id: matchedUserId || id,
+              nome: cleanedFields.nome || targetStudent.nome,
+              email: cleanedFields.email || targetStudent.email || '',
+              tipo: newTipo,
+              aprovado: true,
+            });
+          }
+        } else if (newTipo === 'aluno' || newTipo === 'admin') {
+          next = next.filter((p) => Number(p.id) !== Number(id) && (matchedUserId ? Number(p.id) !== Number(matchedUserId) : true));
+        }
+
+        persistLightweightProfessoresCache(next);
+        return next;
+      });
+
+      // Audit log if profile changed
+      if (targetStudent.tipo && targetStudent.tipo !== newTipo) {
+        const newLog: AuditLog = {
+          id: `log_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+          timestamp: new Date().toISOString(),
+          usuarioId: usuarioLogado?.id || 349,
+          usuarioNome: usuarioLogado?.nome || 'Administrador',
+          usuarioEmail: usuarioLogado?.email || 'admin@admin.com',
+          acao: 'MIGRACAO_PERFIL',
+          modulo: 'Competidores',
+          descricao: `Perfil de ${targetStudent.nome} migrado de ${targetStudent.tipo} para ${newTipo}.`,
+          dadosAnteriores: { tipo: targetStudent.tipo, turma: targetStudent.turma },
+          dadosNovos: { tipo: newTipo, turma: resolvedTurmaNome, dataInicioTreino: finalDataInicio },
+        };
+        setAuditLogs((prev) => [newLog, ...prev]);
+      }
+
+      alert('Ficha atualizada com sucesso!');
+      return true;
+    } catch (err) {
+      console.error('Erro de conexão ao salvar aluno:', err);
+      alert('Erro de conexão ao salvar cadastro no servidor.');
+      return false;
     }
-
-    alert('Ficha atualizada com sucesso!');
   };
 
-  const handleUpdateUsuario = (id: number, updatedFields: Partial<User>) => {
+  const handleUpdateUsuario = async (id: number, updatedFields: Partial<User>): Promise<boolean> => {
     const cleanedFields = { ...updatedFields };
     if (cleanedFields.nome) {
       cleanedFields.nome = cleanedFields.nome.trim().toUpperCase();
@@ -3793,7 +3783,10 @@ export default function App() {
     }
 
     const targetUser = usuarios.find((u) => Number(u.id) === Number(id));
-    if (!targetUser) return;
+    if (!targetUser) {
+      alert('Erro: Usuário não localizado no sistema.');
+      return false;
+    }
 
     const oldTipo = targetUser.tipo || 'aluno';
     const newTipo = cleanedFields.tipo || oldTipo;
@@ -3803,31 +3796,59 @@ export default function App() {
     // Resolve turma for aluno or clear for staff
     let resolvedTurmaNome = '';
     let resolvedTurmaId = '';
+    let resolvedTurmas: string[] = [];
+    let resolvedTurmaIds: string[] = [];
     let resolvedProfId = cleanedFields.professorResponsavelId !== undefined ? cleanedFields.professorResponsavelId : targetUser.professorResponsavelId;
     let resolvedProfNome = cleanedFields.professorResponsavelNome !== undefined ? cleanedFields.professorResponsavelNome : targetUser.professorResponsavelNome;
 
     if (isAluno) {
-      const selectedTurmaId = (cleanedFields as any).turmaId || (cleanedFields as any).turma || targetUser.turmaId || targetUser.turma || '';
-      if (selectedTurmaId) {
-        const foundClass = turmas.find((t) => String(t.id) === String(selectedTurmaId) || t.nome.toLowerCase() === String(selectedTurmaId).toLowerCase());
-        if (foundClass) {
-          resolvedTurmaId = String(foundClass.id);
-          resolvedTurmaNome = foundClass.nome;
-          if (foundClass.professorNome) resolvedProfNome = foundClass.professorNome;
-          if (foundClass.professorId) resolvedProfId = foundClass.professorId;
-        } else {
-          resolvedTurmaId = String(selectedTurmaId);
-          resolvedTurmaNome = String(selectedTurmaId);
+      if (Array.isArray(cleanedFields.turmaIds)) {
+        resolvedTurmaIds = cleanedFields.turmaIds.map(String);
+        resolvedTurmas = resolvedTurmaIds.map((tid) => {
+          const found = turmas.find((t) => String(t.id) === String(tid));
+          return found ? found.nome : tid;
+        });
+        resolvedTurmaId = resolvedTurmaIds[0] || '';
+        resolvedTurmaNome = resolvedTurmas[0] || '';
+      } else if (Array.isArray((cleanedFields as any).turmas)) {
+        resolvedTurmas = (cleanedFields as any).turmas;
+        resolvedTurmaIds = resolvedTurmas.map((tName) => {
+          const found = turmas.find((t) => t.nome === tName || String(t.id) === String(tName));
+          return found ? String(found.id) : tName;
+        });
+        resolvedTurmaId = resolvedTurmaIds[0] || '';
+        resolvedTurmaNome = resolvedTurmas[0] || '';
+      } else {
+        const selectedTurmaId = (cleanedFields as any).turmaId || (cleanedFields as any).turma || targetUser.turmaId || targetUser.turma || '';
+        if (selectedTurmaId) {
+          const foundClass = turmas.find((t) => String(t.id) === String(selectedTurmaId) || t.nome.toLowerCase() === String(selectedTurmaId).toLowerCase());
+          if (foundClass) {
+            resolvedTurmaId = String(foundClass.id);
+            resolvedTurmaNome = foundClass.nome;
+            resolvedTurmas = [foundClass.nome];
+            resolvedTurmaIds = [String(foundClass.id)];
+            if (foundClass.professorNome) resolvedProfNome = foundClass.professorNome;
+            if (foundClass.professorId) resolvedProfId = foundClass.professorId;
+          } else {
+            resolvedTurmaId = String(selectedTurmaId);
+            resolvedTurmaNome = String(selectedTurmaId);
+            resolvedTurmas = [String(selectedTurmaId)];
+            resolvedTurmaIds = [String(selectedTurmaId)];
+          }
         }
       }
     } else if (isInstrutor) {
       resolvedTurmaNome = '';
       resolvedTurmaId = '';
+      resolvedTurmas = [];
+      resolvedTurmaIds = [];
       resolvedProfId = 349;
       resolvedProfNome = 'PROFESSOR YURI CRUZ';
     } else {
       resolvedTurmaNome = '';
       resolvedTurmaId = '';
+      resolvedTurmas = [];
+      resolvedTurmaIds = [];
     }
 
     const finalDataInicio = (cleanedFields as any).dataInicioTreino || (targetUser as any).dataInicioTreino || targetUser.dataCadastro || getSaoPauloDateInfo().dateStr;
@@ -3838,46 +3859,55 @@ export default function App() {
       tipo: newTipo,
       turma: resolvedTurmaNome,
       turmaId: resolvedTurmaId,
+      turmas: resolvedTurmas,
+      turmaIds: resolvedTurmaIds,
       professorResponsavelId: resolvedProfId,
       professorResponsavelNome: resolvedProfNome,
     };
 
-    fetch('/api/cloudsql/users/save', {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(updatedUserData),
-    }).catch((err) => console.warn('Cloud SQL user update save notice:', err));
-
-    const oldCpfClean = targetUser.cpf ? targetUser.cpf.replace(/\D/g, '') : '';
-    const newCpfClean = cleanedFields.cpf ? cleanedFields.cpf.replace(/\D/g, '') : oldCpfClean;
-    const oldEmailClean = targetUser.email ? targetUser.email.trim().toLowerCase() : '';
-    const newEmailClean = cleanedFields.email ? cleanedFields.email.trim().toLowerCase() : oldEmailClean;
-    const oldNameClean = targetUser.nome ? targetUser.nome.trim().toUpperCase() : '';
-
-    setUsuarios((prev) => {
-      const next = prev.map((u) => {
-        if (Number(u.id) === Number(id)) {
-          const updated = { ...u, ...cleanedFields, tipo: newTipo, turma: resolvedTurmaNome, turmaId: resolvedTurmaId, professorResponsavelId: resolvedProfId, professorResponsavelNome: resolvedProfNome };
-
-          if (
-            usuarioLogado &&
-            (Number(usuarioLogado.id) === Number(id) ||
-              (usuarioLogado.email && u.email && usuarioLogado.email.toLowerCase() === u.email.toLowerCase()))
-          ) {
-            setUsuarioLogado(updated);
-            persistSessionUser(updated);
-          }
-          return updated;
-        }
-        return u;
+    try {
+      // REGRA 7: AWAIT backend confirmation before updating local state
+      const response = await fetch('/api/cloudsql/users/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(updatedUserData),
       });
-      persistLightweightUsersCache(next);
-      return next;
-    });
 
-    // Atomic Student record migration & sync (preserve identity and history)
-    setAlunos((prev) => {
-      const existingStudentIndex = prev.findIndex((a) => {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        const errorMsg = data.error || data.details || 'Falha ao salvar usuário no servidor.';
+        alert(`Erro ao salvar cadastro: ${errorMsg}`);
+        return false;
+      }
+
+      const oldCpfClean = targetUser.cpf ? targetUser.cpf.replace(/\D/g, '') : '';
+      const newCpfClean = cleanedFields.cpf ? cleanedFields.cpf.replace(/\D/g, '') : oldCpfClean;
+      const oldEmailClean = targetUser.email ? targetUser.email.trim().toLowerCase() : '';
+      const newEmailClean = cleanedFields.email ? cleanedFields.email.trim().toLowerCase() : oldEmailClean;
+
+      setUsuarios((prev) => {
+        const next = prev.map((u) => {
+          if (Number(u.id) === Number(id)) {
+            const updated = { ...u, ...cleanedFields, tipo: newTipo, turma: resolvedTurmaNome, turmaId: resolvedTurmaId, turmas: resolvedTurmas, turmaIds: resolvedTurmaIds, professorResponsavelId: resolvedProfId, professorResponsavelNome: resolvedProfNome };
+
+            if (
+              usuarioLogado &&
+              (Number(usuarioLogado.id) === Number(id) ||
+                (usuarioLogado.email && u.email && usuarioLogado.email.toLowerCase() === u.email.toLowerCase()))
+            ) {
+              setUsuarioLogado(updated);
+              persistSessionUser(updated);
+            }
+            return updated;
+          }
+          return u;
+        });
+        persistLightweightUsersCache(next);
+        return next;
+      });
+
+      // Atomic Student record migration & sync (preserve identity and history)
+      const existingStudentIndex = alunos.findIndex((a) => {
         if (!a) return false;
         if (a.usuarioId != null && (Number(a.usuarioId) === Number(id) || String(a.usuarioId) === String(id))) return true;
         if (Number(a.id) === Number(id) || String(a.id) === String(id)) return true;
@@ -3889,12 +3919,11 @@ export default function App() {
         return false;
       });
 
-      let next = [...prev];
-
+      let studentToSave: Student | null = null;
       if (isAluno) {
         if (existingStudentIndex >= 0) {
-          const currentA = next[existingStudentIndex];
-          const updatedStudent: Student = {
+          const currentA = alunos[existingStudentIndex];
+          studentToSave = {
             ...currentA,
             usuarioId: id,
             userId: targetUser.uid || currentA.userId || currentA.uid || String(id),
@@ -3908,6 +3937,8 @@ export default function App() {
             graduacao: cleanedFields.faixa !== undefined ? cleanedFields.faixa : (currentA.graduacao || currentA.faixa),
             turma: resolvedTurmaNome,
             turmaId: resolvedTurmaId,
+            turmas: resolvedTurmas,
+            turmaIds: resolvedTurmaIds,
             dataInicioTreino: finalDataInicio,
             tipo: 'aluno',
             isHistorico: false,
@@ -3917,15 +3948,8 @@ export default function App() {
             professorResponsavelNome: resolvedProfNome,
             ativo: cleanedFields.aprovado !== undefined ? cleanedFields.aprovado : (currentA.ativo ?? true),
           };
-          next[existingStudentIndex] = updatedStudent;
-          fetch('/api/cloudsql/students/save', {
-            method: 'POST',
-            headers: getAuthHeaders(),
-            body: JSON.stringify(updatedStudent),
-          }).catch((err) => console.warn('Cloud SQL student update save notice:', err));
         } else {
-          // Create new student linked to this user
-          const newStudent: Student = {
+          studentToSave = {
             id: getStableNumericId(targetUser, 2000),
             usuarioId: id,
             userId: targetUser.uid || String(id),
@@ -3938,6 +3962,8 @@ export default function App() {
             graduacao: targetUser.faixa || 'Branca',
             turma: resolvedTurmaNome,
             turmaId: resolvedTurmaId,
+            turmas: resolvedTurmas,
+            turmaIds: resolvedTurmaIds,
             dataNascimento: targetUser.dataNascimento || '',
             idade: 18,
             endereco: targetUser.endereco || '',
@@ -3963,115 +3989,122 @@ export default function App() {
             contatoEmergenciaNome: targetUser.contatoEmergenciaNome || '',
             contatoEmergenciaTelefone: targetUser.contatoEmergenciaTelefone || '',
           };
-          next.push(newStudent);
-          fetch('/api/cloudsql/students/save', {
-            method: 'POST',
-            headers: getAuthHeaders(),
-            body: JSON.stringify(newStudent),
-          }).catch((err) => console.warn('Cloud SQL student save notice:', err));
         }
-      } else {
-        // Migrating away from aluno (professor, instrutor, admin)
-        // PRESERVE HISTORICAL RECORDS WITHOUT DELETION, BUT NEUTRALIZE OPERATIONALLY
-        if (existingStudentIndex >= 0) {
-          const currentA = next[existingStudentIndex];
-          const updatedStudent: Student = {
-            ...currentA,
-            usuarioId: id,
-            tipo: newTipo,
-            isHistorico: true,
-            turma: '',
-            turmaId: '',
-            professorResponsavelId: resolvedProfId,
-            professorResponsavelNome: resolvedProfNome,
-          };
-          next[existingStudentIndex] = updatedStudent;
-          fetch('/api/cloudsql/students/save', {
-            method: 'POST',
-            headers: getAuthHeaders(),
-            body: JSON.stringify(updatedStudent),
-          }).catch((err) => console.warn('Cloud SQL student update save notice:', err));
-        }
+      } else if (existingStudentIndex >= 0) {
+        const currentA = alunos[existingStudentIndex];
+        studentToSave = {
+          ...currentA,
+          usuarioId: id,
+          tipo: newTipo,
+          isHistorico: true,
+          turma: '',
+          turmaId: '',
+          turmas: [],
+          turmaIds: [],
+          professorResponsavelId: resolvedProfId,
+          professorResponsavelNome: resolvedProfNome,
+        };
       }
 
-      persistLightweightAlunosCache(next);
-      return next;
-    });
+      if (studentToSave) {
+        await fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(studentToSave),
+        }).catch((err) => console.warn('Cloud SQL student update save notice:', err));
 
-    // Update Professores list (No name matching; strictly canonical ID/UID/Email)
-    setProfessores((prev) => {
-      let next = prev.map((p) => {
-        const matches =
-          (p.usuarioId != null && (Number(p.usuarioId) === Number(id) || String(p.usuarioId) === String(id))) ||
-          Number(p.id) === Number(id) ||
-          String(p.id) === String(id) ||
-          (oldCpfClean && oldCpfClean.length === 11 && p.cpf && p.cpf.replace(/\D/g, '') === oldCpfClean) ||
-          (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean);
-
-        if (matches) {
-          return {
-            ...p,
-            nome: cleanedFields.nome !== undefined ? cleanedFields.nome : p.nome,
-            email: cleanedFields.email !== undefined ? cleanedFields.email : p.email,
-            tipo: newTipo,
-            faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : p.faixa,
-            aprovado: cleanedFields.aprovado !== undefined ? cleanedFields.aprovado : p.aprovado,
-            isHistorico: !['professor', 'instrutor'].includes(newTipo),
-          };
-        }
-        return p;
-      });
-
-      if (newTipo === 'professor' || newTipo === 'instrutor') {
-        const exists = next.some((p) =>
-          (p.usuarioId != null && (Number(p.usuarioId) === Number(id) || String(p.usuarioId) === String(id))) ||
-          Number(p.id) === Number(id) ||
-          String(p.id) === String(id) ||
-          (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean)
-        );
-        if (!exists) {
-          next.push({
-            id,
-            usuarioId: id,
-            nome: updatedUserData.nome,
-            email: updatedUserData.email || '',
-            tipo: newTipo,
-            aprovado: true,
-            faixa: updatedUserData.faixa,
-            isHistorico: false,
-          });
-        }
-      } else if (newTipo === 'aluno' || (newTipo === 'admin' && Number(id) !== 349)) {
-        next = next.filter((p) => {
-          if (p.usuarioId != null && Number(p.usuarioId) === Number(id)) return false;
-          if (Number(p.id) === Number(id)) return false;
-          if (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean) return false;
-          return true;
+        setAlunos((prev) => {
+          let next = [...prev];
+          if (existingStudentIndex >= 0) {
+            next[existingStudentIndex] = studentToSave!;
+          } else if (isAluno) {
+            next.push(studentToSave!);
+          }
+          persistLightweightAlunosCache(next);
+          return next;
         });
       }
 
-      persistLightweightProfessoresCache(next);
-      return next;
-    });
+      // Update Professores list (No name matching; strictly canonical ID/UID/Email)
+      setProfessores((prev) => {
+        let next = prev.map((p) => {
+          const matches =
+            (p.usuarioId != null && (Number(p.usuarioId) === Number(id) || String(p.usuarioId) === String(id))) ||
+            Number(p.id) === Number(id) ||
+            String(p.id) === String(id) ||
+            (oldCpfClean && oldCpfClean.length === 11 && p.cpf && p.cpf.replace(/\D/g, '') === oldCpfClean) ||
+            (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean);
 
-    // Audit log if profile changed
-    if (oldTipo !== newTipo) {
-      const newLog: AuditLog = {
-        id: `log_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-        timestamp: new Date().toISOString(),
-        usuarioId: usuarioLogado?.id || 349,
-        usuarioNome: usuarioLogado?.nome || 'Administrador',
-        usuarioEmail: usuarioLogado?.email || 'admin@admin.com',
-        acao: 'MIGRACAO_PERFIL',
-        modulo: 'Usuários',
-        descricao: `Perfil de ${targetUser.nome} migrado de ${oldTipo} para ${newTipo}.`,
-        dadosAnteriores: { tipo: oldTipo, turma: targetUser.turma },
-        dadosNovos: { tipo: newTipo, turma: resolvedTurmaNome, dataInicioTreino: finalDataInicio },
-      };
-      setAuditLogs((prev) => [newLog, ...prev]);
+          if (matches) {
+            return {
+              ...p,
+              nome: cleanedFields.nome !== undefined ? cleanedFields.nome : p.nome,
+              email: cleanedFields.email !== undefined ? cleanedFields.email : p.email,
+              tipo: newTipo,
+              faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : p.faixa,
+              aprovado: cleanedFields.aprovado !== undefined ? cleanedFields.aprovado : p.aprovado,
+              isHistorico: !['professor', 'instrutor'].includes(newTipo),
+            };
+          }
+          return p;
+        });
+
+        if (newTipo === 'professor' || newTipo === 'instrutor') {
+          const exists = next.some((p) =>
+            (p.usuarioId != null && (Number(p.usuarioId) === Number(id) || String(p.usuarioId) === String(id))) ||
+            Number(p.id) === Number(id) ||
+            String(p.id) === String(id) ||
+            (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean)
+          );
+          if (!exists) {
+            next.push({
+              id,
+              usuarioId: id,
+              nome: updatedUserData.nome,
+              email: updatedUserData.email || '',
+              tipo: newTipo,
+              aprovado: true,
+              faixa: updatedUserData.faixa,
+              isHistorico: false,
+            });
+          }
+        } else if (newTipo === 'aluno' || (newTipo === 'admin' && Number(id) !== 349)) {
+          next = next.filter((p) => {
+            if (p.usuarioId != null && Number(p.usuarioId) === Number(id)) return false;
+            if (Number(p.id) === Number(id)) return false;
+            if (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean) return false;
+            return true;
+          });
+        }
+
+        persistLightweightProfessoresCache(next);
+        return next;
+      });
+
+      // Audit log if profile changed
+      if (oldTipo !== newTipo) {
+        const newLog: AuditLog = {
+          id: `log_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+          timestamp: new Date().toISOString(),
+          usuarioId: usuarioLogado?.id || 349,
+          usuarioNome: usuarioLogado?.nome || 'Administrador',
+          usuarioEmail: usuarioLogado?.email || 'admin@admin.com',
+          acao: 'MIGRACAO_PERFIL',
+          modulo: 'Usuários',
+          descricao: `Perfil de ${targetUser.nome} migrado de ${oldTipo} para ${newTipo}.`,
+          dadosAnteriores: { tipo: oldTipo, turma: targetUser.turma },
+          dadosNovos: { tipo: newTipo, turma: resolvedTurmaNome, dataInicioTreino: finalDataInicio },
+        };
+        setAuditLogs((prev) => [newLog, ...prev]);
+      }
+
+      alert('Cadastro atualizado com sucesso!');
+      return true;
+    } catch (err) {
+      console.error('Erro de conexão ao salvar usuário:', err);
+      alert('Erro de conexão ao salvar cadastro no servidor.');
+      return false;
     }
-
-    alert('Cadastro atualizado com sucesso!');
   };
 
   const handleExcluirNoticia = async (id: number) => {

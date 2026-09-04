@@ -179,7 +179,16 @@ export function isTurmaOwnedByProfessor(
   const profUidStr = String(professor.uid || professor.id || '').trim().toLowerCase();
   const profNameNorm = normalizeAuthText(professor.nome);
 
-  // 1. Check direct turma.professorId or turma.professorResponsavelId
+  // 1. Check direct turma.professorId or turma.professorResponsavelId, or N:N turma_professores
+  const profList = (turma as any).professores || [];
+  const profIdsList = (turma as any).professoresIds || (turma as any).professorIds || [];
+  if (profId !== null && profIdsList.some((pId: any) => Number(pId) === profId)) {
+    return true;
+  }
+  if (profId !== null && profList.some((tp: any) => Number(tp.professorId || tp.id) === profId)) {
+    return true;
+  }
+
   const turmaProfId =
     turma.professorId !== undefined && turma.professorId !== null
       ? Number(turma.professorId)
@@ -269,7 +278,16 @@ export function isTurmaOwnedByInstructor(
   const instUidStr = String(instructor.uid || instructor.id || '').trim().toLowerCase();
   const instNameNorm = normalizeAuthText(instructor.nome);
 
-  // 1. Check direct turma.instrutorId or turma.instrutorResponsavelId
+  // 1. Check direct turma.instrutorId or turma.instrutorResponsavelId, or N:N turma_professores
+  const profList = (turma as any).professores || [];
+  const profIdsList = (turma as any).professoresIds || (turma as any).professorIds || [];
+  if (instId !== null && profIdsList.some((pId: any) => Number(pId) === instId)) {
+    return true;
+  }
+  if (instId !== null && profList.some((tp: any) => Number(tp.professorId || tp.id) === instId)) {
+    return true;
+  }
+
   const turmaInstId =
     turma.instrutorId !== undefined && turma.instrutorId !== null
       ? Number(turma.instrutorId)
@@ -357,6 +375,16 @@ export function resolveTurmasForCadastro(
     }
     if (selectedUser) {
       return isTurmaOwnedByProfessor(t, selectedUser);
+    }
+
+    // Check N:N turma_professores relationship first
+    const profList = (t as any).professores || [];
+    const profIdsList = (t as any).professoresIds || (t as any).professorIds || [];
+    if (profIdsList.some((pId: any) => String(pId).trim().toLowerCase() === respIdStr)) {
+      return true;
+    }
+    if (profList.some((tp: any) => String(tp.professorId || tp.id).trim().toLowerCase() === respIdStr)) {
+      return true;
     }
 
     // Direct fallback if selectedUser is not yet in array
