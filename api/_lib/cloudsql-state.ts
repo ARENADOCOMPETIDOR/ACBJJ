@@ -100,6 +100,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       metasRows,
       usuarioTurmasRows,
       aulasCanceladasRows,
+      turmaProfessoresRows,
     ] = await Promise.all([
       db.select().from(schema.users).catch(() => []),
       db.select().from(schema.alunos).catch(() => []),
@@ -133,6 +134,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       db.select().from(schema.metasAlunos).catch(() => []),
       db.select().from(schema.usuarioTurmas).catch(() => []),
       db.select().from(schema.aulasCanceladas).catch(() => []),
+      db.select().from(schema.turmaProfessores).catch(() => []),
     ]);
 
 
@@ -431,15 +433,33 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (turmasRows && turmasRows.length > 0) {
-      state.turmas = turmasRows.map((r: any) => r.rawTurma || {
-        id: r.id,
-        nome: r.nome,
-        modulo: r.modulo,
-        horario: r.horario,
-        dias: r.dias,
-        professor: r.professor,
+      state.turmas = turmasRows.map((r: any) => {
+        const item = r.rawTurma || {
+          id: r.id,
+          nome: r.nome,
+          modulo: r.modulo,
+          horario: r.horario,
+          dias: r.dias,
+          professor: r.professor,
+        };
+        const matchingProfs = (turmaProfessoresRows || []).filter((tp: any) => String(tp.turmaId) === String(r.id));
+        const profIds = matchingProfs.map((tp: any) => Number(tp.professorId)).filter(Boolean);
+        return {
+          ...item,
+          professores: matchingProfs,
+          professoresIds: profIds,
+          professorIds: profIds,
+        };
       });
     }
+
+    state.turmaProfessores = (turmaProfessoresRows || []).map((tp: any) => ({
+      id: tp.id,
+      turmaId: String(tp.turmaId),
+      professorId: Number(tp.professorId) || tp.professorId,
+      cargo: tp.cargo || 'professor',
+      isPrincipal: Boolean(tp.isPrincipal),
+    }));
 
     // --- 4b. MULTI-TURMAS: HYDRATION & CANONICAL LINKING ---
     const allUsuarioTurmas = (usuarioTurmasRows || []).map((ut: any) => ({

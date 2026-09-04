@@ -3350,18 +3350,15 @@ export default function App() {
   ) => {
     const novoId = Math.max(...alunos.map((a) => a.id), 0) + 1;
     const cleanCpf = fields.cpf && !fields.cpf.startsWith('INF-') ? fields.cpf.replace(/\D/g, '') : '';
-    const cleanName = fields.nome ? fields.nome.trim().toUpperCase() : '';
+    const cleanEmail = fields.email ? fields.email.trim().toLowerCase() : '';
 
-    // Check if a User already exists with matching CPF or exact Name
+    // REGRA 3: Check if a User already exists with matching CPF or Email (NUNCA usar nome para pular duplicidade)
     const existingUser = usuarios.find((u) => {
       const uCpfClean = u.cpf && !u.cpf.startsWith('INF-') ? u.cpf.replace(/\D/g, '') : '';
-      const uName = u.nome ? u.nome.trim().toUpperCase() : '';
+      const uEmail = u.email ? u.email.trim().toLowerCase() : '';
 
-      // Different names cannot be the same person!
-      if (cleanName && uName && cleanName !== uName) return false;
-
-      if (cleanCpf && uCpfClean && cleanCpf === uCpfClean) return true;
-      if (cleanName && uName && cleanName === uName) return true;
+      if (cleanCpf && cleanCpf.length === 11 && cleanCpf !== '00000000000' && uCpfClean && cleanCpf === uCpfClean) return true;
+      if (cleanEmail && !cleanEmail.endsWith('@arena.com') && uEmail && cleanEmail === uEmail) return true;
       return false;
     });
 
@@ -3445,6 +3442,26 @@ export default function App() {
           aprovado: true,
         }),
       }).catch((err) => console.warn('Cloud SQL user save err:', err));
+    }
+
+    // REGRA 7: Sincronizar tabela usuario_turmas chamando rota de sincronização
+    const finalTurmaIds = Array.isArray(novoAluno.turmaIds) && novoAluno.turmaIds.length > 0
+      ? novoAluno.turmaIds
+      : (novoAluno.turmaId ? [String(novoAluno.turmaId)] : []);
+    const finalTurmas = Array.isArray(novoAluno.turmas) && novoAluno.turmas.length > 0
+      ? novoAluno.turmas
+      : (novoAluno.turma ? [novoAluno.turma] : []);
+
+    if (finalTurmaIds.length > 0 || finalTurmas.length > 0) {
+      fetch('/api/cloudsql/usuario-turmas/sync', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          usuarioId: linkedUserId,
+          turmaIds: finalTurmaIds,
+          turmas: finalTurmas,
+        }),
+      }).catch((err) => console.warn('Cloud SQL usuario-turmas sync err:', err));
     }
   };
 
@@ -3762,6 +3779,20 @@ export default function App() {
           dadosNovos: { tipo: newTipo, turma: resolvedTurmaNome, dataInicioTreino: finalDataInicio },
         };
         setAuditLogs((prev) => [newLog, ...prev]);
+      }
+
+      // REGRA 7: Sincronizar tabela usuario_turmas chamando rota de sincronização
+      const syncUid = matchedUserId || targetStudent.usuarioId || id;
+      if (syncUid) {
+        fetch('/api/cloudsql/usuario-turmas/sync', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            usuarioId: syncUid,
+            turmaIds: isAluno ? resolvedTurmaIds : [],
+            turmas: isAluno ? resolvedTurmas : [],
+          }),
+        }).catch((err) => console.warn('Cloud SQL usuario-turmas sync err:', err));
       }
 
       alert('Ficha atualizada com sucesso!');
@@ -4097,6 +4128,17 @@ export default function App() {
         };
         setAuditLogs((prev) => [newLog, ...prev]);
       }
+
+      // REGRA 7: Sincronizar tabela usuario_turmas chamando rota de sincronização
+      fetch('/api/cloudsql/usuario-turmas/sync', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          usuarioId: id,
+          turmaIds: isAluno ? resolvedTurmaIds : [],
+          turmas: isAluno ? resolvedTurmas : [],
+        }),
+      }).catch((err) => console.warn('Cloud SQL usuario-turmas sync err:', err));
 
       alert('Cadastro atualizado com sucesso!');
       return true;
@@ -4893,7 +4935,8 @@ export default function App() {
     professorId?: number,
     professorNome?: string,
     instrutorId?: number,
-    instrutorNome?: string
+    instrutorNome?: string,
+    professores?: any[]
   ) => {
     const isInstrutor = usuarioLogado?.tipo === 'instrutor' || Boolean(instrutorId);
     const novaSchedule: TrainingSchedule = {
@@ -4917,6 +4960,8 @@ export default function App() {
       professorNome: novaSchedule.professorNome,
       instrutorId: novaSchedule.instrutorId,
       instrutorNome: novaSchedule.instrutorNome,
+      professores: professores || [],
+      professoresIds: Array.isArray(professores) ? professores.map((p: any) => String(p.id || p.professorId || p)) : [],
     };
     setTrainingSchedules((prev) => [...prev, novaSchedule]);
     setTurmas((prev) => [...prev, novaTurma]);
@@ -4936,6 +4981,53 @@ export default function App() {
         }),
       }).catch((e) => console.warn('Error saving turma:', e));
     });
+  };
+
+  const handleUpdateTurma = async (
+    turmaId: string,
+    updatedFields: Partial<ClassUnit> & { professores?: any[]; professoresIds?: string[] }
+  ) => {
+    const tidStr = String(turmaId).trim();
+    const existing = turmas.find((t) => String(t.id).trim() === tidStr);
+    if (!existing) return;
+
+    const mergedTurma: ClassUnit = {
+      ...existing,
+      ...updatedFields,
+      id: tidStr,
+    };
+
+    setTurmas((prev) => prev.map((t) => (String(t.id).trim() === tidStr ? mergedTurma : t)));
+    setTrainingSchedules((prev) =>
+      prev.map((s) => {
+        if (String(s.id).trim() === tidStr) {
+          return {
+            ...s,
+            nomeTurma: mergedTurma.nome,
+            horario: mergedTurma.horario,
+            diaSemana: mergedTurma.diaSemana || s.diaSemana,
+            professorId: mergedTurma.professorId,
+            professorNome: mergedTurma.professorNome,
+            instrutorId: mergedTurma.instrutorId,
+            instrutorNome: mergedTurma.instrutorNome,
+          };
+        }
+        return s;
+      })
+    );
+
+    try {
+      const headers = await getFreshAuthHeaders();
+      await fetch('/api/cloudsql/turmas/save', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          turma: mergedTurma,
+        }),
+      });
+    } catch (err) {
+      console.warn('Error updating turma:', err);
+    }
   };
 
   const handleRemoveTurma = async (id: string) => {
@@ -6242,6 +6334,7 @@ export default function App() {
             onChangePassword={handleChangeStudentPassword}
             usuarios={usuarios}
             themeKey={themeKey}
+            onUpdateTurma={handleUpdateTurma}
           />
         );
       case 'chat':
@@ -6438,6 +6531,7 @@ export default function App() {
                 onAprovarUsuario={handleAprovarUsuario}
                 onUpdateAluno={handleUpdateAluno}
                 onUpdateUsuario={handleUpdateUsuario}
+                onUpdateTurma={handleUpdateTurma}
               />
             )}
             {professoresSubTab === 'cadastrados' && (

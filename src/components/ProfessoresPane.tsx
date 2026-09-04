@@ -91,6 +91,17 @@ export default function ProfessoresPane({
   };
 
   // Filter teachers, instructors and admins (ONLY APPROVED accounts)
+  const getTurmasDoProf = (profId: number | string) => {
+    const idStr = String(profId).trim();
+    return turmas.filter((t: ClassUnit) => {
+      if (Array.isArray(t.professores) && t.professores.some((tp: any) => String(tp.professorId || tp.id || tp.userId) === idStr)) return true;
+      if (Array.isArray(t.professoresIds) && t.professoresIds.some((p) => String(p) === idStr)) return true;
+      if (t.professorId && String(t.professorId) === idStr) return true;
+      if (t.instrutorId && String(t.instrutorId) === idStr) return true;
+      return false;
+    });
+  };
+
   const filteredProfs = usuarios.filter((u) => {
     if (u.tipo === 'aluno') return false;
     // Exclude unapproved/pending accounts from Gestão
@@ -172,6 +183,7 @@ export default function ProfessoresPane({
                 <th className="py-3.5 px-4">Foto</th>
                 <th className="py-3.5 px-4">Nome</th>
                 <th className="py-3.5 px-4">Perfil</th>
+                <th className="py-3.5 px-4">Turmas Ministradas</th>
                 <th className="py-3.5 px-4">E-mail</th>
                 <th className="py-3.5 px-4">Telefone / WA</th>
                 <th className="py-3.5 px-4">Status</th>
@@ -183,6 +195,7 @@ export default function ProfessoresPane({
                 filteredProfs.map((prof) => {
                   const isAdminAccount = prof.tipo === 'admin' || prof.email === 'admin@admin.com';
                   const waUrl = getWhatsAppUrl(prof.whatsapp);
+                  const profTurmas = getTurmasDoProf(prof.id);
 
                   return (
                     <tr key={prof.id} className="hover:bg-neutral-800/20 transition-colors">
@@ -217,6 +230,23 @@ export default function ProfessoresPane({
                         <span className={`text-[10px] font-extrabold uppercase tracking-wider py-1 px-2.5 rounded-lg ${getRoleBadgeColor(prof.tipo)}`}>
                           {getRoleLabel(prof.tipo)}
                         </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-xs">
+                        {profTurmas.length > 0 ? (
+                          <div className="flex flex-wrap gap-1 max-w-[220px]">
+                            {profTurmas.map((t) => (
+                              <span
+                                key={t.id}
+                                className="text-[10px] bg-neutral-850 border border-neutral-700 text-neutral-200 px-2 py-0.5 rounded-md font-medium truncate max-w-[150px]"
+                                title={`${t.nome} (${t.horario || ''})`}
+                              >
+                                {t.nome}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-neutral-500 italic">Sem turmas</span>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-xs text-neutral-300 font-mono">
                         <span className="flex items-center gap-1.5">
@@ -393,6 +423,32 @@ export default function ProfessoresPane({
                       </span>
                     </div>
                   </div>
+
+                  {/* Turmas sob responsabilidade */}
+                  {(() => {
+                    const profTurmas = getTurmasDoProf(prof.id);
+                    return (
+                      <div className="pt-1">
+                        <span className="text-[9px] uppercase font-bold text-neutral-500 block mb-1">
+                          Turmas sob responsabilidade:
+                        </span>
+                        {profTurmas.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {profTurmas.map((t) => (
+                              <span
+                                key={t.id}
+                                className="text-[10px] bg-neutral-900 border border-neutral-800 text-neutral-300 px-2 py-0.5 rounded-md font-medium"
+                              >
+                                🥋 {t.nome} ({t.horario || ''})
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-neutral-500 italic">Nenhuma turma vinculada</span>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="flex items-center gap-1.5 pt-2 border-t border-neutral-900 justify-end flex-wrap">
                     {!prof.aprovado && currentUser.tipo === 'admin' && (

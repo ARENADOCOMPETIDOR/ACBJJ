@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { User, Student, UserRole, ClassUnit, OfficialContract, ContractAcceptanceRecord, isAdultPerson } from '../types';
-import { Shield, UserPlus, Calendar, Mail, Lock, Phone, User as UserIcon, CalendarDays, Clipboard, Eye, EyeOff, KeyRound, Trophy, Bot, FileText, CheckCircle2, ShieldCheck, Printer, X, Copy, Check, Download, Smartphone, GraduationCap } from 'lucide-react';
+import { Shield, UserPlus, Calendar, Mail, Lock, Phone, User as UserIcon, CalendarDays, Clipboard, Eye, EyeOff, KeyRound, Trophy, Bot, FileText, CheckCircle2, ShieldCheck, Printer, X, Copy, Check, Download, Smartphone, GraduationCap, BookOpen } from 'lucide-react';
 import AiCentralModal from './AiCentralModal';
 import { maskPhone } from '../utils/formatters';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
 import { ContractLogoHeader } from './ContractLogoHeader';
 import { updateSystemStateKey } from '../lib/systemState';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
-import { resolveTurmasForCadastro } from '../utils/authorizationUtils';
+import { resolveTurmasForCadastro, getTurmaResponsaveisDisplay } from '../utils/authorizationUtils';
 import { EmailInputWithSuggestions, normalizeEmail } from './EmailInputWithSuggestions';
 import { getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
@@ -227,6 +227,11 @@ export default function LoginScreen({
   const [cadFaixa, setCadFaixa] = useState('');
   const [cadAcademia, setCadAcademia] = useState('');
   const [cadProfessorId, setCadProfessorId] = useState<number | ''>('');
+  const [cadPrimaryProfId, setCadPrimaryProfId] = useState<number | ''>('');
+  const [wantOtherProfessors, setWantOtherProfessors] = useState(false);
+  const [cadSecondaryProfIds, setCadSecondaryProfIds] = useState<number[]>([]);
+  const [cadProfessorIds, setCadProfessorIds] = useState<number[]>([]);
+  const [showAllTurmasInCad, setShowAllTurmasInCad] = useState(false);
   const [cadTurmaId, setCadTurmaId] = useState('');
   const [cadTurmaNome, setCadTurmaNome] = useState('');
   const [cadTurmaIds, setCadTurmaIds] = useState<string[]>([]);
@@ -324,30 +329,65 @@ export default function LoginScreen({
     setExpTurma('');
   };
 
+  // Professores e Instrutores disponíveis para vínculo
+  const availableProfessores = React.useMemo(() => {
+    return usuarios.filter(
+      (u) =>
+        u.aprovado &&
+        (u.tipo === 'professor' || u.tipo === 'instrutor' || u.tipo === 'admin' || u.email === 'admin@admin.com')
+    );
+  }, [usuarios]);
+
+  // Retorna as turmas sob responsabilidade direta de um professor/instrutor específico
+  const getTurmasForProf = React.useCallback(
+    (profId: number | '') => {
+      if (!profId || !turmas || turmas.length === 0) return [];
+      const profUser = usuarios.find((u) => u.id === Number(profId));
+      const profNameNorm = profUser ? profUser.nome.trim().toLowerCase() : '';
+      return turmas.filter((t) => {
+        if (t.professorId && Number(t.professorId) === Number(profId)) return true;
+        if (t.instrutorId && Number(t.instrutorId) === Number(profId)) return true;
+        if (profNameNorm) {
+          const tProf = (t.professorNome || t.professor || '').trim().toLowerCase();
+          const tInst = (t.instrutorNome || t.instrutor || '').trim().toLowerCase();
+          if (tProf && (tProf === profNameNorm || tProf.includes(profNameNorm) || profNameNorm.includes(tProf))) return true;
+          if (tInst && (tInst === profNameNorm || tInst.includes(profNameNorm) || profNameNorm.includes(tInst))) return true;
+        }
+        return false;
+      });
+    },
+    [turmas, usuarios]
+  );
+
   // Turmas filtradas para o professor/instrutor selecionado no cadastro de Competidor
   const turmasForCadProfessor = React.useMemo(() => {
-    return resolveTurmasForCadastro(cadProfessorId, turmas, usuarios);
-  }, [turmas, cadProfessorId, usuarios]);
+    if (showAllTurmasInCad) {
+      return turmas || [];
+    }
+    const targetIds = cadProfessorIds.length > 0
+      ? cadProfessorIds
+      : (cadProfessorId ? [Number(cadProfessorId)] : []);
+    if (targetIds.length === 0) {
+      return turmas || [];
+    }
+    return resolveTurmasForCadastro(targetIds, turmas, usuarios);
+  }, [turmas, cadProfessorIds, cadProfessorId, showAllTurmasInCad, usuarios]);
 
-  // Se o professor mudar e as turmas previamente selecionadas não pertencerem à lista, filtrar
+  // Manter consistência sem descartar turmas de outros professores
   React.useEffect(() => {
-    if (!cadProfessorId) {
-      setCadTurmaId('');
-      setCadTurmaNome('');
-      setCadTurmaIds([]);
-      setCadTurmaNomes([]);
-      return;
+    if (cadTurmaIds.length > 0 && Array.isArray(turmas) && turmas.length > 0) {
+      const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
+      const existingTurmaNomes = new Set(turmas.map((t) => t.nome));
+      const validIds = cadTurmaIds.filter((id) => existingTurmaIds.has(id));
+      const validNomes = cadTurmaNomes.filter((nome) => existingTurmaNomes.has(nome));
+      if (validIds.length !== cadTurmaIds.length) {
+        setCadTurmaIds(validIds);
+        setCadTurmaNomes(validNomes);
+        setCadTurmaId(validIds[0] || '');
+        setCadTurmaNome(validNomes[0] || '');
+      }
     }
-    if (cadTurmaIds.length > 0) {
-      const validTurmas = turmasForCadProfessor.filter((t) =>
-        cadTurmaIds.includes(String(t.id)) || cadTurmaNomes.includes(t.nome)
-      );
-      setCadTurmaIds(validTurmas.map((t) => String(t.id)));
-      setCadTurmaNomes(validTurmas.map((t) => t.nome));
-      setCadTurmaId(validTurmas[0] ? String(validTurmas[0].id) : '');
-      setCadTurmaNome(validTurmas[0] ? validTurmas[0].nome : '');
-    }
-  }, [cadProfessorId, turmasForCadProfessor]);
+  }, [turmas, cadTurmaIds, cadTurmaNomes]);
 
   // Auto-select turma if only 1 exists for chosen time, or reset invalid selection
   React.useEffect(() => {
@@ -467,6 +507,11 @@ export default function LoginScreen({
     setCadWhatsapp('');
     setCadTipo('');
     setCadProfessorId('');
+    setCadPrimaryProfId('');
+    setWantOtherProfessors(false);
+    setCadSecondaryProfIds([]);
+    setCadProfessorIds([]);
+    setShowAllTurmasInCad(false);
     setCadTurmaId('');
     setCadTurmaNome('');
     setCadTurmaIds([]);
@@ -675,19 +720,7 @@ export default function LoginScreen({
     }
 
     const novoId = Math.max(...usuarios.map((u) => u.id), 0) + 1;
-    const selectedProf = usuarios.find((u) => u.id === cadProfessorId);
     const todayStr = getSaoPauloDateInfo().dateStr;
-
-    if (cadTipo === 'aluno') {
-      if (!cadProfessorId) {
-        alert('Por favor, selecione o Professor / Instrutor Responsável!');
-        return;
-      }
-      if (turmasForCadProfessor.length > 0 && cadTurmaIds.length === 0 && !cadTurmaId) {
-        alert('Por favor, selecione ao menos uma Turma de Treino!');
-        return;
-      }
-    }
 
     const selectedTurmaObjs = (turmas || []).filter(
       (t) => cadTurmaIds.includes(String(t.id)) || (cadTurmaId && String(t.id) === String(cadTurmaId)) || cadTurmaNomes.includes(t.nome)
@@ -698,6 +731,17 @@ export default function LoginScreen({
     const finalTurmaNome = primaryTurma?.nome || cadTurmaNome || (finalTurmaNomes[0] || '');
     const finalTurmaId = primaryTurma?.id != null ? String(primaryTurma.id) : (finalTurmaIds[0] || undefined);
     const finalHorario = primaryTurma?.horario || '';
+
+    const effectiveProfId = cadPrimaryProfId || cadProfessorId || cadProfessorIds[0] || (primaryTurma?.professorId ? Number(primaryTurma.professorId) : null);
+    const selectedProf = usuarios.find((u) => u.id === effectiveProfId);
+    const effectiveProfNome = selectedProf?.nome || primaryTurma?.professorNome || '';
+
+    if (cadTipo === 'aluno') {
+      if (turmas && turmas.length > 0 && finalTurmaIds.length === 0) {
+        alert('Por favor, selecione ao menos uma Turma de Treino!');
+        return;
+      }
+    }
 
     const novoUsuario: User = {
       id: novoId,
@@ -718,8 +762,8 @@ export default function LoginScreen({
       responsavelTelefone: isMinor ? cadResponsavelTelefone.trim() : '',
       responsavelEmail: isMinor ? cadResponsavelEmail.trim() : '',
       academia: cadAcademia || '',
-      professorResponsavelId: Number(cadProfessorId) || null,
-      professorResponsavelNome: selectedProf?.nome || '',
+      professorResponsavelId: effectiveProfId ? Number(effectiveProfId) : null,
+      professorResponsavelNome: effectiveProfNome,
       turma: finalTurmaNome,
       turmaId: finalTurmaId,
       turmas: finalTurmaNomes,
@@ -768,8 +812,8 @@ export default function LoginScreen({
         medalhasOuro: 0,
         medalhasPrata: 0,
         medalhasBronze: 0,
-        professorResponsavelId: Number(cadProfessorId) || undefined,
-        professorResponsavelNome: selectedProf?.nome || undefined,
+        professorResponsavelId: effectiveProfId ? Number(effectiveProfId) : undefined,
+        professorResponsavelNome: effectiveProfNome || undefined,
         turma: finalTurmaNome,
         turmaId: finalTurmaId,
         turmas: finalTurmaNomes,
@@ -1310,34 +1354,7 @@ export default function LoginScreen({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">
-                      Professor / Instrutor Resp. {cadTipo === 'aluno' ? '*' : ''}
-                    </label>
-                    <select
-                      value={cadProfessorId}
-                      onChange={(e) => setCadProfessorId(Number(e.target.value) || '')}
-                      disabled={cadTipo === 'professor' || cadTipo === 'instrutor'}
-                      required={cadTipo === 'aluno'}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-sm focus:border-orange-500 outline-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      <option value="">
-                        {cadTipo === 'professor' || cadTipo === 'instrutor' ? 'Não aplicável (Perfil Professor/Instrutor)' : 'Selecione o Professor...'}
-                      </option>
-                      {usuarios
-                        .filter((u) => u.aprovado && (u.tipo === 'professor' || u.tipo === 'instrutor' || u.tipo === 'admin' || u.email === 'admin@admin.com'))
-                        .map((p) => {
-                          const isUri = p.tipo === 'admin' || p.email === 'admin@admin.com' || p.nome.toLowerCase().includes('admin') || p.nome.toLowerCase().includes('uri cruz') || p.nome.toLowerCase().includes('yuri cruz');
-                          return (
-                            <option key={p.id} value={p.id}>
-                              {isUri ? 'PROFESSOR YURI CRUZ' : `${p.nome} (${p.perfilLabel || (p.tipo === 'professor' ? 'Prof.' : 'Inst.')})`}
-                            </option>
-                          );
-                        })}
-                    </select>
-                  </div>
-
+                <div className="space-y-3">
                   <div className="space-y-1">
                     <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">Data Início Treino *</label>
                     <input
@@ -1370,79 +1387,338 @@ export default function LoginScreen({
                       className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-sm focus:border-orange-500 outline-none"
                     />
                   </div>
-                </div>
 
-                {cadTipo === 'aluno' && (
-                  <div className="space-y-1.5">
-                    <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider flex items-center justify-between">
-                      <span className="flex items-center gap-1.5">
-                        <span>Turmas de Treino (Selecione 1 ou mais) *</span>
-                      </span>
-                      {cadProfessorId && turmasForCadProfessor.length > 0 && (
-                        <span className="text-[10px] text-orange-400 font-normal">
-                          ({turmasForCadProfessor.length} turma{turmasForCadProfessor.length > 1 ? 's' : ''} disponível{turmasForCadProfessor.length > 1 ? 'is' : ''}
-                          {cadTurmaIds.length > 0 ? ` • ${cadTurmaIds.length} selecionada${cadTurmaIds.length > 1 ? 's' : ''}` : ''})
-                        </span>
-                      )}
-                    </label>
+                  {/* FLUXO DE SELEÇÃO DE TURMAS DO ALUNO (MÚLTIPLAS TURMAS N:N) */}
+                  {cadTipo === 'aluno' && (
+                    <div className="space-y-3 p-3.5 bg-neutral-900/60 rounded-2xl border border-neutral-800">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <label className="text-xs text-neutral-300 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                          <BookOpen className="w-3.5 h-3.5 text-orange-400" />
+                          <span>Turmas de Treino (1 ou mais turmas) *</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setShowAllTurmasInCad(!showAllTurmasInCad)}
+                          className={`text-[11px] px-2.5 py-1 rounded-lg transition font-medium cursor-pointer ${
+                            showAllTurmasInCad
+                              ? 'bg-orange-500/20 text-orange-400 border border-orange-500/30'
+                              : 'text-neutral-400 hover:text-white border border-neutral-800 bg-neutral-900'
+                          }`}
+                        >
+                          {showAllTurmasInCad ? '✓ Ver por Professor' : 'Ver todas as turmas da academia'}
+                        </button>
+                      </div>
 
-                    {!cadProfessorId ? (
-                      <div className="p-3 bg-neutral-900/60 rounded-xl border border-neutral-800 text-neutral-400 text-xs text-center">
-                        Selecione o Professor / Instrutor primeiro para ver as turmas disponíveis.
-                      </div>
-                    ) : turmasForCadProfessor.length === 0 ? (
-                      <div className="p-3 bg-neutral-900/60 rounded-xl border border-neutral-800 text-neutral-400 text-xs text-center">
-                        Nenhuma turma encontrada para o professor selecionado.
-                      </div>
-                    ) : (
-                      <div className="p-2 bg-[#1a1a1a] rounded-xl border border-neutral-800 max-h-48 overflow-y-auto space-y-1.5">
-                        {turmasForCadProfessor.map((t) => {
-                          const tIdStr = String(t.id);
-                          const isSelected = cadTurmaIds.includes(tIdStr) || cadTurmaNomes.includes(t.nome) || (cadTurmaId ? String(cadTurmaId) === tIdStr : false);
-                          return (
-                            <label
-                              key={t.id}
-                              className={`flex items-center gap-2.5 p-2 rounded-lg cursor-pointer transition select-none ${
-                                isSelected
-                                  ? 'bg-orange-500/15 border border-orange-500/30 text-white'
-                                  : 'bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 text-neutral-300'
-                              }`}
+                      {showAllTurmasInCad ? (
+                        /* MODO LISTA COMPLETA DE TODAS AS TURMAS */
+                        <div className="space-y-2">
+                          <div className="text-[11px] text-neutral-400">
+                            Mostrando todas as turmas da academia. Marque qualquer combinação desejada:
+                          </div>
+                          {turmas.length === 0 ? (
+                            <div className="p-3 bg-neutral-950/60 rounded-xl border border-neutral-850 text-neutral-500 text-xs text-center">
+                              Nenhuma turma cadastrada no sistema.
+                            </div>
+                          ) : (
+                            <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                              {turmas.map((t) => {
+                                const tIdStr = String(t.id);
+                                const isSelected = cadTurmaIds.includes(tIdStr) || cadTurmaNomes.includes(t.nome);
+                                const responsaveisText = getTurmaResponsaveisDisplay(t, usuarios);
+                                return (
+                                  <label
+                                    key={t.id}
+                                    className={`flex items-start gap-2.5 p-2.5 rounded-xl cursor-pointer transition select-none ${
+                                      isSelected
+                                        ? 'bg-orange-500/15 border border-orange-500/40 text-white shadow-sm'
+                                        : 'bg-[#181818] hover:bg-neutral-900 border border-neutral-800 text-neutral-300'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelected}
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          const nextIds = Array.from(new Set([...cadTurmaIds, tIdStr]));
+                                          const nextNomes = Array.from(new Set([...cadTurmaNomes, t.nome]));
+                                          setCadTurmaIds(nextIds);
+                                          setCadTurmaNomes(nextNomes);
+                                          setCadTurmaId(nextIds[0] || '');
+                                          setCadTurmaNome(nextNomes[0] || '');
+                                        } else {
+                                          const nextIds = cadTurmaIds.filter((id) => id !== tIdStr);
+                                          const nextNomes = cadTurmaNomes.filter((nome) => nome !== t.nome);
+                                          setCadTurmaIds(nextIds);
+                                          setCadTurmaNomes(nextNomes);
+                                          setCadTurmaId(nextIds[0] || '');
+                                          setCadTurmaNome(nextNomes[0] || '');
+                                        }
+                                      }}
+                                      className="w-4 h-4 mt-0.5 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500 shrink-0"
+                                    />
+                                    <div className="min-w-0 flex-1 text-xs">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-bold text-white text-sm">{t.nome}</span>
+                                        <span className="text-neutral-400 text-[11px] shrink-0">
+                                          {t.horario || 'Horário flexível'}{t.dias || t.diaSemana ? ` • ${t.dias || t.diaSemana}` : ''}
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-orange-400 font-medium mt-0.5">
+                                        {responsaveisText}
+                                      </div>
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        /* FLUXO POR PROFESSOR CONFORME ESPECIFICAÇÃO */
+                        <div className="space-y-3">
+                          {/* 1. SELECIONAR PROFESSOR PRINCIPAL */}
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-neutral-400 font-semibold uppercase tracking-wider block">
+                              1. Selecione o Professor / Instrutor:
+                            </label>
+                            <select
+                              value={cadPrimaryProfId}
+                              onChange={(e) => {
+                                const val = Number(e.target.value) || '';
+                                setCadPrimaryProfId(val);
+                                setCadProfessorId(val);
+                                if (val) {
+                                  setCadProfessorIds((prev) => Array.from(new Set([val, ...prev.filter((id) => id !== val)])));
+                                } else {
+                                  setCadProfessorIds((prev) => prev.filter((id) => id !== Number(cadPrimaryProfId)));
+                                }
+                              }}
+                              className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none cursor-pointer"
                             >
+                              <option value="">Selecione o Professor ou Instrutor...</option>
+                              {availableProfessores.map((p) => {
+                                const isUri = p.tipo === 'admin' || p.email === 'admin@admin.com' || p.nome.toLowerCase().includes('admin') || p.nome.toLowerCase().includes('uri cruz') || p.nome.toLowerCase().includes('yuri cruz');
+                                return (
+                                  <option key={p.id} value={p.id}>
+                                    {isUri ? 'PROFESSOR YURI CRUZ' : `${p.nome} (${p.tipo === 'instrutor' ? 'Instrutor' : 'Professor'})`}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+
+                          {/* 2. MOSTRAR TURMAS DESSE PROFESSOR */}
+                          {cadPrimaryProfId ? (
+                            <div className="space-y-2 p-3 bg-neutral-950/60 rounded-xl border border-neutral-800/80">
+                              <div className="flex items-center justify-between text-xs font-bold text-orange-400">
+                                <span>Turmas de {usuarios.find((u) => u.id === Number(cadPrimaryProfId))?.nome || 'Professor'}</span>
+                                <span className="text-[10px] text-neutral-400 font-normal">
+                                  {getTurmasForProf(cadPrimaryProfId).length} turma(s)
+                                </span>
+                              </div>
+                              {getTurmasForProf(cadPrimaryProfId).length === 0 ? (
+                                <p className="text-xs text-neutral-500 italic">Nenhuma turma cadastrada para este professor.</p>
+                              ) : (
+                                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                                  {getTurmasForProf(cadPrimaryProfId).map((t) => {
+                                    const tIdStr = String(t.id);
+                                    const isSelected = cadTurmaIds.includes(tIdStr) || cadTurmaNomes.includes(t.nome);
+                                    const responsaveisText = getTurmaResponsaveisDisplay(t, usuarios);
+                                    return (
+                                      <label
+                                        key={t.id}
+                                        className={`flex items-start gap-2.5 p-2 rounded-xl cursor-pointer transition select-none ${
+                                          isSelected
+                                            ? 'bg-orange-500/15 border border-orange-500/40 text-white'
+                                            : 'bg-[#181818] hover:bg-neutral-900 border border-neutral-800 text-neutral-300'
+                                        }`}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={isSelected}
+                                          onChange={(e) => {
+                                            if (e.target.checked) {
+                                              const nextIds = Array.from(new Set([...cadTurmaIds, tIdStr]));
+                                              const nextNomes = Array.from(new Set([...cadTurmaNomes, t.nome]));
+                                              setCadTurmaIds(nextIds);
+                                              setCadTurmaNomes(nextNomes);
+                                              setCadTurmaId(nextIds[0] || '');
+                                              setCadTurmaNome(nextNomes[0] || '');
+                                            } else {
+                                              const nextIds = cadTurmaIds.filter((id) => id !== tIdStr);
+                                              const nextNomes = cadTurmaNomes.filter((nome) => nome !== t.nome);
+                                              setCadTurmaIds(nextIds);
+                                              setCadTurmaNomes(nextNomes);
+                                              setCadTurmaId(nextIds[0] || '');
+                                              setCadTurmaNome(nextNomes[0] || '');
+                                            }
+                                          }}
+                                          className="w-4 h-4 mt-0.5 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500 shrink-0"
+                                        />
+                                        <div className="min-w-0 flex-1 text-xs">
+                                          <div className="flex items-center justify-between gap-2">
+                                            <span className="font-bold text-white text-sm">{t.nome}</span>
+                                            <span className="text-neutral-400 text-[10px] shrink-0">
+                                              {t.horario || 'Horário flexível'}{t.dias || t.diaSemana ? ` • ${t.dias || t.diaSemana}` : ''}
+                                            </span>
+                                          </div>
+                                          <div className="text-[10px] text-orange-400 font-medium mt-0.5">
+                                            {responsaveisText}
+                                          </div>
+                                        </div>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="p-3 bg-neutral-950/40 rounded-xl border border-neutral-850 text-neutral-500 text-xs text-center">
+                              Selecione um professor acima para ver as turmas dele.
+                            </div>
+                          )}
+
+                          {/* 4. OPÇÃO: QUERO TAMBÉM TREINAR EM TURMAS DE OUTRO PROFESSOR */}
+                          <div className="pt-1">
+                            <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#181818] border border-neutral-800 hover:border-neutral-700 cursor-pointer transition select-none">
                               <input
                                 type="checkbox"
-                                checked={isSelected}
+                                checked={wantOtherProfessors}
                                 onChange={(e) => {
-                                  if (e.target.checked) {
-                                    const nextIds = Array.from(new Set([...cadTurmaIds, tIdStr]));
-                                    const nextNomes = Array.from(new Set([...cadTurmaNomes, t.nome]));
-                                    setCadTurmaIds(nextIds);
-                                    setCadTurmaNomes(nextNomes);
-                                    setCadTurmaId(nextIds[0] || '');
-                                    setCadTurmaNome(nextNomes[0] || '');
-                                  } else {
-                                    const nextIds = cadTurmaIds.filter((id) => id !== tIdStr);
-                                    const nextNomes = cadTurmaNomes.filter((nome) => nome !== t.nome);
-                                    setCadTurmaIds(nextIds);
-                                    setCadTurmaNomes(nextNomes);
-                                    setCadTurmaId(nextIds[0] || '');
-                                    setCadTurmaNome(nextNomes[0] || '');
-                                  }
+                                  setWantOtherProfessors(e.target.checked);
+                                  if (!e.target.checked) setCadSecondaryProfIds([]);
                                 }}
                                 className="w-4 h-4 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500 shrink-0"
                               />
-                              <div className="min-w-0 flex-1 text-xs">
-                                <span className="font-bold text-white">{t.nome}</span>
-                                <span className="text-neutral-400 text-[11px] ml-2">
-                                  ({t.horario || 'Horário flexível'}{t.dias || t.diaSemana ? ` - ${t.dias || t.diaSemana}` : ''})
-                                </span>
-                              </div>
+                              <span className="text-xs font-medium text-neutral-200">
+                                Quero também treinar em turmas de outro professor/instrutor
+                              </span>
                             </label>
-                          );
-                        })}
+                          </div>
+
+                          {/* 5 & 6. SELEÇÃO DE OUTRO PROFESSOR E SUAS TURMAS */}
+                          {wantOtherProfessors && (
+                            <div className="space-y-3 p-3 bg-neutral-950/80 rounded-xl border border-neutral-800 animate-fade-in">
+                              <div className="space-y-1">
+                                <label className="text-[11px] text-neutral-400 font-semibold uppercase tracking-wider block">
+                                  Selecione outro Professor / Instrutor:
+                                </label>
+                                <select
+                                  value=""
+                                  onChange={(e) => {
+                                    const id = Number(e.target.value);
+                                    if (id && !cadSecondaryProfIds.includes(id)) {
+                                      setCadSecondaryProfIds((prev) => [...prev, id]);
+                                      setCadProfessorIds((prev) => Array.from(new Set([...prev, id])));
+                                    }
+                                  }}
+                                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none cursor-pointer"
+                                >
+                                  <option value="">+ Adicionar outro Professor ou Instrutor...</option>
+                                  {availableProfessores
+                                    .filter((p) => p.id !== Number(cadPrimaryProfId) && !cadSecondaryProfIds.includes(p.id))
+                                    .map((p) => {
+                                      const isUri = p.tipo === 'admin' || p.email === 'admin@admin.com' || p.nome.toLowerCase().includes('admin') || p.nome.toLowerCase().includes('uri cruz') || p.nome.toLowerCase().includes('yuri cruz');
+                                      return (
+                                        <option key={p.id} value={p.id}>
+                                          {isUri ? 'PROFESSOR YURI CRUZ' : `${p.nome} (${p.tipo === 'instrutor' ? 'Instrutor' : 'Professor'})`}
+                                        </option>
+                                      );
+                                    })}
+                                </select>
+                              </div>
+
+                              {cadSecondaryProfIds.map((secId) => {
+                                const secProf = usuarios.find((u) => u.id === secId);
+                                const secTurmas = getTurmasForProf(secId);
+                                return (
+                                  <div key={secId} className="space-y-2 p-3 bg-[#161616] rounded-xl border border-neutral-800">
+                                    <div className="flex items-center justify-between text-xs font-bold text-amber-400">
+                                      <span>Turmas de {secProf?.nome || 'Outro Professor'}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setCadSecondaryProfIds((prev) => prev.filter((id) => id !== secId));
+                                          setCadProfessorIds((prev) => prev.filter((id) => id !== secId));
+                                        }}
+                                        className="text-[10px] text-red-400 hover:text-red-300 font-semibold cursor-pointer"
+                                      >
+                                        ✕ Remover
+                                      </button>
+                                    </div>
+                                    {secTurmas.length === 0 ? (
+                                      <p className="text-xs text-neutral-500 italic">Nenhuma turma cadastrada para este professor.</p>
+                                    ) : (
+                                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                                        {secTurmas.map((t) => {
+                                          const tIdStr = String(t.id);
+                                          const isSelected = cadTurmaIds.includes(tIdStr) || cadTurmaNomes.includes(t.nome);
+                                          const responsaveisText = getTurmaResponsaveisDisplay(t, usuarios);
+                                          return (
+                                            <label
+                                              key={t.id}
+                                              className={`flex items-start gap-2.5 p-2 rounded-xl cursor-pointer transition select-none ${
+                                                isSelected
+                                                  ? 'bg-orange-500/15 border border-orange-500/40 text-white'
+                                                  : 'bg-[#181818] hover:bg-neutral-900 border border-neutral-800 text-neutral-300'
+                                              }`}
+                                            >
+                                              <input
+                                                type="checkbox"
+                                                checked={isSelected}
+                                                onChange={(e) => {
+                                                  if (e.target.checked) {
+                                                    const nextIds = Array.from(new Set([...cadTurmaIds, tIdStr]));
+                                                    const nextNomes = Array.from(new Set([...cadTurmaNomes, t.nome]));
+                                                    setCadTurmaIds(nextIds);
+                                                    setCadTurmaNomes(nextNomes);
+                                                    setCadTurmaId(nextIds[0] || '');
+                                                    setCadTurmaNome(nextNomes[0] || '');
+                                                  } else {
+                                                    const nextIds = cadTurmaIds.filter((id) => id !== tIdStr);
+                                                    const nextNomes = cadTurmaNomes.filter((nome) => nome !== t.nome);
+                                                    setCadTurmaIds(nextIds);
+                                                    setCadTurmaNomes(nextNomes);
+                                                    setCadTurmaId(nextIds[0] || '');
+                                                    setCadTurmaNome(nextNomes[0] || '');
+                                                  }
+                                                }}
+                                                className="w-4 h-4 mt-0.5 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500 shrink-0"
+                                              />
+                                              <div className="min-w-0 flex-1 text-xs">
+                                                <div className="flex items-center justify-between gap-2">
+                                                  <span className="font-bold text-white text-sm">{t.nome}</span>
+                                                  <span className="text-neutral-400 text-[10px] shrink-0">
+                                                    {t.horario || 'Horário flexível'}{t.dias || t.diaSemana ? ` • ${t.dias || t.diaSemana}` : ''}
+                                                  </span>
+                                                </div>
+                                                <div className="text-[10px] text-orange-400 font-medium mt-0.5">
+                                                  {responsaveisText}
+                                                </div>
+                                              </div>
+                                            </label>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* RESUMO DE TURMAS SELECIONADAS */}
+                      <div className="pt-2 border-t border-neutral-850 flex items-center justify-between text-xs">
+                        <span className="text-neutral-400">Total de turmas selecionadas:</span>
+                        <span className={`font-bold ${cadTurmaIds.length > 0 ? 'text-orange-400' : 'text-neutral-500'}`}>
+                          {cadTurmaIds.length > 0 ? `✓ ${cadTurmaIds.length} turma(s)` : 'Nenhuma turma marcada'}
+                        </span>
                       </div>
-                    )}
-                  </div>
-                )}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* BLOCO 3: DADOS DE EMERGÊNCIA E RESPONSÁVEL LEGAL */}

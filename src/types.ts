@@ -341,16 +341,32 @@ export interface Notification {
   novosUsuariosAlcancados?: number;
 }
 
+export interface TurmaProfessor {
+  id?: number;
+  turmaId: string | number;
+  professorId: number | string;
+  cargo?: 'professor' | 'instrutor' | string;
+  isPrincipal?: boolean;
+  nome?: string;
+}
+
 export interface ClassUnit {
   id: string;
   nome: string;
   horario: string;
   diaSemana?: string;
+  dias?: string;
   status?: 'aguardando' | 'confirmado' | 'cancelado';
   professorId?: number | string;
   professorNome?: string;
+  professor?: string;
   instrutorId?: number | string;
   instrutorNome?: string;
+  instrutor?: string;
+  // N:N Multi-Professores / Instrutores
+  professores?: TurmaProfessor[];
+  professoresIds?: (number | string)[];
+  professorIds?: (number | string)[];
   // Legacy / alias compatibility
   professorResponsavelId?: number | string;
   professorResponsavelNome?: string;

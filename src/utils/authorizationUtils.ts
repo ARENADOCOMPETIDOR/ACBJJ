@@ -81,7 +81,8 @@ export function isProfessorOnly(user?: Partial<User> | null): boolean {
  */
 export function isStudentAssignedToProfessor(
   student: Student | User | any,
-  professor: User | any
+  professor: User | any,
+  turmasList?: ClassUnit[] | any[]
 ): boolean {
   if (!student || !professor) return false;
   if (isStrictAdmin(professor)) return true;
@@ -142,6 +143,43 @@ export function isStudentAssignedToProfessor(
     const cleanedP = profNameNorm.replace(/^(prof\.|professor|mestre|instrutor)\s+/i, '').trim();
     if (cleanedS && cleanedP && (cleanedS === cleanedP || cleanedS.includes(cleanedP) || cleanedP.includes(cleanedS))) {
       return true;
+    }
+  }
+
+  // 5. Check if the student is enrolled in ANY turma where this professor/instructor is responsible
+  if (Array.isArray(turmasList) && turmasList.length > 0) {
+    const sTurmaKeys = new Set<string>();
+    if (Array.isArray(student.turmaIds)) {
+      student.turmaIds.forEach((tId: any) => { if (tId) sTurmaKeys.add(String(tId).toLowerCase().trim()); });
+    }
+    if (Array.isArray(student.turmas)) {
+      student.turmas.forEach((tName: any) => { if (tName) sTurmaKeys.add(String(tName).toLowerCase().trim()); });
+    }
+    if (student.turmaId) sTurmaKeys.add(String(student.turmaId).toLowerCase().trim());
+    if (student.turma) {
+      String(student.turma).split(',').map((s: string) => s.trim().toLowerCase()).forEach((p: string) => {
+        if (p) sTurmaKeys.add(p);
+      });
+    }
+
+    for (const t of turmasList) {
+      const tIdStr = String(t.id).toLowerCase().trim();
+      const tNameStr = (t.nome || '').toLowerCase().trim();
+      const isStudentInTurma = sTurmaKeys.has(tIdStr) || sTurmaKeys.has(tNameStr);
+
+      if (isStudentInTurma) {
+        if (profId !== null) {
+          if (t.professorId && Number(t.professorId) === profId) return true;
+          if (t.instrutorId && Number(t.instrutorId) === profId) return true;
+        }
+        if (profUidStr) {
+          if (t.professorId && String(t.professorId).toLowerCase().trim() === profUidStr) return true;
+          if (t.instrutorId && String(t.instrutorId).toLowerCase().trim() === profUidStr) return true;
+        }
+        const tProfNameNorm = normalizeAuthText(t.professorNome || t.professor || '');
+        const tInstNameNorm = normalizeAuthText(t.instrutorNome || t.instrutor || '');
+        if (profNameNorm && (tProfNameNorm === profNameNorm || tInstNameNorm === profNameNorm)) return true;
+      }
     }
   }
 
@@ -345,72 +383,188 @@ export function isTurmaOwnedByInstructor(
 }
 
 /**
- * Resolves the operational classes (turmas) for the selected responsible teacher or instructor during registration.
+ * Resolves the operational classes (turmas) for the selected responsible teacher(s) or instructor(s) during registration.
  * CRITICAL RULE:
- * - If selected user is an Instructor: returns ONLY classes operationally owned by that instructor.
- * - If selected user is a Professor (including Yuri Cruz): returns ONLY classes operationally owned by that professor.
- * - NEVER falls back to all classes if no match is found; returns empty array [] in that case.
+ * - Can accept a single ID or an array of IDs (number | string | (number | string)[]).
+ * - If multiple IDs are provided, unions the unique classes for ALL selected responsibles.
+ * - If selected user is an Instructor: returns classes operationally linked to that instructor.
+ * - If selected user is a Professor: returns classes operationally linked to that professor.
+ * - Returns unique list without duplicates.
  */
 export function resolveTurmasForCadastro(
-  responsavelId: number | string | undefined | null,
+  responsavelIdOrIds: number | string | (number | string)[] | undefined | null,
   turmas: (ClassUnit | Turma)[] = [],
   usuarios: User[] = []
 ): (ClassUnit | Turma)[] {
-  if (!responsavelId || !turmas || turmas.length === 0) {
+  if (!responsavelIdOrIds || !turmas || turmas.length === 0) {
     return [];
   }
 
-  const respIdStr = String(responsavelId).trim().toLowerCase();
-  const selectedUser = usuarios.find(
-    (u) =>
-      String(u.id).trim().toLowerCase() === respIdStr ||
-      String(u.uid || '').trim().toLowerCase() === respIdStr
-  );
+  const idsArray: string[] = Array.isArray(responsavelIdOrIds)
+    ? responsavelIdOrIds.map((id) => String(id).trim().toLowerCase()).filter(Boolean)
+    : [String(responsavelIdOrIds).trim().toLowerCase()].filter(Boolean);
 
-  const isInstructor = selectedUser?.tipo === 'instrutor';
+  if (idsArray.length === 0) {
+    return [];
+  }
 
-  const matches = turmas.filter((t) => {
-    if (isInstructor && selectedUser) {
-      return isTurmaOwnedByInstructor(t, selectedUser);
-    }
-    if (selectedUser) {
-      return isTurmaOwnedByProfessor(t, selectedUser);
-    }
+  const matchesMap = new Map<string, ClassUnit | Turma>();
 
-    // Check N:N turma_professores relationship first
-    const profList = (t as any).professores || [];
-    const profIdsList = (t as any).professoresIds || (t as any).professorIds || [];
-    if (profIdsList.some((pId: any) => String(pId).trim().toLowerCase() === respIdStr)) {
-      return true;
-    }
-    if (profList.some((tp: any) => String(tp.professorId || tp.id).trim().toLowerCase() === respIdStr)) {
-      return true;
-    }
-
-    // Direct fallback if selectedUser is not yet in array
-    const raw = ((t as any).rawTurma as any) || ((t as any).rawSchedule as any) || {};
-    const hasInst =
-      (t.instrutorId !== undefined && t.instrutorId !== null && String(t.instrutorId).trim() !== '') ||
-      (t.instrutorResponsavelId !== undefined && t.instrutorResponsavelId !== null && String(t.instrutorResponsavelId).trim() !== '') ||
-      (t.instrutorNome !== undefined && t.instrutorNome !== null && String(t.instrutorNome).trim() !== '') ||
-      (raw.instrutorId !== undefined && raw.instrutorId !== null && String(raw.instrutorId).trim() !== '');
-
-    if (hasInst) {
-      return (
-        (t.instrutorId !== undefined && String(t.instrutorId).trim().toLowerCase() === respIdStr) ||
-        (t.instrutorResponsavelId !== undefined && String(t.instrutorResponsavelId).trim().toLowerCase() === respIdStr) ||
-        (raw.instrutorId !== undefined && String(raw.instrutorId).trim().toLowerCase() === respIdStr)
-      );
-    }
-
-    return (
-      (t.professorId !== undefined && String(t.professorId).trim().toLowerCase() === respIdStr) ||
-      (t.professorResponsavelId !== undefined && String(t.professorResponsavelId).trim().toLowerCase() === respIdStr) ||
-      (raw.professorId !== undefined && String(raw.professorId).trim().toLowerCase() === respIdStr)
+  for (const respIdStr of idsArray) {
+    const selectedUser = usuarios.find(
+      (u) =>
+        String(u.id).trim().toLowerCase() === respIdStr ||
+        String(u.uid || '').trim().toLowerCase() === respIdStr
     );
-  });
 
-  return matches;
+    const isInstructor = selectedUser?.tipo === 'instrutor';
+
+    turmas.forEach((t) => {
+      const tKey = String(t.id || t.nome);
+      if (matchesMap.has(tKey)) return;
+
+      if (isInstructor && selectedUser) {
+        if (isTurmaOwnedByInstructor(t, selectedUser)) {
+          matchesMap.set(tKey, t);
+          return;
+        }
+      } else if (selectedUser) {
+        if (isTurmaOwnedByProfessor(t, selectedUser)) {
+          matchesMap.set(tKey, t);
+          return;
+        }
+      }
+
+      // Check N:N turma_professores relationship first
+      const profList = (t as any).professores || [];
+      const profIdsList = (t as any).professoresIds || (t as any).professorIds || [];
+      if (profIdsList.some((pId: any) => String(pId).trim().toLowerCase() === respIdStr)) {
+        matchesMap.set(tKey, t);
+        return;
+      }
+      if (profList.some((tp: any) => String(tp.professorId || tp.id).trim().toLowerCase() === respIdStr)) {
+        matchesMap.set(tKey, t);
+        return;
+      }
+
+      // Direct fallback if selectedUser is not yet in array
+      const raw = ((t as any).rawTurma as any) || ((t as any).rawSchedule as any) || {};
+      const hasInst =
+        (t.instrutorId !== undefined && t.instrutorId !== null && String(t.instrutorId).trim() !== '') ||
+        (t.instrutorResponsavelId !== undefined && t.instrutorResponsavelId !== null && String(t.instrutorResponsavelId).trim() !== '') ||
+        (t.instrutorNome !== undefined && t.instrutorNome !== null && String(t.instrutorNome).trim() !== '') ||
+        (raw.instrutorId !== undefined && raw.instrutorId !== null && String(raw.instrutorId).trim() !== '');
+
+      if (hasInst) {
+        const isMatch =
+          (t.instrutorId !== undefined && String(t.instrutorId).trim().toLowerCase() === respIdStr) ||
+          (t.instrutorResponsavelId !== undefined && String(t.instrutorResponsavelId).trim().toLowerCase() === respIdStr) ||
+          (raw.instrutorId !== undefined && String(raw.instrutorId).trim().toLowerCase() === respIdStr);
+        if (isMatch) {
+          matchesMap.set(tKey, t);
+          return;
+        }
+      }
+
+      const isProfMatch =
+        (t.professorId !== undefined && String(t.professorId).trim().toLowerCase() === respIdStr) ||
+        (t.professorResponsavelId !== undefined && String(t.professorResponsavelId).trim().toLowerCase() === respIdStr) ||
+        (raw.professorId !== undefined && String(raw.professorId).trim().toLowerCase() === respIdStr);
+      if (isProfMatch) {
+        matchesMap.set(tKey, t);
+      }
+    });
+  }
+
+  return Array.from(matchesMap.values());
+}
+
+/**
+ * Returns structured list of responsible professors/instructors for a turma.
+ */
+export function getTurmaResponsaveisList(
+  turma: ClassUnit | Turma | any,
+  usuarios: User[] = []
+): Array<{ id: number | string; nome: string; cargo: 'professor' | 'instrutor'; isPrincipal: boolean }> {
+  if (!turma) return [];
+  const list: Array<{ id: number | string; nome: string; cargo: 'professor' | 'instrutor'; isPrincipal: boolean }> = [];
+  const seenIds = new Set<string>();
+
+  // 1. N:N turma_professores
+  const profs = Array.isArray(turma.professores) ? turma.professores : [];
+  if (profs.length > 0) {
+    profs.forEach((tp: any) => {
+      const pId = tp.professorId || tp.id;
+      const idKey = String(pId);
+      if (seenIds.has(idKey)) return;
+      seenIds.add(idKey);
+
+      const userObj = usuarios.find((u) => String(u.id) === idKey || String(u.uid) === idKey);
+      const rawNome = tp.nome || userObj?.nome || '';
+      const cleanNome = rawNome.replace(/^(prof\.|professor|mestre|instr\.|instrutor)\s+/i, '').trim() || (tp.cargo === 'instrutor' ? 'Instrutor' : 'Professor');
+      const cargo: 'professor' | 'instrutor' = tp.cargo === 'instrutor' || userObj?.tipo === 'instrutor' ? 'instrutor' : 'professor';
+      list.push({
+        id: pId,
+        nome: cleanNome,
+        cargo,
+        isPrincipal: Boolean(tp.isPrincipal),
+      });
+    });
+    if (list.length > 0) return list;
+  }
+
+  // 2. Fallback: Legacy singular professor
+  const profId = turma.professorId || turma.professorResponsavelId;
+  const profNome = turma.professorNome || turma.professorResponsavelNome || (turma as any).professor;
+  if (profId || profNome) {
+    const userObj = usuarios.find((u) => (profId && String(u.id) === String(profId)) || (profNome && normalizeAuthText(u.nome) === normalizeAuthText(profNome)));
+    const cleanNome = (profNome || userObj?.nome || 'Professor').replace(/^(prof\.|professor|mestre)\s+/i, '').trim();
+    list.push({
+      id: profId || userObj?.id || 'prof-1',
+      nome: cleanNome,
+      cargo: 'professor',
+      isPrincipal: true,
+    });
+    if (profId) seenIds.add(String(profId));
+  }
+
+  // 3. Fallback: Legacy singular instrutor
+  const instId = turma.instrutorId || turma.instrutorResponsavelId;
+  const instNome = turma.instrutorNome || turma.instrutorResponsavelNome || (turma as any).instrutor;
+  if (instId || instNome) {
+    const userObj = usuarios.find((u) => (instId && String(u.id) === String(instId)) || (instNome && normalizeAuthText(u.nome) === normalizeAuthText(instNome)));
+    const cleanNome = (instNome || userObj?.nome || 'Instrutor').replace(/^(instr\.|instrutor)\s+/i, '').trim();
+    if (!seenIds.has(String(instId || cleanNome))) {
+      list.push({
+        id: instId || userObj?.id || 'inst-1',
+        nome: cleanNome,
+        cargo: 'instrutor',
+        isPrincipal: false,
+      });
+    }
+  }
+
+  return list;
+}
+
+/**
+ * Returns formatted display text of all responsible teachers/instructors for a turma.
+ * Example: "Prof. Yuri Cruz • Inst. Paulo" or "Prof. Carlos • Inst. Ana"
+ */
+export function getTurmaResponsaveisDisplay(
+  turma: ClassUnit | Turma | any,
+  usuarios: User[] = []
+): string {
+  const respList = getTurmaResponsaveisList(turma, usuarios);
+  if (respList.length === 0) {
+    return 'Responsável a definir';
+  }
+  return respList
+    .map((r) => {
+      const prefix = r.cargo === 'instrutor' ? 'Inst.' : 'Prof.';
+      return `${prefix} ${r.nome}`;
+    })
+    .join(' • ');
 }
 
 /**
