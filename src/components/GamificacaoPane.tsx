@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Student,
@@ -38,6 +38,8 @@ import {
   ArrowRight,
   Clock,
   ChevronRight,
+  ChevronDown,
+  User as UserIcon,
   Edit2,
   Trash2,
   Eye,
@@ -264,8 +266,42 @@ export default function GamificacaoPane({
     });
   }, [alunos, turmaFilter, turmas]);
 
+  const [isStudentDropdownOpen, setIsStudentDropdownOpen] = useState<boolean>(false);
+  const studentDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Fecha o dropdown ao clicar fora do componente
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (studentDropdownRef.current && !studentDropdownRef.current.contains(event.target as Node)) {
+        setIsStudentDropdownOpen(false);
+      }
+    };
+    if (isStudentDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isStudentDropdownOpen]);
+
+  // Sincronização Estrita: NUNCA permitir que selectedAdminStudentId aponte para um ID inexistente na lista da turma
+  useEffect(() => {
+    if (isAlunoDirectMode) return;
+    if (selectedAdminStudentId == null) {
+      if (filteredInspectorStudents.length > 0) {
+        setSelectedAdminStudentId(filteredInspectorStudents[0].id);
+      }
+      return;
+    }
+    const aindaExiste = filteredInspectorStudents.some((a) => a.id === selectedAdminStudentId);
+    if (!aindaExiste) {
+      setSelectedAdminStudentId(filteredInspectorStudents[0]?.id ?? null);
+    }
+  }, [filteredInspectorStudents, selectedAdminStudentId, isAlunoDirectMode]);
+
   const handleTurmaFilterChange = (novaTurma: string) => {
     setTurmaFilter(novaTurma);
+    setStudentSearchTerm('');
     if (novaTurma !== 'todas') {
       const match = alunos.find((a) => {
         if (!a) return false;
@@ -278,9 +314,7 @@ export default function GamificacaoPane({
         }
         return false;
       });
-      if (match) {
-        setSelectedAdminStudentId(match.id);
-      }
+      setSelectedAdminStudentId(match ? match.id : null);
     }
   };
 
@@ -296,13 +330,13 @@ export default function GamificacaoPane({
     }
     // Admin / Professor mode
     if (selectedAdminStudentId !== null && selectedAdminStudentId !== undefined) {
-      const found = alunos.find((a) => a.id === selectedAdminStudentId);
+      const found = filteredInspectorStudents.find((a) => a.id === selectedAdminStudentId) || alunos.find((a) => a.id === selectedAdminStudentId);
       if (found) return found;
     }
-    return alunos[0] || null;
-  }, [isAlunoDirectMode, targetStudent, currentStudent, selectedAdminStudentId, alunos]);
+    return filteredInspectorStudents[0] || alunos[0] || null;
+  }, [isAlunoDirectMode, targetStudent, currentStudent, selectedAdminStudentId, filteredInspectorStudents, alunos]);
 
-  // Fetched checkins and live attributes from database for inspected student
+  // Live attributes, fetched checkins and pending checkin counter from database for inspected student
   const [fetchedCheckins, setFetchedCheckins] = useState<string[]>([]);
   const [fetchedCheckinsPendentesCount, setFetchedCheckinsPendentesCount] = useState<number>(0);
   const [fetchedStudentData, setFetchedStudentData] = useState<Partial<Student> | null>(null);
@@ -417,7 +451,7 @@ export default function GamificacaoPane({
     return Array.from(set);
   }, [inspectedStudent?.checkins, fetchedCheckins]);
 
-  // Calculate profile for active inspected student
+  // Calculate profile for active inspected student (Single Source of Truth)
   const profile = useMemo(() => {
     if (!inspectedStudent) return null;
     return calculateGamificationProfile(
@@ -1136,21 +1170,81 @@ export default function GamificacaoPane({
               </div>
             )}
 
-            <div className="relative flex-1 md:w-72">
-              <select
-                value={selectedAdminStudentId ?? inspectedStudent?.id ?? ''}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setSelectedAdminStudentId(val);
-                }}
-                className="bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3.5 py-2 text-xs font-bold outline-none focus:border-orange-500 transition w-full cursor-pointer shadow-inner"
+            <div className="relative flex-1 md:w-80" ref={studentDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setIsStudentDropdownOpen((prev) => !prev)}
+                className="bg-[#1c1c1c] border border-neutral-700 hover:border-orange-500/70 text-white rounded-xl px-3.5 py-2 text-xs font-bold outline-none transition w-full flex items-center justify-between gap-2 shadow-inner text-left"
+                title="Clique para pesquisar ou trocar o atleta inspecionado"
               >
-                {filteredInspectorStudents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.nome} • {a.faixa || 'Faixa Branca'} ({a.pontosCompeticao || 0} pts)
-                  </option>
-                ))}
-              </select>
+                <div className="flex items-center gap-2 truncate">
+                  <UserIcon className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                  <span className="truncate">
+                    {inspectedStudent ? `${inspectedStudent.nome} • ${inspectedStudent.faixa || 'Branca'}` : 'Selecione um atleta'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {inspectedStudent && (
+                    <span className="text-[10px] font-black bg-orange-500/20 text-orange-400 border border-orange-500/30 px-1.5 py-0.5 rounded">
+                      {inspectedStudent.pontosCompeticao || 0} pts
+                    </span>
+                  )}
+                  <ChevronDown className={`w-3.5 h-3.5 text-neutral-400 transition-transform duration-200 ${isStudentDropdownOpen ? 'rotate-180 text-orange-400' : ''}`} />
+                </div>
+              </button>
+
+              {isStudentDropdownOpen && (
+                <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-[#181818] border border-neutral-700 rounded-2xl shadow-2xl overflow-hidden backdrop-blur-md">
+                  <div className="p-2 border-b border-neutral-800 bg-[#141414]">
+                    <div className="relative flex items-center">
+                      <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={studentSearchTerm}
+                        onChange={(e) => setStudentSearchTerm(e.target.value)}
+                        placeholder="Buscar por nome ou faixa..."
+                        autoFocus
+                        className="w-full bg-[#202020] text-white text-xs rounded-lg pl-8 pr-3 py-1.5 border border-neutral-700 focus:border-orange-500 outline-none transition"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="max-h-60 overflow-y-auto divide-y divide-neutral-800/60 custom-scrollbar">
+                    {filteredInspectorStudents.length === 0 ? (
+                      <div className="p-3 text-center text-xs text-neutral-500 font-medium">
+                        Nenhum atleta encontrado para "{studentSearchTerm}".
+                      </div>
+                    ) : (
+                      filteredInspectorStudents.map((a) => {
+                        const isSelected = inspectedStudent?.id === a.id;
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedAdminStudentId(a.id);
+                              setIsStudentDropdownOpen(false);
+                            }}
+                            className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 transition ${
+                              isSelected
+                                ? 'bg-orange-500/15 text-orange-400 font-black'
+                                : 'text-neutral-200 hover:bg-neutral-800 hover:text-white font-semibold'
+                            }`}
+                          >
+                            <span className="truncate">{a.nome}</span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="text-[10px] text-neutral-400">{a.faixa || 'Faixa Branca'}</span>
+                              <span className="text-[10px] font-extrabold bg-neutral-800 text-neutral-300 px-1.5 py-0.5 rounded">
+                                {a.pontosCompeticao || 0} pts
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {fetchedCheckinsPendentesCount > 0 && (

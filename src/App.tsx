@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Zap, MapPin } from 'lucide-react';
 import {
@@ -1083,6 +1083,48 @@ export default function App() {
   const [checkinsConfirmados, setCheckinsConfirmados] = useState<CheckinRequest[]>(() => safeStorageParse('arena_checkinsConfirmados', []));
 
   const [professorCheckins, setProfessorCheckins] = useState<ProfessorCheckinRecord[]>(() => safeStorageParse('arena_professorCheckins', []));
+
+  // ---------------------------------------------------------------------------
+  // FONTE ÚNICA CANÔNICA: Alunos com histórico real unificado de presenças
+  // Cruza o blob histórico do aluno com os check-ins confirmados reais
+  // ---------------------------------------------------------------------------
+  const alunosComCheckinsReais = useMemo(() => {
+    const porAluno = new Map<string, Set<string>>();
+    checkinsConfirmados.forEach((c) => {
+      // Ignorar presenças exclusivas de professores e instrutores para respeitar regra do projeto
+      if (c.tipoCheckin === 'professor' || c.tipoCheckin === 'instrutor') return;
+      const dateOnly = (c.data || c.dataHora || '').split('T')[0];
+      if (!dateOnly) return;
+
+      if (c.alunoId) {
+        const key = String(c.alunoId);
+        if (!porAluno.has(key)) porAluno.set(key, new Set());
+        porAluno.get(key)!.add(dateOnly);
+      }
+      if (c.userId) {
+        const uKey = `u_${c.userId}`;
+        if (!porAluno.has(uKey)) porAluno.set(uKey, new Set());
+        porAluno.get(uKey)!.add(dateOnly);
+      }
+    });
+
+    return alunos.map((a) => {
+      const extrasAId = porAluno.get(String(a.id));
+      const extrasUId = a.usuarioId ? porAluno.get(String(a.usuarioId)) : null;
+      const extrasUserKey = a.usuarioId ? porAluno.get(`u_${a.usuarioId}`) : null;
+      const extrasUserIdKey = a.userId ? porAluno.get(`u_${a.userId}`) : null;
+
+      const combinedExtras = new Set<string>();
+      if (extrasAId) extrasAId.forEach((d) => combinedExtras.add(d));
+      if (extrasUId) extrasUId.forEach((d) => combinedExtras.add(d));
+      if (extrasUserKey) extrasUserKey.forEach((d) => combinedExtras.add(d));
+      if (extrasUserIdKey) extrasUserIdKey.forEach((d) => combinedExtras.add(d));
+
+      if (combinedExtras.size === 0) return a;
+      const merged = Array.from(new Set([...(a.checkins || []), ...Array.from(combinedExtras)]));
+      return merged.length === (a.checkins || []).length ? a : { ...a, checkins: merged };
+    });
+  }, [alunos, checkinsConfirmados]);
 
   const [checkinSubTab, setCheckinSubTab] = useState<'competidores' | 'professores' | 'professorUriCruz' | 'locaisCheckin'>('competidores');
 
@@ -2862,8 +2904,8 @@ export default function App() {
     
     // Determine which students are visible to the current user
     const visibleAlunos = usuarioLogado.tipo === 'admin'
-      ? alunos
-      : alunos.filter((a) => a.professorResponsavelId === usuarioLogado.id);
+      ? alunosComCheckinsReais
+      : alunosComCheckinsReais.filter((a) => a.professorResponsavelId === usuarioLogado.id);
       
     const visibleStudentIds = new Set(visibleAlunos.map(a => a.id));
     
@@ -5736,7 +5778,7 @@ export default function App() {
 
   // Renders the correct pane based on tab selection
   const renderAdminPane = () => {
-    const adminManageableAlunos = alunos.filter((a) => {
+    const adminManageableAlunos = alunosComCheckinsReais.filter((a) => {
       if (!usuarioLogado) return false;
       const isUriOrAdmin =
         (a.nome && (a.nome.toUpperCase().includes('URI CRUZ') || a.nome.toUpperCase().includes('YURI CRUZ') || a.nome.toUpperCase().includes('ADMINISTRADOR'))) ||
@@ -5745,7 +5787,7 @@ export default function App() {
       return true;
     });
 
-    const visibleAlunos = alunos.filter((a) => {
+    const visibleAlunos = alunosComCheckinsReais.filter((a) => {
       if (!usuarioLogado) return false;
 
       // 1. Exclude YURI CRUZ / Admin accounts from student lists
@@ -5995,7 +6037,7 @@ export default function App() {
               <ProfessorUriCruzPane
                 currentUser={usuarioLogado!}
                 turmas={turmas}
-                alunos={alunos}
+                alunos={alunosComCheckinsReais}
                 usuarios={usuarios}
                 checkinsPendentes={checkinsPendentes}
                 checkinsConfirmados={checkinsConfirmados}
@@ -6121,7 +6163,7 @@ export default function App() {
             liveStreams={liveStreams}
             onUpdateLiveStreams={handleUpdateLiveStreams}
             onExcluirLiveStream={handleExcluirLiveStream}
-            alunos={alunos}
+            alunos={alunosComCheckinsReais}
             turmas={turmas}
             confrontoCampeonatos={confrontoCampeonatos}
             onAddNotification={(texto, para) => {
@@ -6328,7 +6370,7 @@ export default function App() {
               <SolicitacoesPendentesPane
                 currentUser={usuarioLogado!}
                 usuarios={usuarios}
-                alunos={alunos}
+                alunos={alunosComCheckinsReais}
                 onAprovarUsuario={handleAprovarUsuario}
                 onDeletarUsuario={handleDeletarUsuario}
               />
@@ -6530,7 +6572,7 @@ export default function App() {
         return (
           <CarteirinhaAdminPane
             usuarios={usuarios}
-            alunos={alunos}
+            alunos={alunosComCheckinsReais}
             turmas={turmas}
             currentUser={usuarioLogado}
             onDeletarUsuario={handleDeletarUsuario}
@@ -6608,7 +6650,7 @@ export default function App() {
         return (
           <EvolucaoEmpresarialPane
             user={usuarioLogado!}
-            alunos={alunos}
+            alunos={alunosComCheckinsReais}
             usuarios={usuarios}
             turmas={turmas}
             confrontoCampeonatos={confrontoCampeonatos}
@@ -7374,7 +7416,7 @@ export default function App() {
         <TerminalPresencaStandalone
           usuarioLogado={usuarioLogado}
           usuarios={usuarios}
-          alunos={alunos}
+          alunos={alunosComCheckinsReais}
           turmas={turmas}
           trainingSchedules={trainingSchedules}
           checkinsPendentes={checkinsPendentes}
@@ -7512,7 +7554,7 @@ export default function App() {
               // RENDER ALUNO CORE COMPONENT
                <AlunoArea
                  user={usuarioLogado}
-                 alunos={alunos}
+                 alunos={alunosComCheckinsReais}
                  provasEnviadas={provasEnviadas}
                  noticias={noticias}
                  videos={videos}
