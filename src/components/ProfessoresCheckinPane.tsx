@@ -315,9 +315,12 @@ export default function ProfessoresCheckinPane({
     });
 
     return professorCheckins.filter((rec) => {
-      const u = profUserMap.get(String(rec.usuarioId));
+      const targetId = rec.usuarioId || (rec as any).userId || (rec as any).professorId;
+      if (!targetId) return false;
+      const u = profUserMap.get(String(targetId));
       if (!u) return false;
       if (u.tipo === 'aluno') return false;
+      if (u.tipo !== 'professor' && u.tipo !== 'instrutor' && u.tipo !== 'admin') return false;
       return true;
     });
   }, [professorCheckins, usuarios]);
@@ -513,7 +516,7 @@ export default function ProfessoresCheckinPane({
                     : 'bg-[#1a1a1a] border-neutral-850 text-neutral-400 hover:text-white'
                 }`}
               >
-                <span className="truncate">Todos ({professorCheckins.length})</span>
+                <span className="truncate">Todos ({totalGeral})</span>
               </button>
               <button
                 type="button"

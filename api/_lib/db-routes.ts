@@ -3169,16 +3169,67 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
     if (!ch) {
       return res.status(400).json({ error: 'Checkin data is required' });
     }
+    const dataHora = ch.dataHora || ch.data || new Date().toISOString();
+    const dateOnly = (ch.data || (dataHora.includes('T') ? dataHora.split('T')[0] : dataHora.split(' ')[0])).trim();
+    const statusVal = String(ch.status || 'confirmado');
+
+    // REGRA CANÔNICA DE CLASSIFICAÇÃO:
+    // Nunca classificar como professor apenas por presença de usuarioId ou ausência de alunoId.
+    let tipoCheckinVal = String(ch.tipoCheckin || '').trim().toLowerCase();
+    let targetUser: any = null;
+    let targetStudent: any = null;
+
+    if (isDatabaseUrlConfigured) {
+      if (ch.alunoId) {
+        const found = await db.select().from(schema.alunos).where(eq(schema.alunos.id, String(ch.alunoId))).limit(1);
+        if (found.length > 0) targetStudent = found[0];
+      }
+
+      const candidateUserId = ch.usuarioId || ch.userId || ch.professorId;
+      if (candidateUserId && candidateUserId !== '0') {
+        const parsedId = parseInt(String(candidateUserId), 10);
+        const conds = [eq(schema.users.uid, String(candidateUserId))];
+        if (!isNaN(parsedId)) conds.push(eq(schema.users.id, parsedId));
+        const found = await db.select().from(schema.users).where(or(...conds)).limit(1);
+        if (found.length > 0) targetUser = found[0];
+      }
+
+      if (!targetStudent && targetUser && targetUser.tipo === 'aluno') {
+        const found = await db.select().from(schema.alunos).where(eq(schema.alunos.userId, String(targetUser.id))).limit(1);
+        if (found.length > 0) targetStudent = found[0];
+      }
+    }
+
+    // Determinar tipo canônico
+    if (targetStudent || ch.alunoId) {
+      tipoCheckinVal = 'aluno';
+    } else if (targetUser) {
+      if (targetUser.tipo === 'aluno') {
+        tipoCheckinVal = 'aluno';
+      } else if (targetUser.tipo === 'professor' || targetUser.tipo === 'instrutor') {
+        tipoCheckinVal = targetUser.tipo;
+      }
+    }
+
+    if (!tipoCheckinVal) {
+      tipoCheckinVal = 'aluno'; // NUNCA presumir professor por padrão
+    }
+
+    const isProfOrInstr = tipoCheckinVal === 'professor' || tipoCheckinVal === 'instrutor';
+    const cargoLabel = tipoCheckinVal === 'instrutor' ? 'Instrutor' : 'Professor';
+    const profDisplayName = targetUser?.name || ch.nome || ch.professorNome || 'Docente';
+
+    // Gerar ID canônico consistente
+    const canonicalAlunoId = targetStudent ? String(targetStudent.id) : (ch.alunoId ? String(ch.alunoId) : null);
+    const canonicalUserId = targetUser ? String(targetUser.id) : (ch.userId || ch.usuarioId || ch.professorId || '0');
+
     const id = String(
       ch.id ||
-      (ch.alunoId && ch.data ? `chk-aluno-${ch.alunoId}-${ch.data}` :
-      (ch.usuarioId && ch.data ? `chk-prof-${ch.usuarioId}-${ch.data}` :
+      (canonicalAlunoId && dateOnly ? `chk-aluno-${canonicalAlunoId}-${dateOnly}` :
+      (isProfOrInstr && canonicalUserId && dateOnly ? `chk-prof-${canonicalUserId}-${dateOnly}` :
       `chk-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`))
     );
-    const userId = String(ch.userId || ch.alunoId || ch.usuarioId || ch.professorId || '0');
-    const dataHora = ch.dataHora || ch.data || new Date().toISOString();
-    const statusVal = String(ch.status || 'confirmado');
-    const tipoCheckinVal = String(ch.tipoCheckin || (ch.usuarioId ? 'professor' : 'aluno'));
+    const userId = canonicalUserId;
 
     const isCheckinOverride = Boolean(
       ch.isOverride ||
@@ -3190,37 +3241,23 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
     );
 
     const isStudentInitiated = tipoCheckinVal === 'aluno' && statusVal !== 'confirmado' && statusVal !== 'confirmada' && statusVal !== 'rejeitado' && statusVal !== 'falta';
-    const isProfInitiated = (tipoCheckinVal === 'professor' || tipoCheckinVal === 'instrutor') && (statusVal === 'PENDENTE' || statusVal === 'pendente');
-    const isProfOrInstr = tipoCheckinVal === 'professor' || tipoCheckinVal === 'instrutor';
-    const cargoLabel = tipoCheckinVal === 'instrutor' ? 'Instrutor' : 'Professor';
-    const profDisplayName = ch.nome || ch.professorNome || 'Docente';
+    const isProfInitiated = isProfOrInstr && (statusVal === 'PENDENTE' || statusVal === 'pendente');
 
-    // REGRA 1: Validar contra tabela users se for presença de professor/instrutor
+    // REGRA 1 & 2: Validar contra tabela users se for presença de professor/instrutor
     if (isDatabaseUrlConfigured && isProfOrInstr) {
-      const targetProfId = ch.usuarioId || ch.professorId || userId;
-      const parsedProfId = parseInt(String(targetProfId), 10);
-      const userLookupConds = [];
-      if (targetProfId && targetProfId !== '0') {
-        userLookupConds.push(eq(schema.users.uid, String(targetProfId)));
-        if (!isNaN(parsedProfId)) userLookupConds.push(eq(schema.users.id, parsedProfId));
+      if (!targetUser) {
+        return res.status(403).json({
+          success: false,
+          error: 'Usuário não encontrado na base oficial de usuários. Registro de professor/instrutor rejeitado.',
+          code: 'USER_NOT_FOUND',
+        });
       }
-      if (userLookupConds.length > 0) {
-        const userLookup = await db.select().from(schema.users).where(or(...userLookupConds)).limit(1);
-        const targetUser = userLookup[0];
-        if (!targetUser) {
-          return res.status(403).json({
-            success: false,
-            error: 'Usuário não encontrado na base oficial de usuários. Registro de professor rejeitado.',
-            code: 'USER_NOT_FOUND',
-          });
-        }
-        if (targetUser.tipo === 'aluno') {
-          return res.status(403).json({
-            success: false,
-            error: 'O usuário possui cadastro do tipo "aluno" e não pode registrar presença no painel de professores/instrutores.',
-            code: 'INVALID_USER_TYPE',
-          });
-        }
+      if (targetUser.tipo === 'aluno') {
+        return res.status(403).json({
+          success: false,
+          error: 'O usuário possui cadastro do tipo "aluno" e não pode registrar presença no painel de docentes.',
+          code: 'INVALID_USER_TYPE',
+        });
       }
     }
 

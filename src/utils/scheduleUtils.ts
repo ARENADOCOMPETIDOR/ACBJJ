@@ -986,16 +986,22 @@ export function getProfessorClassesForToday(
       const isInstructorUser = professorUser?.tipo === 'instrutor';
       const hasInstructor = Boolean(tInstrId || tInstr);
 
+      // Support N:N turma_professores
+      const tProfIdsList = (t as any).professoresIds || (t as any).professorIds || rawT.professoresIds || [];
+      const isProfInTurmaProfessores = Array.isArray(tProfIdsList) && tProfIdsList.some((id: any) => profIds.has(String(id).toLowerCase().trim()));
+
       let isMatch = false;
       if (isInstructorUser) {
         isMatch =
           (tInstrId && profIds.has(tInstrId)) ||
-          (tInstr && Array.from(profNames).some((p) => tInstr.includes(p) || p.includes(tInstr)));
+          (tInstr && Array.from(profNames).some((p) => tInstr.includes(p) || p.includes(tInstr))) ||
+          isProfInTurmaProfessores;
       } else {
-        if (!hasInstructor) {
+        if (!hasInstructor || isProfInTurmaProfessores) {
           isMatch =
             (tProfId && profIds.has(tProfId)) ||
-            (tProf && Array.from(profNames).some((p) => tProf.includes(p) || p.includes(tProf)));
+            (tProf && Array.from(profNames).some((p) => tProf.includes(p) || p.includes(tProf))) ||
+            isProfInTurmaProfessores;
         }
       }
 

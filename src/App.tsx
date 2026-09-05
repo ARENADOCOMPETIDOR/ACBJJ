@@ -119,7 +119,7 @@ import {
   isDocenteOperacional,
 } from './utils/operationalEligibility';
 import { getSaoPauloDateInfo } from './utils/scheduleUtils';
-import { isStrictAdmin, isPendingRequestAssignedToProfessor } from './utils/authorizationUtils';
+import { isStrictAdmin, isPendingRequestAssignedToProfessor, isStudentAssignedToProfessor } from './utils/authorizationUtils';
 import {
   AulaCancelada
 } from './types';
@@ -1083,6 +1083,30 @@ export default function App() {
   const [checkinsConfirmados, setCheckinsConfirmados] = useState<CheckinRequest[]>(() => safeStorageParse('arena_checkinsConfirmados', []));
 
   const [professorCheckins, setProfessorCheckins] = useState<ProfessorCheckinRecord[]>(() => safeStorageParse('arena_professorCheckins', []));
+
+  // ---------------------------------------------------------------------------
+  // FONTE ÚNICA CANÔNICA: Presença de Professores/Instrutores (REGRA 1 DO PROJETO)
+  // Cruza estritamente com a tabela `users`. Registros que não existem ou que
+  // pertencem a usuários do tipo 'aluno' DEVEM ser descartados/ocultados.
+  // ---------------------------------------------------------------------------
+  const canonicalProfessorCheckins = useMemo(() => {
+    if (!usuarios || usuarios.length === 0) return professorCheckins;
+    const profUserMap = new Map<string, User>();
+    usuarios.forEach((u) => {
+      if (u.id != null) profUserMap.set(String(u.id), u);
+      if (u.uid) profUserMap.set(String(u.uid), u);
+    });
+
+    return professorCheckins.filter((rec) => {
+      const targetId = rec.usuarioId || (rec as any).userId || (rec as any).professorId;
+      if (!targetId) return false;
+      const u = profUserMap.get(String(targetId));
+      if (!u) return false;
+      if (u.tipo === 'aluno') return false;
+      if (u.tipo !== 'professor' && u.tipo !== 'instrutor' && u.tipo !== 'admin') return false;
+      return true;
+    });
+  }, [professorCheckins, usuarios]);
 
   // ---------------------------------------------------------------------------
   // FONTE ÚNICA CANÔNICA: Alunos com histórico real unificado de presenças
@@ -2816,7 +2840,7 @@ export default function App() {
     });
     if (matchIdx !== -1) {
       const matched = checkinsPendentes[matchIdx];
-      const checkinId = matched.id || `chk-aluno-${alunoId}-${matched.data}`;
+      const checkinId = matched.id || `chk-aluno-${alunoId}-${matched.data}${matched.turmaId ? '-' + matched.turmaId : ''}${matched.horario ? '-' + matched.horario.replace(':', '') : ''}`;
       const confirmedCheckin: CheckinRequest = {
         ...matched,
         id: checkinId,
@@ -2825,7 +2849,19 @@ export default function App() {
       };
 
       setCheckinsConfirmados((prev) => [...prev.filter(c => c.id !== checkinId), confirmedCheckin]);
-      setCheckinsPendentes((prev) => prev.filter((_, i) => i !== matchIdx));
+      // Remove a ocorrência aprovada e duplicatas idênticas da mesma turma/horário, preservando outras turmas legítimas na mesma data
+      setCheckinsPendentes((prev) =>
+        prev.filter((c) => {
+          if (c.id === checkinId || (matched.id && c.id === matched.id)) return false;
+          const isSameStudentAndDate = Number(c.alunoId) === Number(alunoId) && c.data === matched.data;
+          if (isSameStudentAndDate) {
+            const isSameTurma = (!matched.turmaId && !c.turmaId) || String(matched.turmaId) === String(c.turmaId) || (!matched.turma && !c.turma) || String(matched.turma) === String(c.turma);
+            const isSameHorario = (!matched.horario && !c.horario) || String(matched.horario) === String(c.horario);
+            if (isSameTurma && isSameHorario) return false;
+          }
+          return true;
+        })
+      );
 
       let approvedStudent: Student | null = null;
       // Append checkin date to student record
@@ -2877,9 +2913,21 @@ export default function App() {
     });
     if (matchIdx !== -1) {
       const matched = checkinsPendentes[matchIdx];
-      const checkinId = matched.id || `chk-aluno-${alunoId}-${matched.data}`;
+      const checkinId = matched.id || `chk-aluno-${alunoId}-${matched.data}${matched.turmaId ? '-' + matched.turmaId : ''}${matched.horario ? '-' + matched.horario.replace(':', '') : ''}`;
 
-      setCheckinsPendentes((prev) => prev.filter((_, i) => i !== matchIdx));
+      // Remove a ocorrência rejeitada e duplicatas idênticas da mesma turma/horário, preservando outras turmas legítimas na mesma data
+      setCheckinsPendentes((prev) =>
+        prev.filter((c) => {
+          if (c.id === checkinId || (matched.id && c.id === matched.id)) return false;
+          const isSameStudentAndDate = Number(c.alunoId) === Number(alunoId) && c.data === matched.data;
+          if (isSameStudentAndDate) {
+            const isSameTurma = (!matched.turmaId && !c.turmaId) || String(matched.turmaId) === String(c.turmaId) || (!matched.turma && !c.turma) || String(matched.turma) === String(c.turma);
+            const isSameHorario = (!matched.horario && !c.horario) || String(matched.horario) === String(c.horario);
+            if (isSameTurma && isSameHorario) return false;
+          }
+          return true;
+        })
+      );
 
       // Persist status as 'rejeitado' in Cloud SQL
       fetch('/api/cloudsql/checkins/status', {
@@ -2903,20 +2951,20 @@ export default function App() {
     if (!usuarioLogado) return;
     
     // Determine which students are visible to the current user
-    const visibleAlunos = usuarioLogado.tipo === 'admin'
+    const visibleAlunos = isStrictAdmin(usuarioLogado)
       ? alunosComCheckinsReais
-      : alunosComCheckinsReais.filter((a) => a.professorResponsavelId === usuarioLogado.id);
+      : alunosComCheckinsReais.filter((a) => isStudentAssignedToProfessor(a, usuarioLogado, turmas));
       
-    const visibleStudentIds = new Set(visibleAlunos.map(a => a.id));
+    const visibleStudentIds = new Set(visibleAlunos.map(a => Number(a.id)));
     
     // Filter checkins to be approved (only those belonging to visible students)
-    const toApprove = checkinsPendentes.filter(req => visibleStudentIds.has(req.alunoId));
-    const toKeep = checkinsPendentes.filter(req => !visibleStudentIds.has(req.alunoId));
+    const toApprove = checkinsPendentes.filter(req => visibleStudentIds.has(Number(req.alunoId)));
+    const toKeep = checkinsPendentes.filter(req => !visibleStudentIds.has(Number(req.alunoId)));
     
     if (toApprove.length === 0) return;
 
     const approvedList: CheckinRequest[] = toApprove.map(req => {
-      const checkinId = req.id || `chk-aluno-${req.alunoId}-${req.data}`;
+      const checkinId = req.id || `chk-aluno-${req.alunoId}-${req.data}${req.turmaId ? '-' + req.turmaId : ''}${req.horario ? '-' + req.horario.replace(':', '') : ''}`;
       return {
         ...req,
         id: checkinId,
@@ -2925,7 +2973,8 @@ export default function App() {
       };
     });
     
-    setCheckinsConfirmados((prev) => [...prev, ...approvedList]);
+    const approvedIds = new Set(approvedList.map(c => c.id));
+    setCheckinsConfirmados((prev) => [...prev.filter(c => !approvedIds.has(c.id)), ...approvedList]);
     
     const updatedStudentsList: Student[] = [];
     setAlunos((prevAlunos) => {
@@ -5944,13 +5993,11 @@ export default function App() {
         }
       }
 
-      // 4. For Professors/Instructors: filter by responsible teacher
+      // 4. For Professors/Instructors: filter by responsible teacher using canonical N:N authorization
       if (usuarioLogado.tipo !== 'admin') {
-        const isProfResp =
-          a.professorResponsavelId === usuarioLogado.id ||
-          (a as any).professorId === usuarioLogado.id ||
-          (Boolean(a.professorResponsavelNome) && Boolean(usuarioLogado.nome) && a.professorResponsavelNome!.trim().toLowerCase() === usuarioLogado.nome.trim().toLowerCase());
-        if (!isProfResp) return false;
+        if (!isStudentAssignedToProfessor(a, usuarioLogado, turmas)) {
+          return false;
+        }
       }
 
       return true;
@@ -6052,7 +6099,7 @@ export default function App() {
         );
       case 'checkin': {
         const myPendingCheckins = checkinsPendentes.filter(req => visibleAlunos.some(a => a.id === req.alunoId));
-        const pendingProfessoresCount = professorCheckins.filter(c => c.status === 'PENDENTE').length;
+        const pendingProfessoresCount = canonicalProfessorCheckins.filter(c => c.status === 'PENDENTE').length;
         const isAdmin = usuarioLogado?.tipo === 'admin';
 
         return (
@@ -6147,7 +6194,7 @@ export default function App() {
             ) : checkinSubTab === 'professores' ? (
               <ProfessoresCheckinPane
                 currentUser={usuarioLogado!}
-                professorCheckins={professorCheckins}
+                professorCheckins={canonicalProfessorCheckins}
                 usuarios={usuarios}
                 trainingSchedules={trainingSchedules}
                 turmas={turmas}
@@ -7552,7 +7599,7 @@ export default function App() {
           trainingSchedules={trainingSchedules}
           checkinsPendentes={checkinsPendentes}
           checkinsConfirmados={checkinsConfirmados}
-          professorCheckins={professorCheckins}
+          professorCheckins={canonicalProfessorCheckins}
           onCheckinCreated={(newCheckin) => {
             setCheckinsPendentes((prev) => {
               if (prev.some(c => c.id === newCheckin.id || (Number(c.alunoId) === Number(newCheckin.alunoId) && c.data === newCheckin.data))) {

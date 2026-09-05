@@ -455,11 +455,20 @@ export function calculateGamificationProfile(
   savedGoals: StudentGoalItem[] = [],
   savedAchievements: AchievementItem[] = []
 ): GamificationProfile {
-  const checkinDates = Array.isArray(allStudentCheckins) && allStudentCheckins.length > 0
+  const rawDates = Array.isArray(allStudentCheckins) && allStudentCheckins.length > 0
     ? allStudentCheckins
     : Array.isArray(student.checkins)
     ? student.checkins
     : [];
+
+  // DEDUPLICAÇÃO CANÔNICA: 1 presença por dia para cálculo de XP, streaks e conquistas
+  const checkinDates = Array.from(
+    new Set(
+      rawDates
+        .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+        .map((d) => (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim())
+    )
+  );
 
   const totalTreinos = checkinDates.length;
 

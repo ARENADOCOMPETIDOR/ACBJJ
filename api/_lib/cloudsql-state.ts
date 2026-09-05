@@ -192,7 +192,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           graus: r.graus || raw.graus || 0,
           status: r.status || raw.status || 'ativo',
           professorResponsavelNome: r.professorResponsavel || raw.professorResponsavelNome || '',
-          checkins: Array.isArray(raw.checkins) ? raw.checkins : [],
+          checkins: Array.isArray(raw.checkins) ? Array.from(new Set(raw.checkins.filter((c: any) => typeof c === 'string' && c.trim()))) : [],
           turmaIds: Array.isArray(raw.turmaIds) ? raw.turmaIds : [],
           turmas: Array.isArray(raw.turmas) ? raw.turmas : [],
           historicoGraduacoes: Array.isArray(raw.historicoGraduacoes) ? raw.historicoGraduacoes : [],
@@ -666,19 +666,96 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       const pendentes: any[] = [];
       const confirmados: any[] = [];
       const profCheckins: any[] = [];
+
+      // Mapeamento canônico das entidades reais do banco (users e alunos)
+      const userLookupMap = new Map<string, any>();
+      if (state.usuarios && Array.isArray(state.usuarios)) {
+        for (const u of state.usuarios) {
+          if (u.id != null) userLookupMap.set(String(u.id).trim(), u);
+          if (u.uid) userLookupMap.set(String(u.uid).trim(), u);
+          if (u.cpf) {
+            const cleanCpf = String(u.cpf).replace(/\D/g, '');
+            if (cleanCpf) userLookupMap.set(`cpf:${cleanCpf}`, u);
+          }
+        }
+      }
+
+      const alunoLookupMap = new Map<string, any>();
+      if (state.alunos && Array.isArray(state.alunos)) {
+        for (const a of state.alunos) {
+          if (a.id != null) alunoLookupMap.set(String(a.id).trim(), a);
+          if (a.usuarioId != null) alunoLookupMap.set(`usr:${a.usuarioId}`, a);
+          if (a.userId) alunoLookupMap.set(`usr:${a.userId}`, a);
+          if (a.cpf) {
+            const cleanCpf = String(a.cpf).replace(/\D/g, '');
+            if (cleanCpf) alunoLookupMap.set(`cpf:${cleanCpf}`, a);
+          }
+        }
+      }
+
       for (const r of checkinsRows) {
         const raw = (r.rawCheckin as any) || {};
-        const isProfOrInstr =
-          r.tipoCheckin === 'professor' ||
-          r.tipoCheckin === 'instrutor' ||
-          raw.tipoCheckin === 'professor' ||
-          raw.tipoCheckin === 'instrutor' ||
-          raw.cargo === 'professor' ||
-          raw.cargo === 'instrutor' ||
-          (r.userId && !r.alunoId && r.tipoCheckin !== 'aluno');
+
+        // 1. Identificar chaves de busca para Usuário e Aluno
+        const candidateUserId = r.userId || raw.usuarioId || raw.userId || r.professorId || raw.professorId;
+        const candidateAlunoId = r.alunoId || raw.alunoId;
+        const candidateCpfClean = (raw.cpf || r.cpf) ? String(raw.cpf || r.cpf).replace(/\D/g, '') : '';
+
+        let matchedUser: any = null;
+        if (candidateUserId) {
+          matchedUser = userLookupMap.get(String(candidateUserId).trim());
+        }
+        if (!matchedUser && candidateCpfClean) {
+          matchedUser = userLookupMap.get(`cpf:${candidateCpfClean}`);
+        }
+
+        let matchedAluno: any = null;
+        if (candidateAlunoId) {
+          matchedAluno = alunoLookupMap.get(String(candidateAlunoId).trim());
+        }
+        if (!matchedAluno && candidateUserId) {
+          matchedAluno = alunoLookupMap.get(`usr:${candidateUserId}`) || alunoLookupMap.get(String(candidateUserId).trim());
+        }
+        if (!matchedAluno && candidateCpfClean) {
+          matchedAluno = alunoLookupMap.get(`cpf:${candidateCpfClean}`);
+        }
+
+        // 2. REGRA DE OURO DA CLASSIFICAÇÃO (FONTE DE VERDADE CANÔNICA)
+        // A classificação NUNCA deve presumir que um registro é professor por r.userId ou ausência de r.alunoId.
+        let isProfOrInstr = false;
+        let isStudent = false;
+
+        if (matchedUser && matchedUser.tipo === 'aluno') {
+          // Se o usuário na tabela users for do tipo 'aluno', é OBRIGATORIAMENTE um check-in de aluno
+          isStudent = true;
+        } else if (matchedAluno || candidateAlunoId) {
+          // Se houver vínculo claro com um aluno existente ou alunoId
+          isStudent = true;
+        } else if (matchedUser && (matchedUser.tipo === 'professor' || matchedUser.tipo === 'instrutor')) {
+          // Se o usuário for comprovadamente professor/instrutor na tabela users
+          isProfOrInstr = true;
+        } else if (matchedUser && (matchedUser.tipo === 'admin' || matchedUser.tipo === 'organizador')) {
+          // Administrador registrando presença docente
+          if (r.tipoCheckin === 'professor' || r.tipoCheckin === 'instrutor' || raw.cargo === 'professor' || raw.cargo === 'instrutor') {
+            isProfOrInstr = true;
+          }
+        } else {
+          // Registro inconsistente/órfão: nem usuário nem aluno identificados.
+          // NUNCA classificar como professor por presunção!
+          isProfOrInstr = false;
+          isStudent = false;
+        }
+
+        // Se for um registro inconsistente/órfão sem entidade válida, isolar para não poluir filas operacionais
+        if (!isProfOrInstr && !isStudent) {
+          continue;
+        }
+
+        const resolvedCargo = isProfOrInstr
+          ? (matchedUser?.tipo === 'instrutor' ? 'instrutor' : 'professor')
+          : undefined;
 
         const currentStatus = r.status || raw.status || (isProfOrInstr ? 'PENDENTE' : 'pendente');
-        const resolvedCargo = raw.cargo || (r.tipoCheckin === 'instrutor' || raw.tipoCheckin === 'instrutor' ? 'instrutor' : 'professor');
 
         const item = {
           ...raw,
@@ -686,13 +763,14 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           userId: r.userId || raw.userId,
           usuarioId: r.userId || raw.usuarioId || raw.userId,
           professorId: r.professorId || raw.professorId,
-          alunoId: r.alunoId || raw.alunoId,
+          alunoId: isStudent ? (r.alunoId || matchedAluno?.id || raw.alunoId) : undefined,
+          alunoNome: isStudent ? (raw.alunoNome || matchedAluno?.nome || raw.nome) : undefined,
           turmaId: r.turmaId || raw.turmaId,
           dataHora: r.dataHora || raw.dataHora,
           status: currentStatus,
-          tipoCheckin: r.tipoCheckin || raw.tipoCheckin || (isProfOrInstr ? resolvedCargo : 'aluno'),
+          tipoCheckin: isProfOrInstr ? resolvedCargo : 'aluno',
           cargo: resolvedCargo,
-          nome: raw.nome || raw.alunoNome || 'Usuário Arena',
+          nome: raw.nome || (isProfOrInstr ? matchedUser?.name : (matchedAluno?.nome || raw.alunoNome || 'Usuário Arena')),
           data: raw.data || (r.dataHora ? (r.dataHora.includes('T') ? r.dataHora.split('T')[0] : r.dataHora.split(' ')[0]) : ''),
           hora: raw.hora || (r.dataHora ? (r.dataHora.includes('T') ? r.dataHora.split('T')[1]?.substring(0, 8) : r.dataHora.split(' ')[1]?.substring(0, 8)) : ''),
           timestamp: raw.timestamp || Date.now(),

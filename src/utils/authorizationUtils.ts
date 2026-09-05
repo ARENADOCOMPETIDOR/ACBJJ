@@ -168,6 +168,7 @@ export function isStudentAssignedToProfessor(
       const isStudentInTurma = sTurmaKeys.has(tIdStr) || sTurmaKeys.has(tNameStr);
 
       if (isStudentInTurma) {
+        // Direct ID match on professorId or instrutorId
         if (profId !== null) {
           if (t.professorId && Number(t.professorId) === profId) return true;
           if (t.instrutorId && Number(t.instrutorId) === profId) return true;
@@ -176,9 +177,27 @@ export function isStudentAssignedToProfessor(
           if (t.professorId && String(t.professorId).toLowerCase().trim() === profUidStr) return true;
           if (t.instrutorId && String(t.instrutorId).toLowerCase().trim() === profUidStr) return true;
         }
+
+        // Support N:N turma_professores (REGRA 8 DO PROJETO)
+        const profList = (t as any).professores || [];
+        const profIdsList = (t as any).professoresIds || (t as any).professorIds || [];
+        if (profId !== null) {
+          if (profIdsList.some((pId: any) => Number(pId) === profId)) return true;
+          if (profList.some((tp: any) => Number(tp.professorId || tp.id) === profId)) return true;
+        }
+        if (profUidStr) {
+          if (profIdsList.some((pId: any) => String(pId).toLowerCase().trim() === profUidStr)) return true;
+          if (profList.some((tp: any) => String(tp.professorId || tp.id || tp.uid).toLowerCase().trim() === profUidStr)) return true;
+        }
+
         const tProfNameNorm = normalizeAuthText(t.professorNome || t.professor || '');
         const tInstNameNorm = normalizeAuthText(t.instrutorNome || t.instrutor || '');
         if (profNameNorm && (tProfNameNorm === profNameNorm || tInstNameNorm === profNameNorm)) return true;
+
+        // Check if any teacher in N:N list matches the professor name
+        if (profNameNorm && profList.length > 0) {
+          if (profList.some((tp: any) => normalizeAuthText(tp.nome || tp.name) === profNameNorm)) return true;
+        }
       }
     }
   }
@@ -813,4 +832,70 @@ export function canConcludeFinalEvaluation(user?: Partial<User> | null): boolean
   if (!user) return false;
   if (isStrictAdmin(user)) return true;
   return user.tipo === 'professor';
+}
+
+/**
+ * Checks if a user is canonically a professor or instructor.
+ */
+export function isCanonicalProfessorOrInstructor(user?: Partial<User> | null): boolean {
+  if (!user) return false;
+  if (user.tipo === 'professor' || user.tipo === 'instrutor') return true;
+  if (isStrictAdmin(user)) return true;
+  return false;
+}
+
+/**
+ * Returns the list of turmas/classes that a professor or instructor is authorized to view/manage.
+ * Master Admin has global visibility across all turmas.
+ * For specific professors or instructors, checks:
+ * - Direct professorId / instrutorId
+ * - N:N turma_professores (professoresIds / professores)
+ * - Name matching fallback
+ */
+export function getAuthorizedProfessorClasses<T = any>(
+  user: User | any,
+  turmas: T[] = [],
+  trainingSchedules: any[] = []
+): T[] {
+  if (!user) return [];
+  if (isStrictAdmin(user)) return turmas;
+
+  const profId = user.id !== undefined && user.id !== null ? Number(user.id) : null;
+  const profUidStr = String(user.uid || user.id || '').trim().toLowerCase();
+  const profNameNorm = normalizeAuthText(user.nome);
+
+  return turmas.filter((turma: any) => {
+    // 1. Direct ID checks
+    if (profId !== null) {
+      if (turma.professorId && Number(turma.professorId) === profId) return true;
+      if (turma.instrutorId && Number(turma.instrutorId) === profId) return true;
+      if (turma.professorResponsavelId && Number(turma.professorResponsavelId) === profId) return true;
+      if (turma.instrutorResponsavelId && Number(turma.instrutorResponsavelId) === profId) return true;
+    }
+
+    // 2. N:N turma_professores
+    const profIdsList = turma.professoresIds || turma.professorIds || [];
+    if (profId !== null && Array.isArray(profIdsList) && profIdsList.some((pId: any) => Number(pId) === profId)) {
+      return true;
+    }
+    const profList = turma.professores || [];
+    if (profId !== null && Array.isArray(profList) && profList.some((tp: any) => Number(tp.professorId || tp.id) === profId)) {
+      return true;
+    }
+
+    // 3. String UID match
+    if (profUidStr) {
+      if (turma.professorId && String(turma.professorId).toLowerCase().trim() === profUidStr) return true;
+      if (turma.instrutorId && String(turma.instrutorId).toLowerCase().trim() === profUidStr) return true;
+    }
+
+    // 4. Name fallback
+    const tProfNameNorm = normalizeAuthText(turma.professorNome || turma.professor || '');
+    const tInstNameNorm = normalizeAuthText(turma.instrutorNome || turma.instrutor || '');
+    if (profNameNorm && (tProfNameNorm === profNameNorm || tInstNameNorm === profNameNorm)) {
+      return true;
+    }
+
+    return false;
+  });
 }
