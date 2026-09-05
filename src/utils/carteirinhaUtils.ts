@@ -1761,6 +1761,52 @@ export function formatFaixaDisplay(faixa?: string | null): string {
   return `FAIXA ${upper}`;
 }
 
+/**
+ * Returns consistent, accessible Tailwind CSS classes for belt badges in lists and tables.
+ */
+export function getFaixaBadgeColor(faixa?: string | null): string {
+  const norm = (faixa || '').toLowerCase().trim();
+
+  if (norm.includes('coral') || norm.includes('vermelha e preta') || norm.includes('preta-vermelha')) {
+    return 'bg-gradient-to-r from-red-700 via-neutral-950 to-red-700 text-white border border-neutral-700';
+  }
+  if (norm.includes('vermelha e branca') || norm.includes('vermelha-branca')) {
+    return 'bg-red-600 text-white border border-white';
+  }
+  if (norm.includes('vermelha')) {
+    return 'bg-red-600 text-white border border-yellow-400';
+  }
+  if (norm.includes('preta')) {
+    return 'bg-neutral-950 text-red-500 border border-red-500 font-black';
+  }
+  if (norm.includes('marrom') || norm.includes('brown')) {
+    return 'bg-[#5c3818] text-white border border-[#42250d]';
+  }
+  if (norm.includes('roxa') || norm.includes('purple')) {
+    return 'bg-purple-600 text-white border border-purple-700';
+  }
+  if (norm.includes('azul') || norm.includes('blue')) {
+    return 'bg-blue-600 text-white border border-blue-700';
+  }
+  if (norm.includes('verde') || norm.includes('green')) {
+    return 'bg-emerald-600 text-white border border-emerald-700';
+  }
+  if (norm.includes('laranja') || norm.includes('orange')) {
+    return 'bg-orange-500 text-white border border-orange-600';
+  }
+  if (norm.includes('amarela') || norm.includes('yellow')) {
+    return 'bg-yellow-400 text-neutral-950 font-black border border-yellow-500';
+  }
+  if (norm.includes('cinza') || norm.includes('grey') || norm.includes('gray')) {
+    return 'bg-neutral-500 text-white border border-neutral-400';
+  }
+  if (norm.includes('branca') || norm.includes('white')) {
+    return 'bg-white text-black border border-neutral-400 font-bold';
+  }
+
+  return 'bg-neutral-800 text-neutral-200 border border-neutral-700';
+}
+
 export interface CarteirinhaResolvedDetails {
   perfilLabel: string;
   roleType: 'aluno' | 'professor' | 'instrutor' | 'admin' | 'arbitro';

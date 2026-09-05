@@ -10,7 +10,7 @@ import GamificacaoPane from './GamificacaoPane';
 import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
 import CalendarioCompletoPane from './CalendarioCompletoPane';
 import { calculateGamificationProfile } from '../utils/gamificationEngine';
-import { getCarteirinhaConfig, getUserCarteirinhaData, getUserCredential } from '../utils/carteirinhaUtils';
+import { getCarteirinhaConfig, getUserCarteirinhaData, getUserCredential, formatFaixaDisplay } from '../utils/carteirinhaUtils';
 import { getStudentClassesForToday, getSaoPauloDateInfo, parseScheduleDayIndices, validateStudentCheckinWindow } from '../utils/scheduleUtils';
 import { getCurrentUserPosition, validateLocationProximity, fetchActiveCheckinLocations } from '../utils/geoUtils';
 import { maskPhone, formatDateBR } from '../utils/formatters';
@@ -1794,7 +1794,7 @@ export default function AlunoArea({
               </div>
               <div className="flex items-center gap-2 text-xs font-semibold text-white">
                 <div className="w-4 h-4 rounded bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-500 text-[10px] shrink-0 font-bold">✓</div>
-                <span>Graduação: <strong className="text-orange-400 uppercase text-[11px]">{currentStudent.faixa}</strong></span>
+                <span>Graduação: <strong className="text-orange-400 uppercase text-[11px]">{formatFaixaDisplay(currentStudent.faixa)}</strong></span>
               </div>
             </div>
           </div>
@@ -2280,7 +2280,7 @@ export default function AlunoArea({
                 </div>
                 <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md text-left">
                   <span className="text-neutral-400 text-[10px] font-extrabold uppercase tracking-widest block">Graduação</span>
-                  <p className="text-lg font-black text-orange-500 mt-2 truncate">🥋 {currentStudent.faixa}</p>
+                  <p className="text-lg font-black text-orange-500 mt-2 truncate">🥋 {formatFaixaDisplay(currentStudent.faixa)}</p>
                 </div>
                 <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md text-left">
                   <span className="text-neutral-400 text-[10px] font-extrabold uppercase tracking-widest block">Comp. Pontos</span>

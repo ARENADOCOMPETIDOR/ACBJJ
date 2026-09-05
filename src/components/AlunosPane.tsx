@@ -24,6 +24,7 @@ import { maskPhone, formatDateBR } from '../utils/formatters';
 import { validarCPF, maskCPF } from './OConfrontoModule';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
+import { formatFaixaDisplay, getFaixaBadgeColor } from '../utils/carteirinhaUtils';
 
 interface AlunosPaneProps {
   currentUser?: User;
@@ -447,28 +448,6 @@ export default function AlunosPane({
   const totalInstrsAtivos = instrList.filter((i) => i.aprovado !== false).length;
   const totalInstrsInativos = instrList.filter((i) => i.aprovado === false).length;
 
-  const getFaixaBadgeColor = (faixaStr: string) => {
-    switch ((faixaStr || '').toLowerCase()) {
-      case 'branca':
-      case 'faixa branca':
-        return 'bg-white text-black border border-neutral-400';
-      case 'azul':
-      case 'faixa azul':
-        return 'bg-blue-600 text-white';
-      case 'roxa':
-      case 'faixa roxa':
-        return 'bg-purple-600 text-white';
-      case 'marrom':
-      case 'faixa marrom':
-        return 'bg-amber-900 text-white';
-      case 'preta':
-      case 'faixa preta':
-        return 'bg-neutral-950 text-red-500 border border-red-500';
-      default:
-        return 'bg-orange-600 text-white';
-    }
-  };
-
   return (
     <div className="space-y-6 text-left">
       {/* HEADER DAS SEÇÕES E MÓDULO */}
@@ -652,7 +631,7 @@ export default function AlunosPane({
                             </span>
                           )}
                           <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded ${getFaixaBadgeColor(aluno.faixa)}`}>
-                            {aluno.faixa}
+                            {formatFaixaDisplay(aluno.faixa)}
                           </span>
                         </div>
                       </div>
@@ -984,7 +963,7 @@ export default function AlunosPane({
                             </span>
                           )}
                           <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded ${getFaixaBadgeColor(prof.faixa || 'Faixa Preta')}`}>
-                            {prof.faixa || 'Faixa Preta'}
+                            {formatFaixaDisplay(prof.faixa || 'Faixa Preta')}
                           </span>
                         </div>
                       </div>
@@ -1201,7 +1180,7 @@ export default function AlunosPane({
                             </span>
                           )}
                           <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded ${getFaixaBadgeColor(instr.faixa || 'Faixa Marrom')}`}>
-                            {instr.faixa || 'Faixa Marrom'}
+                            {formatFaixaDisplay(instr.faixa || 'Faixa Marrom')}
                           </span>
                         </div>
                       </div>

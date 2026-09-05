@@ -10,6 +10,7 @@ import {
   getOrCreateUserCredential,
   isCarteirinhaProfessorOrInstrutor,
   resolveCarteirinhaRelationship,
+  formatFaixaDisplay,
 } from '../utils/carteirinhaUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
 import {
@@ -117,9 +118,11 @@ export default function CarteirinhaCard({
     user.email === 'admin@admin.com' ||
     (user.nome && (user.nome.toUpperCase().includes('YURI') || user.nome.toUpperCase().includes('URI CRUZ')));
 
-  const beltName = (rawBelt && rawBelt.trim().length > 0 && rawBelt.toLowerCase() !== 'faixa ' && rawBelt.toLowerCase() !== 'faixa')
-    ? rawBelt
-    : (isMasterOrAdminOrProfessor ? 'Faixa Preta' : 'Faixa Branca');
+  const beltName = formatFaixaDisplay(
+    (rawBelt && rawBelt.trim().length > 0 && rawBelt.toLowerCase() !== 'faixa ' && rawBelt.toLowerCase() !== 'faixa')
+      ? rawBelt
+      : (isMasterOrAdminOrProfessor ? 'Faixa Preta' : 'Faixa Branca')
+  );
 
   const normBelt = beltName.toLowerCase();
   const isCoral = normBelt.includes('coral') || normBelt.includes('vermelha e preta');

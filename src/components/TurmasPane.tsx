@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ClassUnit, Student, User } from '../types';
 import { isStrictAdmin, canUserViewTurma, canUserDeleteTurma } from '../utils/authorizationUtils';
+import { resolveCanonicalResponsibleUser } from '../utils/professorUtils';
 import { Calendar, Trash2, Clock, Shield, Check, Lock, Unlock, AlertTriangle, UserCheck, Edit, Users, Crown, X } from 'lucide-react';
 
 export function formatDiasSemana(diasStr: string): string {
@@ -16,30 +17,34 @@ export function formatDiasSemana(diasStr: string): string {
 
 export interface TurmaResponsavelItem {
   id: number | string;
+  uid?: string;
   nome: string;
   cargo: 'professor' | 'instrutor' | 'admin';
   isPrincipal: boolean;
 }
 
 export function getTurmaProfessoresList(turma: ClassUnit, usuarios: User[] = []): TurmaResponsavelItem[] {
+  if (!turma) return [];
   const result: TurmaResponsavelItem[] = [];
   const seenIds = new Set<string>();
 
   // 1. Prioridade: array turma.professores (tabela turma_professores)
   if (Array.isArray(turma.professores) && turma.professores.length > 0) {
     turma.professores.forEach((tp: any, idx: number) => {
-      const pId = String(tp.professorId || tp.id || tp.userId || '').trim();
-      if (!pId || seenIds.has(pId)) return;
-      seenIds.add(pId);
+      const canonicalUser = resolveCanonicalResponsibleUser(tp, usuarios);
+      const rawId = String(tp.professorId || tp.id || tp.userId || '').trim();
+      const canonicalId = canonicalUser ? String(canonicalUser.id) : rawId;
+      if (!canonicalId || seenIds.has(canonicalId)) return;
+      seenIds.add(canonicalId);
 
-      const matchedUser = usuarios.find((u) => String(u.id) === pId || String(u.uid) === pId);
-      const isUri = matchedUser && (matchedUser.tipo === 'admin' || matchedUser.email === 'admin@admin.com' || matchedUser.nome?.toLowerCase().includes('uri cruz'));
-      const nome = isUri ? 'PROFESSOR YURI CRUZ' : (matchedUser?.nome || tp.nome || `Prof. #${pId}`);
-      const cargo = (matchedUser?.tipo as any) || tp.cargo || 'professor';
+      const isUri = canonicalUser && (canonicalUser.tipo === 'admin' || canonicalUser.email === 'admin@admin.com' || canonicalUser.nome?.toLowerCase().includes('uri cruz'));
+      const nome = isUri ? 'PROFESSOR YURI CRUZ' : (canonicalUser?.nome || tp.nome || `Prof. #${canonicalId}`);
+      const cargo = (canonicalUser?.tipo as any) || tp.cargo || 'professor';
       const isPrincipal = tp.isPrincipal !== undefined ? Boolean(tp.isPrincipal) : idx === 0;
 
       result.push({
-        id: matchedUser?.id || pId,
+        id: canonicalUser ? canonicalUser.id : (isNaN(Number(canonicalId)) ? canonicalId : Number(canonicalId)),
+        uid: canonicalUser?.uid,
         nome,
         cargo: cargo === 'instrutor' ? 'instrutor' : 'professor',
         isPrincipal,
@@ -47,17 +52,19 @@ export function getTurmaProfessoresList(turma: ClassUnit, usuarios: User[] = [])
     });
   } else if (Array.isArray(turma.professoresIds) && turma.professoresIds.length > 0) {
     turma.professoresIds.forEach((pIdRaw, idx) => {
-      const pId = String(pIdRaw).trim();
-      if (!pId || seenIds.has(pId)) return;
-      seenIds.add(pId);
+      const canonicalUser = resolveCanonicalResponsibleUser(pIdRaw, usuarios);
+      const rawId = String(pIdRaw).trim();
+      const canonicalId = canonicalUser ? String(canonicalUser.id) : rawId;
+      if (!canonicalId || seenIds.has(canonicalId)) return;
+      seenIds.add(canonicalId);
 
-      const matchedUser = usuarios.find((u) => String(u.id) === pId || String(u.uid) === pId);
-      const isUri = matchedUser && (matchedUser.tipo === 'admin' || matchedUser.email === 'admin@admin.com' || matchedUser.nome?.toLowerCase().includes('uri cruz'));
-      const nome = isUri ? 'PROFESSOR YURI CRUZ' : (matchedUser?.nome || `Prof. #${pId}`);
-      const cargo = (matchedUser?.tipo as any) || 'professor';
+      const isUri = canonicalUser && (canonicalUser.tipo === 'admin' || canonicalUser.email === 'admin@admin.com' || canonicalUser.nome?.toLowerCase().includes('uri cruz'));
+      const nome = isUri ? 'PROFESSOR YURI CRUZ' : (canonicalUser?.nome || `Prof. #${canonicalId}`);
+      const cargo = (canonicalUser?.tipo as any) || 'professor';
 
       result.push({
-        id: matchedUser?.id || pId,
+        id: canonicalUser ? canonicalUser.id : (isNaN(Number(canonicalId)) ? canonicalId : Number(canonicalId)),
+        uid: canonicalUser?.uid,
         nome,
         cargo: cargo === 'instrutor' ? 'instrutor' : 'professor',
         isPrincipal: idx === 0,
@@ -68,21 +75,43 @@ export function getTurmaProfessoresList(turma: ClassUnit, usuarios: User[] = [])
   // 2. Fallback: campos legados se a lista estiver vazia
   if (result.length === 0) {
     if (turma.professorId || turma.professorNome) {
-      const pId = turma.professorId ? String(turma.professorId) : 'prof_legado';
-      seenIds.add(pId);
+      const canonicalUser = resolveCanonicalResponsibleUser({
+        id: turma.professorId,
+        nome: turma.professorNome,
+        cargo: 'professor',
+      }, usuarios);
+
+      const rawId = turma.professorId ? String(turma.professorId) : 'prof_legado';
+      const canonicalId = canonicalUser ? String(canonicalUser.id) : rawId;
+      seenIds.add(canonicalId);
+
+      const isUri = canonicalUser && (canonicalUser.tipo === 'admin' || canonicalUser.email === 'admin@admin.com' || canonicalUser.nome?.toLowerCase().includes('uri cruz'));
+      const nome = isUri ? 'PROFESSOR YURI CRUZ' : (canonicalUser?.nome || turma.professorNome || 'Professor Responsável');
+
       result.push({
-        id: turma.professorId || pId,
-        nome: turma.professorNome || 'Professor Responsável',
+        id: canonicalUser ? canonicalUser.id : (turma.professorId || canonicalId),
+        uid: canonicalUser?.uid,
+        nome,
         cargo: 'professor',
         isPrincipal: true,
       });
     }
+
     if (turma.instrutorId || turma.instrutorNome) {
-      const iId = turma.instrutorId ? String(turma.instrutorId) : 'inst_legado';
-      if (!seenIds.has(iId)) {
+      const canonicalUser = resolveCanonicalResponsibleUser({
+        id: turma.instrutorId,
+        nome: turma.instrutorNome,
+        cargo: 'instrutor',
+      }, usuarios);
+
+      const rawId = turma.instrutorId ? String(turma.instrutorId) : 'inst_legado';
+      const canonicalId = canonicalUser ? String(canonicalUser.id) : rawId;
+      if (!seenIds.has(canonicalId)) {
+        seenIds.add(canonicalId);
         result.push({
-          id: turma.instrutorId || iId,
-          nome: turma.instrutorNome || 'Instrutor Auxiliar',
+          id: canonicalUser ? canonicalUser.id : (turma.instrutorId || canonicalId),
+          uid: canonicalUser?.uid,
+          nome: canonicalUser?.nome || turma.instrutorNome || 'Instrutor Auxiliar',
           cargo: 'instrutor',
           isPrincipal: result.length === 0,
         });
@@ -228,11 +257,29 @@ export default function TurmasPane({
     });
   };
 
-  const toggleEditProfId = (pId: string) => {
+  const toggleEditProfId = (pId: string, pUid?: string) => {
     setEditProfIds((prev) => {
-      if (prev.includes(pId)) {
-        const next = prev.filter((id) => id !== pId);
-        if (editPrincipalId === pId) {
+      const isAlreadyIn = prev.some(
+        (id) =>
+          id === pId ||
+          (pUid && id === pUid) ||
+          (pId === '420' && id === '24') ||
+          (pId === '24' && id === '420')
+      );
+      if (isAlreadyIn) {
+        const next = prev.filter(
+          (id) =>
+            id !== pId &&
+            (!pUid || id !== pUid) &&
+            !(pId === '420' && id === '24') &&
+            !(pId === '24' && id === '420')
+        );
+        if (
+          editPrincipalId === pId ||
+          (pUid && editPrincipalId === pUid) ||
+          (pId === '420' && editPrincipalId === '24') ||
+          (pId === '24' && editPrincipalId === '420')
+        ) {
           setEditPrincipalId(next[0] || '');
         }
         return next;
@@ -379,20 +426,25 @@ export default function TurmasPane({
 
     // Monta lista de professores e instrutores para sincronizar na tabela turma_professores
     const finalProfList = editProfIds.map((pId) => {
-      const pUser = usuarios.find((u) => String(u.id) === String(pId));
-      const isPrincipal = String(pId) === String(editPrincipalId);
+      const pUser = resolveCanonicalResponsibleUser(pId, usuarios);
+      const isPrincipal =
+        String(pId) === String(editPrincipalId) ||
+        (pUser && (String(pUser.id) === String(editPrincipalId) || String(pUser.uid) === String(editPrincipalId)));
       const cargo = pUser?.tipo === 'instrutor' ? 'instrutor' : 'professor';
+      const canonicalId = pUser ? pUser.id : pId;
       return {
-        id: pId,
-        professorId: pId,
+        id: canonicalId,
+        professorId: canonicalId,
+        uid: pUser?.uid,
         nome: pUser?.nome || '',
         cargo,
         isPrincipal,
       };
     });
 
-    const principalUser = usuarios.find((u) => String(u.id) === String(editPrincipalId)) ||
-      (finalProfList[0] ? usuarios.find((u) => String(u.id) === String(finalProfList[0].id)) : null);
+    const principalUser =
+      resolveCanonicalResponsibleUser(editPrincipalId, usuarios) ||
+      (finalProfList[0] ? resolveCanonicalResponsibleUser(finalProfList[0].id, usuarios) : null);
 
     let legProfId: number | undefined = undefined;
     let legProfNome: string | undefined = undefined;
@@ -401,10 +453,10 @@ export default function TurmasPane({
 
     if (principalUser) {
       if (principalUser.tipo === 'instrutor') {
-        legInstId = Number(principalUser.id);
+        legInstId = Number(principalUser.id) || undefined;
         legInstNome = principalUser.nome;
       } else {
-        legProfId = Number(principalUser.id);
+        legProfId = Number(principalUser.id) || undefined;
         legProfNome = principalUser.nome;
       }
     }
@@ -956,8 +1008,16 @@ export default function TurmasPane({
                   const isUri = p.tipo === 'admin' || p.email === 'admin@admin.com' || p.nome?.toLowerCase().includes('uri cruz');
                   const displayName = isUri ? 'PROFESSOR YURI CRUZ' : p.nome;
                   const roleLabel = p.tipo === 'instrutor' ? 'Instrutor' : 'Professor';
-                  const isChecked = editProfIds.includes(String(p.id));
-                  const isPrincipal = String(p.id) === String(editPrincipalId);
+                  const isChecked = editProfIds.some(
+                    (id) =>
+                      String(id) === String(p.id) ||
+                      (p.uid && String(id) === String(p.uid)) ||
+                      (String(p.id) === '420' && String(id) === '24')
+                  );
+                  const isPrincipal =
+                    String(p.id) === String(editPrincipalId) ||
+                    (p.uid && String(p.uid) === String(editPrincipalId)) ||
+                    (String(p.id) === '420' && String(editPrincipalId) === '24');
 
                   return (
                     <div
@@ -972,7 +1032,7 @@ export default function TurmasPane({
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          onChange={() => toggleEditProfId(String(p.id))}
+                          onChange={() => toggleEditProfId(String(p.id), p.uid)}
                           className="hidden"
                         />
                         <div className={`w-4 h-4 rounded flex items-center justify-center border transition shrink-0 ${

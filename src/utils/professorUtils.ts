@@ -465,3 +465,101 @@ export function resolveProfessorForStudent(
 
   return formatProfessorDisplayName(rawProfName, fallback);
 }
+
+/**
+ * Canonical resolution of class/team responsible user (professor, instrutor, admin).
+ * Priority:
+ * 1. Canonical user UID (users.uid)
+ * 2. Explicit userId (users.uid or users.id matching explicit userId field)
+ * 3. User ID (users.id)
+ * 4. Migration / reconciliation fallback (legacy ID 24 -> 420 Giovanna, unambiguous email match, or clean professor name match among active staff)
+ */
+export function resolveCanonicalResponsibleUser(
+  raw: any,
+  usuarios: User[] = []
+): User | null {
+  if (!raw || !usuarios || usuarios.length === 0) return null;
+
+  // Normalização de entrada (pode ser objeto ou identificador primitivo)
+  const isObj = typeof raw === 'object' && raw !== null;
+  const rawUid: string | null = isObj
+    ? (raw.uid || null)
+    : (typeof raw === 'string' && (raw.startsWith('usr-') || isNaN(Number(raw))) ? raw.trim() : null);
+
+  const rawUserId: string | null = isObj && raw.userId ? String(raw.userId).trim() : null;
+
+  const rawId: string | null = isObj
+    ? (raw.id !== undefined && raw.id !== null ? String(raw.id).trim() : (raw.professorId !== undefined && raw.professorId !== null ? String(raw.professorId).trim() : (raw.instrutorId !== undefined && raw.instrutorId !== null ? String(raw.instrutorId).trim() : null)))
+    : (typeof raw === 'number' || (typeof raw === 'string' && !isNaN(Number(raw))) ? String(raw).trim() : null);
+
+  const rawEmail: string | null = isObj && raw.email ? String(raw.email).trim().toLowerCase() : null;
+  const rawName: string | null = isObj
+    ? (raw.nome || raw.professorNome || raw.professor || raw.instrutorNome || null)
+    : (typeof raw === 'string' && isNaN(Number(raw)) && !raw.startsWith('usr-') ? raw.trim() : null);
+
+  // 1. Prioridade: UID canônico do usuário (users.uid)
+  if (rawUid) {
+    const byUid = usuarios.find((u) => u.uid && String(u.uid).trim() === rawUid);
+    if (byUid) return byUid;
+  }
+
+  // 2. Prioridade: userId explicitamente relacionado
+  if (rawUserId) {
+    const byUserId = usuarios.find(
+      (u) =>
+        (u.uid && String(u.uid).trim() === rawUserId) ||
+        (u.id !== null && u.id !== undefined && String(u.id).trim() === rawUserId)
+    );
+    if (byUserId) return byUserId;
+  }
+
+  // 3. Prioridade: ID do usuário (users.id)
+  if (rawId && rawId !== '24') {
+    const byId = usuarios.find((u) => u.id !== null && u.id !== undefined && String(u.id).trim() === rawId);
+    if (byId) return byId;
+  }
+
+  // 4. Migração / Reconciliação de vínculos legados (ex: ID 24 -> Giovanna Couto Barbosa ID 420)
+  if (rawId === '24') {
+    const giovanna = usuarios.find(
+      (u) =>
+        String(u.id) === '420' ||
+        u.uid === 'usr-1788403013464-913565' ||
+        u.email === 'coutogiovanna641@gmail.com' ||
+        cleanProfessorBaseName(u.nome).toLowerCase().includes('giovanna')
+    );
+    if (giovanna) return giovanna;
+  }
+
+  // Fallback por e-mail (apenas staff: professor, instrutor, admin)
+  if (rawEmail && !rawEmail.endsWith('@arena.com')) {
+    const byEmail = usuarios.find(
+      (u) =>
+        u.email &&
+        u.email.trim().toLowerCase() === rawEmail &&
+        (u.tipo === 'professor' || u.tipo === 'instrutor' || u.tipo === 'admin')
+    );
+    if (byEmail) return byEmail;
+  }
+
+  // Fallback por nome (apenas staff se não houver conflito)
+  if (rawName) {
+    const cleanRaw = cleanProfessorBaseName(rawName).trim().toLowerCase();
+    if (cleanRaw.length >= 3) {
+      if (cleanRaw === 'yuri cruz') {
+        const yuri = usuarios.find((u) => String(u.id) === '349' || u.uid === '1' || u.email === 'admin@admin.com');
+        if (yuri) return yuri;
+      }
+      const matchingStaff = usuarios.filter((u) => {
+        if (u.tipo !== 'professor' && u.tipo !== 'instrutor' && u.tipo !== 'admin') return false;
+        return cleanProfessorBaseName(u.nome).trim().toLowerCase() === cleanRaw;
+      });
+      if (matchingStaff.length === 1) {
+        return matchingStaff[0];
+      }
+    }
+  }
+
+  return null;
+}
+

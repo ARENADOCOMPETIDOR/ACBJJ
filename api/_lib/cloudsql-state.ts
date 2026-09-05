@@ -442,8 +442,40 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           dias: r.dias,
           professor: r.professor,
         };
-        const matchingProfs = (turmaProfessoresRows || []).filter((tp: any) => String(tp.turmaId) === String(r.id));
-        const profIds = matchingProfs.map((tp: any) => Number(tp.professorId)).filter(Boolean);
+
+        // Reconciliação legada segura: se professorId for 24 ou nome for GIOVANNA, migrar para 420
+        if (String(item.professorId) === '24' || (String(item.professor || item.professorNome).toUpperCase().includes('GIOVANNA') && (!item.professorId || item.professorId === 24))) {
+          item.professorId = 420;
+          item.professor_id = '420';
+          item.professorNome = 'GIOVANNA COUTO BARBOSA';
+        }
+
+        const matchingProfs = (turmaProfessoresRows || [])
+          .filter((tp: any) => String(tp.turmaId) === String(r.id))
+          .map((tp: any) => ({
+            id: tp.id,
+            turmaId: String(tp.turmaId),
+            professorId: String(tp.professorId || '').trim(),
+            cargo: tp.cargo || 'professor',
+            isPrincipal: Boolean(tp.isPrincipal),
+          }));
+
+        // Preserva IDs como string / UID canônico para evitar corrupção por Number()
+        const profIds = matchingProfs.map((tp: any) => String(tp.professorId || '').trim()).filter(Boolean);
+
+        // Fallback: se turma_professores estiver vazia mas a turma tem professorId configurado
+        if (profIds.length === 0 && item.professorId) {
+          const fallbackPid = String(item.professorId).trim();
+          profIds.push(fallbackPid);
+          matchingProfs.push({
+            id: `fallback-${r.id}-${fallbackPid}`,
+            turmaId: String(r.id),
+            professorId: fallbackPid,
+            cargo: 'professor',
+            isPrincipal: true,
+          });
+        }
+
         return {
           ...item,
           professores: matchingProfs,
@@ -456,7 +488,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     state.turmaProfessores = (turmaProfessoresRows || []).map((tp: any) => ({
       id: tp.id,
       turmaId: String(tp.turmaId),
-      professorId: Number(tp.professorId) || tp.professorId,
+      professorId: String(tp.professorId || '').trim(),
       cargo: tp.cargo || 'professor',
       isPrincipal: Boolean(tp.isPrincipal),
     }));
