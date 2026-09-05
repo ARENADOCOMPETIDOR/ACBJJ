@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote } from '../types';
-import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin } from 'lucide-react';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
 import VideosPane from './VideosPane';
@@ -172,6 +172,7 @@ export default function AlunoArea({
   const [notifStateVersion, setNotifStateVersion] = useState(0);
   const [confirmDeleteNotifId, setConfirmDeleteNotifId] = useState<string | null>(null);
   const [showConfirmDeleteAllNotifs, setShowConfirmDeleteAllNotifs] = useState(false);
+  const [showConfirmMarkAllRead, setShowConfirmMarkAllRead] = useState(false);
 
   const studentUserKey = getUserKey(user);
   const personalNotifications = getUserScopedNotifications(notificacoes, user, false, alunos);
@@ -3698,7 +3699,21 @@ export default function AlunoArea({
               </div>
 
               {personalNotifications.length > 0 && (
-                <div className="max-w-xl pt-4 border-t border-neutral-900 mt-6">
+                <div className="max-w-xl pt-4 border-t border-neutral-900 mt-6 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmMarkAllRead(true)}
+                    className="flex items-center gap-2 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 hover:text-orange-300 border border-orange-500/30 font-bold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer shadow-sm active:scale-[0.99]"
+                  >
+                    <CheckCheck className="w-4 h-4 text-orange-400" />
+                    <span>
+                      Marcar Todas como Lidas
+                      {personalNotifications.filter((n) => !isNotificationReadByUser(n, user)).length > 0
+                        ? ` (${personalNotifications.filter((n) => !isNotificationReadByUser(n, user)).length})`
+                        : ''}
+                    </span>
+                  </button>
+
                   {showConfirmDeleteAllNotifs ? (
                     <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 text-left animate-fade-in">
                       <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar TODAS as suas notificações? Esta ação não pode ser desfeita.</p>
@@ -4221,6 +4236,7 @@ export default function AlunoArea({
                 setShowBellNotificationsModal(false);
                 setConfirmDeleteNotifId(null);
                 setShowConfirmDeleteAllNotifs(false);
+                setShowConfirmMarkAllRead(false);
               }}
               className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
             >
@@ -4333,7 +4349,21 @@ export default function AlunoArea({
             </div>
 
             {personalNotifications.length > 0 && (
-              <div className="pt-3 border-t border-neutral-900 mt-4">
+              <div className="pt-3 border-t border-neutral-900 mt-4 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmMarkAllRead(true)}
+                  className="w-full flex items-center justify-center gap-2 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 hover:text-orange-300 border border-orange-500/30 font-bold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer shadow-sm active:scale-[0.99]"
+                >
+                  <CheckCheck className="w-4 h-4 text-orange-400" />
+                  <span>
+                    Marcar Todas como Lidas
+                    {personalNotifications.filter((n) => !isNotificationReadByUser(n, user)).length > 0
+                      ? ` (${personalNotifications.filter((n) => !isNotificationReadByUser(n, user)).length})`
+                      : ''}
+                  </span>
+                </button>
+
                 {showConfirmDeleteAllNotifs ? (
                   <div className="bg-red-950/40 border border-red-500/30 p-3 rounded-xl space-y-2 text-left animate-fade-in">
                     <p className="text-xs text-red-300 font-semibold">Deseja realmente apagar TODAS as suas notificações? Esta ação não pode ser desfeita.</p>
@@ -4376,11 +4406,68 @@ export default function AlunoArea({
                 setShowBellNotificationsModal(false);
                 setConfirmDeleteNotifId(null);
                 setShowConfirmDeleteAllNotifs(false);
+                setShowConfirmMarkAllRead(false);
               }}
               className="mt-4 w-full bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white font-bold py-3 px-4 rounded-xl transition cursor-pointer"
             >
               Fechar Notificações
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL BONITO DE CONFIRMAÇÃO: MARCAR TODAS COMO LIDAS */}
+      {showConfirmMarkAllRead && (
+        <div className="fixed inset-0 z-[1400] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#181818] border border-neutral-800 rounded-3xl p-6 max-w-sm w-full shadow-2xl relative text-center animate-scale-in">
+            <button
+              type="button"
+              onClick={() => setShowConfirmMarkAllRead(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer p-1 rounded-lg hover:bg-neutral-800/60"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-14 h-14 rounded-2xl bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-400 mx-auto mb-4 shadow-inner">
+              <CheckCheck className="w-7 h-7 text-orange-400" />
+            </div>
+
+            <h3 className="text-base font-bold text-white mb-2">Marcar Todas como Lidas?</h3>
+            <p className="text-xs text-neutral-300 leading-relaxed mb-6">
+              Deseja marcar todas as suas notificações como lidas? Todas as mensagens pendentes serão atualizadas simultaneamente.
+            </p>
+
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowConfirmMarkAllRead(false)}
+                className="flex-1 py-2.5 px-3 bg-neutral-800/90 hover:bg-neutral-700 text-neutral-300 hover:text-white rounded-xl font-bold text-xs transition cursor-pointer border border-neutral-700/60"
+              >
+                Não, Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (user) {
+                    const unread = personalNotifications.filter((n) => !isNotificationReadByUser(n, user));
+                    const unreadIds = unread.map((n) => n.id);
+                    if (unreadIds.length > 0) {
+                      unreadIds.forEach((id) => {
+                        recordNotificationReceipt(notificacoes, id, user, 'lido');
+                        markNotificationAsReadRemotely(id, user, 'lido').catch(() => {});
+                      });
+                      markUserNotifsAsRead(studentUserKey, unreadIds);
+                      setNotifStateVersion((v) => v + 1);
+                    }
+                  }
+                  setShowConfirmMarkAllRead(false);
+                }}
+                className="flex-1 py-2.5 px-3 bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white rounded-xl font-bold text-xs shadow-lg shadow-orange-500/20 transition cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <CheckCheck className="w-4 h-4" />
+                <span>Sim, Marcar Todas</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
