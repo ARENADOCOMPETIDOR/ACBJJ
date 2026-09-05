@@ -485,6 +485,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         const uIdStr = u.id !== null && u.id !== undefined ? String(u.id) : '';
         const uUidStr = u.uid ? String(u.uid) : '';
 
+        // 1. Exact canonical matches from usuario_turmas
         const userLinkedTurmaIds: string[] = [];
         allUsuarioTurmas.forEach((ut: any) => {
           if ((uIdStr && ut.usuarioId === uIdStr) || (uUidStr && ut.usuarioId === uUidStr)) {
@@ -494,17 +495,19 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           }
         });
 
-        if (Array.isArray(u.turmaIds)) {
-          u.turmaIds.forEach((tid: any) => {
-            if (tid && !userLinkedTurmaIds.includes(String(tid))) {
-              userLinkedTurmaIds.push(String(tid));
-            }
-          });
-        }
+        // 2. ONLY if usuario_turmas has NO entries for this user, do initial migration fallback from raw user
+        const hasExistingLinks = allUsuarioTurmas.some((ut: any) => 
+          (uIdStr && ut.usuarioId === uIdStr) || (uUidStr && ut.usuarioId === uUidStr)
+        );
 
-        // Self-healing migration for users
-        if (userLinkedTurmaIds.length === 0) {
-          if (u.turmaId && turmaMapById.has(String(u.turmaId))) {
+        if (!hasExistingLinks && userLinkedTurmaIds.length === 0) {
+          if (Array.isArray(u.turmaIds)) {
+            u.turmaIds.forEach((tid: any) => {
+              if (tid && !userLinkedTurmaIds.includes(String(tid))) {
+                userLinkedTurmaIds.push(String(tid));
+              }
+            });
+          } else if (u.turmaId && turmaMapById.has(String(u.turmaId))) {
             userLinkedTurmaIds.push(String(u.turmaId));
           } else if (u.turma && turmaMapByName.has(String(u.turma).trim().toLowerCase())) {
             userLinkedTurmaIds.push(turmaMapByName.get(String(u.turma).trim().toLowerCase())!);
@@ -527,12 +530,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         const userTurmaNames = userLinkedTurmaIds.map((tid) => turmaMapById.get(tid) || tid);
         u.turmaIds = userLinkedTurmaIds;
         u.turmas = userTurmaNames;
-        if (userTurmaNames.length > 0 && !u.turma) {
-          u.turma = userTurmaNames.join(', ');
-        }
-        if (userLinkedTurmaIds.length > 0 && !u.turmaId) {
-          u.turmaId = userLinkedTurmaIds[0];
-        }
+        u.turma = userTurmaNames.join(', ');
+        u.turmaId = userLinkedTurmaIds[0] || '';
       }
     }
 
@@ -542,6 +541,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         const aIdStr = a.id !== null && a.id !== undefined ? String(a.id) : '';
         const aUserIdStr = a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : '');
 
+        // 1. Exact canonical matches from usuario_turmas
         const studentLinkedTurmaIds: string[] = [];
         allUsuarioTurmas.forEach((ut: any) => {
           if ((aIdStr && ut.usuarioId === aIdStr) || (aUserIdStr && ut.usuarioId === aUserIdStr)) {
@@ -551,29 +551,32 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           }
         });
 
+        // 2. Check if matched user has canonical links
         const matchedUser = state.usuarios?.find((u: any) => {
           if (aUserIdStr && (String(u.id) === aUserIdStr || String(u.uid) === aUserIdStr)) return true;
           if (aIdStr && (String(u.id) === aIdStr || String(u.uid) === aIdStr)) return true;
           return false;
         });
 
-        if (matchedUser && Array.isArray(matchedUser.turmaIds)) {
-          matchedUser.turmaIds.forEach((tid: string) => {
-            if (!studentLinkedTurmaIds.includes(tid)) studentLinkedTurmaIds.push(tid);
-          });
-        }
+        const hasExistingStudentLinks = studentLinkedTurmaIds.length > 0 || allUsuarioTurmas.some((ut: any) => 
+          (aIdStr && ut.usuarioId === aIdStr) || (aUserIdStr && ut.usuarioId === aUserIdStr)
+        );
 
-        if (Array.isArray(a.turmaIds)) {
-          a.turmaIds.forEach((tid: any) => {
-            if (tid && !studentLinkedTurmaIds.includes(String(tid))) {
-              studentLinkedTurmaIds.push(String(tid));
-            }
-          });
-        }
+        // 3. ONLY if usuario_turmas has NO entries for this student, do initial migration fallback
+        if (!hasExistingStudentLinks && studentLinkedTurmaIds.length === 0) {
+          if (matchedUser && Array.isArray(matchedUser.turmaIds)) {
+            matchedUser.turmaIds.forEach((tid: string) => {
+              if (!studentLinkedTurmaIds.includes(tid)) studentLinkedTurmaIds.push(tid);
+            });
+          }
 
-        // Self-healing migration for students
-        if (studentLinkedTurmaIds.length === 0) {
-          if (a.turmaId && turmaMapById.has(String(a.turmaId))) {
+          if (Array.isArray(a.turmaIds)) {
+            a.turmaIds.forEach((tid: any) => {
+              if (tid && !studentLinkedTurmaIds.includes(String(tid))) {
+                studentLinkedTurmaIds.push(String(tid));
+              }
+            });
+          } else if (a.turmaId && turmaMapById.has(String(a.turmaId))) {
             studentLinkedTurmaIds.push(String(a.turmaId));
           } else if (a.turma && turmaMapByName.has(String(a.turma).trim().toLowerCase())) {
             studentLinkedTurmaIds.push(turmaMapByName.get(String(a.turma).trim().toLowerCase())!);
@@ -596,12 +599,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         const studentTurmaNames = studentLinkedTurmaIds.map((tid) => turmaMapById.get(tid) || tid);
         a.turmaIds = studentLinkedTurmaIds;
         a.turmas = studentTurmaNames;
-        if (studentTurmaNames.length > 0 && !a.turma) {
-          a.turma = studentTurmaNames.join(', ');
-        }
-        if (studentLinkedTurmaIds.length > 0 && !a.turmaId) {
-          a.turmaId = studentLinkedTurmaIds[0];
-        }
+        a.turma = studentTurmaNames.join(', ');
+        a.turmaId = studentLinkedTurmaIds[0] || '';
       }
     }
 

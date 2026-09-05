@@ -19,7 +19,18 @@ interface ProfessoresPaneProps {
   onAprovarUsuario: (id: number) => void;
   onDeletarUsuario: (id: number) => void;
   onChangeUserPassword: (id: any, novaSenha: string) => Promise<boolean> | void;
-  onUpdateUsuario?: (id: number, updatedFields: Partial<User> & { turma?: string; turmaId?: string; dataInicioTreino?: string; professorResponsavelId?: number; professorResponsavelNome?: string }) => void;
+  onUpdateUsuario?: (
+    id: number,
+    updatedFields: Partial<User> & {
+      turma?: string;
+      turmaId?: string;
+      turmaIds?: string[];
+      turmas?: string[];
+      dataInicioTreino?: string;
+      professorResponsavelId?: number;
+      professorResponsavelNome?: string;
+    }
+  ) => Promise<boolean> | void;
 }
 
 export default function ProfessoresPane({
@@ -53,8 +64,8 @@ export default function ProfessoresPane({
   const [editUserWhatsapp, setEditUserWhatsapp] = useState('');
   const [editUserTipo, setEditUserTipo] = useState<UserRole>('professor');
   const [editUserTratamento, setEditUserTratamento] = useState<TituloTratamento>('Professor');
-  const [editUserTurma, setEditUserTurma] = useState('');
-  const [editUserTurmaId, setEditUserTurmaId] = useState('');
+  const [editUserTurmaIds, setEditUserTurmaIds] = useState<string[]>([]);
+  const [editUserTurmas, setEditUserTurmas] = useState<string[]>([]);
   const [editUserDataInicioTreino, setEditUserDataInicioTreino] = useState('');
 
   const handleStartEditUser = (user: User) => {
@@ -76,8 +87,41 @@ export default function ProfessoresPane({
       return false;
     });
 
-    setEditUserTurma(matchedStudent?.turma || (user as any).turma || '');
-    setEditUserTurmaId((matchedStudent as any)?.turmaId || (user as any).turmaId || '');
+    const initialTurmaIds: string[] = [];
+    if (Array.isArray((user as any).turmaIds)) {
+      (user as any).turmaIds.forEach((tid: any) => { if (tid) initialTurmaIds.push(String(tid)); });
+    }
+    if (Array.isArray(matchedStudent?.turmaIds)) {
+      matchedStudent!.turmaIds!.forEach((tid: any) => { if (tid && !initialTurmaIds.includes(String(tid))) initialTurmaIds.push(String(tid)); });
+    }
+    if (initialTurmaIds.length === 0) {
+      if ((user as any).turmaId) initialTurmaIds.push(String((user as any).turmaId));
+      else if ((matchedStudent as any)?.turmaId) initialTurmaIds.push(String((matchedStudent as any).turmaId));
+    }
+    if (initialTurmaIds.length === 0) {
+      const candidateNames = [
+        ...(Array.isArray((user as any).turmas) ? (user as any).turmas : []),
+        ...(Array.isArray(matchedStudent?.turmas) ? matchedStudent!.turmas! : []),
+        ...((user as any).turma ? [(user as any).turma] : []),
+        ...(matchedStudent?.turma ? [matchedStudent.turma] : []),
+      ];
+      candidateNames.forEach((name) => {
+        if (!name) return;
+        const norm = String(name).trim().toLowerCase();
+        const found = turmas.find((t) => t.nome?.trim().toLowerCase() === norm || String(t.id) === norm);
+        if (found && !initialTurmaIds.includes(String(found.id))) {
+          initialTurmaIds.push(String(found.id));
+        }
+      });
+    }
+
+    const resolvedNames = initialTurmaIds.map((tid) => {
+      const found = turmas.find((t) => String(t.id) === tid);
+      return found ? found.nome : tid;
+    });
+
+    setEditUserTurmaIds(initialTurmaIds);
+    setEditUserTurmas(resolvedNames);
     setEditUserDataInicioTreino(matchedStudent?.dataInicioTreino || user.dataInicioTreino || '');
   };
 
@@ -713,7 +757,7 @@ export default function ProfessoresPane({
               </p>
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   if (!editUserNome.trim()) {
                     alert('Por favor, informe o nome.');
@@ -724,20 +768,21 @@ export default function ProfessoresPane({
                     return;
                   }
 
-                  // Strict validation: if role is 'aluno', turma is mandatory!
-                  if (!isEditingAdminAccount && editUserTipo === 'aluno' && !editUserTurma.trim() && !editUserTurmaId) {
-                    alert('Para cadastrar ou migrar este usuário para o perfil de Aluno / Competidor, é obrigatório selecionar uma Turma real.');
+                  // Strict validation: if role is 'aluno', at least one turma is mandatory!
+                  if (!isEditingAdminAccount && editUserTipo === 'aluno' && editUserTurmaIds.length === 0 && turmas.length > 0) {
+                    alert('Para cadastrar ou migrar este usuário para o perfil de Aluno / Competidor, é obrigatório selecionar ao menos uma Turma.');
                     return;
                   }
 
                   const finalUpperNome = editUserNome.trim().toUpperCase();
-                  const selectedTurmaObj = turmas.find(
-                    (t) => String(t.id) === String(editUserTurmaId) || t.nome.trim().toUpperCase() === editUserTurma.trim().toUpperCase()
-                  );
+                  const selectedTurmaObjs = turmas.filter((t) => editUserTurmaIds.includes(String(t.id)));
+                  const finalTurmaIds = selectedTurmaObjs.map((t) => String(t.id));
+                  const finalTurmas = selectedTurmaObjs.map((t) => t.nome);
+                  const primaryTurma = selectedTurmaObjs[0];
 
-                  const profId = selectedTurmaObj?.professorId || undefined;
+                  const profId = primaryTurma?.professorId || undefined;
                   const profNome =
-                    selectedTurmaObj?.professorNome ||
+                    primaryTurma?.professorNome ||
                     (editUserTipo === 'instrutor' ? 'PROFESSOR YURI CRUZ' : undefined);
 
                   const finalCpf = isEditingAdminAccount
@@ -747,7 +792,7 @@ export default function ProfessoresPane({
                   const finalTipo = isEditingAdminAccount ? 'admin' : editUserTipo;
 
                   if (onUpdateUsuario) {
-                    onUpdateUsuario(Number(userToEdit.id), {
+                    const ok = await onUpdateUsuario(Number(userToEdit.id), {
                       nome: finalUpperNome,
                       email: editUserEmail.trim().toLowerCase(),
                       cpf: finalCpf,
@@ -756,12 +801,15 @@ export default function ProfessoresPane({
                       faixa: editUserFaixa,
                       tipo: finalTipo,
                       tratamento: editUserTratamento,
-                      turma: finalTipo === 'aluno' ? (selectedTurmaObj?.nome || editUserTurma.trim()) : '',
-                      turmaId: finalTipo === 'aluno' ? (selectedTurmaObj?.id ? String(selectedTurmaObj.id) : editUserTurmaId) : undefined,
+                      turma: finalTipo === 'aluno' ? (finalTurmas.join(', ') || primaryTurma?.nome || '') : '',
+                      turmaId: finalTipo === 'aluno' ? (primaryTurma?.id ? String(primaryTurma.id) : (finalTurmaIds[0] || undefined)) : undefined,
+                      turmaIds: finalTipo === 'aluno' ? finalTurmaIds : [],
+                      turmas: finalTipo === 'aluno' ? finalTurmas : [],
                       dataInicioTreino: editUserDataInicioTreino || undefined,
                       professorResponsavelId: profId ? Number(profId) : undefined,
                       professorResponsavelNome: profNome,
                     });
+                    if (ok === false) return;
                   }
                   setUserToEdit(null);
                 }}
@@ -892,46 +940,80 @@ export default function ProfessoresPane({
                   </div>
                 </div>
 
-                {/* TURMA E DATA DE INÍCIO NOS TREINOS */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-orange-400" />
-                      <span>Turma {editUserTipo === 'aluno' ? '*' : '(Opcional)'}</span>
+                {/* TURMAS (Múltiplas Turmas) E DATA DE INÍCIO */}
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <BookOpen className="w-3.5 h-3.5 text-orange-400" />
+                        <span>Turmas de Treino {editUserTipo === 'aluno' ? '(Selecione 1 ou mais turmas) *' : '(Opcional)'}</span>
+                      </div>
+                      {editUserTipo === 'aluno' && editUserTurmaIds.length > 0 && (
+                        <span className="text-[10px] text-orange-400 font-semibold">
+                          {editUserTurmaIds.length} turma{editUserTurmaIds.length === 1 ? '' : 's'} selecionada{editUserTurmaIds.length === 1 ? '' : 's'}
+                        </span>
+                      )}
                     </label>
+
                     {editUserTipo === 'aluno' ? (
-                      <select
-                        required
-                        value={editUserTurmaId || editUserTurma}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          const found = turmas.find((t) => String(t.id) === val || t.nome === val);
-                          if (found) {
-                            setEditUserTurmaId(String(found.id));
-                            setEditUserTurma(found.nome);
-                          } else {
-                            setEditUserTurmaId('');
-                            setEditUserTurma(val);
-                          }
-                        }}
-                        className="w-full bg-[#1a1a1a] text-white border border-orange-500/40 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-semibold cursor-pointer"
-                      >
-                        <option value="">Selecione uma turma obrigatória...</option>
-                        {turmas.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.nome} ({t.horario || 'Horário flexível'}{t.professorNome ? ` - Prof. ${t.professorNome}` : ''})
-                          </option>
-                        ))}
-                      </select>
+                      turmas.length === 0 ? (
+                        <div className="p-3 bg-neutral-900/60 rounded-xl border border-neutral-800 text-neutral-400 text-[11px] text-center">
+                          Nenhuma turma cadastrada no sistema. Crie turmas na aba "Turmas".
+                        </div>
+                      ) : (
+                        <div className="p-2 bg-[#1a1a1a] rounded-xl border border-neutral-800 max-h-48 overflow-y-auto space-y-1.5">
+                          {turmas.map((t) => {
+                            const tIdStr = String(t.id);
+                            const isSelected = editUserTurmaIds.includes(tIdStr);
+                            const profDisplay = t.professorNome
+                              ? `Prof. ${t.professorNome}`
+                              : (t.instrutorNome ? `Inst. ${t.instrutorNome}` : (t.professor ? `Prof. ${t.professor}` : ''));
+
+                            return (
+                              <label
+                                key={t.id}
+                                className={`flex items-center gap-2.5 p-2 rounded-lg cursor-pointer transition select-none ${
+                                  isSelected
+                                    ? 'bg-orange-500/15 border border-orange-500/30 text-white'
+                                    : 'bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 text-neutral-300'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setEditUserTurmaIds((prev) => Array.from(new Set([...prev, tIdStr])));
+                                      setEditUserTurmas((prev) => Array.from(new Set([...prev, t.nome])));
+                                    } else {
+                                      setEditUserTurmaIds((prev) => prev.filter((id) => id !== tIdStr));
+                                      setEditUserTurmas((prev) => prev.filter((nome) => nome !== t.nome));
+                                    }
+                                  }}
+                                  className="w-3.5 h-3.5 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500 shrink-0"
+                                />
+                                <div className="min-w-0 flex-1 text-[11px]">
+                                  <div className="flex items-center justify-between gap-1 flex-wrap">
+                                    <span className="font-bold text-white">{t.nome}</span>
+                                    <span className="text-neutral-400 text-[10px]">
+                                      {t.horario || 'Horário flexível'} {t.diaSemana || t.dias ? `• ${t.diaSemana || t.dias}` : ''}
+                                    </span>
+                                  </div>
+                                  {profDisplay && (
+                                    <div className="text-[10px] text-orange-400/90 font-medium truncate mt-0.5">
+                                      {profDisplay}
+                                    </div>
+                                  )}
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )
                     ) : (
                       <div className="p-2.5 bg-neutral-900/60 rounded-xl border border-neutral-800 text-neutral-400 text-[11px]">
                         Turma gerenciada via aba Turmas
                       </div>
-                    )}
-                    {editUserTipo === 'aluno' && turmas.length === 0 && (
-                      <p className="text-[10px] text-amber-400 mt-1">
-                        Aviso: Nenhuma turma cadastrada. Crie uma turma na aba "Turmas" para vincular alunos.
-                      </p>
                     )}
                   </div>
 

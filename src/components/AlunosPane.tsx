@@ -51,8 +51,8 @@ interface AlunosPaneProps {
   onChangeUserPassword?: (id: any, novaSenha: string) => Promise<boolean> | void;
   onAprovarUsuario?: (id: number) => void;
   isAdmin?: boolean;
-  onUpdateAluno?: (id: number, updatedFields: Partial<Student> & { tipo?: UserRole }) => void;
-  onUpdateUsuario?: (id: number, updatedFields: Partial<User> & { turma?: string; turmaId?: string; dataInicioTreino?: string }) => void;
+  onUpdateAluno?: (id: number, updatedFields: Partial<Student> & { tipo?: UserRole }) => Promise<boolean> | void;
+  onUpdateUsuario?: (id: number, updatedFields: Partial<User> & { turma?: string; turmaId?: string; turmaIds?: string[]; turmas?: string[]; dataInicioTreino?: string; professorResponsavelId?: number; professorResponsavelNome?: string }) => Promise<boolean> | void;
   usuarios?: User[];
   onAddAuditLog?: (
     acao: string,
@@ -1621,7 +1621,7 @@ export default function AlunosPane({
               )}
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   if (!editNome.trim()) {
                     alert('Por favor, informe o nome do aluno.');
@@ -1692,7 +1692,7 @@ export default function AlunosPane({
                   }
 
                   if (onUpdateAluno) {
-                    onUpdateAluno(studentToEdit.id, {
+                    const ok = await onUpdateAluno(studentToEdit.id, {
                       nome: finalUpperNome,
                       cpf: editCpf.trim(),
                       dataNascimento: editDataNascimento,
@@ -1713,6 +1713,7 @@ export default function AlunosPane({
                       professorResponsavelId: profId ? Number(profId) : undefined,
                       professorResponsavelNome: profNome,
                     });
+                    if (ok === false) return;
                   }
                   setStudentToEdit(null);
                 }}
@@ -2041,7 +2042,7 @@ export default function AlunosPane({
               </p>
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   if (!editUserNome.trim()) {
                     alert('Por favor, informe o nome.');
@@ -2101,7 +2102,7 @@ export default function AlunosPane({
                   const finalTipo = isEditingAdminAccount ? 'admin' : editUserTipo;
 
                   if (onUpdateUsuario) {
-                    onUpdateUsuario(Number(userToEdit.id), {
+                    const ok = await onUpdateUsuario(Number(userToEdit.id), {
                       nome: finalUpperNome,
                       email: editUserEmail.trim().toLowerCase(),
                       cpf: finalCpf,
@@ -2121,8 +2122,9 @@ export default function AlunosPane({
                       contatoEmergenciaNome: editUserContatoEmergenciaNome.trim().toUpperCase(),
                       contatoEmergenciaTelefone: editUserContatoEmergenciaTelefone.trim(),
                     });
+                    if (ok === false) return;
                   } else if (onUpdateAluno) {
-                    onUpdateAluno(userToEdit.id, {
+                    const ok = await onUpdateAluno(userToEdit.id, {
                       nome: finalUpperNome,
                       email: editUserEmail.trim().toLowerCase(),
                       cpf: finalCpf,
@@ -2142,6 +2144,7 @@ export default function AlunosPane({
                       contatoEmergenciaNome: editUserContatoEmergenciaNome.trim().toUpperCase(),
                       contatoEmergenciaTelefone: editUserContatoEmergenciaTelefone.trim(),
                     });
+                    if (ok === false) return;
                   }
                   setUserToEdit(null);
                 }}

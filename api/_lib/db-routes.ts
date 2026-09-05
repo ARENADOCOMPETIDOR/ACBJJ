@@ -602,62 +602,56 @@ export async function syncUsuarioTurmasServer(
   }
 
   // If turmaIds are not provided or need resolving from names
-  if (turmaNamesInput) {
-    try {
-      const allTurmas = await db.select().from(schema.turmas).catch(() => []);
-      const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
-      const nameList = Array.isArray(turmaNamesInput)
-        ? turmaNamesInput
-        : String(turmaNamesInput).split(',').map((s) => s.trim());
+  if (turmaNamesInput && resolvedTurmaIds.size === 0) {
+    const allTurmas = await db.select().from(schema.turmas).catch(() => []);
+    const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
+    const nameList = Array.isArray(turmaNamesInput)
+      ? turmaNamesInput
+      : String(turmaNamesInput).split(',').map((s) => s.trim());
 
-      nameList.forEach((rawName) => {
-        if (!rawName) return;
-        const norm = rawName.trim().toLowerCase();
-        const matchedTurma = allTurmas.find(
-          (t) => (t.nome && t.nome.trim().toLowerCase() === norm) || t.id === rawName
+    nameList.forEach((rawName) => {
+      if (!rawName) return;
+      const norm = rawName.trim().toLowerCase();
+      const matchedTurma = allTurmas.find(
+        (t) => (t.nome && t.nome.trim().toLowerCase() === norm) || t.id === rawName
+      );
+      if (matchedTurma) {
+        resolvedTurmaIds.add(String(matchedTurma.id));
+      } else {
+        const matchedSchedule = allSchedules.find(
+          (s) => (s.disciplina && s.disciplina.trim().toLowerCase() === norm) || s.id === rawName
         );
-        if (matchedTurma) {
-          resolvedTurmaIds.add(String(matchedTurma.id));
-        } else {
-          const matchedSchedule = allSchedules.find(
-            (s) => (s.disciplina && s.disciplina.trim().toLowerCase() === norm) || s.id === rawName
-          );
-          if (matchedSchedule) {
-            resolvedTurmaIds.add(String(matchedSchedule.turmaId || matchedSchedule.id));
-          }
+        if (matchedSchedule) {
+          resolvedTurmaIds.add(String(matchedSchedule.turmaId || matchedSchedule.id));
         }
-      });
-    } catch (err) {
-      console.warn('[syncUsuarioTurmasServer] Error resolving turma names:', err);
-    }
+      }
+    });
   }
 
   const finalTurmaIds = Array.from(resolvedTurmaIds);
 
-  try {
-    // Delete existing links for these user keys
-    await db.delete(schema.usuarioTurmas).where(
+  // ATOMIC DATABASE TRANSACTION: Delete old links, insert exact new links
+  await db.transaction(async (tx) => {
+    // 1. Delete existing links for these user keys
+    await tx.delete(schema.usuarioTurmas).where(
       inArray(schema.usuarioTurmas.usuarioId, validUserKeys)
-    ).catch(() => {});
+    );
 
-    // Insert new links
+    // 2. Insert new exact links
     if (finalTurmaIds.length > 0) {
       for (const uKey of validUserKeys) {
         for (const tid of finalTurmaIds) {
-          await db
+          await tx
             .insert(schema.usuarioTurmas)
             .values({
               usuarioId: uKey,
               turmaId: tid,
             })
-            .onConflictDoNothing()
-            .catch(() => {});
+            .onConflictDoNothing();
         }
       }
     }
-  } catch (err) {
-    console.warn('[syncUsuarioTurmasServer] Error updating usuario_turmas:', err);
-  }
+  });
 }
 
 // --- HELPER: SYNCHRONIZE TURMA_PROFESSORES (N:N RELAÇÃO TURMAS × PROFESSORES/INSTRUTORES) ---
@@ -1860,11 +1854,20 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
           }
 
           // Synchronize usuario_turmas (sem passar o ID do ciclo de vida antigo)
-          await syncUsuarioTurmasServer(
-            [targetUid, incomingUid, incomingId, studentUserId, studentDbId].filter(Boolean),
-            userTurmaIds,
-            userTurmaNames
-          );
+          try {
+            await syncUsuarioTurmasServer(
+              [targetUid, incomingUid, incomingId, studentUserId, studentDbId].filter(Boolean),
+              userTurmaIds,
+              userTurmaNames
+            );
+          } catch (syncErr: any) {
+            console.error('[POST /users/save] Critical syncUsuarioTurmasServer error:', syncErr);
+            return res.status(500).json({
+              success: false,
+              error: `Falha ao sincronizar turmas em usuario_turmas: ${syncErr?.message || String(syncErr)}`,
+              code: 'SYNC_USUARIO_TURMAS_FAILED'
+            });
+          }
         } else if (user.tipo === 'professor' || user.tipo === 'instrutor') {
           // Sincronização automática para Professores e Instrutores com isolamento de ciclo de vida
           const profId = String(existingUserRecord?.id || `prof-${targetUid}`);
@@ -2935,8 +2938,13 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
         ].filter((k): k is string => Boolean(k) && k !== MASTER_ADMIN_UID && k !== String(MASTER_ADMIN_USER_ID));
 
         await syncUsuarioTurmasServer(userSyncKeys, studentTurmaIds, studentTurmaNames);
-      } catch (userSyncErr) {
-        console.warn('Non-blocking user sync from student save error:', userSyncErr);
+      } catch (userSyncErr: any) {
+        console.error('[POST /students/save] Critical user/usuario_turmas sync error:', userSyncErr);
+        return res.status(500).json({
+          success: false,
+          error: `Falha ao sincronizar turmas do aluno em usuario_turmas: ${userSyncErr?.message || String(userSyncErr)}`,
+          code: 'SYNC_USUARIO_TURMAS_FAILED'
+        });
       }
 
       // Audit Log with token-derived author
