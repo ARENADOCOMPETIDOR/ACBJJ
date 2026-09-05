@@ -3655,6 +3655,7 @@ export default function App() {
       professorResponsavelNome: resolvedProfNome,
       usuarioId: matchedUserId || (targetStudent.usuarioId && Number(targetStudent.usuarioId) !== MASTER_ADMIN_USER_ID ? targetStudent.usuarioId : null),
       ativo: cleanedFields.ativo !== undefined ? cleanedFields.ativo : (targetStudent.ativo ?? true),
+      naoPossuiWhatsapp: cleanedFields.naoPossuiWhatsapp !== undefined ? cleanedFields.naoPossuiWhatsapp : (targetStudent.naoPossuiWhatsapp ?? (!targetStudent.whatsapp)),
     };
 
     try {
@@ -3685,6 +3686,7 @@ export default function App() {
           cpfProvisorioAnterior: cleanedFields.cpfProvisorioAnterior !== undefined ? cleanedFields.cpfProvisorioAnterior : existingUser.cpfProvisorioAnterior,
           dataNascimento: cleanedFields.dataNascimento !== undefined ? cleanedFields.dataNascimento : existingUser.dataNascimento,
           whatsapp: cleanedFields.whatsapp !== undefined ? cleanedFields.whatsapp : existingUser.whatsapp,
+          naoPossuiWhatsapp: cleanedFields.naoPossuiWhatsapp !== undefined ? cleanedFields.naoPossuiWhatsapp : (existingUser.naoPossuiWhatsapp ?? (!existingUser.whatsapp)),
           faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : existingUser.faixa,
           tipo: newTipo,
           turma: resolvedTurmaNome,
@@ -3887,6 +3889,7 @@ export default function App() {
     const updatedUserData: User = {
       ...targetUser,
       ...cleanedFields,
+      naoPossuiWhatsapp: cleanedFields.naoPossuiWhatsapp !== undefined ? cleanedFields.naoPossuiWhatsapp : (targetUser.naoPossuiWhatsapp ?? (!targetUser.whatsapp)),
       tipo: newTipo,
       turma: resolvedTurmaNome,
       turmaId: resolvedTurmaId,
@@ -3964,6 +3967,7 @@ export default function App() {
             cpf: cleanedFields.cpf !== undefined ? cleanedFields.cpf : currentA.cpf,
             dataNascimento: cleanedFields.dataNascimento !== undefined ? cleanedFields.dataNascimento : currentA.dataNascimento,
             whatsapp: cleanedFields.whatsapp !== undefined ? cleanedFields.whatsapp : currentA.whatsapp,
+            naoPossuiWhatsapp: cleanedFields.naoPossuiWhatsapp !== undefined ? cleanedFields.naoPossuiWhatsapp : (currentA.naoPossuiWhatsapp ?? (!currentA.whatsapp)),
             faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : currentA.faixa,
             graduacao: cleanedFields.faixa !== undefined ? cleanedFields.faixa : (currentA.graduacao || currentA.faixa),
             turma: resolvedTurmaNome,

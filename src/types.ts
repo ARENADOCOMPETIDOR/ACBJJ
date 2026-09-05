@@ -61,6 +61,7 @@ export interface User {
   status?: string;
   fotoPerfil: string;
   whatsapp: string;
+  naoPossuiWhatsapp?: boolean;
   endereco: string;
   tipoSangue: string;
   alergico: string;
@@ -133,6 +134,7 @@ export interface Student {
   cidade?: string;
   estado?: string;
   whatsapp: string;
+  naoPossuiWhatsapp?: boolean;
   telefone?: string;
   professor?: string;
   tipoSangue: string;

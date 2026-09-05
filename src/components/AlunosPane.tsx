@@ -110,6 +110,7 @@ export default function AlunosPane({
   const [editFaixa, setEditFaixa] = useState('');
   const [editStudentTipo, setEditStudentTipo] = useState<UserRole>('aluno');
   const [editWhatsapp, setEditWhatsapp] = useState('');
+  const [editNaoPossuiWhatsapp, setEditNaoPossuiWhatsapp] = useState(false);
   const [editDataInicioTreino, setEditDataInicioTreino] = useState('');
   const [editTurma, setEditTurma] = useState('');
   const [editTurmaId, setEditTurmaId] = useState('');
@@ -128,6 +129,7 @@ export default function AlunosPane({
   const [editUserDataNascimento, setEditUserDataNascimento] = useState('');
   const [editUserFaixa, setEditUserFaixa] = useState('');
   const [editUserWhatsapp, setEditUserWhatsapp] = useState('');
+  const [editUserNaoPossuiWhatsapp, setEditUserNaoPossuiWhatsapp] = useState(false);
   const [editUserTipo, setEditUserTipo] = useState<UserRole>('professor');
   const [editUserTurma, setEditUserTurma] = useState('');
   const [editUserTurmaId, setEditUserTurmaId] = useState('');
@@ -156,6 +158,8 @@ export default function AlunosPane({
       if (user.email && a.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
       return false;
     });
+
+    setEditUserNaoPossuiWhatsapp(Boolean(user.naoPossuiWhatsapp || matchedStudent?.naoPossuiWhatsapp || (!user.whatsapp && !matchedStudent?.whatsapp)));
 
     const userInitialTurmaIds: string[] = [];
     const userInitialTurmas: string[] = [];
@@ -213,6 +217,8 @@ export default function AlunosPane({
       if (aluno.email && u.email && u.email.trim().toLowerCase() === aluno.email.trim().toLowerCase()) return true;
       return false;
     });
+
+    setEditNaoPossuiWhatsapp(Boolean(aluno.naoPossuiWhatsapp || matchedUser?.naoPossuiWhatsapp || (!aluno.whatsapp && !matchedUser?.whatsapp)));
 
     const initTurmaIds: string[] = [];
     const initTurmas: string[] = [];
@@ -1585,17 +1591,37 @@ export default function AlunosPane({
           } else if (!validarCPF(cleanedNewCpf)) {
             studentCpfError = 'CPF inválido! Digite um CPF válido com 11 dígitos e verificadores corretos.';
           } else if (!isStudentMinor) {
-            const duplicateCpf =
-              alunos.some((a) => Number(a.id) !== Number(studentToEdit.id) && isAdultPerson(a) && a.cpf && !a.cpf.startsWith('INF-') && a.cpf.replace(/\D/g, '') === cleanedNewCpf) ||
-              usuarios.some((u) => Number(u.id) !== Number(studentToEdit.usuarioId) && isAdultPerson(u) && u.cpf && !u.cpf.startsWith('INF-') && u.cpf.replace(/\D/g, '') === cleanedNewCpf);
-            if (duplicateCpf) {
-              studentCpfError = 'Este CPF oficial já está cadastrado para outro usuário no sistema!';
+            const ownStudentCpfDigits = (studentToEdit.cpf || '').replace(/\D/g, '');
+            const isKeepingOwnCpf = Boolean(ownStudentCpfDigits && ownStudentCpfDigits === cleanedNewCpf);
+
+            if (!isKeepingOwnCpf) {
+              const duplicateCpf =
+                alunos.some((a) => {
+                  if (Number(a.id) === Number(studentToEdit.id) || String(a.id) === String(studentToEdit.id)) return false;
+                  if (studentToEdit.userId && a.userId && a.userId === studentToEdit.userId) return false;
+                  if (studentToEdit.uid && (a.id === studentToEdit.uid || a.userId === studentToEdit.uid)) return false;
+                  if (studentToEdit.email && a.email && studentToEdit.email.trim().toLowerCase() === a.email.trim().toLowerCase() && !a.email.toLowerCase().endsWith('@arena.com')) return false;
+                  return isAdultPerson(a) && a.cpf && !a.cpf.startsWith('INF-') && !a.cpf.startsWith('IIP-') && a.cpf.replace(/\D/g, '') === cleanedNewCpf;
+                }) ||
+                usuarios.some((u) => {
+                  if (studentToEdit.usuarioId != null && Number(u.id) === Number(studentToEdit.usuarioId)) return false;
+                  if (studentToEdit.userId && (u.uid === studentToEdit.userId || String(u.id) === studentToEdit.userId)) return false;
+                  if (studentToEdit.uid && (u.uid === studentToEdit.uid || String(u.id) === studentToEdit.uid)) return false;
+                  if (String(u.id) === String(studentToEdit.id)) return false;
+                  if (studentToEdit.email && u.email && studentToEdit.email.trim().toLowerCase() === u.email.trim().toLowerCase() && !u.email.toLowerCase().endsWith('@arena.com')) return false;
+                  return isAdultPerson(u) && u.cpf && !u.cpf.startsWith('INF-') && !u.cpf.startsWith('IIP-') && u.cpf.replace(/\D/g, '') === cleanedNewCpf;
+                });
+              if (duplicateCpf) {
+                studentCpfError = 'Este CPF oficial já está cadastrado para outro usuário no sistema!';
+              }
             }
           }
         }
 
-        const isPhoneEqual = Boolean(editWhatsapp && editContatoEmergenciaTelefone && editWhatsapp.replace(/\D/g, '') === editContatoEmergenciaTelefone.replace(/\D/g, ''));
-        const showEmergencyError = !isMinorProvisorio && isPhoneEqual;
+        const cleanWa = editWhatsapp.replace(/\D/g, '');
+        const cleanEmerg = editContatoEmergenciaTelefone.replace(/\D/g, '');
+        const isPhoneEqual = Boolean(!editNaoPossuiWhatsapp && cleanWa.length > 0 && cleanEmerg.length > 0 && cleanWa === cleanEmerg);
+        const showEmergencyError = !isMinorProvisorio && !editNaoPossuiWhatsapp && isPhoneEqual;
 
         return createPortal(
           <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4 overflow-y-auto">
@@ -1702,7 +1728,8 @@ export default function AlunosPane({
                       cpfProvisorioAnterior: updatedAnterior,
                       faixa: editFaixa,
                       tipo: editStudentTipo,
-                      whatsapp: editWhatsapp.trim(),
+                      whatsapp: editNaoPossuiWhatsapp ? '' : editWhatsapp.trim(),
+                      naoPossuiWhatsapp: editNaoPossuiWhatsapp,
                       turma: editStudentTipo === 'aluno' ? (primaryTurma?.nome || editTurmas[0] || '') : '',
                       turmaId: editStudentTipo === 'aluno' ? (primaryTurma?.id ? String(primaryTurma.id) : (finalTurmaIds[0] || undefined)) : undefined,
                       turmas: editStudentTipo === 'aluno' ? finalTurmas : [],
@@ -1794,22 +1821,46 @@ export default function AlunosPane({
 
                   {/* WhatsApp */}
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">WhatsApp</label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                        WhatsApp {editNaoPossuiWhatsapp && <span className="text-orange-400 font-normal lowercase">(não possui)</span>}
+                      </label>
+                    </div>
                     <input
                       type="text"
-                      value={editWhatsapp}
+                      disabled={editNaoPossuiWhatsapp}
+                      value={editNaoPossuiWhatsapp ? '' : editWhatsapp}
                       onChange={(e) => {
                         const newPhone = maskPhone(e.target.value);
                         setEditWhatsapp(newPhone);
-                        if (isMinorProvisorio) {
+                        if (isMinorProvisorio && !editNaoPossuiWhatsapp) {
                           setEditContatoEmergenciaTelefone(newPhone);
                         }
                       }}
-                      placeholder="(98) 99999-9999"
+                      placeholder={editNaoPossuiWhatsapp ? 'Não possui WhatsApp' : '(98) 99999-9999'}
                       className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none font-medium font-mono ${
-                        showEmergencyError ? 'border-red-500 bg-red-500/10' : 'border-neutral-800'
+                        editNaoPossuiWhatsapp
+                          ? 'opacity-50 cursor-not-allowed border-neutral-800 bg-neutral-900/50 text-neutral-400'
+                          : showEmergencyError
+                          ? 'border-red-500 bg-red-500/10'
+                          : 'border-neutral-800'
                       }`}
                     />
+                    <label className="flex items-center gap-2 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        checked={editNaoPossuiWhatsapp}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setEditNaoPossuiWhatsapp(checked);
+                          if (checked) {
+                            setEditWhatsapp('');
+                          }
+                        }}
+                        className="w-3.5 h-3.5 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 focus:ring-offset-0 cursor-pointer"
+                      />
+                      <span className="text-[11px] text-neutral-300 select-none">Não possui WhatsApp</span>
+                    </label>
                   </div>
 
                   {/* Turmas (Múltiplas Turmas - TODAS as Turmas da Academia com Responsáveis) */}
@@ -2016,19 +2067,40 @@ export default function AlunosPane({
           } else if (!validarCPF(cleanedNewCpf)) {
             userCpfError = 'CPF inválido! Digite um CPF válido com 11 dígitos e verificadores corretos.';
           } else if (!isUserMinor) {
-            const duplicateCpf =
-              usuarios.some((u) => Number(u.id) !== Number(userToEdit.id) && isAdultPerson(u) && u.cpf && !u.cpf.startsWith('INF-') && u.cpf.replace(/\D/g, '') === cleanedNewCpf) ||
-              alunos.some((a) => Number(a.id) !== Number(userToEdit.id) && isAdultPerson(a) && a.cpf && !a.cpf.startsWith('INF-') && a.cpf.replace(/\D/g, '') === cleanedNewCpf);
-            if (duplicateCpf) {
-              userCpfError = 'Este CPF já está cadastrado para outro usuário!';
+            const ownUserCpfDigits = (userToEdit.cpf || '').replace(/\D/g, '');
+            const isKeepingOwnCpf = Boolean(ownUserCpfDigits && ownUserCpfDigits === cleanedNewCpf);
+
+            if (!isKeepingOwnCpf) {
+              const duplicateCpf =
+                usuarios.some((u) => {
+                  if (Number(u.id) === Number(userToEdit.id) || String(u.id) === String(userToEdit.id)) return false;
+                  if (userToEdit.uid && (u.uid === userToEdit.uid || String(u.id) === userToEdit.uid)) return false;
+                  if (userToEdit.email && u.email && userToEdit.email.trim().toLowerCase() === u.email.trim().toLowerCase() && !u.email.toLowerCase().endsWith('@arena.com')) return false;
+                  return isAdultPerson(u) && u.cpf && !u.cpf.startsWith('INF-') && !u.cpf.startsWith('IIP-') && u.cpf.replace(/\D/g, '') === cleanedNewCpf;
+                }) ||
+                alunos.some((a) => {
+                  if (a.usuarioId != null && (Number(a.usuarioId) === Number(userToEdit.id) || String(a.usuarioId) === String(userToEdit.id))) return false;
+                  if (Number(a.id) === Number(userToEdit.id) || String(a.id) === String(userToEdit.id)) return false;
+                  if (userToEdit.uid && (a.userId === userToEdit.uid || a.id === userToEdit.uid)) return false;
+                  if (userToEdit.email && a.email && userToEdit.email.trim().toLowerCase() === a.email.trim().toLowerCase() && !a.email.toLowerCase().endsWith('@arena.com')) return false;
+                  return isAdultPerson(a) && a.cpf && !a.cpf.startsWith('INF-') && !a.cpf.startsWith('IIP-') && a.cpf.replace(/\D/g, '') === cleanedNewCpf;
+                });
+              if (duplicateCpf) {
+                userCpfError = 'Este CPF já está cadastrado para outro usuário!';
+              }
             }
           }
         }
 
+        const cleanUserWa = editUserWhatsapp.replace(/\D/g, '');
+        const cleanUserEmerg = editUserContatoEmergenciaTelefone.replace(/\D/g, '');
         const isUserPhoneEqual = Boolean(
-          editUserWhatsapp && editUserContatoEmergenciaTelefone && editUserWhatsapp.replace(/\D/g, '') === editUserContatoEmergenciaTelefone.replace(/\D/g, '')
+          !editUserNaoPossuiWhatsapp &&
+          cleanUserWa.length > 0 &&
+          cleanUserEmerg.length > 0 &&
+          cleanUserWa === cleanUserEmerg
         );
-        const showUserEmergencyError = !isUserMinorProvisorio && isUserPhoneEqual;
+        const showUserEmergencyError = !isUserMinorProvisorio && !editUserNaoPossuiWhatsapp && isUserPhoneEqual;
 
         return createPortal(
           <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4 overflow-y-auto">
@@ -2111,7 +2183,8 @@ export default function AlunosPane({
                       cpfProvisorioSubstituidoPor: updatedUserSubstitutedPor,
                       cpfProvisorioAnterior: updatedUserAnterior,
                       dataNascimento: editUserDataNascimento,
-                      whatsapp: editUserWhatsapp.trim(),
+                      whatsapp: editUserNaoPossuiWhatsapp ? '' : editUserWhatsapp.trim(),
+                      naoPossuiWhatsapp: editUserNaoPossuiWhatsapp,
                       faixa: editUserFaixa,
                       tipo: finalTipo,
                       turma: finalTipo === 'aluno' ? (primaryUserTurma?.nome || editUserTurmas[0] || '') : '',
@@ -2133,7 +2206,8 @@ export default function AlunosPane({
                       cpfProvisorioSubstituidoPor: updatedUserSubstitutedPor,
                       cpfProvisorioAnterior: updatedUserAnterior,
                       dataNascimento: editUserDataNascimento,
-                      whatsapp: editUserWhatsapp.trim(),
+                      whatsapp: editUserNaoPossuiWhatsapp ? '' : editUserWhatsapp.trim(),
+                      naoPossuiWhatsapp: editUserNaoPossuiWhatsapp,
                       faixa: editUserFaixa,
                       tipo: finalTipo,
                       turma: finalTipo === 'aluno' ? (primaryUserTurma?.nome || editUserTurmas[0] || '') : '',
@@ -2215,22 +2289,46 @@ export default function AlunosPane({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">WhatsApp</label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                        WhatsApp {editUserNaoPossuiWhatsapp && <span className="text-orange-400 font-normal lowercase">(não possui)</span>}
+                      </label>
+                    </div>
                     <input
                       type="text"
-                      value={editUserWhatsapp}
+                      disabled={editUserNaoPossuiWhatsapp}
+                      value={editUserNaoPossuiWhatsapp ? '' : editUserWhatsapp}
                       onChange={(e) => {
                         const newPhone = maskPhone(e.target.value);
                         setEditUserWhatsapp(newPhone);
-                        if (isUserMinorProvisorio) {
+                        if (isUserMinorProvisorio && !editUserNaoPossuiWhatsapp) {
                           setEditUserContatoEmergenciaTelefone(newPhone);
                         }
                       }}
-                      placeholder="(98) 99999-9999"
+                      placeholder={editUserNaoPossuiWhatsapp ? 'Não possui WhatsApp' : '(98) 99999-9999'}
                       className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-medium font-mono ${
-                        showUserEmergencyError ? 'border-red-500 bg-red-500/10' : 'border-neutral-800'
+                        editUserNaoPossuiWhatsapp
+                          ? 'opacity-50 cursor-not-allowed border-neutral-800 bg-neutral-900/50 text-neutral-400'
+                          : showUserEmergencyError
+                          ? 'border-red-500 bg-red-500/10'
+                          : 'border-neutral-800'
                       }`}
                     />
+                    <label className="flex items-center gap-2 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        checked={editUserNaoPossuiWhatsapp}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setEditUserNaoPossuiWhatsapp(checked);
+                          if (checked) {
+                            setEditUserWhatsapp('');
+                          }
+                        }}
+                        className="w-3.5 h-3.5 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 focus:ring-offset-0 cursor-pointer"
+                      />
+                      <span className="text-[11px] text-neutral-300 select-none">Não possui WhatsApp</span>
+                    </label>
                   </div>
                 </div>
 
