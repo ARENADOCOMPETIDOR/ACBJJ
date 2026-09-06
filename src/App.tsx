@@ -3115,9 +3115,10 @@ export default function App() {
 
   const handleAprovarJustificativa = async (id: string, resposta?: string, analisadoPor?: string): Promise<boolean> => {
     const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
-    if (!targetJust) return false;
-    // Guard de idempotência: se já estiver aprovada, não disparar novamente
-    if (targetJust.status === 'aprovada') return true;
+    if (!targetJust) {
+      console.error('[handleAprovarJustificativa] id não encontrado no estado atual:', id, 'ids disponíveis:', justificativasFaltas.map(j => j.id));
+      return false;
+    }
 
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
     const targetAlunoIdStr = String(targetJust.alunoId);
@@ -3140,12 +3141,10 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) {
         console.warn('Falha ao persistir aprovação de justificativa no servidor:', data);
-        alert(data.message || data.error || 'Falha ao persistir aprovação da justificativa no servidor.');
         return false;
       }
     } catch (err) {
       console.warn('Erro de rede ao salvar aprovação de justificativa:', err);
-      alert('Erro de conexão com o servidor ao aprovar a justificativa.');
       return false;
     }
 
@@ -3229,9 +3228,10 @@ export default function App() {
 
   const handleRejeitarJustificativa = async (id: string, resposta?: string, analisadoPor?: string): Promise<boolean> => {
     const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
-    if (!targetJust) return false;
-    // Guard de idempotência: se já estiver rejeitada, não disparar novamente
-    if (targetJust.status === 'rejeitada') return true;
+    if (!targetJust) {
+      console.error('[handleRejeitarJustificativa] id não encontrado no estado atual:', id, 'ids disponíveis:', justificativasFaltas.map(j => j.id));
+      return false;
+    }
 
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
     const targetAlunoIdStr = String(targetJust.alunoId);
@@ -3254,12 +3254,10 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) {
         console.warn('Falha ao persistir rejeição de justificativa no servidor:', data);
-        alert(data.message || data.error || 'Falha ao persistir rejeição da justificativa no servidor.');
         return false;
       }
     } catch (err) {
       console.warn('Erro de rede ao salvar rejeição de justificativa:', err);
-      alert('Erro de conexão com o servidor ao rejeitar a justificativa.');
       return false;
     }
 
@@ -3344,7 +3342,10 @@ export default function App() {
   const handleExcluirJustificativa = async (id: string): Promise<boolean> => {
     if (!id) return false;
     const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
-    if (!targetJust) return false;
+    if (!targetJust) {
+      console.error('[handleExcluirJustificativa] id não encontrado no estado atual:', id, 'ids disponíveis:', justificativasFaltas.map(j => j.id));
+      return false;
+    }
 
     // 1. Chamar endpoint DELETE no backend Cloud SQL antes de atualizar estado
     try {
@@ -3355,12 +3356,10 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) {
         console.warn('DELETE /api/cloudsql/justificativas error:', data);
-        alert(data.message || data.error || 'Falha ao excluir justificativa no servidor.');
         return false;
       }
     } catch (err) {
       console.warn('DELETE /api/cloudsql/justificativas network error:', err);
-      alert('Erro de conexão ao excluir justificativa.');
       return false;
     }
 

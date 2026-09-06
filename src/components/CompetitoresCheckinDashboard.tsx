@@ -46,9 +46,9 @@ interface CompetitoresCheckinDashboardProps {
   onAprovarTodosCheckins: () => void;
   isAdmin: boolean;
   justificativasFaltas?: JustificativaFalta[];
-  onAprovarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => void;
-  onRejeitarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => void;
-  onExcluirJustificativa?: (id: string) => void;
+  onAprovarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => Promise<boolean> | boolean | void;
+  onRejeitarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => Promise<boolean> | boolean | void;
+  onExcluirJustificativa?: (id: string) => Promise<boolean> | boolean | void;
 }
 
 export default function CompetitoresCheckinDashboard({
@@ -98,6 +98,8 @@ export default function CompetitoresCheckinDashboard({
   const [selectedJustification, setSelectedJustification] = useState<JustificativaFalta | null>(null);
   const [replyObservation, setReplyObservation] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [feedbackModal, setFeedbackModal] = useState<{ tipo: 'sucesso' | 'erro'; mensagem: string } | null>(null);
+  const [analisandoJustificativa, setAnalisandoJustificativa] = useState(false);
 
   // Student Frequency Calendar Modal
   const [studentCalendarModal, setStudentCalendarModal] = useState<Student | null>(null);
@@ -1251,44 +1253,73 @@ export default function CompetitoresCheckinDashboard({
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
+                  disabled={analisandoJustificativa}
                   onClick={async () => {
-                    if (onAprovarJustificativa) {
-                      await onAprovarJustificativa(
-                        selectedJustification.id,
-                        replyObservation.trim(),
-                        currentUser.nome || 'Administrador'
-                      );
+                    if (!onAprovarJustificativa || !selectedJustification) return;
+                    setAnalisandoJustificativa(true);
+                    const ok = await onAprovarJustificativa(
+                      selectedJustification.id,
+                      replyObservation.trim(),
+                      currentUser.nome || 'Administrador'
+                    );
+                    setAnalisandoJustificativa(false);
+                    if (ok) {
+                      const alunoNome = selectedJustification.alunoNome;
                       setSelectedJustification(null);
+                      setFeedbackModal({
+                        tipo: 'sucesso',
+                        mensagem: `Justificativa de ${alunoNome} aprovada e presença abonada.`
+                      });
+                    } else {
+                      setFeedbackModal({
+                        tipo: 'erro',
+                        mensagem: 'Não foi possível aprovar esta justificativa. Veja detalhes abaixo e tente novamente.'
+                      });
                     }
                   }}
-                  className="py-3 px-4 bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-orange-500/20 active:scale-95"
+                  className={`py-3 px-4 bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg shadow-orange-500/20 active:scale-95 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Aprovar (Presença)</span>
+                  <span>{analisandoJustificativa ? 'Aprovando...' : 'Aprovar (Presença)'}</span>
                 </button>
 
                 <button
                   type="button"
+                  disabled={analisandoJustificativa}
                   onClick={async () => {
-                    if (onRejeitarJustificativa) {
-                      await onRejeitarJustificativa(
-                        selectedJustification.id,
-                        replyObservation.trim(),
-                        currentUser.nome || 'Administrador'
-                      );
+                    if (!onRejeitarJustificativa || !selectedJustification) return;
+                    setAnalisandoJustificativa(true);
+                    const ok = await onRejeitarJustificativa(
+                      selectedJustification.id,
+                      replyObservation.trim(),
+                      currentUser.nome || 'Administrador'
+                    );
+                    setAnalisandoJustificativa(false);
+                    if (ok) {
+                      const alunoNome = selectedJustification.alunoNome;
                       setSelectedJustification(null);
+                      setFeedbackModal({
+                        tipo: 'sucesso',
+                        mensagem: `Justificativa de ${alunoNome} rejeitada e falta mantida.`
+                      });
+                    } else {
+                      setFeedbackModal({
+                        tipo: 'erro',
+                        mensagem: 'Não foi possível rejeitar esta justificativa. Veja detalhes abaixo e tente novamente.'
+                      });
                     }
                   }}
-                  className="py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer active:scale-95"
+                  className={`py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition active:scale-95 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                 >
                   <XCircle className="w-4 h-4" />
-                  <span>Rejeitar (Falta)</span>
+                  <span>{analisandoJustificativa ? 'Rejeitando...' : 'Rejeitar (Falta)'}</span>
                 </button>
               </div>
 
               {onExcluirJustificativa && (
                 <button
                   type="button"
+                  disabled={analisandoJustificativa}
                   onClick={() => {
                     const idToDelete = selectedJustification.id;
                     setSelectedJustification(null);
@@ -1338,18 +1369,57 @@ export default function CompetitoresCheckinDashboard({
               </button>
               <button
                 type="button"
+                disabled={analisandoJustificativa}
                 onClick={async () => {
                   if (onExcluirJustificativa && confirmDeleteId) {
-                    await onExcluirJustificativa(confirmDeleteId);
+                    setAnalisandoJustificativa(true);
+                    const ok = await onExcluirJustificativa(confirmDeleteId);
+                    setAnalisandoJustificativa(false);
+                    if (ok !== false) {
+                      setFeedbackModal({
+                        tipo: 'sucesso',
+                        mensagem: 'Justificativa de ausência excluída com sucesso e data neutralizada.'
+                      });
+                    } else {
+                      setFeedbackModal({
+                        tipo: 'erro',
+                        mensagem: 'Não foi possível excluir a justificativa no servidor. Tente novamente.'
+                      });
+                    }
                   }
                   setConfirmDeleteId(null);
                 }}
-                className="py-3 px-4 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-red-600/30 active:scale-95"
+                className={`py-3 px-4 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg shadow-red-600/30 active:scale-95 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
               >
                 <Trash2 className="w-4 h-4" />
-                <span>Confirmar Exclusão</span>
+                <span>{analisandoJustificativa ? 'Excluindo...' : 'Confirmar Exclusão'}</span>
               </button>
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* FEEDBACK REAL MODAL (SUCESSO / ERRO) */}
+      {feedbackModal && createPortal(
+        <div className="fixed inset-0 z-[10001] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in text-left">
+          <div className={`bg-[#141414] border rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-4 shadow-2xl ${feedbackModal.tipo === 'sucesso' ? 'border-emerald-500/40' : 'border-red-500/40'}`}>
+            <div className="flex items-center gap-3">
+              <div className={`p-3 rounded-2xl border ${feedbackModal.tipo === 'sucesso' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-red-500/10 border-red-500/30 text-red-400'}`}>
+                {feedbackModal.tipo === 'sucesso' ? <CheckCircle2 className="w-6 h-6" /> : <XCircle className="w-6 h-6" />}
+              </div>
+              <h3 className="text-base font-black text-white uppercase tracking-wider">
+                {feedbackModal.tipo === 'sucesso' ? 'Ação Concluída' : 'Não Foi Possível Concluir'}
+              </h3>
+            </div>
+            <p className="text-xs text-neutral-300 leading-relaxed">{feedbackModal.mensagem}</p>
+            <button
+              type="button"
+              onClick={() => setFeedbackModal(null)}
+              className="w-full py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition cursor-pointer"
+            >
+              Entendi
+            </button>
           </div>
         </div>,
         document.body

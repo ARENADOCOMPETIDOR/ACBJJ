@@ -43,9 +43,9 @@ interface ProfessorUriCruzPaneProps {
   trainingSchedules?: TrainingSchedule[];
   onAprovarCheckin: (alunoId: number, dataStr?: string) => void;
   onAprovarTodosCheckins: () => void;
-  onAprovarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => void;
-  onRejeitarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => void;
-  onExcluirJustificativa?: (id: string) => void;
+  onAprovarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => Promise<boolean> | boolean | void;
+  onRejeitarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => Promise<boolean> | boolean | void;
+  onExcluirJustificativa?: (id: string) => Promise<boolean> | boolean | void;
   themeKey?: string;
 }
 
@@ -76,6 +76,8 @@ export default function ProfessorUriCruzPane({
   const [selectedJustification, setSelectedJustification] = useState<JustificativaFalta | null>(null);
   const [justificationResponseText, setJustificationResponseText] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [feedbackModal, setFeedbackModal] = useState<{ tipo: 'sucesso' | 'erro'; mensagem: string } | null>(null);
+  const [analisandoJustificativa, setAnalisandoJustificativa] = useState(false);
 
   // Student Frequency Calendar Modal
   const [studentCalendarModal, setStudentCalendarModal] = useState<Student | null>(null);
@@ -192,13 +194,32 @@ export default function ProfessorUriCruzPane({
 
   const handleApproveJustificativaModal = async (status: 'aprovada' | 'rejeitada') => {
     if (!selectedJustification) return;
+    setAnalisandoJustificativa(true);
+    let ok: any = false;
     if (status === 'aprovada' && onAprovarJustificativa) {
-      await onAprovarJustificativa(selectedJustification.id, justificationResponseText, 'PROFESSOR YURI CRUZ');
+      ok = await onAprovarJustificativa(selectedJustification.id, justificationResponseText, 'PROFESSOR YURI CRUZ');
     } else if (status === 'rejeitada' && onRejeitarJustificativa) {
-      await onRejeitarJustificativa(selectedJustification.id, justificationResponseText, 'PROFESSOR YURI CRUZ');
+      ok = await onRejeitarJustificativa(selectedJustification.id, justificationResponseText, 'PROFESSOR YURI CRUZ');
     }
-    setSelectedJustification(null);
-    setJustificationResponseText('');
+    setAnalisandoJustificativa(false);
+    if (ok) {
+      const alunoNome = selectedJustification.alunoNome;
+      setSelectedJustification(null);
+      setJustificationResponseText('');
+      setFeedbackModal({
+        tipo: 'sucesso',
+        mensagem: status === 'aprovada'
+          ? `Justificativa de ${alunoNome} aprovada e presença abonada.`
+          : `Justificativa de ${alunoNome} rejeitada e falta mantida.`
+      });
+    } else {
+      setFeedbackModal({
+        tipo: 'erro',
+        mensagem: status === 'aprovada'
+          ? 'Não foi possível aprovar esta justificativa. Veja detalhes abaixo e tente novamente.'
+          : 'Não foi possível rejeitar esta justificativa. Veja detalhes abaixo e tente novamente.'
+      });
+    }
   };
 
   return (
@@ -903,6 +924,7 @@ export default function ProfessorUriCruzPane({
             <div className="flex gap-3 pt-2">
               <button
                 type="button"
+                disabled={analisandoJustificativa}
                 onClick={() => setSelectedJustification(null)}
                 className="flex-1 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-400 font-bold py-2.5 rounded-xl text-xs uppercase transition cursor-pointer"
               >
@@ -911,18 +933,22 @@ export default function ProfessorUriCruzPane({
 
               <button
                 type="button"
+                disabled={analisandoJustificativa}
                 onClick={() => handleApproveJustificativaModal('rejeitada')}
-                className="flex-1 bg-red-600 hover:bg-red-500 text-white font-black py-2.5 rounded-xl text-xs uppercase transition cursor-pointer shadow"
+                className={`flex-1 bg-red-600 hover:bg-red-500 text-white font-black py-2.5 rounded-xl text-xs uppercase transition shadow flex items-center justify-center gap-1.5 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer active:scale-95'}`}
               >
-                Rejeitar
+                <XCircle className="w-4 h-4" />
+                <span>{analisandoJustificativa ? 'Rejeitando...' : 'Rejeitar'}</span>
               </button>
 
               <button
                 type="button"
+                disabled={analisandoJustificativa}
                 onClick={() => handleApproveJustificativaModal('aprovada')}
-                className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2.5 rounded-xl text-xs uppercase transition cursor-pointer shadow"
+                className={`flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2.5 rounded-xl text-xs uppercase transition shadow flex items-center justify-center gap-1.5 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer active:scale-95'}`}
               >
-                Aprovar
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{analisandoJustificativa ? 'Aprovando...' : 'Aprovar'}</span>
               </button>
             </div>
 
@@ -930,6 +956,7 @@ export default function ProfessorUriCruzPane({
               <div className="pt-2 border-t border-neutral-850">
                 <button
                   type="button"
+                  disabled={analisandoJustificativa}
                   onClick={() => {
                     const idToDelete = selectedJustification.id;
                     setSelectedJustification(null);
@@ -979,18 +1006,57 @@ export default function ProfessorUriCruzPane({
               </button>
               <button
                 type="button"
+                disabled={analisandoJustificativa}
                 onClick={async () => {
                   if (onExcluirJustificativa && confirmDeleteId) {
-                    await onExcluirJustificativa(confirmDeleteId);
+                    setAnalisandoJustificativa(true);
+                    const ok = await onExcluirJustificativa(confirmDeleteId);
+                    setAnalisandoJustificativa(false);
+                    if (ok !== false) {
+                      setFeedbackModal({
+                        tipo: 'sucesso',
+                        mensagem: 'Justificativa de ausência excluída com sucesso e data neutralizada.'
+                      });
+                    } else {
+                      setFeedbackModal({
+                        tipo: 'erro',
+                        mensagem: 'Não foi possível excluir a justificativa no servidor. Tente novamente.'
+                      });
+                    }
                   }
                   setConfirmDeleteId(null);
                 }}
-                className="py-2.5 px-4 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-red-600/30 active:scale-95"
+                className={`py-2.5 px-4 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg shadow-red-600/30 active:scale-95 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
               >
                 <Trash2 className="w-4 h-4" />
-                <span>Confirmar Exclusão</span>
+                <span>{analisandoJustificativa ? 'Excluindo...' : 'Confirmar Exclusão'}</span>
               </button>
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* FEEDBACK REAL MODAL (SUCESSO / ERRO) */}
+      {feedbackModal && createPortal(
+        <div className="fixed inset-0 z-[10001] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in text-left">
+          <div className={`bg-[#141414] border rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-4 shadow-2xl ${feedbackModal.tipo === 'sucesso' ? 'border-emerald-500/40' : 'border-red-500/40'}`}>
+            <div className="flex items-center gap-3">
+              <div className={`p-3 rounded-2xl border ${feedbackModal.tipo === 'sucesso' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-red-500/10 border-red-500/30 text-red-400'}`}>
+                {feedbackModal.tipo === 'sucesso' ? <CheckCircle2 className="w-6 h-6" /> : <XCircle className="w-6 h-6" />}
+              </div>
+              <h3 className="text-base font-black text-white uppercase tracking-wider">
+                {feedbackModal.tipo === 'sucesso' ? 'Ação Concluída' : 'Não Foi Possível Concluir'}
+              </h3>
+            </div>
+            <p className="text-xs text-neutral-300 leading-relaxed">{feedbackModal.mensagem}</p>
+            <button
+              type="button"
+              onClick={() => setFeedbackModal(null)}
+              className="w-full py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition cursor-pointer"
+            >
+              Entendi
+            </button>
           </div>
         </div>,
         document.body
