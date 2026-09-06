@@ -2,9 +2,9 @@ import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { User, Student, CheckinRequest, ClassUnit, Professor, JustificativaFalta } from '../types';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
-import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import { formatProfessorDisplayName, cleanProfessorBaseName, getTurmaOperationalResponsible } from '../utils/professorUtils';
-import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
+import { isProtectedMasterAdminUser, normalizeAuthText, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 import {
   Users,
@@ -85,7 +85,12 @@ export default function CompetitoresCheckinDashboard({
   const [justSearchName, setJustSearchName] = useState('');
   const [justFilterStatus, setJustFilterStatus] = useState<'todas' | 'pendente' | 'aprovada' | 'rejeitada'>('todas');
   const [justFilterTurma, setJustFilterTurma] = useState('todas');
-  const [justFilterProfessor, setJustFilterProfessor] = useState('todos');
+  const [justFilterProfessor, setJustFilterProfessor] = useState(() => {
+    if (!isAdmin && currentUser) {
+      return cleanProfessorBaseName(currentUser.nome);
+    }
+    return 'todos';
+  });
   const [justDataInicio, setJustDataInicio] = useState('');
   const [justDataFim, setJustDataFim] = useState('');
 
@@ -201,7 +206,11 @@ export default function CompetitoresCheckinDashboard({
 
   // Calculate Metrics Strictly with Operational Students
   const totalAlunos = operationalAlunos.length;
-  const alunosPresentesHoje = operationalAlunos.filter((a) => (a.checkins || []).includes(hojeStr));
+  const alunosPresentesHoje = operationalAlunos.filter((a) => {
+    if (DATA_CORTE_DADOS_REAIS && hojeStr < DATA_CORTE_DADOS_REAIS) return false;
+    if (a.diasIgnoradosFrequencia?.includes(hojeStr)) return false;
+    return (a.checkins || []).includes(hojeStr);
+  });
   const totalPresentesHoje = alunosPresentesHoje.length;
   const totalAusentesHoje = Math.max(0, totalAlunos - totalPresentesHoje);
 
@@ -210,15 +219,28 @@ export default function CompetitoresCheckinDashboard({
     operationalAlunos.some((a) => Number(a.id) === Number(req.alunoId))
   );
 
-  // Calculate total confirmados accumulated
-  const totalCheckinsConfirmadosAcumulado = operationalAlunos.reduce((acc, a) => acc + (a.checkins ? a.checkins.length : 0), 0);
+  // Calculate total confirmados accumulated (filtrando dados anteriores a 31/08 e neutralizados)
+  const totalCheckinsConfirmadosAcumulado = operationalAlunos.reduce((acc, a) => {
+    const validCheckins = (a.checkins || []).filter(
+      (d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !a.diasIgnoradosFrequencia?.includes(d)
+    );
+    return acc + validCheckins.length;
+  }, 0);
 
   // Frequency average
   const mediaPresencasPorAluno = totalAlunos > 0 ? (totalCheckinsConfirmadosAcumulado / totalAlunos).toFixed(1) : '0';
 
-  // Ranking of top students (ONLY OPERATIONAL)
+  // Ranking of top students (ONLY OPERATIONAL, com corte de dados e neutralidade)
   const rankingAlunos = [...operationalAlunos]
-    .sort((a, b) => (b.checkins?.length || 0) - (a.checkins?.length || 0))
+    .sort((a, b) => {
+      const aCount = (a.checkins || []).filter(
+        (d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !a.diasIgnoradosFrequencia?.includes(d)
+      ).length;
+      const bCount = (b.checkins || []).filter(
+        (d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !b.diasIgnoradosFrequencia?.includes(d)
+      ).length;
+      return bCount - aCount;
+    })
     .slice(0, 10);
 
   // Unique list of belts for filter dropdown
@@ -314,9 +336,9 @@ export default function CompetitoresCheckinDashboard({
           >
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">Justificativas de Ausência</span>
-            {justificativasFaltas.filter((j) => j.status === 'pendente').length > 0 && (
+            {justificativasFaltas.filter((j) => j.status === 'pendente' && (!DATA_CORTE_DADOS_REAIS || j.data >= DATA_CORTE_DADOS_REAIS)).length > 0 && (
               <span className="px-1.5 py-0.2 bg-amber-400 text-black text-[10px] font-black rounded-full animate-pulse shrink-0">
-                {justificativasFaltas.filter((j) => j.status === 'pendente').length}
+                {justificativasFaltas.filter((j) => j.status === 'pendente' && (!DATA_CORTE_DADOS_REAIS || j.data >= DATA_CORTE_DADOS_REAIS)).length}
               </span>
             )}
           </button>
@@ -741,10 +763,17 @@ export default function CompetitoresCheckinDashboard({
           <div className="space-y-3">
             {filteredAlunos.length > 0 ? (
               filteredAlunos.map((aluno) => {
-                const totalTreinos = aluno.checkins ? aluno.checkins.length : 0;
-                const presenteHoje = (aluno.checkins || []).includes(hojeStr);
+                const totalTreinos = (aluno.checkins || []).filter(
+                  (d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !aluno.diasIgnoradosFrequencia?.includes(d)
+                ).length;
+                const presenteHoje = (aluno.checkins || []).includes(hojeStr) &&
+                  (!DATA_CORTE_DADOS_REAIS || hojeStr >= DATA_CORTE_DADOS_REAIS) &&
+                  !aluno.diasIgnoradosFrequencia?.includes(hojeStr);
                 const temPendente = checkinsPendentes.some((p) => Number(p.alunoId) === Number(aluno.id));
-                const ultimasDatas = (aluno.checkins || []).slice(-3).reverse();
+                const ultimasDatas = (aluno.checkins || [])
+                  .filter((d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !aluno.diasIgnoradosFrequencia?.includes(d))
+                  .slice(-3)
+                  .reverse();
 
                 return (
                   <div
@@ -944,6 +973,11 @@ export default function CompetitoresCheckinDashboard({
           <div className="space-y-3">
             {(() => {
               const list = justificativasFaltas.filter((just) => {
+                // 1. Corte de dados antigos/fantasmas anteriores a 31/08
+                if (DATA_CORTE_DADOS_REAIS && just.data < DATA_CORTE_DADOS_REAIS) {
+                  return false;
+                }
+
                 if (justSearchName.trim()) {
                   if (!just.alunoNome.toLowerCase().includes(justSearchName.toLowerCase().trim())) {
                     return false;
@@ -956,13 +990,65 @@ export default function CompetitoresCheckinDashboard({
                   return false;
                 }
                 if (justFilterProfessor !== 'todos') {
-                  const matchedTurma = turmas?.find((t) => t.nome === just.turma || String((t as any).id) === String((just as any).turmaId));
-                  const opResp = matchedTurma ? getTurmaOperationalResponsible(matchedTurma, usuarios) : null;
-                  const justProf = cleanProfessorBaseName(opResp?.nome || just.professorNome || '').toLowerCase();
-                  const filterProf = cleanProfessorBaseName(justFilterProfessor).toLowerCase();
-                  if (!justProf.includes(filterProf) && !filterProf.includes(justProf)) {
-                    return false;
+                  const filterProfNorm = cleanProfessorBaseName(justFilterProfessor).toLowerCase();
+                  const matchedProfUser = availableTeachers.find(
+                    (p) => cleanProfessorBaseName(p.nome).toLowerCase() === filterProfNorm
+                  );
+                  const profId = matchedProfUser ? Number(matchedProfUser.id) : null;
+
+                  // 1. Verificar o aluno da justificativa
+                  const foundStudent = (alunos || []).find(
+                    (a) => String(a.id) === String(just.alunoId) || Number(a.id) === Number(just.alunoId)
+                  );
+
+                  let isMatch = false;
+
+                  if (foundStudent) {
+                    // 1.1 Via isStudentAssignedToProfessor
+                    if (matchedProfUser && isStudentAssignedToProfessor(foundStudent, matchedProfUser, turmas)) {
+                      isMatch = true;
+                    }
+
+                    // 1.2 Via professorResponsavelId direto
+                    if (!isMatch && profId !== null && foundStudent.professorResponsavelId !== undefined) {
+                      if (Number(foundStudent.professorResponsavelId) === profId) isMatch = true;
+                    }
+
+                    // 1.3 Via professorResponsavelNome normalizado
+                    if (!isMatch) {
+                      const studentProfName = cleanProfessorBaseName(foundStudent.professorResponsavelNome || (foundStudent as any).professor || '').toLowerCase();
+                      if (studentProfName && (studentProfName.includes(filterProfNorm) || filterProfNorm.includes(studentProfName))) {
+                        isMatch = true;
+                      }
+                    }
                   }
+
+                  // 2. Verificar a turma da justificativa
+                  if (!isMatch) {
+                    const matchedTurma = turmas?.find(
+                      (t) => t.nome === just.turma || (just.turmaId && String(t.id) === String(just.turmaId))
+                    );
+                    if (matchedTurma) {
+                      const opResp = getTurmaOperationalResponsible(matchedTurma, usuarios);
+                      const turmaProfName = cleanProfessorBaseName(opResp?.nome || matchedTurma.professor || '').toLowerCase();
+                      if (turmaProfName && (turmaProfName.includes(filterProfNorm) || filterProfNorm.includes(turmaProfName))) {
+                        isMatch = true;
+                      }
+                      if (matchedProfUser && (Number(matchedTurma.professorId) === profId || Number(matchedTurma.instrutorId) === profId)) {
+                        isMatch = true;
+                      }
+                    }
+                  }
+
+                  // 3. Campo direto just.professorNome
+                  if (!isMatch) {
+                    const directJustProf = cleanProfessorBaseName(just.professorNome || '').toLowerCase();
+                    if (directJustProf && (directJustProf.includes(filterProfNorm) || filterProfNorm.includes(directJustProf))) {
+                      isMatch = true;
+                    }
+                  }
+
+                  if (!isMatch) return false;
                 }
                 if (justDataInicio && just.data < justDataInicio) {
                   return false;
@@ -1165,9 +1251,9 @@ export default function CompetitoresCheckinDashboard({
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     if (onAprovarJustificativa) {
-                      onAprovarJustificativa(
+                      await onAprovarJustificativa(
                         selectedJustification.id,
                         replyObservation.trim(),
                         currentUser.nome || 'Administrador'
@@ -1183,9 +1269,9 @@ export default function CompetitoresCheckinDashboard({
 
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     if (onRejeitarJustificativa) {
-                      onRejeitarJustificativa(
+                      await onRejeitarJustificativa(
                         selectedJustification.id,
                         replyObservation.trim(),
                         currentUser.nome || 'Administrador'
@@ -1239,7 +1325,7 @@ export default function CompetitoresCheckinDashboard({
             </div>
 
             <p className="text-xs text-neutral-300 leading-relaxed bg-[#0d0d0d] p-4 rounded-xl border border-neutral-800">
-              Tem certeza que deseja excluir esta justificativa de ausência? Ela deixará de constar no histórico e não reaparecerá ao atualizar a página.
+              Tem certeza que deseja excluir esta justificativa de ausência? Ela deixará de constar no histórico, não contará como falta nem como presença, e não reaparecerá ao atualizar a página.
             </p>
 
             <div className="grid grid-cols-2 gap-3 pt-2">
@@ -1252,9 +1338,9 @@ export default function CompetitoresCheckinDashboard({
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (onExcluirJustificativa && confirmDeleteId) {
-                    onExcluirJustificativa(confirmDeleteId);
+                    await onExcluirJustificativa(confirmDeleteId);
                   }
                   setConfirmDeleteId(null);
                 }}

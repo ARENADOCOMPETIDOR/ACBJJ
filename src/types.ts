@@ -149,6 +149,7 @@ export interface Student {
   status?: string;
   presencas?: number;
   checkins: string[]; // dates in YYYY-MM-DD
+  diasIgnoradosFrequencia?: string[]; // datas (YYYY-MM-DD) excluídas de qualquer contagem de falta/presença (neutralizadas)
   pontosCompeticao: number;
   notaAvaliacao: number | null;
   mediaGeral: number;
@@ -636,6 +637,7 @@ export interface JustificativaFalta {
   alunoId: number;
   alunoNome: string;
   userId?: string | number;
+  turmaId?: string | number;
   turma?: string;
   horario?: string;
   professorNome?: string;

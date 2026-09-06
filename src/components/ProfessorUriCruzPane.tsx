@@ -2,7 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { User, ClassUnit, Student, CheckinRequest, JustificativaFalta, TrainingSchedule } from '../types';
 import { isAlunoOperacional, isAlunoInTurma, normalizeText } from '../utils/operationalEligibility';
-import { isTurmaOwnedByProfessor } from '../utils/authorizationUtils';
+import { isTurmaOwnedByProfessor, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
+import { DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import {
   Users,
   UserCheck,
@@ -143,8 +144,36 @@ export default function ProfessorUriCruzPane({
   });
 
   const uriCruzJustificativas = justificativasFaltas.filter((j) => {
-    if (uriCruzAlunoIds.has(j.alunoId)) return true;
+    // 1. Corte de dados antigos/fantasmas anteriores a 31/08
+    if (DATA_CORTE_DADOS_REAIS && j.data < DATA_CORTE_DADOS_REAIS) return false;
+
+    // 2. Checagem por ID do aluno na lista de alunos do Yuri Cruz
+    if (uriCruzAlunoIds.has(Number(j.alunoId)) || uriCruzAlunoIds.has(j.alunoId as any)) return true;
+
+    // 3. Checagem por ID ou Nome da Turma
+    if (j.turmaId && uriCruzTurmaIds.has(String(j.turmaId))) return true;
     if (j.turma && uriCruzTurmas.some((t) => normalizeText(t.nome) === normalizeText(j.turma))) return true;
+
+    // 4. Checagem direta pelo cadastro do Aluno (vínculo com o professor)
+    const foundStudent = alunos.find((a) => String(a.id) === String(j.alunoId) || Number(a.id) === Number(j.alunoId));
+    if (foundStudent) {
+      if (isStudentAssignedToProfessor(foundStudent, currentUser, turmas)) return true;
+      const pName = normalizeText(foundStudent.professorResponsavelNome || (foundStudent as any).professor || '');
+      if (
+        (foundStudent.professorResponsavelId !== undefined && String(foundStudent.professorResponsavelId) === String(currentUser.id)) ||
+        pName.includes('yuri') ||
+        pName.includes('uri')
+      ) {
+        return true;
+      }
+    }
+
+    // 5. Nome do professor na justificativa
+    if (j.professorNome) {
+      const profNorm = normalizeText(j.professorNome);
+      if (profNorm.includes('yuri') || profNorm.includes('uri')) return true;
+    }
+
     return false;
   });
 
@@ -161,12 +190,12 @@ export default function ProfessorUriCruzPane({
     return found ? found.nome : `Aluno #${alunoId}`;
   };
 
-  const handleApproveJustificativaModal = (status: 'aprovada' | 'rejeitada') => {
+  const handleApproveJustificativaModal = async (status: 'aprovada' | 'rejeitada') => {
     if (!selectedJustification) return;
     if (status === 'aprovada' && onAprovarJustificativa) {
-      onAprovarJustificativa(selectedJustification.id, justificationResponseText, 'PROFESSOR YURI CRUZ');
+      await onAprovarJustificativa(selectedJustification.id, justificationResponseText, 'PROFESSOR YURI CRUZ');
     } else if (status === 'rejeitada' && onRejeitarJustificativa) {
-      onRejeitarJustificativa(selectedJustification.id, justificationResponseText, 'PROFESSOR YURI CRUZ');
+      await onRejeitarJustificativa(selectedJustification.id, justificationResponseText, 'PROFESSOR YURI CRUZ');
     }
     setSelectedJustification(null);
     setJustificationResponseText('');
@@ -950,9 +979,9 @@ export default function ProfessorUriCruzPane({
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (onExcluirJustificativa && confirmDeleteId) {
-                    onExcluirJustificativa(confirmDeleteId);
+                    await onExcluirJustificativa(confirmDeleteId);
                   }
                   setConfirmDeleteId(null);
                 }}

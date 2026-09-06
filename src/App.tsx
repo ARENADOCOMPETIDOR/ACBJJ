@@ -118,7 +118,7 @@ import {
   isInstrutorOperacional,
   isDocenteOperacional,
 } from './utils/operationalEligibility';
-import { getSaoPauloDateInfo } from './utils/scheduleUtils';
+import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from './utils/scheduleUtils';
 import { isStrictAdmin, isPendingRequestAssignedToProfessor, isStudentAssignedToProfessor } from './utils/authorizationUtils';
 import {
   AulaCancelada
@@ -3113,37 +3113,94 @@ export default function App() {
     }
   };
 
-  const handleAprovarJustificativa = (id: string, resposta?: string, analisadoPor?: string) => {
+  const handleAprovarJustificativa = async (id: string, resposta?: string, analisadoPor?: string): Promise<boolean> => {
     const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
-    if (!targetJust) return;
+    if (!targetJust) return false;
     // Guard de idempotência: se já estiver aprovada, não disparar novamente
-    if (targetJust.status === 'aprovada') return;
+    if (targetJust.status === 'aprovada') return true;
 
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
     const targetAlunoIdStr = String(targetJust.alunoId);
 
-    setJustificativasFaltas(prev => prev.map(j => {
-      if (String(j.id) === String(id)) {
-        return {
-          ...j,
-          status: 'aprovada',
-          resposta: resposta !== undefined ? resposta : j.resposta,
-          analisadoPor: nomeAnalista,
-          dataAnalise: new Date().toLocaleString('pt-BR')
-        };
-      }
-      return j;
-    }));
+    const updatedJust: JustificativaFalta = {
+      ...targetJust,
+      status: 'aprovada',
+      resposta: resposta !== undefined ? resposta : targetJust.resposta,
+      analisadoPor: nomeAnalista,
+      dataAnalise: new Date().toLocaleString('pt-BR')
+    };
 
-    // Auto-add presence to student checkins upon approval (Presença Justificada / Abono)
-    setAlunos(prev => prev.map(a => {
-      if (String(a.id) === targetAlunoIdStr && !a.checkins.includes(targetJust.data)) {
-        return { ...a, checkins: [...a.checkins, targetJust.data] };
+    // 1. Persistência direta no banco de dados Cloud SQL
+    try {
+      const res = await fetch('/api/cloudsql/justificativas/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(updatedJust),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        console.warn('Falha ao persistir aprovação de justificativa no servidor:', data);
+        alert(data.message || data.error || 'Falha ao persistir aprovação da justificativa no servidor.');
+        return false;
       }
-      return a;
-    }));
+    } catch (err) {
+      console.warn('Erro de rede ao salvar aprovação de justificativa:', err);
+      alert('Erro de conexão com o servidor ao aprovar a justificativa.');
+      return false;
+    }
 
-    // Notify student com guard de duplicidade
+    // 2. Atualizar estado local e cache de justificativas
+    setJustificativasFaltas(prev => {
+      const updated = prev.map(j => String(j.id) === String(id) ? updatedJust : j);
+      try {
+        localStorage.setItem('arena_justificativasFaltas', JSON.stringify(updated));
+      } catch (e) {
+        console.warn(e);
+      }
+      return updated;
+    });
+
+    try {
+      const currentJusts = justificativasFaltas.map(j => String(j.id) === String(id) ? updatedJust : j);
+      await syncState('justificativasFaltas', currentJusts);
+    } catch (syncErr) {
+      console.warn('Sync justificativasFaltas state error:', syncErr);
+    }
+
+    // 3. Auto-add presence to student checkins upon approval (Presença Justificada / Abono)
+    // E remover de diasIgnoradosFrequencia se porventura estava lá
+    const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr);
+    if (studentToUpdate) {
+      const currentCheckins = Array.isArray(studentToUpdate.checkins) ? studentToUpdate.checkins : [];
+      const updatedCheckins = currentCheckins.includes(targetJust.data)
+        ? currentCheckins
+        : [...currentCheckins, targetJust.data];
+
+      const currentIgnorados = Array.isArray(studentToUpdate.diasIgnoradosFrequencia)
+        ? studentToUpdate.diasIgnoradosFrequencia
+        : [];
+      const updatedIgnorados = currentIgnorados.filter(d => d !== targetJust.data);
+
+      const updatedStudent: Student = {
+        ...studentToUpdate,
+        checkins: updatedCheckins,
+        diasIgnoradosFrequencia: updatedIgnorados,
+      };
+
+      setAlunos(prev => prev.map(a => String(a.id) === targetAlunoIdStr ? updatedStudent : a));
+
+      try {
+        await fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(updatedStudent),
+        });
+      } catch (saveErr) {
+        console.warn('Erro ao salvar presença abonada do aluno no servidor:', saveErr);
+      }
+    }
+
+    // 4. Notify student com guard de duplicidade
     const notifText = `✅ Sua justificativa para a aula do dia ${targetJust.data} foi APROVADA por ${nomeAnalista}! Sua presença foi abonada.`;
     setNotificacoes(prev => {
       const alunoNomeNorm = targetJust.alunoNome.toUpperCase().trim();
@@ -3166,30 +3223,98 @@ export default function App() {
         ...prev
       ];
     });
+
+    return true;
   };
 
-  const handleRejeitarJustificativa = (id: string, resposta?: string, analisadoPor?: string) => {
+  const handleRejeitarJustificativa = async (id: string, resposta?: string, analisadoPor?: string): Promise<boolean> => {
     const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
-    if (!targetJust) return;
+    if (!targetJust) return false;
     // Guard de idempotência: se já estiver rejeitada, não disparar novamente
-    if (targetJust.status === 'rejeitada') return;
+    if (targetJust.status === 'rejeitada') return true;
 
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
+    const targetAlunoIdStr = String(targetJust.alunoId);
 
-    setJustificativasFaltas(prev => prev.map(j => {
-      if (String(j.id) === String(id)) {
-        return {
-          ...j,
-          status: 'rejeitada',
-          resposta: resposta !== undefined ? resposta : j.resposta,
-          analisadoPor: nomeAnalista,
-          dataAnalise: new Date().toLocaleString('pt-BR')
-        };
+    const updatedJust: JustificativaFalta = {
+      ...targetJust,
+      status: 'rejeitada',
+      resposta: resposta !== undefined ? resposta : targetJust.resposta,
+      analisadoPor: nomeAnalista,
+      dataAnalise: new Date().toLocaleString('pt-BR')
+    };
+
+    // 1. Persistência direta no banco de dados Cloud SQL
+    try {
+      const res = await fetch('/api/cloudsql/justificativas/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(updatedJust),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        console.warn('Falha ao persistir rejeição de justificativa no servidor:', data);
+        alert(data.message || data.error || 'Falha ao persistir rejeição da justificativa no servidor.');
+        return false;
       }
-      return j;
-    }));
+    } catch (err) {
+      console.warn('Erro de rede ao salvar rejeição de justificativa:', err);
+      alert('Erro de conexão com o servidor ao rejeitar a justificativa.');
+      return false;
+    }
 
-    // Notify student com guard de duplicidade
+    // 2. Atualizar estado local e cache
+    setJustificativasFaltas(prev => {
+      const updated = prev.map(j => String(j.id) === String(id) ? updatedJust : j);
+      try {
+        localStorage.setItem('arena_justificativasFaltas', JSON.stringify(updated));
+      } catch (e) {
+        console.warn(e);
+      }
+      return updated;
+    });
+
+    try {
+      const currentJusts = justificativasFaltas.map(j => String(j.id) === String(id) ? updatedJust : j);
+      await syncState('justificativasFaltas', currentJusts);
+    } catch (syncErr) {
+      console.warn('Sync justificativasFaltas state error:', syncErr);
+    }
+
+    // 3. Ao rejeitar: o dia deve contar como FALTA.
+    // Garantir que NÃO conste em checkins e NÃO conste em diasIgnoradosFrequencia
+    const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr);
+    if (studentToUpdate) {
+      const currentCheckins = Array.isArray(studentToUpdate.checkins) ? studentToUpdate.checkins : [];
+      const currentIgnorados = Array.isArray(studentToUpdate.diasIgnoradosFrequencia)
+        ? studentToUpdate.diasIgnoradosFrequencia
+        : [];
+
+      const needsCheckinRemoval = currentCheckins.includes(targetJust.data);
+      const needsIgnoradosRemoval = currentIgnorados.includes(targetJust.data);
+
+      if (needsCheckinRemoval || needsIgnoradosRemoval) {
+        const updatedStudent: Student = {
+          ...studentToUpdate,
+          checkins: currentCheckins.filter(d => d !== targetJust.data),
+          diasIgnoradosFrequencia: currentIgnorados.filter(d => d !== targetJust.data),
+        };
+
+        setAlunos(prev => prev.map(a => String(a.id) === targetAlunoIdStr ? updatedStudent : a));
+
+        try {
+          await fetch('/api/cloudsql/students/save', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify(updatedStudent),
+          });
+        } catch (saveErr) {
+          console.warn('Erro ao atualizar falta do aluno no servidor:', saveErr);
+        }
+      }
+    }
+
+    // 4. Notify student com guard de duplicidade
     const notifText = `❌ Sua justificativa para a aula do dia ${targetJust.data} foi REJEITADA. A falta foi mantida nos registros.`;
     setNotificacoes(prev => {
       const alunoNomeNorm = targetJust.alunoNome.toUpperCase().trim();
@@ -3212,13 +3337,34 @@ export default function App() {
         ...prev
       ];
     });
+
+    return true;
   };
 
-  const handleExcluirJustificativa = async (id: string) => {
-    if (!id) return;
+  const handleExcluirJustificativa = async (id: string): Promise<boolean> => {
+    if (!id) return false;
     const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
+    if (!targetJust) return false;
 
-    // 1. Atualizar state e localStorage imediatamente
+    // 1. Chamar endpoint DELETE no backend Cloud SQL antes de atualizar estado
+    try {
+      const res = await fetch(`/api/cloudsql/justificativas/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        console.warn('DELETE /api/cloudsql/justificativas error:', data);
+        alert(data.message || data.error || 'Falha ao excluir justificativa no servidor.');
+        return false;
+      }
+    } catch (err) {
+      console.warn('DELETE /api/cloudsql/justificativas network error:', err);
+      alert('Erro de conexão ao excluir justificativa.');
+      return false;
+    }
+
+    // 2. Atualizar state e localStorage imediatamente
     setJustificativasFaltas(prev => {
       const updated = prev.filter(j => String(j.id) !== String(id));
       try {
@@ -3229,16 +3375,6 @@ export default function App() {
       return updated;
     });
 
-    // 2. Chamar endpoint DELETE no backend Cloud SQL
-    try {
-      await fetch(`/api/cloudsql/justificativas/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: getAuthHeaders(),
-      });
-    } catch (err) {
-      console.warn('DELETE /api/cloudsql/justificativas error:', err);
-    }
-
     // 3. Sincronizar exclusão com o estado global do servidor
     try {
       const currentJusts = justificativasFaltas.filter(j => String(j.id) !== String(id));
@@ -3247,10 +3383,41 @@ export default function App() {
       console.warn('Sync justificativasFaltas deletion error:', syncErr);
     }
 
-    if (targetJust) {
-      const logUser = usuarioLogado?.nome || 'Administrador';
-      console.log(`[Audit] Justificativa ${id} do aluno ${targetJust.alunoNome} excluída definitivamente por ${logUser}`);
+    // 4. NEUTRALIDADE REAL (nem falta, nem presença):
+    // Adicionar a data ao array diasIgnoradosFrequencia do aluno e remover de checkins (caso tivesse sido aprovada antes)
+    const targetAlunoIdStr = String(targetJust.alunoId);
+    const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr);
+    if (studentToUpdate) {
+      const currentCheckins = Array.isArray(studentToUpdate.checkins) ? studentToUpdate.checkins : [];
+      const updatedCheckins = currentCheckins.filter(d => d !== targetJust.data);
+
+      const currentIgnorados = Array.isArray(studentToUpdate.diasIgnoradosFrequencia)
+        ? studentToUpdate.diasIgnoradosFrequencia
+        : [];
+      const updatedIgnorados = Array.from(new Set([...currentIgnorados, targetJust.data]));
+
+      const updatedStudent: Student = {
+        ...studentToUpdate,
+        checkins: updatedCheckins,
+        diasIgnoradosFrequencia: updatedIgnorados,
+      };
+
+      setAlunos(prev => prev.map(a => String(a.id) === targetAlunoIdStr ? updatedStudent : a));
+
+      try {
+        await fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(updatedStudent),
+        });
+      } catch (saveErr) {
+        console.warn('Erro ao atualizar diasIgnoradosFrequencia do aluno pós exclusão:', saveErr);
+      }
     }
+
+    const logUser = usuarioLogado?.nome || 'Administrador';
+    console.log(`[Audit] Justificativa ${id} do aluno ${targetJust.alunoNome} excluída definitivamente por ${logUser}. Data ${targetJust.data} neutralizada.`);
+    return true;
   };
 
   // Aluno: Checkin request

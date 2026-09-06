@@ -19,9 +19,9 @@ import {
   SentExam,
 } from '../types';
 import { Users, UserCheck, Clock, CheckCircle2, ChevronLeft, ChevronRight, Calendar, Bell, Gift, Image, Trash2, Plus, Shield, Phone, Palette, Settings, AlertTriangle, Check, Link2, Upload, Timer, Trophy, Info, Sparkles, BarChart2 } from 'lucide-react';
-import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
-import { canUserViewTurma, isStrictAdmin } from '../utils/authorizationUtils';
+import { canUserViewTurma, isStrictAdmin, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
 import { getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 import PublicidadeCarousel from './PublicidadeCarousel';
@@ -924,7 +924,17 @@ export default function DashboardPane({
       {/* GRID DE PENDENCIAS E CALENDARIO */}
       {(() => {
         const myPendingCheckins = checkinsPendentes.filter((req) => alunos.some((a) => a.id === req.alunoId));
-        const pendingJusts = justificativasFaltas.filter((j) => j.status === 'pendente');
+        const pendingJusts = justificativasFaltas.filter((j) => {
+          if (DATA_CORTE_DADOS_REAIS && j.data < DATA_CORTE_DADOS_REAIS) return false;
+          if (j.status !== 'pendente') return false;
+          if (!isStrictAdmin(user)) {
+            const student = alunos.find((a) => String(a.id) === String(j.alunoId) || Number(a.id) === Number(j.alunoId));
+            if (student && isStudentAssignedToProfessor(student, user, turmas || [])) return true;
+            if (j.professorNome && cleanProfessorBaseName(j.professorNome).toLowerCase().includes(cleanProfessorBaseName(user.nome).toLowerCase())) return true;
+            return false;
+          }
+          return true;
+        });
         const todayCheckins = checkinsConfirmados.filter((c) => c.data === hojeStr);
         const hasLeftColumnItems = myPendingCheckins.length > 0 || pendingJusts.length > 0 || todayCheckins.length > 0;
 

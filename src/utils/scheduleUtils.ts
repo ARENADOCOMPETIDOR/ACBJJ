@@ -1,6 +1,13 @@
 import { Student, User, TrainingSchedule, Professor, ClassUnit } from '../types';
 import { getStudentAssignedTurmas, normalizeText } from './operationalEligibility';
 
+/**
+ * Data de corte oficial para início dos dados reais do sistema.
+ * Registros de frequência, checkins e justificativas com data anterior a este corte
+ * são considerados históricos/testes legados e não entram na contagem ou listagem ativa.
+ */
+export const DATA_CORTE_DADOS_REAIS = '2026-08-31';
+
 export interface SaoPauloDayInfo {
   dateStr: string; // YYYY-MM-DD
   timeStr: string; // HH:mm:ss
