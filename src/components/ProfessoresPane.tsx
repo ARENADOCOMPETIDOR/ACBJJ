@@ -3,7 +3,14 @@ import { createPortal } from 'react-dom';
 import { User, UserRole, isAdultPerson, TituloTratamento, ClassUnit, Student } from '../types';
 import { Users, Search, Phone, Mail, MessageCircle, Key, Trash2, CheckCircle, Edit, Shield, Award, Calendar, BookOpen } from 'lucide-react';
 import { maskPhone } from '../utils/formatters';
-import { validarCPF, maskCPF } from './OConfrontoModule';
+import {
+  isProvisionalCpf,
+  maskCPF,
+  isValidCPF,
+  isSyntheticEmail,
+  getCleanDisplayEmail,
+  formatUserDisplayEmail,
+} from '../utils/cpfUtils';
 import {
   TRATAMENTOS_PROFESSORES_DISPONIVEIS,
   getProfessorTratamento,
@@ -59,6 +66,7 @@ export default function ProfessoresPane({
   const [userToEdit, setUserToEdit] = useState<User | null>(null);
   const [editUserNome, setEditUserNome] = useState('');
   const [editUserEmail, setEditUserEmail] = useState('');
+  const [editUserNaoPossuiEmail, setEditUserNaoPossuiEmail] = useState(false);
   const [editUserCpf, setEditUserCpf] = useState('');
   const [editUserDataNascimento, setEditUserDataNascimento] = useState('');
   const [editUserFaixa, setEditUserFaixa] = useState('');
@@ -73,7 +81,11 @@ export default function ProfessoresPane({
   const handleStartEditUser = (user: User) => {
     setUserToEdit(user);
     setEditUserNome(user.nome || '');
-    setEditUserEmail(user.email || '');
+
+    const hasNoEmail = Boolean(user.naoPossuiEmail || isSyntheticEmail(user.email));
+    setEditUserNaoPossuiEmail(hasNoEmail);
+    setEditUserEmail(hasNoEmail ? '' : (user.email || ''));
+
     setEditUserCpf(user.cpf || '');
     setEditUserDataNascimento(user.dataNascimento || '');
     setEditUserFaixa(user.faixa || 'Faixa Preta');
@@ -84,8 +96,8 @@ export default function ProfessoresPane({
     const matchedStudent = alunos.find((a) => {
       if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
       if (Number(a.id) === Number(user.id)) return true;
-      if (user.cpf && a.cpf && a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) return true;
-      if (user.email && a.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
+      if (user.cpf && a.cpf && (isProvisionalCpf(user.cpf) ? a.cpf.toUpperCase() === user.cpf.toUpperCase() : a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, ''))) return true;
+      if (user.email && !isSyntheticEmail(user.email) && a.email && !isSyntheticEmail(a.email) && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
       return false;
     });
 
@@ -161,7 +173,7 @@ export default function ProfessoresPane({
     const term = searchTerm.toLowerCase();
     return (
       u.nome.toLowerCase().includes(term) ||
-      u.email.toLowerCase().includes(term) ||
+      (u.email && !isSyntheticEmail(u.email) && !u.naoPossuiEmail && u.email.toLowerCase().includes(term)) ||
       (u.whatsapp && u.whatsapp.includes(term))
     );
   });
@@ -308,10 +320,14 @@ export default function ProfessoresPane({
                         )}
                       </td>
                       <td className="py-2.5 px-2 text-xs text-neutral-300 font-mono min-w-0">
-                        <span className="flex items-center gap-1 truncate" title={prof.email}>
-                          <Mail className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-                          <span className="truncate text-[11px]">{prof.email}</span>
-                        </span>
+                        {isSyntheticEmail(prof.email) || prof.naoPossuiEmail ? (
+                          <span className="text-[11px] text-neutral-500 italic">Não possui e-mail</span>
+                        ) : (
+                          <span className="flex items-center gap-1 truncate" title={prof.email}>
+                            <Mail className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                            <span className="truncate text-[11px]">{prof.email}</span>
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-2 text-xs text-neutral-300">
                         <div className="flex items-center gap-1.5">
@@ -475,9 +491,13 @@ export default function ProfessoresPane({
                     </div>
                     <div className="min-w-0">
                       <span className="text-[9px] uppercase font-bold text-neutral-500 block">E-mail</span>
-                      <span className="font-mono text-neutral-300 text-[11px] truncate block mt-0.5" title={prof.email}>
-                        {prof.email}
-                      </span>
+                      {isSyntheticEmail(prof.email) || prof.naoPossuiEmail ? (
+                        <span className="text-[11px] text-neutral-500 italic block mt-0.5">Não possui e-mail</span>
+                      ) : (
+                        <span className="font-mono text-neutral-300 text-[11px] truncate block mt-0.5" title={prof.email}>
+                          {prof.email}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -734,14 +754,15 @@ export default function ProfessoresPane({
           String(userToEdit.id) === '349' ||
           userToEdit.nome.toUpperCase().includes('ADMINISTRADOR');
 
-        const cleanedNewCpf = editUserCpf.trim().replace(/\D/g, '');
+        const isProvisional = isProvisionalCpf(editUserCpf);
+        const cleanedNewCpf = isProvisional ? editUserCpf.trim().toUpperCase() : editUserCpf.trim().replace(/\D/g, '');
         let userCpfError = '';
 
         // Administrator account is exempted from personal CPF validation rules
-        if (!isEditingAdminAccount && cleanedNewCpf.length > 0) {
+        if (!isEditingAdminAccount && cleanedNewCpf.length > 0 && !isProvisional) {
           if (cleanedNewCpf.length < 11) {
             userCpfError = 'CPF incompleto! Digite os 11 dígitos do CPF.';
-          } else if (!validarCPF(cleanedNewCpf)) {
+          } else if (!isValidCPF(cleanedNewCpf)) {
             userCpfError = 'CPF inválido! Digite um CPF válido com 11 dígitos e verificadores corretos.';
           } else {
             const ownUserCpfDigits = (userToEdit.cpf || '').replace(/\D/g, '');
@@ -757,8 +778,7 @@ export default function ProfessoresPane({
                     !(userToEdit.email && u.email && userToEdit.email.trim().toLowerCase() === u.email.trim().toLowerCase() && !u.email.toLowerCase().endsWith('@arena.com')) &&
                     isAdultPerson(u) &&
                     u.cpf &&
-                    !u.cpf.startsWith('INF-') &&
-                    !u.cpf.startsWith('IIP-') &&
+                    !isProvisionalCpf(u.cpf) &&
                     u.cpf.replace(/\D/g, '') === cleanedNewCpf
                 ) ||
                 alunos.some(
@@ -769,8 +789,7 @@ export default function ProfessoresPane({
                     !(userToEdit.email && a.email && userToEdit.email.trim().toLowerCase() === a.email.trim().toLowerCase() && !a.email.toLowerCase().endsWith('@arena.com')) &&
                     isAdultPerson(a) &&
                     a.cpf &&
-                    !a.cpf.startsWith('INF-') &&
-                    !a.cpf.startsWith('IIP-') &&
+                    !isProvisionalCpf(a.cpf) &&
                     a.cpf.replace(/\D/g, '') === cleanedNewCpf
                 );
               if (duplicateCpf) {
@@ -825,11 +844,13 @@ export default function ProfessoresPane({
                     : editUserCpf.trim();
 
                   const finalTipo = isEditingAdminAccount ? 'admin' : editUserTipo;
+                  const finalEmail = editUserNaoPossuiEmail ? '' : editUserEmail.trim().toLowerCase();
 
                   if (onUpdateUsuario) {
                     const ok = await onUpdateUsuario(Number(userToEdit.id), {
                       nome: finalUpperNome,
-                      email: editUserEmail.trim().toLowerCase(),
+                      email: finalEmail,
+                      naoPossuiEmail: editUserNaoPossuiEmail,
                       cpf: finalCpf,
                       dataNascimento: editUserDataNascimento,
                       whatsapp: editUserNaoPossuiWhatsapp ? '' : editUserWhatsapp.trim(),
@@ -864,13 +885,36 @@ export default function ProfessoresPane({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">E-mail</label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                        E-mail {editUserNaoPossuiEmail && <span className="text-orange-400 font-normal lowercase">(não possui)</span>}
+                      </label>
+                      <label className="flex items-center gap-1 cursor-pointer select-none text-[10px] text-neutral-400 hover:text-white">
+                        <input
+                          type="checkbox"
+                          checked={editUserNaoPossuiEmail}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setEditUserNaoPossuiEmail(checked);
+                            if (checked) setEditUserEmail('');
+                          }}
+                          className="rounded border-neutral-700 bg-neutral-800 text-orange-500 focus:ring-0 w-3 h-3 cursor-pointer"
+                        />
+                        <span>Não possui E-mail</span>
+                      </label>
+                    </div>
                     <input
                       type="email"
-                      required
-                      value={editUserEmail}
+                      required={!editUserNaoPossuiEmail}
+                      disabled={editUserNaoPossuiEmail}
+                      value={editUserNaoPossuiEmail ? '' : editUserEmail}
                       onChange={(e) => setEditUserEmail(e.target.value)}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-medium font-mono"
+                      placeholder={editUserNaoPossuiEmail ? 'Sem e-mail cadastrado' : 'email@exemplo.com'}
+                      className={`w-full border rounded-xl py-2.5 px-3 text-xs outline-none font-medium font-mono ${
+                        editUserNaoPossuiEmail
+                          ? 'bg-[#151515] text-neutral-400 border-neutral-800 cursor-not-allowed opacity-75'
+                          : 'bg-[#1a1a1a] text-white border-neutral-800 focus:border-orange-500'
+                      }`}
                     />
                   </div>
 

@@ -21,7 +21,14 @@ import {
   Calendar,
 } from 'lucide-react';
 import { maskPhone, formatDateBR } from '../utils/formatters';
-import { validarCPF, maskCPF } from './OConfrontoModule';
+import {
+  isProvisionalCpf,
+  maskCPF,
+  isValidCPF,
+  isSyntheticEmail,
+  getCleanDisplayEmail,
+  formatUserDisplayEmail,
+} from '../utils/cpfUtils';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 import { formatFaixaDisplay, getFaixaBadgeColor } from '../utils/carteirinhaUtils';
@@ -106,6 +113,8 @@ export default function AlunosPane({
   // Edit Student Modal State
   const [studentToEdit, setStudentToEdit] = useState<Student | null>(null);
   const [editNome, setEditNome] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editNaoPossuiEmail, setEditNaoPossuiEmail] = useState(false);
   const [editCpf, setEditCpf] = useState('');
   const [editDataNascimento, setEditDataNascimento] = useState('');
   const [editFaixa, setEditFaixa] = useState('');
@@ -126,6 +135,7 @@ export default function AlunosPane({
   const [userToEdit, setUserToEdit] = useState<User | null>(null);
   const [editUserNome, setEditUserNome] = useState('');
   const [editUserEmail, setEditUserEmail] = useState('');
+  const [editUserNaoPossuiEmail, setEditUserNaoPossuiEmail] = useState(false);
   const [editUserCpf, setEditUserCpf] = useState('');
   const [editUserDataNascimento, setEditUserDataNascimento] = useState('');
   const [editUserFaixa, setEditUserFaixa] = useState('');
@@ -143,7 +153,12 @@ export default function AlunosPane({
   const handleStartEditUser = (user: User) => {
     setUserToEdit(user);
     setEditUserNome(user.nome || '');
-    setEditUserEmail(user.email || '');
+
+    const userRawEmail = user.email || '';
+    const userHasNoEmail = Boolean(user.naoPossuiEmail || isSyntheticEmail(userRawEmail));
+    setEditUserNaoPossuiEmail(userHasNoEmail);
+    setEditUserEmail(userHasNoEmail ? '' : userRawEmail);
+
     setEditUserCpf(user.cpf || '');
     setEditUserDataNascimento(user.dataNascimento || '');
     setEditUserFaixa(user.faixa || 'Faixa Preta');
@@ -155,10 +170,19 @@ export default function AlunosPane({
     const matchedStudent = alunos.find((a) => {
       if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
       if (Number(a.id) === Number(user.id)) return true;
-      if (user.cpf && a.cpf && a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) return true;
-      if (user.email && a.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
+      if (user.cpf && a.cpf && (isProvisionalCpf(user.cpf) ? a.cpf.toUpperCase() === user.cpf.toUpperCase() : a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, ''))) return true;
+      if (user.email && !isSyntheticEmail(user.email) && a.email && !isSyntheticEmail(a.email) && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
       return false;
     });
+
+    if (matchedStudent) {
+      const studentRawEmail = matchedStudent.email || '';
+      if (!userRawEmail && studentRawEmail) {
+        const studentHasNoEmail = Boolean(matchedStudent.naoPossuiEmail || isSyntheticEmail(studentRawEmail));
+        setEditUserNaoPossuiEmail(studentHasNoEmail);
+        setEditUserEmail(studentHasNoEmail ? '' : studentRawEmail);
+      }
+    }
 
     setEditUserNaoPossuiWhatsapp(Boolean(user.naoPossuiWhatsapp || matchedStudent?.naoPossuiWhatsapp || (!user.whatsapp && !matchedStudent?.whatsapp)));
 
@@ -205,19 +229,25 @@ export default function AlunosPane({
   const handleStartEdit = (aluno: Student) => {
     setStudentToEdit(aluno);
     setEditNome(aluno.nome || '');
+
+    const matchedUser = usuarios.find((u) => {
+      if (aluno.usuarioId != null && Number(u.id) === Number(aluno.usuarioId)) return true;
+      if (Number(u.id) === Number(aluno.id)) return true;
+      if (aluno.cpf && u.cpf && (isProvisionalCpf(aluno.cpf) ? u.cpf.toUpperCase() === aluno.cpf.toUpperCase() : u.cpf.replace(/\D/g, '') === aluno.cpf.replace(/\D/g, ''))) return true;
+      if (aluno.email && !isSyntheticEmail(aluno.email) && u.email && !isSyntheticEmail(u.email) && u.email.trim().toLowerCase() === aluno.email.trim().toLowerCase()) return true;
+      return false;
+    });
+
+    const rawEmail = aluno.email || matchedUser?.email || '';
+    const hasNoEmail = Boolean(aluno.naoPossuiEmail || matchedUser?.naoPossuiEmail || isSyntheticEmail(rawEmail));
+    setEditNaoPossuiEmail(hasNoEmail);
+    setEditEmail(hasNoEmail ? '' : rawEmail);
+
     setEditCpf(aluno.cpf || '');
     setEditDataNascimento(aluno.dataNascimento || '');
     setEditFaixa(aluno.faixa || 'Branca');
     setEditWhatsapp(aluno.whatsapp || '');
     setEditDataInicioTreino(aluno.dataInicioTreino || '');
-
-    const matchedUser = usuarios.find((u) => {
-      if (aluno.usuarioId != null && Number(u.id) === Number(aluno.usuarioId)) return true;
-      if (Number(u.id) === Number(aluno.id)) return true;
-      if (aluno.cpf && u.cpf && u.cpf.replace(/\D/g, '') === aluno.cpf.replace(/\D/g, '')) return true;
-      if (aluno.email && u.email && u.email.trim().toLowerCase() === aluno.email.trim().toLowerCase()) return true;
-      return false;
-    });
 
     setEditNaoPossuiWhatsapp(Boolean(aluno.naoPossuiWhatsapp || matchedUser?.naoPossuiWhatsapp || (!aluno.whatsapp && !matchedUser?.whatsapp)));
 
@@ -398,9 +428,10 @@ export default function AlunosPane({
 
   const filteredProfs = profList.filter((p) => {
     const term = searchProf.toLowerCase();
+    const cleanProfEmail = getCleanDisplayEmail(p.email);
     const matchesTerm =
       p.nome.toLowerCase().includes(term) ||
-      p.email.toLowerCase().includes(term) ||
+      (cleanProfEmail && cleanProfEmail.toLowerCase().includes(term)) ||
       (p.faixa && p.faixa.toLowerCase().includes(term));
     const matchesStatus =
       statusProfFilter === 'todos' ||
@@ -425,9 +456,10 @@ export default function AlunosPane({
   });
   const filteredInstrs = instrList.filter((i) => {
     const term = searchInstr.toLowerCase();
+    const cleanInstrEmail = getCleanDisplayEmail(i.email);
     const matchesTerm =
       i.nome.toLowerCase().includes(term) ||
-      i.email.toLowerCase().includes(term) ||
+      (cleanInstrEmail && cleanInstrEmail.toLowerCase().includes(term)) ||
       (i.faixa && i.faixa.toLowerCase().includes(term));
     const matchesStatus =
       statusInstrFilter === 'todos' ||
@@ -594,7 +626,10 @@ export default function AlunosPane({
                   return false;
                 });
 
-                const emailDisplay = matchedUser?.email || 'Sem e-mail';
+                const rawEmail = aluno.email || matchedUser?.email || '';
+                const cleanEmail = getCleanDisplayEmail(rawEmail);
+                const hasNoEmail = Boolean(aluno.naoPossuiEmail || matchedUser?.naoPossuiEmail || !cleanEmail);
+                const emailDisplay = cleanEmail;
                 const phoneDisplay = aluno.whatsapp || matchedUser?.whatsapp || '';
                 const waUrl = getWhatsAppUrl(phoneDisplay);
                 const isAdminAccount = matchedUser?.tipo === 'admin' || matchedUser?.email === 'admin@admin.com';
@@ -696,9 +731,15 @@ export default function AlunosPane({
                           <Mail className="w-3 h-3 text-neutral-400" />
                           E-mail
                         </span>
-                        <span className="font-mono text-neutral-300 text-[11px] truncate block" title={emailDisplay}>
-                          {emailDisplay}
-                        </span>
+                        {hasNoEmail ? (
+                          <span className="text-neutral-500 italic text-[11px] block">
+                            Não possui e-mail
+                          </span>
+                        ) : (
+                          <span className="font-mono text-neutral-300 text-[11px] truncate block" title={emailDisplay}>
+                            {emailDisplay}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1015,9 +1056,15 @@ export default function AlunosPane({
                           <Mail className="w-3 h-3 text-neutral-400" />
                           E-mail
                         </span>
-                        <span className="font-mono text-neutral-300 text-[11px] truncate block" title={prof.email}>
-                          {prof.email}
-                        </span>
+                        {prof.naoPossuiEmail || isSyntheticEmail(prof.email) || !getCleanDisplayEmail(prof.email) ? (
+                          <span className="text-neutral-500 italic text-[11px] block">
+                            Não possui e-mail
+                          </span>
+                        ) : (
+                          <span className="font-mono text-neutral-300 text-[11px] truncate block" title={prof.email}>
+                            {prof.email}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1232,9 +1279,15 @@ export default function AlunosPane({
                           <Mail className="w-3 h-3 text-neutral-400" />
                           E-mail
                         </span>
-                        <span className="font-mono text-neutral-300 text-[11px] truncate block" title={instr.email}>
-                          {instr.email}
-                        </span>
+                        {instr.naoPossuiEmail || isSyntheticEmail(instr.email) || !getCleanDisplayEmail(instr.email) ? (
+                          <span className="text-neutral-500 italic text-[11px] block">
+                            Não possui e-mail
+                          </span>
+                        ) : (
+                          <span className="font-mono text-neutral-300 text-[11px] truncate block" title={instr.email}>
+                            {instr.email}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1543,9 +1596,10 @@ export default function AlunosPane({
 
       {/* MODAL EDITAR PERFIL DO ATLETA (ADMIN ONLY) */}
       {studentToEdit !== null && (() => {
-        const currentIsProvisorio = studentToEdit.cpf?.startsWith('INF-') || studentToEdit.isCpfProvisorio;
+        const isCurrentProvisorio = isProvisionalCpf(studentToEdit.cpf) || Boolean(studentToEdit.isCpfProvisorio);
         const newCpfTrim = editCpf.trim();
-        const cleanedNewCpf = newCpfTrim.replace(/\D/g, '');
+        const isNewProvisorio = isProvisionalCpf(newCpfTrim);
+        const cleanedNewCpf = isNewProvisorio ? newCpfTrim.toUpperCase() : newCpfTrim.replace(/\D/g, '');
 
         const studentAge = (() => {
           if (!editDataNascimento) return 99;
@@ -1558,16 +1612,16 @@ export default function AlunosPane({
           return age;
         })();
         const isStudentMinor = studentAge < 18 && studentAge >= 0;
-        const isEditingWithProvisorio = newCpfTrim.toUpperCase().startsWith('INF-') || (currentIsProvisorio && cleanedNewCpf.length < 11);
+        const isEditingWithProvisorio = isNewProvisorio || (isCurrentProvisorio && cleanedNewCpf.length < 11);
         const isMinorProvisorio = isStudentMinor && isEditingWithProvisorio;
 
         let studentCpfError = '';
-        if (!currentIsProvisorio && newCpfTrim.toUpperCase().startsWith('INF-')) {
+        if (!isCurrentProvisorio && isNewProvisorio) {
           studentCpfError = 'Regra do Sistema: Não é permitido substituir um CPF oficial por um identificador provisório.';
-        } else if (cleanedNewCpf.length > 0 && !newCpfTrim.toUpperCase().startsWith('INF-')) {
+        } else if (cleanedNewCpf.length > 0 && !isNewProvisorio) {
           if (cleanedNewCpf.length < 11) {
             studentCpfError = 'CPF incompleto! Digite os 11 dígitos do CPF.';
-          } else if (!validarCPF(cleanedNewCpf)) {
+          } else if (!isValidCPF(cleanedNewCpf)) {
             studentCpfError = 'CPF inválido! Digite um CPF válido com 11 dígitos e verificadores corretos.';
           } else if (!isStudentMinor) {
             const ownStudentCpfDigits = (studentToEdit.cpf || '').replace(/\D/g, '');
@@ -1580,7 +1634,7 @@ export default function AlunosPane({
                   if (studentToEdit.userId && a.userId && a.userId === studentToEdit.userId) return false;
                   if (studentToEdit.uid && (a.id === studentToEdit.uid || a.userId === studentToEdit.uid)) return false;
                   if (studentToEdit.email && a.email && studentToEdit.email.trim().toLowerCase() === a.email.trim().toLowerCase() && !a.email.toLowerCase().endsWith('@arena.com')) return false;
-                  return isAdultPerson(a) && a.cpf && !a.cpf.startsWith('INF-') && !a.cpf.startsWith('IIP-') && a.cpf.replace(/\D/g, '') === cleanedNewCpf;
+                  return isAdultPerson(a) && a.cpf && !isProvisionalCpf(a.cpf) && a.cpf.replace(/\D/g, '') === cleanedNewCpf;
                 }) ||
                 usuarios.some((u) => {
                   if (studentToEdit.usuarioId != null && Number(u.id) === Number(studentToEdit.usuarioId)) return false;
@@ -1588,7 +1642,7 @@ export default function AlunosPane({
                   if (studentToEdit.uid && (u.uid === studentToEdit.uid || String(u.id) === studentToEdit.uid)) return false;
                   if (String(u.id) === String(studentToEdit.id)) return false;
                   if (studentToEdit.email && u.email && studentToEdit.email.trim().toLowerCase() === u.email.trim().toLowerCase() && !u.email.toLowerCase().endsWith('@arena.com')) return false;
-                  return isAdultPerson(u) && u.cpf && !u.cpf.startsWith('INF-') && !u.cpf.startsWith('IIP-') && u.cpf.replace(/\D/g, '') === cleanedNewCpf;
+                  return isAdultPerson(u) && u.cpf && !isProvisionalCpf(u.cpf) && u.cpf.replace(/\D/g, '') === cleanedNewCpf;
                 });
               if (duplicateCpf) {
                 studentCpfError = 'Este CPF oficial já está cadastrado para outro usuário no sistema!';
@@ -1613,7 +1667,7 @@ export default function AlunosPane({
                 Altere os dados cadastrais, técnicos e de contato de <strong className="text-white">{studentToEdit.nome}</strong>.
               </p>
 
-              {(studentToEdit.cpf?.startsWith('INF-') || studentToEdit.isCpfProvisorio) && (
+              {(isProvisionalCpf(studentToEdit.cpf) || studentToEdit.isCpfProvisorio) && (
                 <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-xs text-amber-300 space-y-1 mb-4 text-left">
                   <div className="flex items-center gap-2 font-bold uppercase text-[11px] text-amber-400">
                     <Shield className="w-4 h-4 shrink-0 text-amber-400" />
@@ -1645,8 +1699,7 @@ export default function AlunosPane({
                   }
 
                   const currentUserIsProvisorio = Boolean(
-                    studentToEdit.cpf?.toUpperCase().startsWith('INF-') ||
-                    studentToEdit.cpf?.toUpperCase().startsWith('IIP-') ||
+                    isProvisionalCpf(studentToEdit.cpf) ||
                     studentToEdit.isCpfProvisorio
                   );
                   let updatedIsProvisorio = Boolean(studentToEdit.isCpfProvisorio);
@@ -1654,7 +1707,7 @@ export default function AlunosPane({
                   let updatedSubstitutedPor = studentToEdit.cpfProvisorioSubstituidoPor;
                   let updatedAnterior = studentToEdit.cpfProvisorioAnterior;
 
-                  if (currentUserIsProvisorio && newCpfTrim && !newCpfTrim.toUpperCase().startsWith('INF-') && !newCpfTrim.toUpperCase().startsWith('IIP-') && cleanedNewCpf.length === 11) {
+                  if (currentUserIsProvisorio && newCpfTrim && !isProvisionalCpf(newCpfTrim) && cleanedNewCpf.length === 11) {
                     updatedIsProvisorio = false;
                     updatedSubstitutedEm = new Date().toISOString();
                     updatedSubstitutedPor = 'Mestre/Admin';
@@ -1696,9 +1749,13 @@ export default function AlunosPane({
                     }
                   }
 
+                  const finalStudentEmail = editNaoPossuiEmail ? '' : editEmail.trim().toLowerCase();
+
                   if (onUpdateAluno) {
                     const ok = await onUpdateAluno(studentToEdit.id, {
                       nome: finalUpperNome,
+                      email: finalStudentEmail,
+                      naoPossuiEmail: editNaoPossuiEmail,
                       cpf: editCpf.trim(),
                       dataNascimento: editDataNascimento,
                       isCpfProvisorio: updatedIsProvisorio,
@@ -1745,12 +1802,7 @@ export default function AlunosPane({
                       type="text"
                       value={editCpf}
                       onChange={(e) => {
-                        const val = e.target.value;
-                        if (val.toUpperCase().startsWith('INF-')) {
-                          setEditCpf(val.toUpperCase());
-                        } else {
-                          setEditCpf(maskCPF(val));
-                        }
+                        setEditCpf(maskCPF(e.target.value));
                       }}
                       placeholder="000.000.000-00"
                       className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2 px-3 text-xs focus:border-orange-500 outline-none font-medium font-mono ${
@@ -1762,6 +1814,41 @@ export default function AlunosPane({
                         {studentCpfError}
                       </p>
                     )}
+                  </div>
+
+                  {/* E-mail com checkbox Não possui E-mail */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                        E-mail {editNaoPossuiEmail && <span className="text-orange-400 font-normal lowercase">(não possui)</span>}
+                      </label>
+                      <label className="flex items-center gap-1 cursor-pointer select-none text-[10px] text-neutral-400 hover:text-white">
+                        <input
+                          type="checkbox"
+                          checked={editNaoPossuiEmail}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setEditNaoPossuiEmail(checked);
+                            if (checked) setEditEmail('');
+                          }}
+                          className="rounded border-neutral-700 bg-neutral-800 text-orange-500 focus:ring-0 w-3 h-3 cursor-pointer"
+                        />
+                        <span>Não possui E-mail</span>
+                      </label>
+                    </div>
+                    <input
+                      type="email"
+                      required={!editNaoPossuiEmail}
+                      disabled={editNaoPossuiEmail}
+                      value={editNaoPossuiEmail ? '' : editEmail}
+                      onChange={(e) => setEditEmail(e.target.value)}
+                      placeholder={editNaoPossuiEmail ? 'Sem e-mail cadastrado' : 'email@exemplo.com'}
+                      className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2 px-3 text-xs outline-none font-medium font-mono ${
+                        editNaoPossuiEmail
+                          ? 'opacity-50 cursor-not-allowed border-neutral-800 bg-neutral-900/50 text-neutral-400'
+                          : 'border-neutral-800 focus:border-orange-500'
+                      }`}
+                    />
                   </div>
 
                   {/* Data de Nascimento */}
@@ -2024,7 +2111,11 @@ export default function AlunosPane({
           String(userToEdit.id) === '349' ||
           userToEdit.nome.toUpperCase().includes('ADMINISTRADOR');
 
-        const cleanedNewCpf = editUserCpf.trim().replace(/\D/g, '');
+        const editUserCpfTrim = editUserCpf.trim();
+        const isUserNewProvisorio = isProvisionalCpf(editUserCpfTrim);
+        const isUserCurrentProvisorio = isProvisionalCpf(userToEdit.cpf) || Boolean(userToEdit.isCpfProvisorio);
+        const cleanedNewCpf = isUserNewProvisorio ? editUserCpfTrim.toUpperCase() : editUserCpfTrim.replace(/\D/g, '');
+
         const userToEditAge = (() => {
           if (!editUserDataNascimento) return 99;
           const bDate = new Date(editUserDataNascimento);
@@ -2036,14 +2127,14 @@ export default function AlunosPane({
           return age;
         })();
         const isUserMinor = userToEditAge < 18 && userToEditAge >= 0;
-        const isUserEditingWithProvisorio = editUserCpf.trim().toUpperCase().startsWith('INF-') || (userToEdit.cpf?.startsWith('INF-') || userToEdit.isCpfProvisorio);
+        const isUserEditingWithProvisorio = isUserNewProvisorio || (isUserCurrentProvisorio && cleanedNewCpf.length < 11);
         const isUserMinorProvisorio = isUserMinor && isUserEditingWithProvisorio;
 
         let userCpfError = '';
-        if (!isEditingAdminAccount && cleanedNewCpf.length > 0 && !editUserCpf.trim().toUpperCase().startsWith('INF-')) {
+        if (!isEditingAdminAccount && cleanedNewCpf.length > 0 && !isUserNewProvisorio) {
           if (cleanedNewCpf.length < 11) {
             userCpfError = 'CPF incompleto! Digite os 11 dígitos do CPF.';
-          } else if (!validarCPF(cleanedNewCpf)) {
+          } else if (!isValidCPF(cleanedNewCpf)) {
             userCpfError = 'CPF inválido! Digite um CPF válido com 11 dígitos e verificadores corretos.';
           } else if (!isUserMinor) {
             const ownUserCpfDigits = (userToEdit.cpf || '').replace(/\D/g, '');
@@ -2054,15 +2145,15 @@ export default function AlunosPane({
                 usuarios.some((u) => {
                   if (Number(u.id) === Number(userToEdit.id) || String(u.id) === String(userToEdit.id)) return false;
                   if (userToEdit.uid && (u.uid === userToEdit.uid || String(u.id) === userToEdit.uid)) return false;
-                  if (userToEdit.email && u.email && userToEdit.email.trim().toLowerCase() === u.email.trim().toLowerCase() && !u.email.toLowerCase().endsWith('@arena.com')) return false;
-                  return isAdultPerson(u) && u.cpf && !u.cpf.startsWith('INF-') && !u.cpf.startsWith('IIP-') && u.cpf.replace(/\D/g, '') === cleanedNewCpf;
+                  if (userToEdit.email && u.email && userToEdit.email.trim().toLowerCase() === u.email.trim().toLowerCase() && !isSyntheticEmail(u.email)) return false;
+                  return isAdultPerson(u) && u.cpf && !isProvisionalCpf(u.cpf) && u.cpf.replace(/\D/g, '') === cleanedNewCpf;
                 }) ||
                 alunos.some((a) => {
                   if (a.usuarioId != null && (Number(a.usuarioId) === Number(userToEdit.id) || String(a.usuarioId) === String(userToEdit.id))) return false;
                   if (Number(a.id) === Number(userToEdit.id) || String(a.id) === String(userToEdit.id)) return false;
                   if (userToEdit.uid && (a.userId === userToEdit.uid || a.id === userToEdit.uid)) return false;
-                  if (userToEdit.email && a.email && userToEdit.email.trim().toLowerCase() === a.email.trim().toLowerCase() && !a.email.toLowerCase().endsWith('@arena.com')) return false;
-                  return isAdultPerson(a) && a.cpf && !a.cpf.startsWith('INF-') && !a.cpf.startsWith('IIP-') && a.cpf.replace(/\D/g, '') === cleanedNewCpf;
+                  if (userToEdit.email && a.email && userToEdit.email.trim().toLowerCase() === a.email.trim().toLowerCase() && !isSyntheticEmail(a.email)) return false;
+                  return isAdultPerson(a) && a.cpf && !isProvisionalCpf(a.cpf) && a.cpf.replace(/\D/g, '') === cleanedNewCpf;
                 });
               if (duplicateCpf) {
                 userCpfError = 'Este CPF já está cadastrado para outro usuário!';
@@ -2114,8 +2205,7 @@ export default function AlunosPane({
                   const finalUpperNome = editUserNome.trim().toUpperCase();
 
                   const currentUserIsProvisorio = Boolean(
-                    userToEdit.cpf?.toUpperCase().startsWith('INF-') ||
-                    userToEdit.cpf?.toUpperCase().startsWith('IIP-') ||
+                    isProvisionalCpf(userToEdit.cpf) ||
                     userToEdit.isCpfProvisorio
                   );
                   let updatedUserIsProvisorio = Boolean(userToEdit.isCpfProvisorio);
@@ -2123,8 +2213,7 @@ export default function AlunosPane({
                   let updatedUserSubstitutedPor = userToEdit.cpfProvisorioSubstituidoPor;
                   let updatedUserAnterior = userToEdit.cpfProvisorioAnterior;
 
-                  const editUserCpfTrim = editUserCpf.trim();
-                  if (currentUserIsProvisorio && editUserCpfTrim && !editUserCpfTrim.toUpperCase().startsWith('INF-') && !editUserCpfTrim.toUpperCase().startsWith('IIP-') && cleanedNewCpf.length === 11) {
+                  if (currentUserIsProvisorio && editUserCpfTrim && !isProvisionalCpf(editUserCpfTrim) && cleanedNewCpf.length === 11) {
                     updatedUserIsProvisorio = false;
                     updatedUserSubstitutedEm = new Date().toISOString();
                     updatedUserSubstitutedPor = 'Mestre/Admin';
@@ -2151,11 +2240,13 @@ export default function AlunosPane({
                     ? (userToEdit.cpf || editUserCpf.trim() || '00000000000')
                     : editUserCpf.trim();
                   const finalTipo = isEditingAdminAccount ? 'admin' : editUserTipo;
+                  const finalUserEmail = editUserNaoPossuiEmail ? '' : editUserEmail.trim().toLowerCase();
 
                   if (onUpdateUsuario) {
                     const ok = await onUpdateUsuario(Number(userToEdit.id), {
                       nome: finalUpperNome,
-                      email: editUserEmail.trim().toLowerCase(),
+                      email: finalUserEmail,
+                      naoPossuiEmail: editUserNaoPossuiEmail,
                       cpf: finalCpf,
                       isCpfProvisorio: updatedUserIsProvisorio,
                       cpfProvisorioSubstituidoEm: updatedUserSubstitutedEm,
@@ -2178,7 +2269,8 @@ export default function AlunosPane({
                   } else if (onUpdateAluno) {
                     const ok = await onUpdateAluno(userToEdit.id, {
                       nome: finalUpperNome,
-                      email: editUserEmail.trim().toLowerCase(),
+                      email: finalUserEmail,
+                      naoPossuiEmail: editUserNaoPossuiEmail,
                       cpf: finalCpf,
                       isCpfProvisorio: updatedUserIsProvisorio,
                       cpfProvisorioSubstituidoEm: updatedUserSubstitutedEm,
@@ -2216,13 +2308,36 @@ export default function AlunosPane({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">E-mail</label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                        E-mail {editUserNaoPossuiEmail && <span className="text-orange-400 font-normal lowercase">(não possui)</span>}
+                      </label>
+                      <label className="flex items-center gap-1 cursor-pointer select-none text-[10px] text-neutral-400 hover:text-white">
+                        <input
+                          type="checkbox"
+                          checked={editUserNaoPossuiEmail}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setEditUserNaoPossuiEmail(checked);
+                            if (checked) setEditUserEmail('');
+                          }}
+                          className="rounded border-neutral-700 bg-neutral-800 text-orange-500 focus:ring-0 w-3 h-3 cursor-pointer"
+                        />
+                        <span>Não possui E-mail</span>
+                      </label>
+                    </div>
                     <input
                       type="email"
-                      required
-                      value={editUserEmail}
+                      required={!editUserNaoPossuiEmail}
+                      disabled={editUserNaoPossuiEmail}
+                      value={editUserNaoPossuiEmail ? '' : editUserEmail}
                       onChange={(e) => setEditUserEmail(e.target.value)}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-medium font-mono"
+                      placeholder={editUserNaoPossuiEmail ? 'Sem e-mail cadastrado' : 'email@exemplo.com'}
+                      className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 px-3 text-xs outline-none font-medium font-mono ${
+                        editUserNaoPossuiEmail
+                          ? 'opacity-50 cursor-not-allowed border-neutral-800 bg-neutral-900/50 text-neutral-400'
+                          : 'border-neutral-800 focus:border-orange-500'
+                      }`}
                     />
                   </div>
 

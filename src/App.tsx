@@ -153,6 +153,13 @@ import {
   recordNotificationReceipt,
   markNotificationAsReadRemotely,
 } from './utils/notificationUtils';
+import {
+  isProvisionalCpf,
+  isSyntheticEmail,
+  getCleanDisplayEmail,
+  formatUserDisplayEmail,
+  isValidCPF,
+} from './utils/cpfUtils';
 
 // --- SESSION STORAGE TYPES & HELPERS (LIGHTWEIGHT - ZERO BASE64) ---
 export interface SessionUser {
@@ -642,6 +649,7 @@ import {
   ListTodo,
   Eye,
   EyeOff,
+  Loader2,
 } from 'lucide-react';
 
 export const maskPhone = (val: string) => {
@@ -655,6 +663,7 @@ export const maskPhone = (val: string) => {
 
 export const maskCPF = (val: string) => {
   if (!val) return '';
+  if (isProvisionalCpf(val)) return val.toUpperCase().trim();
   const clean = val.replace(/\D/g, '').slice(0, 11);
   if (clean === '00000000000') return '00000000000';
   return clean
@@ -2624,11 +2633,16 @@ export default function App() {
   const [editCargo, setEditCargo] = useState('');
   const [editContatoEmergenciaNome, setEditContatoEmergenciaNome] = useState('');
   const [editContatoEmergenciaTelefone, setEditContatoEmergenciaTelefone] = useState('');
+  const [editNaoPossuiEmail, setEditNaoPossuiEmail] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
 
   const handleOpenProfileModal = () => {
     if (!usuarioLogado) return;
+    const userHasSynthetic = isSyntheticEmail(usuarioLogado.email);
+    const userNoEmail = Boolean(usuarioLogado.naoPossuiEmail || userHasSynthetic);
     setEditNome(usuarioLogado.nome || '');
-    setEditEmail(usuarioLogado.email || '');
+    setEditNaoPossuiEmail(userNoEmail);
+    setEditEmail(userNoEmail ? '' : (usuarioLogado.email || ''));
     setEditWhatsapp(usuarioLogado.whatsapp || '');
     setEditSenha(usuarioLogado.senha || '');
     setEditConfirmarSenha(usuarioLogado.senha || '');
@@ -2647,7 +2661,7 @@ export default function App() {
     setShowProfileModal(true);
   };
 
-  const handleSaveUserProfile = (e: React.FormEvent) => {
+  const handleSaveUserProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!usuarioLogado) return;
 
@@ -2708,10 +2722,21 @@ export default function App() {
 
     const finalSavedCpf = isUserAdminOrYuri ? (editCpf.trim() || '00000000000') : usuarioLogado.cpf;
 
+    const finalNaoPossuiEmail = editNaoPossuiEmail || (!editEmail.trim() && Boolean(usuarioLogado.naoPossuiEmail || isSyntheticEmail(usuarioLogado.email)));
+    const trimmedEmail = editEmail.trim();
+    if (!finalNaoPossuiEmail && !trimmedEmail) {
+      alert('Por favor, informe o e-mail ou marque "Não possui e-mail".');
+      return;
+    }
+    const finalEmail = finalNaoPossuiEmail
+      ? (isSyntheticEmail(usuarioLogado.email) ? usuarioLogado.email : '')
+      : trimmedEmail;
+
     const updatedUser: User = {
       ...usuarioLogado,
       nome: isAdmin ? (editNome.trim() || usuarioLogado.nome) : usuarioLogado.nome,
-      email: editEmail.trim() || usuarioLogado.email,
+      email: finalEmail,
+      naoPossuiEmail: finalNaoPossuiEmail,
       whatsapp: editWhatsapp,
       senha: editSenha.trim() || usuarioLogado.senha,
       endereco: editEndereco,
@@ -2726,60 +2751,69 @@ export default function App() {
       contatoEmergenciaTelefone: editContatoEmergenciaTelefone,
     };
 
-    setUsuarioLogado(updatedUser);
-    persistSessionUser(updatedUser);
+    setIsSavingProfile(true);
+    try {
+      // Persist to Cloud SQL backend first before updating local state
+      const response = await fetch('/api/cloudsql/users/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(updatedUser),
+      });
 
-    setUsuarios((prev) => prev.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        throw new Error(data.message || data.error || `Erro ao salvar cadastro (Status ${response.status})`);
+      }
 
-    // Persist to Cloud SQL backend
-    fetch('/api/cloudsql/users/save', {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(updatedUser),
-    }).catch((err) => {
-      console.warn('Notice persisting user profile to CloudSQL:', err);
-    });
+      setUsuarioLogado(updatedUser);
+      persistSessionUser(updatedUser);
 
-    const userCpfClean = updatedUser.cpf ? updatedUser.cpf.replace(/\D/g, '') : '';
-    const userEmailClean = updatedUser.email ? updatedUser.email.trim().toLowerCase() : '';
+      setUsuarios((prev) => prev.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
 
-    setAlunos((prev) =>
-      prev.map((a) => {
-        const matches = a.usuarioId === updatedUser.id;
+      setAlunos((prev) =>
+        prev.map((a) => {
+          const matches = a.usuarioId === updatedUser.id;
 
-        if (matches) {
-          return {
-            ...a,
-            usuarioId: updatedUser.id,
-            nome: updatedUser.nome,
-            email: updatedUser.email,
-            whatsapp: updatedUser.whatsapp,
-            fotoPerfil: updatedUser.fotoPerfil || a.fotoPerfil,
-            faixa: updatedUser.faixa || a.faixa,
-            cpf: updatedUser.cpf || a.cpf,
-            dataNascimento: updatedUser.dataNascimento || a.dataNascimento,
-            contatoEmergenciaNome: updatedUser.contatoEmergenciaNome || a.contatoEmergenciaNome,
-            contatoEmergenciaTelefone: updatedUser.contatoEmergenciaTelefone || a.contatoEmergenciaTelefone,
-          };
-        }
-        return a;
-      })
-    );
-
-    setProfessores((prev) =>
-      prev.map((p) =>
-        p.id === updatedUser.id
-          ? {
-              ...p,
+          if (matches) {
+            return {
+              ...a,
+              usuarioId: updatedUser.id,
               nome: updatedUser.nome,
               email: updatedUser.email,
-            }
-          : p
-      )
-    );
+              naoPossuiEmail: updatedUser.naoPossuiEmail,
+              whatsapp: updatedUser.whatsapp,
+              fotoPerfil: updatedUser.fotoPerfil || a.fotoPerfil,
+              faixa: updatedUser.faixa || a.faixa,
+              cpf: updatedUser.cpf || a.cpf,
+              dataNascimento: updatedUser.dataNascimento || a.dataNascimento,
+              contatoEmergenciaNome: updatedUser.contatoEmergenciaNome || a.contatoEmergenciaNome,
+              contatoEmergenciaTelefone: updatedUser.contatoEmergenciaTelefone || a.contatoEmergenciaTelefone,
+            };
+          }
+          return a;
+        })
+      );
 
-    setShowProfileModal(false);
-    alert('✓ Cadastro pessoal atualizado com sucesso!');
+      setProfessores((prev) =>
+        prev.map((p) =>
+          p.id === updatedUser.id
+            ? {
+                ...p,
+                nome: updatedUser.nome,
+                email: updatedUser.email,
+              }
+            : p
+        )
+      );
+
+      setShowProfileModal(false);
+      alert('✓ Cadastro pessoal atualizado com sucesso!');
+    } catch (err: any) {
+      console.error('Erro ao atualizar perfil:', err);
+      alert(err.message || 'Erro ao salvar alterações do perfil.');
+    } finally {
+      setIsSavingProfile(false);
+    }
   };
 
   const handleLoginSuccess = (user: User) => {
@@ -3758,18 +3792,25 @@ export default function App() {
           status: 'ativo' as const,
         };
 
-        await fetch('/api/cloudsql/users/save', {
+        const userRes = await fetch('/api/cloudsql/users/save', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify(updatedUser),
-        }).catch((err) => console.warn('Cloud SQL user update save notice:', err));
+        });
+
+        const userData = await userRes.json().catch(() => ({}));
+        if (!userRes.ok || userData.success === false) {
+          const errorMsg = userData.error || userData.details || 'Falha ao sincronizar usuário correspondente no servidor.';
+          alert(`Erro ao atualizar cadastro: ${errorMsg}`);
+          return false;
+        }
 
         setUsuarios((currentUsers) => {
           const next = currentUsers.map((u) => (Number(u.id) === Number(existingUser.id) ? updatedUser : u));
           if (
             usuarioLogado &&
             (Number(usuarioLogado.id) === Number(existingUser.id) ||
-              (usuarioLogado.cpf && existingUser.cpf && usuarioLogado.cpf.replace(/\D/g, '') === existingUser.cpf.replace(/\D/g, '')))
+              (usuarioLogado.cpf && existingUser.cpf && (isProvisionalCpf(usuarioLogado.cpf) ? usuarioLogado.cpf.toUpperCase() === existingUser.cpf.toUpperCase() : usuarioLogado.cpf.replace(/\D/g, '') === existingUser.cpf.replace(/\D/g, ''))))
           ) {
             setUsuarioLogado(updatedUser);
             persistSessionUser(updatedUser);
@@ -3843,7 +3884,7 @@ export default function App() {
       // REGRA 7: Sincronizar tabela usuario_turmas chamando rota de sincronização
       const syncUid = matchedUserId || targetStudent.usuarioId || id;
       if (syncUid) {
-        fetch('/api/cloudsql/usuario-turmas/sync', {
+        await fetch('/api/cloudsql/usuario-turmas/sync', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify({
@@ -3971,8 +4012,12 @@ export default function App() {
         return false;
       }
 
-      const oldCpfClean = targetUser.cpf ? targetUser.cpf.replace(/\D/g, '') : '';
-      const newCpfClean = cleanedFields.cpf ? cleanedFields.cpf.replace(/\D/g, '') : oldCpfClean;
+      const oldCpfClean = targetUser.cpf
+        ? (isProvisionalCpf(targetUser.cpf) ? targetUser.cpf.toUpperCase() : targetUser.cpf.replace(/\D/g, ''))
+        : '';
+      const newCpfClean = cleanedFields.cpf
+        ? (isProvisionalCpf(cleanedFields.cpf) ? cleanedFields.cpf.toUpperCase() : cleanedFields.cpf.replace(/\D/g, ''))
+        : oldCpfClean;
       const oldEmailClean = targetUser.email ? targetUser.email.trim().toLowerCase() : '';
       const newEmailClean = cleanedFields.email ? cleanedFields.email.trim().toLowerCase() : oldEmailClean;
 
@@ -4003,8 +4048,8 @@ export default function App() {
         if (a.usuarioId != null && (Number(a.usuarioId) === Number(id) || String(a.usuarioId) === String(id))) return true;
         if (Number(a.id) === Number(id) || String(a.id) === String(id)) return true;
         if (targetUser.uid && a.uid && String(a.uid) === String(targetUser.uid)) return true;
-        if (oldCpfClean && oldCpfClean.length === 11 && a.cpf && a.cpf.replace(/\D/g, '') === oldCpfClean) return true;
-        if (newCpfClean && newCpfClean.length === 11 && a.cpf && a.cpf.replace(/\D/g, '') === newCpfClean) return true;
+        if (oldCpfClean && (isProvisionalCpf(oldCpfClean) ? a.cpf?.toUpperCase() === oldCpfClean : (oldCpfClean.length === 11 && a.cpf && a.cpf.replace(/\D/g, '') === oldCpfClean))) return true;
+        if (newCpfClean && (isProvisionalCpf(newCpfClean) ? a.cpf?.toUpperCase() === newCpfClean : (newCpfClean.length === 11 && a.cpf && a.cpf.replace(/\D/g, '') === newCpfClean))) return true;
         if (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && a.email && a.email.trim().toLowerCase() === oldEmailClean) return true;
         if (newEmailClean && !newEmailClean.endsWith('@arena.com') && a.email && a.email.trim().toLowerCase() === newEmailClean) return true;
         return false;
@@ -4099,11 +4144,18 @@ export default function App() {
       }
 
       if (studentToSave) {
-        await fetch('/api/cloudsql/students/save', {
+        const studentRes = await fetch('/api/cloudsql/students/save', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify(studentToSave),
-        }).catch((err) => console.warn('Cloud SQL student update save notice:', err));
+        });
+
+        const studentData = await studentRes.json().catch(() => ({}));
+        if (!studentRes.ok || studentData.success === false) {
+          const errorMsg = studentData.error || studentData.details || 'Falha ao sincronizar ficha do aluno no servidor.';
+          alert(`Erro ao salvar cadastro: ${errorMsg}`);
+          return false;
+        }
 
         setAlunos((prev) => {
           let next = [...prev];
@@ -4124,7 +4176,7 @@ export default function App() {
             (p.usuarioId != null && (Number(p.usuarioId) === Number(id) || String(p.usuarioId) === String(id))) ||
             Number(p.id) === Number(id) ||
             String(p.id) === String(id) ||
-            (oldCpfClean && oldCpfClean.length === 11 && p.cpf && p.cpf.replace(/\D/g, '') === oldCpfClean) ||
+            (oldCpfClean && (isProvisionalCpf(oldCpfClean) ? p.cpf?.toUpperCase() === oldCpfClean : (oldCpfClean.length === 11 && p.cpf && p.cpf.replace(/\D/g, '') === oldCpfClean))) ||
             (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && p.email && p.email.toLowerCase().trim() === oldEmailClean);
 
           if (matches) {
@@ -4191,7 +4243,7 @@ export default function App() {
       }
 
       // REGRA 7: Sincronizar tabela usuario_turmas chamando rota de sincronização
-      fetch('/api/cloudsql/usuario-turmas/sync', {
+      await fetch('/api/cloudsql/usuario-turmas/sync', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -8568,13 +8620,36 @@ export default function App() {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Email de Acesso *</label>
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">
+                      Email de Acesso {editNaoPossuiEmail ? '' : '*'}
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={editNaoPossuiEmail}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setEditNaoPossuiEmail(checked);
+                          if (checked) setEditEmail('');
+                        }}
+                        className="rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
+                      />
+                      <span className="text-[10px] text-neutral-400 hover:text-neutral-200">Não possui e-mail</span>
+                    </label>
+                  </div>
                   <input
                     type="email"
-                    required
+                    disabled={editNaoPossuiEmail}
+                    required={!editNaoPossuiEmail}
                     value={editEmail}
                     onChange={(e) => setEditEmail(e.target.value)}
-                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 focus:border-orange-500 outline-none"
+                    placeholder={editNaoPossuiEmail ? 'Sem e-mail próprio' : 'seuemail@exemplo.com'}
+                    className={`w-full text-white border border-neutral-800 rounded-xl py-2.5 px-3 outline-none ${
+                      editNaoPossuiEmail
+                        ? 'bg-neutral-900/50 text-neutral-500 cursor-not-allowed border-neutral-800/60'
+                        : 'bg-[#1a1a1a] focus:border-orange-500'
+                    }`}
                   />
                 </div>
 
@@ -8822,14 +8897,15 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  disabled={!isEditPasswordValid || showEmergencyError}
+                  disabled={!isEditPasswordValid || showEmergencyError || isSavingProfile}
                   className={`font-extrabold text-xs py-3 px-6 rounded-xl transition shadow-lg flex items-center justify-center gap-2 ${
-                    !isEditPasswordValid || showEmergencyError
+                    !isEditPasswordValid || showEmergencyError || isSavingProfile
                       ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed opacity-60 shadow-none'
                       : 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-orange-500/15 cursor-pointer active:scale-95'
                   }`}
                 >
-                  <span>Salvar Alterações do Perfil</span>
+                  {isSavingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isSavingProfile ? 'Salvando...' : 'Salvar Alterações do Perfil'}</span>
                 </button>
               </div>
             </form>

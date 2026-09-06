@@ -12,6 +12,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import ConfrontoChaveamento from './ConfrontoChaveamento';
 import ConfrontoAdminCampeonatos from './ConfrontoAdminCampeonatos';
+import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
 
 interface OConfrontoModuleProps {
   onBack: () => void;
@@ -29,34 +30,14 @@ interface OConfrontoModuleProps {
   liveStreams?: any[];
 }
 
-// CPF validation algorithm
+// CPF validation algorithm (with provisional CPF support)
 export function validarCPF(cpf: string): boolean {
-  const cleanCpf = cpf.replace(/[^\d]/g, '');
-  if (cleanCpf.length !== 11) return false;
-  if (/^(\d)\1{10}$/.test(cleanCpf)) return false;
-  
-  let soma = 0;
-  for (let i = 0; i < 9; i++) soma += parseInt(cleanCpf.charAt(i)) * (10 - i);
-  let resto = 11 - (soma % 11);
-  let digito1 = resto === 10 || resto === 11 ? 0 : resto;
-  if (digito1 !== parseInt(cleanCpf.charAt(9))) return false;
-  
-  soma = 0;
-  for (let i = 0; i < 10; i++) soma += parseInt(cleanCpf.charAt(i)) * (11 - i);
-  resto = 11 - (soma % 11);
-  let digito2 = resto === 10 || resto === 11 ? 0 : resto;
-  if (digito2 !== parseInt(cleanCpf.charAt(10))) return false;
-  
-  return true;
+  return safeValidarCPF(cpf);
 }
 
-// Masking helpers
+// Masking helpers (preserves provisional CPFs)
 export function maskCPF(value: string): string {
-  const clean = value.replace(/\D/g, '');
-  if (clean.length <= 3) return clean;
-  if (clean.length <= 6) return `${clean.slice(0, 3)}.${clean.slice(3)}`;
-  if (clean.length <= 9) return `${clean.slice(0, 3)}.${clean.slice(3, 6)}.${clean.slice(6)}`;
-  return `${clean.slice(0, 3)}.${clean.slice(3, 6)}.${clean.slice(6, 9)}-${clean.slice(9, 11)}`;
+  return safeMaskCPF(value);
 }
 
 export function maskPhone(value: string): string {

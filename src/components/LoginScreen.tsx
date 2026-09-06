@@ -12,6 +12,8 @@ import { EmailInputWithSuggestions, normalizeEmail } from './EmailInputWithSugge
 import { getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
+import { isProvisionalCpf, formatCPF, isValidCPF } from '../utils/cpfUtils';
+
 interface LoginScreenProps {
   usuarios: User[];
   alunos: Student[];
@@ -28,16 +30,6 @@ interface LoginScreenProps {
   onAgendarExperimental?: (aula: any, notif: any) => void;
 }
 
-const formatCPF = (value: string) => {
-  const nums = (value || '').replace(/\D/g, '');
-  if (nums === '00000000000') return '00000000000';
-  const limited = nums.slice(0, 11);
-  if (limited.length <= 3) return limited;
-  if (limited.length <= 6) return `${limited.slice(0, 3)}.${limited.slice(3)}`;
-  if (limited.length <= 9) return `${limited.slice(0, 3)}.${limited.slice(3, 6)}.${limited.slice(6)}`;
-  return `${limited.slice(0, 3)}.${limited.slice(3, 6)}.${limited.slice(6, 9)}-${limited.slice(9)}`;
-};
-
 const formatWhatsApp = (value: string) => {
   const nums = value.replace(/\D/g, '');
   const limited = nums.slice(0, 11);
@@ -45,35 +37,6 @@ const formatWhatsApp = (value: string) => {
   if (limited.length <= 6) return `(${limited.slice(0, 2)}) ${limited.slice(2)}`;
   if (limited.length <= 10) return `(${limited.slice(0, 2)}) ${limited.slice(2, 6)}-${limited.slice(6)}`;
   return `(${limited.slice(0, 2)}) ${limited.slice(2, 7)}-${limited.slice(7)}`;
-};
-
-const isValidCPF = (cpf: string): boolean => {
-  const clean = (cpf || '').replace(/\D/g, '');
-  if (clean === '00000000000') return true; // Identificador Especial de Administrador / Mestre Geral
-  if (clean.length !== 11) return false;
-  
-  // Reject known invalid CPFs
-  if (/^(\d)\1{10}$/.test(clean)) return false;
-  
-  let sum = 0;
-  let remainder;
-  
-  for (let i = 1; i <= 9; i++) {
-    sum += parseInt(clean.substring(i - 1, i)) * (11 - i);
-  }
-  remainder = (sum * 10) % 11;
-  if (remainder === 10 || remainder === 11) remainder = 0;
-  if (remainder !== parseInt(clean.substring(9, 10))) return false;
-  
-  sum = 0;
-  for (let i = 1; i <= 10; i++) {
-    sum += parseInt(clean.substring(i - 1, i)) * (12 - i);
-  }
-  remainder = (sum * 10) % 11;
-  if (remainder === 10 || remainder === 11) remainder = 0;
-  if (remainder !== parseInt(clean.substring(10, 11))) return false;
-  
-  return true;
 };
 
 const calculateAge = (birthDateString: string): number => {
@@ -2389,16 +2352,19 @@ export default function LoginScreen({
               <button
                 type="button"
                 onClick={() => {
-                  const cleanCpf = recuperarCpf.replace(/\D/g, '');
-                  if (cleanCpf.length !== 11) {
+                  const isProvisorio = isProvisionalCpf(recuperarCpf);
+                  const cleanCpf = isProvisorio ? recuperarCpf.trim().toUpperCase() : recuperarCpf.replace(/\D/g, '');
+                  if (!isProvisorio && cleanCpf.length !== 11) {
                     alert('Por favor, informe um CPF válido com 11 dígitos.');
                     return;
                   }
 
                   // Verify if user exists in the database
-                  const userExists = usuarios.some(
-                    (u) => u.cpf && u.cpf.replace(/\D/g, '') === cleanCpf
-                  );
+                  const userExists = usuarios.some((u) => {
+                    if (!u.cpf) return false;
+                    if (isProvisorio) return u.cpf.trim().toUpperCase() === cleanCpf;
+                    return !isProvisionalCpf(u.cpf) && u.cpf.replace(/\D/g, '') === cleanCpf;
+                  });
 
                   if (!userExists) {
                     alert("O CPF informado não foi encontrado em nossa base de dados. Caso ainda não possua cadastro, acesse a opção 'Criar Conta' para realizar seu cadastro.");
