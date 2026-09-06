@@ -86,7 +86,7 @@ interface AlunoAreaProps {
     horario?: string,
     professorNome?: string,
     status?: 'pendente' | 'aprovada' | 'rejeitada'
-  ) => void;
+  ) => Promise<boolean> | boolean | void;
   onSaveProfile?: (updatedUser: User) => void;
   usuarios?: User[];
   publicidadePosicao?: 'topo' | 'meio' | 'fim';
@@ -358,6 +358,7 @@ export default function AlunoArea({
 
   const [currentSlide, setCurrentSlide] = useState(0);
   const [blockingJustificationText, setBlockingJustificationText] = useState('');
+  const [enviandoJustificativa, setEnviandoJustificativa] = useState(false);
 
   // Resolved turmas strictly assigned to current student
   const assignedTurmasData = useMemo(() => {
@@ -4689,53 +4690,68 @@ export default function AlunoArea({
             <div className="grid grid-cols-2 gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (!onAddJustificativa || !blockingJustificationText.trim()) return;
+                onClick={async () => {
+                  if (!onAddJustificativa || !blockingJustificationText.trim() || enviandoJustificativa) return;
                   const item = pendingAbsenceDates[0];
-                  onAddJustificativa(
-                    currentStudent.id,
-                    currentStudent.nome,
-                    item.dateStr,
-                    blockingJustificationText.trim(),
-                    item.turma,
-                    item.horario,
-                    formatProfName(item.professorNome),
-                    'pendente'
-                  );
-                  setBlockingJustificationText('');
+                  setEnviandoJustificativa(true);
+                  try {
+                    const ok = await onAddJustificativa(
+                      currentStudent.id,
+                      currentStudent.nome,
+                      item.dateStr,
+                      blockingJustificationText.trim(),
+                      item.turma,
+                      item.horario,
+                      formatProfName(item.professorNome),
+                      'pendente'
+                    );
+                    if (ok !== false) {
+                      setBlockingJustificationText('');
+                    }
+                  } finally {
+                    setEnviandoJustificativa(false);
+                  }
                 }}
-                disabled={!blockingJustificationText.trim()}
+                disabled={!blockingJustificationText.trim() || enviandoJustificativa}
                 className={`py-3 px-4 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer ${
-                  blockingJustificationText.trim()
+                  blockingJustificationText.trim() && !enviandoJustificativa
                     ? 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-lg shadow-orange-500/20 active:scale-95'
                     : 'bg-neutral-800 text-neutral-500 cursor-not-allowed opacity-50'
                 }`}
               >
                 <CheckCircle className="w-4 h-4" />
-                <span>Justificar</span>
+                <span>{enviandoJustificativa ? 'Enviando...' : 'Justificar'}</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  if (!onAddJustificativa) return;
+                onClick={async () => {
+                  if (!onAddJustificativa || enviandoJustificativa) return;
                   const item = pendingAbsenceDates[0];
-                  onAddJustificativa(
-                    currentStudent.id,
-                    currentStudent.nome,
-                    item.dateStr,
-                    '[Falta Registrada - Ignorado pelo Aluno]',
-                    item.turma,
-                    item.horario,
-                    formatProfName(item.professorNome),
-                    'rejeitada'
-                  );
-                  setBlockingJustificationText('');
+                  setEnviandoJustificativa(true);
+                  try {
+                    const ok = await onAddJustificativa(
+                      currentStudent.id,
+                      currentStudent.nome,
+                      item.dateStr,
+                      '[Falta Registrada - Ignorado pelo Aluno]',
+                      item.turma,
+                      item.horario,
+                      formatProfName(item.professorNome),
+                      'rejeitada'
+                    );
+                    if (ok !== false) {
+                      setBlockingJustificationText('');
+                    }
+                  } finally {
+                    setEnviandoJustificativa(false);
+                  }
                 }}
-                className="py-3 px-4 bg-red-600 hover:bg-red-700 border border-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer active:scale-95 shadow-lg shadow-red-600/30 animate-[pulse_2s_cubic-bezier(0.4,0,0.6,1)_infinite]"
+                disabled={enviandoJustificativa}
+                className={`py-3 px-4 bg-red-600 hover:bg-red-700 border border-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer active:scale-95 shadow-lg shadow-red-600/30 ${enviandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'animate-[pulse_2s_cubic-bezier(0.4,0,0.6,1)_infinite]'}`}
               >
                 <XCircle className="w-4 h-4" />
-                <span>Ignorar</span>
+                <span>{enviandoJustificativa ? 'Processando...' : 'Ignorar'}</span>
               </button>
             </div>
           </div>

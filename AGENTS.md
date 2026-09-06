@@ -48,4 +48,13 @@ O sistema utiliza uma tabela `checkins` compartilhada (`tipo_checkin = 'aluno' |
 - Antes de retornar DUPLICATE_CPF em `/users/save`, SEMPRE checar se o registro conflitante é um órfão/fantasma via `orphan-scan-service.ts` / `contaminated-students-service.ts` antes de bloquear o cadastro legítimo.
 - SEMPRE registrar em `auditLogs` todo bloqueio de CPF duplicado, com os IDs de ambos os registros envolvidos.
 
+## 10. JUSTIFICATIVAS DE AUSÊNCIA: PERSISTÊNCIA INTEGRAL EM TABELA DEDICADA E RESOLUÇÃO DE CONFLITOS DE PRESENÇA
+- Toda justificativa DEVE ser gravada na tabela dedicada `justificativas_faltas` (`POST /api/cloudsql/justificativas/save`) no momento exato em que for CRIADA (`handleJustificarFalta`), e não apenas ao ser analisada/aprovada/rejeitada/excluída.
+- NUNCA atualizar o estado local antes da confirmação do servidor (evitar split-brain entre blob e tabela dedicada).
+- Resolução de conflitos de presença x ausência na mesma data:
+  - Na criação (`handleJustificarFalta`): se o aluno já possui presença confirmada na data, bloquear a criação de justificativa pendente com alerta claro.
+  - Na aprovação (`handleAprovarJustificativa`): verificar se existe registro conflitante em `checkinsConfirmados` para o mesmo aluno e data. Se existir, remover do estado e excluir do backend (`DELETE /api/cloudsql/checkins/:id`), garantindo que o abono da justificativa seja a única fonte da presença para aquele dia.
+- Entidades com tabela dedicada própria no banco de dados devem ter persistência direta na tabela em TODOS os pontos do seu ciclo de vida (criar, atualizar, analisar, excluir), nunca apenas em ações finais.
+
+
 

@@ -810,13 +810,33 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (justificativasRows && justificativasRows.length > 0) {
-      state.justificativasFaltas = justificativasRows.map((r: any) => r.rawJustificativa || {
+      const fromTable = justificativasRows.map((r: any) => r.rawJustificativa || {
         id: r.id,
         alunoId: r.alunoId,
         dataFalta: r.dataFalta,
         motivo: r.motivo,
         status: r.status,
       });
+
+      const tableIds = new Set(fromTable.map((j: any) => String(j.id)));
+      const fromBlob = (Array.isArray(state.justificativasFaltas) ? state.justificativasFaltas : [])
+        .filter((j: any) => j && j.id && !tableIds.has(String(j.id)));
+
+      if (fromBlob.length > 0 && isDatabaseUrlConfigured) {
+        for (const j of fromBlob) {
+          db.insert(schema.justificativasFaltas).values({
+            id: String(j.id),
+            alunoId: j.alunoId ? String(j.alunoId) : null,
+            dataFalta: j.dataFalta || j.data || null,
+            motivo: j.motivo || null,
+            status: j.status || 'pendente',
+            fotoComprovante: j.fotoComprovante || null,
+            rawJustificativa: j,
+          }).onConflictDoNothing().catch(() => {});
+        }
+      }
+
+      state.justificativasFaltas = [...fromTable, ...fromBlob];
     }
 
     if (carteirinhasRows && carteirinhasRows.length > 0) {

@@ -3060,7 +3060,7 @@ export default function App() {
   };
 
   // Justificativas de Falta / Ausência
-  const handleJustificarFalta = (
+  const handleJustificarFalta = async (
     alunoId: number | string,
     alunoNome: string,
     data: string,
@@ -3069,12 +3069,26 @@ export default function App() {
     horario?: string,
     professorNome?: string,
     status: 'pendente' | 'aprovada' | 'rejeitada' = 'pendente'
-  ) => {
+  ): Promise<boolean> => {
     // Normalizar ID e verificar se já existe justificativa para este aluno nesta data
     const alunoIdStr = String(alunoId);
     if (justificativasFaltas.some(j => String(j.alunoId) === alunoIdStr && j.data === data)) {
-      return;
+      return false;
     }
+
+    // Trava preventiva: se o aluno já possui presença confirmada nesta data
+    const student = alunos.find(a => String(a.id) === alunoIdStr || (a.usuarioId && String(a.usuarioId) === alunoIdStr));
+    const jaTemPresencaConfirmada = checkinsConfirmados.some((c) => {
+      const dateOnly = (c.data || (c as any).dataHora || '').split('T')[0];
+      const mesmoAluno = String(c.alunoId) === alunoIdStr || (student?.usuarioId && String((c as any).userId) === String(student.usuarioId));
+      return mesmoAluno && dateOnly === data;
+    }) || (student?.checkins && Array.isArray(student.checkins) && student.checkins.includes(data));
+
+    if (jaTemPresencaConfirmada && status === 'pendente') {
+      alert('Você já possui presença confirmada neste dia.');
+      return false;
+    }
+
     const newJust: JustificativaFalta = {
       id: `just_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       alunoId: typeof alunoId === 'number' ? alunoId : Number(alunoId) || (alunoId as any),
@@ -3087,7 +3101,36 @@ export default function App() {
       motivo,
       status,
     };
+
+    // 1. Persistência direta na tabela dedicada — igual ao já feito em aprovar/rejeitar/excluir
+    try {
+      const res = await fetch('/api/cloudsql/justificativas/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(newJust),
+      });
+      const data2 = await res.json().catch(() => ({}));
+      if (!res.ok || data2.success === false) {
+        console.warn('Falha ao persistir criação de justificativa no servidor:', data2);
+        alert('Não foi possível registrar sua justificativa agora. Tente novamente em instantes.');
+        return false;
+      }
+    } catch (err) {
+      console.warn('Erro de rede ao criar justificativa:', err);
+      alert('Não foi possível registrar sua justificativa agora. Verifique sua conexão e tente novamente.');
+      return false;
+    }
+
+    // 2. Atualizar estado local só depois da confirmação do servidor
     setJustificativasFaltas(prev => [newJust, ...prev]);
+
+    try {
+      const updatedList = [newJust, ...justificativasFaltas];
+      localStorage.setItem('arena_justificativasFaltas', JSON.stringify(updatedList));
+      await syncState('justificativasFaltas', updatedList);
+    } catch (syncErr) {
+      console.warn('Sync justificativasFaltas state error:', syncErr);
+    }
 
     if (status === 'pendente') {
       const notificationText = `⚠️ ALUNO(A) ${alunoNome.toUpperCase()} JUSTIFICOU AUSÊNCIA NO DIA ${data}: "${motivo}"`;
@@ -3111,6 +3154,8 @@ export default function App() {
         ];
       });
     }
+
+    return true;
   };
 
   const handleAprovarJustificativa = async (id: string, resposta?: string, analisadoPor?: string): Promise<boolean> => {
@@ -3122,6 +3167,42 @@ export default function App() {
 
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
     const targetAlunoIdStr = String(targetJust.alunoId);
+    const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr || (a.usuarioId && String(a.usuarioId) === targetAlunoIdStr));
+
+    // RESOLUÇÃO DE CONFLITOS (Seção 4):
+    // Checar se já existe um registro em checkinsConfirmados para o mesmo aluno e mesma data
+    const conflitosCheckin = checkinsConfirmados.filter((c) => {
+      const dateOnly = (c.data || (c as any).dataHora || '').split('T')[0];
+      const mesmoAluno = String(c.alunoId) === targetAlunoIdStr || (studentToUpdate?.usuarioId && String((c as any).userId) === String(studentToUpdate.usuarioId));
+      return mesmoAluno && dateOnly === targetJust.data;
+    });
+
+    if (conflitosCheckin.length > 0) {
+      const conflitosIds = new Set(conflitosCheckin.map(c => c.id).filter(Boolean));
+      const updatedCheckinsConfirmados = checkinsConfirmados.filter(c => {
+        if (c.id && conflitosIds.has(c.id)) return false;
+        const dateOnly = (c.data || (c as any).dataHora || '').split('T')[0];
+        const mesmoAluno = String(c.alunoId) === targetAlunoIdStr || (studentToUpdate?.usuarioId && String((c as any).userId) === String(studentToUpdate.usuarioId));
+        return !(mesmoAluno && dateOnly === targetJust.data);
+      });
+      setCheckinsConfirmados(updatedCheckinsConfirmados);
+      try {
+        localStorage.setItem('arena_checkinsConfirmados', JSON.stringify(updatedCheckinsConfirmados));
+        await syncState('checkinsConfirmados', updatedCheckinsConfirmados);
+      } catch (err) {
+        console.warn('Erro ao sincronizar checkinsConfirmados após remoção de conflito:', err);
+      }
+
+      // Persistir a exclusão dos check-ins duplicados/conflitantes no Cloud SQL
+      for (const c of conflitosCheckin) {
+        if (c.id) {
+          fetch(`/api/cloudsql/checkins/${encodeURIComponent(c.id)}`, {
+            method: 'DELETE',
+            headers: getAuthHeaders(),
+          }).catch(err => console.warn('Erro ao deletar checkin conflitante no Cloud SQL:', err));
+        }
+      }
+    }
 
     const updatedJust: JustificativaFalta = {
       ...targetJust,
@@ -3168,7 +3249,6 @@ export default function App() {
 
     // 3. Auto-add presence to student checkins upon approval (Presença Justificada / Abono)
     // E remover de diasIgnoradosFrequencia se porventura estava lá
-    const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr);
     if (studentToUpdate) {
       const currentCheckins = Array.isArray(studentToUpdate.checkins) ? studentToUpdate.checkins : [];
       const updatedCheckins = currentCheckins.includes(targetJust.data)
