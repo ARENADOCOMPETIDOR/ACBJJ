@@ -8,6 +8,7 @@ import {
   TRATAMENTOS_PROFESSORES_DISPONIVEIS,
   getProfessorTratamento,
   formatProfessorDisplayName,
+  getTurmasDoProfessor,
 } from '../utils/professorUtils';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
@@ -137,16 +138,9 @@ export default function ProfessoresPane({
     return `https://wa.me/${fullDigits}`;
   };
 
-  // Filter teachers, instructors and admins (ONLY APPROVED accounts)
-  const getTurmasDoProf = (profId: number | string) => {
-    const idStr = String(profId).trim();
-    return turmas.filter((t: ClassUnit) => {
-      if (Array.isArray(t.professores) && t.professores.some((tp: any) => String(tp.professorId || tp.id || tp.userId) === idStr)) return true;
-      if (Array.isArray(t.professoresIds) && t.professoresIds.some((p) => String(p) === idStr)) return true;
-      if (t.professorId && String(t.professorId) === idStr) return true;
-      if (t.instrutorId && String(t.instrutorId) === idStr) return true;
-      return false;
-    });
+  // Canonical filter for professor/instructor turmas
+  const getTurmasDoProf = (profOrId: User | number | string) => {
+    return getTurmasDoProfessor(profOrId, turmas, usuarios);
   };
 
   const filteredProfs = usuarios.filter((u) => {
@@ -223,18 +217,28 @@ export default function ProfessoresPane({
         </div>
 
         {/* DESKTOP TABLE VIEW */}
-        <div className="hidden md:block overflow-x-auto border border-neutral-800/80 rounded-2xl mt-6">
-          <table className="w-full border-collapse text-left">
+        <div className="hidden md:block overflow-hidden border border-neutral-800/80 rounded-2xl mt-6 bg-[#161616]">
+          <table className="w-full table-fixed border-collapse text-left">
+            <colgroup>
+              <col className="w-12" />
+              <col className="w-[20%]" />
+              <col className="w-[11%]" />
+              <col className="w-[25%]" />
+              <col className="w-[18%]" />
+              <col className="w-[13%]" />
+              <col className="w-[8%]" />
+              <col className="w-[110px]" />
+            </colgroup>
             <thead>
-              <tr className="bg-[#1a1a1a] border-b border-neutral-800 text-neutral-400 text-[10px] uppercase font-bold tracking-wider">
-                <th className="py-3.5 px-4">Foto</th>
-                <th className="py-3.5 px-4">Nome</th>
-                <th className="py-3.5 px-4">Perfil</th>
-                <th className="py-3.5 px-4">Turmas Ministradas</th>
-                <th className="py-3.5 px-4">E-mail</th>
-                <th className="py-3.5 px-4">Telefone / WA</th>
-                <th className="py-3.5 px-4">Status</th>
-                <th className="py-3.5 px-4 text-right">Ações</th>
+              <tr className="bg-[#1c1c1c] border-b border-neutral-800 text-neutral-400 text-[10px] uppercase font-bold tracking-wider">
+                <th className="py-3 px-2 text-center">Foto</th>
+                <th className="py-3 px-2">Nome</th>
+                <th className="py-3 px-2">Perfil</th>
+                <th className="py-3 px-2">Turmas Ministradas</th>
+                <th className="py-3 px-2">E-mail</th>
+                <th className="py-3 px-2">Telefone / WA</th>
+                <th className="py-3 px-2 text-center">Status</th>
+                <th className="py-3 px-2 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-900">
@@ -242,20 +246,20 @@ export default function ProfessoresPane({
                 filteredProfs.map((prof) => {
                   const isAdminAccount = prof.tipo === 'admin' || prof.email === 'admin@admin.com';
                   const waUrl = getWhatsAppUrl(prof.whatsapp);
-                  const profTurmas = getTurmasDoProf(prof.id);
+                  const profTurmas = getTurmasDoProf(prof);
 
                   return (
                     <tr key={prof.id} className="hover:bg-neutral-800/20 transition-colors">
-                      <td className="py-3.5 px-4">
+                      <td className="py-2.5 px-2 text-center">
                         {prof.fotoPerfil ? (
                           <img
                             src={prof.fotoPerfil}
                             alt={prof.nome}
-                            className="w-9 h-9 rounded-full object-cover border-2 border-neutral-800"
+                            className="w-8 h-8 rounded-full object-cover border border-neutral-700 mx-auto"
                             referrerPolicy="no-referrer"
                           />
                         ) : (
-                          <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold border-2 ${
+                          <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border mx-auto ${
                             isAdminAccount
                               ? 'bg-red-500/10 border-red-500/30 text-red-400'
                               : 'bg-neutral-800 border-neutral-700 text-neutral-400'
@@ -264,54 +268,62 @@ export default function ProfessoresPane({
                           </div>
                         )}
                       </td>
-                      <td className="py-3.5 px-4 font-semibold text-white text-xs">
-                        <div>{prof.nome}</div>
-                        <div className="flex items-center gap-1 mt-0.5">
-                          <span className="text-[10px] text-orange-400 font-semibold flex items-center gap-0.5">
-                            <Award className="w-2.5 h-2.5" />
-                            {formatProfessorDisplayName(prof)}
+                      <td className="py-2.5 px-2 font-semibold text-white text-xs min-w-0">
+                        <div className="truncate text-white text-xs font-semibold" title={prof.nome}>{prof.nome}</div>
+                        <div className="flex items-center gap-1 mt-0.5 min-w-0">
+                          <span className="text-[10px] text-orange-400 font-semibold flex items-center gap-0.5 truncate" title={formatProfessorDisplayName(prof)}>
+                            <Award className="w-2.5 h-2.5 shrink-0" />
+                            <span className="truncate">{formatProfessorDisplayName(prof)}</span>
                           </span>
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 text-xs">
-                        <span className={`text-[10px] font-extrabold uppercase tracking-wider py-1 px-2.5 rounded-lg ${getRoleBadgeColor(prof.tipo)}`}>
+                      <td className="py-2.5 px-2 text-xs">
+                        <span className={`inline-block text-[9px] font-extrabold uppercase tracking-wider py-0.5 px-2 rounded-md ${getRoleBadgeColor(prof.tipo)}`}>
                           {getRoleLabel(prof.tipo)}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-xs">
+                      <td className="py-2.5 px-2 text-xs min-w-0">
                         {profTurmas.length > 0 ? (
-                          <div className="flex flex-wrap gap-1 max-w-[220px]">
-                            {profTurmas.map((t) => (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {profTurmas.slice(0, 2).map((t) => (
                               <span
                                 key={t.id}
-                                className="text-[10px] bg-neutral-850 border border-neutral-700 text-neutral-200 px-2 py-0.5 rounded-md font-medium truncate max-w-[150px]"
-                                title={`${t.nome} (${t.horario || ''})`}
+                                className="inline-block text-[10px] bg-neutral-900 border border-neutral-750 text-neutral-200 px-1.5 py-0.5 rounded font-medium truncate max-w-[110px]"
+                                title={`${t.nome}${t.horario ? ` (${t.horario})` : ''}`}
                               >
                                 {t.nome}
                               </span>
                             ))}
+                            {profTurmas.length > 2 && (
+                              <span
+                                className="inline-block text-[9px] bg-neutral-800 border border-neutral-700 text-neutral-300 px-1.5 py-0.5 rounded font-bold cursor-help"
+                                title={profTurmas.map((t) => `${t.nome}${t.horario ? ` (${t.horario})` : ''}`).join('\n')}
+                              >
+                                +{profTurmas.length - 2}
+                              </span>
+                            )}
                           </div>
                         ) : (
                           <span className="text-[10px] text-neutral-500 italic">Sem turmas</span>
                         )}
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-neutral-300 font-mono">
-                        <span className="flex items-center gap-1.5">
+                      <td className="py-2.5 px-2 text-xs text-neutral-300 font-mono min-w-0">
+                        <span className="flex items-center gap-1 truncate" title={prof.email}>
                           <Mail className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-                          <span className="truncate max-w-[180px]">{prof.email}</span>
+                          <span className="truncate text-[11px]">{prof.email}</span>
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-neutral-300">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-neutral-300 text-[11px]">
-                            {prof.whatsapp || 'Não cadastrado'}
+                      <td className="py-2.5 px-2 text-xs text-neutral-300">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-neutral-300 text-[11px] truncate" title={prof.whatsapp || 'Não cadastrado'}>
+                            {prof.whatsapp ? maskPhone(prof.whatsapp) : <span className="text-neutral-500 italic text-[10px]">Não cadastrado</span>}
                           </span>
                           {waUrl && (
                             <a
                               href={waUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="p-1 rounded bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white transition"
+                              className="p-1 rounded bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white transition shrink-0"
                               title="Abrir WhatsApp"
                             >
                               <MessageCircle className="w-3.5 h-3.5" />
@@ -319,20 +331,20 @@ export default function ProfessoresPane({
                           )}
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 text-xs">
+                      <td className="py-2.5 px-2 text-center text-xs">
                         {prof.aprovado ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-500/10 py-1 px-2.5 rounded-lg font-bold uppercase tracking-wider">
-                            <CheckCircle className="w-3 h-3" />
+                          <span className="inline-flex items-center gap-0.5 text-[9px] text-emerald-400 bg-emerald-500/10 py-0.5 px-1.5 rounded font-bold uppercase tracking-wider">
+                            <CheckCircle className="w-2.5 h-2.5" />
                             Ativo
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-amber-400 bg-amber-500/10 py-1 px-2.5 rounded-lg font-bold uppercase tracking-wider animate-pulse">
+                          <span className="inline-flex items-center gap-0.5 text-[9px] text-amber-400 bg-amber-500/10 py-0.5 px-1.5 rounded font-bold uppercase tracking-wider animate-pulse">
                             Pendente
                           </span>
                         )}
                       </td>
-                      <td className="py-3.5 px-4 text-right text-xs">
-                        <div className="flex justify-end gap-1.5">
+                      <td className="py-2.5 px-2 text-right text-xs">
+                        <div className="flex items-center justify-end gap-1">
                           {/* APPROVE ACTION BUTTON */}
                           {!prof.aprovado && currentUser.tipo === 'admin' && (
                             <button
@@ -340,9 +352,10 @@ export default function ProfessoresPane({
                                 onAprovarUsuario(prof.id);
                                 alert(`Perfil de "${prof.nome}" aprovado!`);
                               }}
-                              className="inline-flex items-center font-bold text-[10px] py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+                              className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer"
+                              title="Homologar perfil"
                             >
-                              Homologar
+                              <CheckCircle className="w-3.5 h-3.5" />
                             </button>
                           )}
 
@@ -350,11 +363,10 @@ export default function ProfessoresPane({
                           {currentUser.tipo === 'admin' && (
                             <button
                               onClick={() => handleStartEditUser(prof)}
-                              className="inline-flex items-center gap-1 font-semibold text-[11px] py-1.5 px-3 rounded-lg transition bg-orange-500/15 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/20 cursor-pointer"
+                              className="p-1.5 rounded-lg transition bg-orange-500/15 hover:bg-orange-500 text-orange-400 hover:text-white border border-orange-500/20 cursor-pointer"
                               title="Editar Cadastro"
                             >
                               <Edit className="w-3.5 h-3.5" />
-                              Editar
                             </button>
                           )}
 
@@ -366,11 +378,10 @@ export default function ProfessoresPane({
                                 setProfNameToChangePassword(prof.nome);
                                 setNewPassword('');
                               }}
-                              className="inline-flex items-center gap-1 font-semibold text-[11px] py-1.5 px-3 rounded-lg transition bg-neutral-850 hover:bg-orange-500 text-neutral-300 hover:text-white border border-neutral-700 hover:border-orange-500 cursor-pointer"
+                              className="p-1.5 rounded-lg transition bg-neutral-800 hover:bg-amber-500 text-neutral-300 hover:text-white border border-neutral-700 hover:border-amber-500 cursor-pointer"
                               title="Alterar Senha"
                             >
                               <Key className="w-3.5 h-3.5" />
-                              Alterar Senha
                             </button>
                           )}
 
@@ -381,11 +392,10 @@ export default function ProfessoresPane({
                                 setProfToDelete(prof.id);
                                 setProfNameToDelete(prof.nome);
                               }}
-                              className="inline-flex items-center gap-1 font-semibold text-[11px] py-1.5 px-3 rounded-lg transition bg-neutral-850 hover:bg-red-600 hover:text-white text-neutral-400 border border-neutral-700 hover:border-red-600 cursor-pointer"
+                              className="p-1.5 rounded-lg transition bg-neutral-800 hover:bg-red-600 hover:text-white text-neutral-400 border border-neutral-700 hover:border-red-600 cursor-pointer"
                               title="Excluir cadastro"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                              Excluir
                             </button>
                           )}
                         </div>
@@ -395,7 +405,7 @@ export default function ProfessoresPane({
                 })
               ) : (
                 <tr>
-                  <td colSpan={7} className="text-center py-12 text-neutral-500 text-xs">
+                  <td colSpan={8} className="text-center py-12 text-neutral-500 text-xs">
                     Nenhum profissional localizado com este termo de busca.
                   </td>
                 </tr>
@@ -473,7 +483,7 @@ export default function ProfessoresPane({
 
                   {/* Turmas sob responsabilidade */}
                   {(() => {
-                    const profTurmas = getTurmasDoProf(prof.id);
+                    const profTurmas = getTurmasDoProf(prof);
                     return (
                       <div className="pt-1">
                         <span className="text-[9px] uppercase font-bold text-neutral-500 block mb-1">

@@ -1260,18 +1260,24 @@ export default function App() {
   // Keep turmas in sync with trainingSchedules so that Gestão de Horários & Turmas and Cronograma are always synchronized!
   useEffect(() => {
     if (!Array.isArray(trainingSchedules) || trainingSchedules.length === 0) return;
-    const mapped = trainingSchedules.map((s) => ({
-      id: s.id,
-      nome: s.nomeTurma || (s as any).nome || 'Treino Geral',
-      horario: s.horario,
-      diaSemana: s.diaSemana,
-      status: s.status,
-      professorId: s.professorId,
-      professorNome: sanitizeProfName(s.professorNome),
-      instrutorId: s.instrutorId,
-      instrutorNome: s.instrutorNome,
-      locked: s.locked,
-    }));
+    const mapped = trainingSchedules.map((s) => {
+      const existing = turmasRef.current.find((t) => String(t.id).trim() === String(s.id).trim());
+      return {
+        ...existing,
+        id: s.id,
+        nome: s.nomeTurma || (s as any).nome || existing?.nome || 'Treino Geral',
+        horario: s.horario || existing?.horario,
+        diaSemana: s.diaSemana || existing?.diaSemana,
+        status: s.status || existing?.status,
+        professorId: s.professorId ?? existing?.professorId,
+        professorNome: sanitizeProfName(s.professorNome || existing?.professorNome),
+        instrutorId: s.instrutorId ?? existing?.instrutorId,
+        instrutorNome: s.instrutorNome || existing?.instrutorNome,
+        locked: s.locked ?? existing?.locked,
+        professores: (s as any).professores || existing?.professores,
+        professoresIds: (s as any).professoresIds || existing?.professoresIds,
+      };
+    });
     const mappedStr = stableStringify(mapped);
     if (stableStringify(turmas) !== mappedStr) {
       setTurmas(mapped);

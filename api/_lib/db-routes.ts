@@ -9224,11 +9224,41 @@ router.get('/turmas', async (req: Request, res: Response) => {
       const allTurmaProfs = await db.select().from(schema.turmaProfessores).catch(() => []);
       const list = records.map(r => {
         const item = (r.rawTurma as any) || r;
-        const matchingProfs = allTurmaProfs.filter(tp => String(tp.turmaId) === String(r.id));
+        if (r.professorId) {
+          item.professorId = r.professorId;
+        }
+        // Reconciliação canônica segura de IDs legados
+        if (String(item.professorId) === '24' || (String(item.professor || item.professorNome).toUpperCase().includes('GIOVANNA') && (!item.professorId || item.professorId === 24))) {
+          item.professorId = 420;
+          item.professor_id = '420';
+          item.professorNome = 'GIOVANNA COUTO BARBOSA';
+        }
+        const matchingProfs = allTurmaProfs
+          .filter(tp => String(tp.turmaId) === String(r.id))
+          .map(tp => ({
+            id: tp.id,
+            turmaId: String(tp.turmaId),
+            professorId: String(tp.professorId || '').trim(),
+            cargo: tp.cargo || 'professor',
+            isPrincipal: Boolean(tp.isPrincipal),
+          }));
+        const profIds = matchingProfs.map(tp => String(tp.professorId)).filter(Boolean);
+        if (profIds.length === 0 && item.professorId) {
+          const fallbackPid = String(item.professorId).trim();
+          profIds.push(fallbackPid);
+          matchingProfs.push({
+            id: `fallback-${r.id}-${fallbackPid}`,
+            turmaId: String(r.id),
+            professorId: fallbackPid,
+            cargo: 'professor',
+            isPrincipal: true,
+          });
+        }
         return {
           ...item,
           professores: matchingProfs,
-          professoresIds: matchingProfs.map(tp => String(tp.professorId)),
+          professoresIds: profIds,
+          professorIds: profIds,
         };
       });
       return res.json({ success: true, turmas: list });

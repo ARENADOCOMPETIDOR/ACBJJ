@@ -563,3 +563,191 @@ export function resolveCanonicalResponsibleUser(
   return null;
 }
 
+export interface TurmaResponsavelItem {
+  id: number | string;
+  uid?: string;
+  nome: string;
+  cargo: 'professor' | 'instrutor' | 'admin';
+  isPrincipal: boolean;
+  user?: User | null;
+}
+
+/**
+ * Retorna a lista canônica e unificada de docentes responsáveis por uma turma.
+ * Resolve vínculos vindos de:
+ * 1. turma.professores (tabela turma_professores N:N)
+ * 2. turma.professoresIds (array de IDs)
+ * 3. turma.professorId / turma.professorNome (campos principais/legados)
+ * 4. turma.instrutorId / turma.instrutorNome (instrutor auxiliar)
+ */
+export function getTurmaProfessoresList(turma: ClassUnit, usuarios: User[] = []): TurmaResponsavelItem[] {
+  if (!turma) return [];
+  const result: TurmaResponsavelItem[] = [];
+  const seenIds = new Set<string>();
+
+  const registerItem = (
+    canonicalUser: User | null,
+    fallbackId: number | string,
+    fallbackName: string,
+    cargo: 'professor' | 'instrutor' | 'admin',
+    isPrincipal: boolean
+  ) => {
+    const canonicalId = canonicalUser ? String(canonicalUser.id) : String(fallbackId).trim();
+    if (!canonicalId || seenIds.has(canonicalId)) return;
+    seenIds.add(canonicalId);
+
+    const isUri = canonicalUser && (
+      canonicalUser.tipo === 'admin' ||
+      canonicalUser.email === 'admin@admin.com' ||
+      cleanProfessorBaseName(canonicalUser.nome).toLowerCase().includes('uri cruz')
+    );
+    const nome = isUri ? 'PROFESSOR YURI CRUZ' : (canonicalUser?.nome || fallbackName || `Prof. #${canonicalId}`);
+    const resolvedCargo = (canonicalUser?.tipo as any) || cargo || 'professor';
+
+    result.push({
+      id: canonicalUser ? canonicalUser.id : (isNaN(Number(canonicalId)) ? canonicalId : Number(canonicalId)),
+      uid: canonicalUser?.uid,
+      nome,
+      cargo: resolvedCargo === 'instrutor' ? 'instrutor' : 'professor',
+      isPrincipal,
+      user: canonicalUser || undefined,
+    });
+  };
+
+  // 1. Prioridade: array turma.professores (tabela turma_professores N:N)
+  if (Array.isArray(turma.professores) && turma.professores.length > 0) {
+    turma.professores.forEach((tp: any, idx: number) => {
+      const canonicalUser = resolveCanonicalResponsibleUser(tp, usuarios);
+      const rawId = String(tp.professorId || tp.id || tp.userId || '').trim();
+      const isPrincipal = tp.isPrincipal !== undefined ? Boolean(tp.isPrincipal) : idx === 0;
+      registerItem(canonicalUser, rawId, tp.nome, tp.cargo || 'professor', isPrincipal);
+    });
+  }
+
+  // 2. Array turma.professoresIds
+  if (Array.isArray(turma.professoresIds) && turma.professoresIds.length > 0) {
+    turma.professoresIds.forEach((pIdRaw, idx) => {
+      const canonicalUser = resolveCanonicalResponsibleUser(pIdRaw, usuarios);
+      const rawId = String(pIdRaw).trim();
+      registerItem(canonicalUser, rawId, '', 'professor', result.length === 0 && idx === 0);
+    });
+  }
+
+  // 3. Fallback / Complemento: campos legados se ainda não capturados
+  if (turma.professorId || turma.professorNome || (turma as any).professor) {
+    const canonicalUser = resolveCanonicalResponsibleUser({
+      id: turma.professorId,
+      nome: turma.professorNome || (turma as any).professor,
+      cargo: 'professor',
+    }, usuarios);
+    const rawId = turma.professorId ? String(turma.professorId) : '';
+    registerItem(canonicalUser, rawId, turma.professorNome || (turma as any).professor || 'Professor Responsável', 'professor', result.length === 0);
+  }
+
+  if (turma.instrutorId || turma.instrutorNome || (turma as any).instrutor) {
+    const canonicalUser = resolveCanonicalResponsibleUser({
+      id: turma.instrutorId,
+      nome: turma.instrutorNome || (turma as any).instrutor,
+      cargo: 'instrutor',
+    }, usuarios);
+    const rawId = turma.instrutorId ? String(turma.instrutorId) : '';
+    registerItem(canonicalUser, rawId, turma.instrutorNome || (turma as any).instrutor || 'Instrutor Auxiliar', 'instrutor', false);
+  }
+
+  return result;
+}
+
+/**
+ * Verifica se um determinado docente (User, id numérico, string ou UID) leciona na turma informada.
+ * Utiliza a mesma resolução canônica compartilhada (UID, userId, ID canônico, ID legado/reconciliado,
+ * e-mail, nome normalizado e relações N:N).
+ */
+export function isProfessorOfTurma(
+  userOrId: User | number | string,
+  turma: ClassUnit,
+  usuarios: User[] = []
+): boolean {
+  if (!userOrId || !turma) return false;
+
+  // 1. Identificar usuário alvo canônico
+  const targetUser: User | null = typeof userOrId === 'object' && userOrId !== null && (userOrId as any).nome
+    ? (userOrId as User)
+    : (resolveCanonicalResponsibleUser(userOrId, usuarios) || usuarios.find((u) => String(u.id) === String(userOrId) || String(u.uid) === String(userOrId)) || null);
+
+  const targetId = targetUser ? String(targetUser.id) : String(userOrId).trim();
+  const targetUid = targetUser?.uid ? String(targetUser.uid).trim() : null;
+  const targetEmail = targetUser?.email ? targetUser.email.trim().toLowerCase() : null;
+  const targetCleanName = targetUser?.nome ? cleanProfessorBaseName(targetUser.nome).trim().toLowerCase() : null;
+
+  // Identificadores equivalentes (inclui reconciliações históricas)
+  const equivalentIds = new Set<string>([targetId]);
+  if (targetUid) equivalentIds.add(targetUid);
+
+  // Reconciliação canônica da Giovanna: ID legado 24 <=> ID canônico 420
+  if (targetId === '420' || targetUid === 'usr-1788403013464-913565' || (targetCleanName && targetCleanName.includes('giovanna'))) {
+    equivalentIds.add('24');
+    equivalentIds.add('420');
+  }
+
+  // Reconciliação canônica do Yuri Cruz: ID 349 / UID 1 / admin
+  if (targetId === '349' || targetUid === '1' || targetEmail === 'admin@admin.com' || (targetCleanName && targetCleanName.includes('yuri cruz'))) {
+    equivalentIds.add('349');
+    equivalentIds.add('1');
+  }
+
+  // 2. Verificar lista canônica de docentes da turma
+  const turmaDocentes = getTurmaProfessoresList(turma, usuarios);
+  for (const doc of turmaDocentes) {
+    if (equivalentIds.has(String(doc.id))) return true;
+    if (doc.uid && equivalentIds.has(String(doc.uid))) return true;
+    if (targetUser && doc.user && (doc.user.id === targetUser.id || (doc.user.uid && doc.user.uid === targetUser.uid))) return true;
+    if (targetCleanName && cleanProfessorBaseName(doc.nome).trim().toLowerCase() === targetCleanName) return true;
+  }
+
+  // 3. Checagem direta em turma.professores (N:N)
+  if (Array.isArray(turma.professores) && turma.professores.length > 0) {
+    for (const tp of turma.professores) {
+      const tpId = String(tp.professorId || tp.id || (tp as any).userId || '').trim();
+      if (tpId && equivalentIds.has(tpId)) return true;
+      const canonicalTpUser = resolveCanonicalResponsibleUser(tp, usuarios);
+      if (canonicalTpUser && targetUser && canonicalTpUser.id === targetUser.id) return true;
+    }
+  }
+
+  // 4. Checagem direta em turma.professoresIds
+  if (Array.isArray(turma.professoresIds) && turma.professoresIds.length > 0) {
+    for (const pId of turma.professoresIds) {
+      const pIdStr = String(pId).trim();
+      if (pIdStr && equivalentIds.has(pIdStr)) return true;
+      const canonicalPUser = resolveCanonicalResponsibleUser(pId, usuarios);
+      if (canonicalPUser && targetUser && canonicalPUser.id === targetUser.id) return true;
+    }
+  }
+
+  // 5. Checagem direta em turma.professorId e turma.instrutorId
+  if (turma.professorId && equivalentIds.has(String(turma.professorId).trim())) return true;
+  if (turma.instrutorId && equivalentIds.has(String(turma.instrutorId).trim())) return true;
+
+  // 6. Checagem por nome normalizado
+  if (targetCleanName) {
+    const turmaProfName = cleanProfessorBaseName(turma.professorNome || (turma as any).professor).trim().toLowerCase();
+    const turmaInstName = cleanProfessorBaseName(turma.instrutorNome || (turma as any).instrutor).trim().toLowerCase();
+    if (turmaProfName && turmaProfName === targetCleanName) return true;
+    if (turmaInstName && turmaInstName === targetCleanName) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Retorna todas as turmas em que um docente atua (seja como principal, secundário ou instrutor).
+ */
+export function getTurmasDoProfessor(
+  userOrId: User | number | string,
+  turmas: ClassUnit[] = [],
+  usuarios: User[] = []
+): ClassUnit[] {
+  if (!userOrId || !Array.isArray(turmas) || turmas.length === 0) return [];
+  return turmas.filter((t) => isProfessorOfTurma(userOrId, t, usuarios));
+}
+
