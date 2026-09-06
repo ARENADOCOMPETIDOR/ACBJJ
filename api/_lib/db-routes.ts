@@ -9222,6 +9222,7 @@ router.get('/turmas', async (req: Request, res: Response) => {
     if (isDatabaseUrlConfigured) {
       const records = await db.select().from(schema.turmas);
       const allTurmaProfs = await db.select().from(schema.turmaProfessores).catch(() => []);
+      const allUsers = await db.select().from(schema.users).catch(() => []);
       const list = records.map(r => {
         const item = (r.rawTurma as any) || r;
         if (r.professorId) {
@@ -9235,13 +9236,22 @@ router.get('/turmas', async (req: Request, res: Response) => {
         }
         const matchingProfs = allTurmaProfs
           .filter(tp => String(tp.turmaId) === String(r.id))
-          .map(tp => ({
-            id: tp.id,
-            turmaId: String(tp.turmaId),
-            professorId: String(tp.professorId || '').trim(),
-            cargo: tp.cargo || 'professor',
-            isPrincipal: Boolean(tp.isPrincipal),
-          }));
+          .map(tp => {
+            const pId = String(tp.professorId || '').trim();
+            const profUser = allUsers.find((u: any) =>
+              (pId && (String(u.id) === pId || String(u.uid) === pId)) ||
+              (pId === '24' && (String(u.id) === '420' || String(u.uid) === 'usr-1788403013464-913565'))
+            );
+            const profNome = profUser?.name || (profUser as any)?.rawUser?.nome || (tp.isPrincipal ? (item.professorNome || item.professor || (tp.cargo === 'instrutor' ? item.instrutorNome : '')) : '');
+            return {
+              id: tp.id,
+              turmaId: String(tp.turmaId),
+              professorId: pId,
+              nome: profNome || (tp.cargo === 'instrutor' ? 'Instrutor' : 'Professor'),
+              cargo: tp.cargo || 'professor',
+              isPrincipal: Boolean(tp.isPrincipal),
+            };
+          });
         const profIds = matchingProfs.map(tp => String(tp.professorId)).filter(Boolean);
         if (profIds.length === 0 && item.professorId) {
           const fallbackPid = String(item.professorId).trim();
@@ -9250,6 +9260,7 @@ router.get('/turmas', async (req: Request, res: Response) => {
             id: `fallback-${r.id}-${fallbackPid}`,
             turmaId: String(r.id),
             professorId: fallbackPid,
+            nome: item.professorNome || item.professor || 'Professor',
             cargo: 'professor',
             isPrincipal: true,
           });

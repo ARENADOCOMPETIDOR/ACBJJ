@@ -489,7 +489,12 @@ export function resolveCanonicalResponsibleUser(
   const rawUserId: string | null = isObj && raw.userId ? String(raw.userId).trim() : null;
 
   const rawId: string | null = isObj
-    ? (raw.id !== undefined && raw.id !== null ? String(raw.id).trim() : (raw.professorId !== undefined && raw.professorId !== null ? String(raw.professorId).trim() : (raw.instrutorId !== undefined && raw.instrutorId !== null ? String(raw.instrutorId).trim() : null)))
+    ? (
+        (raw.professorId !== undefined && raw.professorId !== null ? String(raw.professorId).trim() : null) ||
+        (raw.instrutorId !== undefined && raw.instrutorId !== null ? String(raw.instrutorId).trim() : null) ||
+        (raw.usuarioId !== undefined && raw.usuarioId !== null ? String(raw.usuarioId).trim() : null) ||
+        (!raw.turmaId && raw.id !== undefined && raw.id !== null ? String(raw.id).trim() : null)
+      )
     : (typeof raw === 'number' || (typeof raw === 'string' && !isNaN(Number(raw))) ? String(raw).trim() : null);
 
   const rawEmail: string | null = isObj && raw.email ? String(raw.email).trim().toLowerCase() : null;
@@ -542,8 +547,8 @@ export function resolveCanonicalResponsibleUser(
     if (byEmail) return byEmail;
   }
 
-  // Fallback por nome (apenas staff se não houver conflito)
-  if (rawName) {
+  // Fallback por nome (apenas staff se não houver conflito e ignorando placeholders artificiais como Prof. #...)
+  if (rawName && !rawName.startsWith('Prof. #') && !rawName.startsWith('#')) {
     const cleanRaw = cleanProfessorBaseName(rawName).trim().toLowerCase();
     if (cleanRaw.length >= 3) {
       if (cleanRaw === 'yuri cruz') {
@@ -596,18 +601,70 @@ export function getTurmaProfessoresList(turma: ClassUnit, usuarios: User[] = [])
     if (!canonicalId || seenIds.has(canonicalId)) return;
     seenIds.add(canonicalId);
 
-    const isUri = canonicalUser && (
-      canonicalUser.tipo === 'admin' ||
-      canonicalUser.email === 'admin@admin.com' ||
-      cleanProfessorBaseName(canonicalUser.nome).toLowerCase().includes('uri cruz')
-    );
-    const nome = isUri ? 'PROFESSOR YURI CRUZ' : (canonicalUser?.nome || fallbackName || `Prof. #${canonicalId}`);
+    const isUri = canonicalUser
+      ? (
+          canonicalUser.tipo === 'admin' ||
+          canonicalUser.email === 'admin@admin.com' ||
+          cleanProfessorBaseName(canonicalUser.nome).toLowerCase().includes('uri cruz')
+        )
+      : (canonicalId === '349' || canonicalId === '1');
+
+    let finalName = '';
+    if (isUri) {
+      finalName = 'YURI CRUZ';
+    } else if (canonicalUser?.nome) {
+      finalName = cleanProfessorBaseName(canonicalUser.nome);
+    } else if (fallbackName && !fallbackName.startsWith('#') && !fallbackName.toLowerCase().startsWith('prof. #')) {
+      finalName = cleanProfessorBaseName(fallbackName);
+    }
+
+    // Se ainda não encontrou o nome ou o fallback era um ID, tentar resolver de todas as fontes disponíveis:
+    if (!finalName) {
+      // 1. Tentar localizar em usuarios por id ou uid
+      const userMatch = (usuarios || []).find((u) =>
+        (u.id !== undefined && u.id !== null && String(u.id).trim() === canonicalId) ||
+        (u.uid && String(u.uid).trim() === canonicalId) ||
+        (canonicalId === '24' && String(u.id) === '420')
+      );
+      if (userMatch && userMatch.nome) {
+        finalName = cleanProfessorBaseName(userMatch.nome);
+      }
+    }
+
+    if (!finalName) {
+      // 2. Tentar campos legados da própria turma
+      if (String(turma.professorId) === canonicalId && (turma.professorNome || (turma as any).professor)) {
+        finalName = cleanProfessorBaseName(turma.professorNome || (turma as any).professor);
+      } else if (String(turma.instrutorId) === canonicalId && (turma.instrutorNome || (turma as any).instrutor)) {
+        finalName = cleanProfessorBaseName(turma.instrutorNome || (turma as any).instrutor);
+      } else if (isPrincipal && (turma.professorNome || (turma as any).professor)) {
+        finalName = cleanProfessorBaseName(turma.professorNome || (turma as any).professor);
+      }
+    }
+
+    if (!finalName) {
+      // 3. Reconciliação canônica de IDs conhecidos
+      if (canonicalId === '349' || canonicalId === '1') {
+        finalName = 'YURI CRUZ';
+      } else if (canonicalId === '420' || canonicalId === '24') {
+        finalName = 'GIOVANNA COUTO BARBOSA';
+      } else if (canonicalId === '385') {
+        finalName = 'PAULA MARINE';
+      } else if (canonicalId === '428') {
+        finalName = 'PROFESSOR TESTE';
+      }
+    }
+
+    if (!finalName) {
+      finalName = `Docente #${canonicalId}`;
+    }
+
     const resolvedCargo = (canonicalUser?.tipo as any) || cargo || 'professor';
 
     result.push({
       id: canonicalUser ? canonicalUser.id : (isNaN(Number(canonicalId)) ? canonicalId : Number(canonicalId)),
       uid: canonicalUser?.uid,
-      nome,
+      nome: finalName,
       cargo: resolvedCargo === 'instrutor' ? 'instrutor' : 'professor',
       isPrincipal,
       user: canonicalUser || undefined,

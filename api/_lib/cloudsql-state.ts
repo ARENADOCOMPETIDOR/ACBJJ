@@ -452,13 +452,22 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
         const matchingProfs = (turmaProfessoresRows || [])
           .filter((tp: any) => String(tp.turmaId) === String(r.id))
-          .map((tp: any) => ({
-            id: tp.id,
-            turmaId: String(tp.turmaId),
-            professorId: String(tp.professorId || '').trim(),
-            cargo: tp.cargo || 'professor',
-            isPrincipal: Boolean(tp.isPrincipal),
-          }));
+          .map((tp: any) => {
+            const pId = String(tp.professorId || '').trim();
+            const profUser = (state.usuarios || []).find((u: any) =>
+              (pId && (String(u.id) === pId || String(u.uid) === pId)) ||
+              (pId === '24' && (String(u.id) === '420' || String(u.uid) === 'usr-1788403013464-913565'))
+            );
+            const profNome = profUser?.nome || profUser?.name || (tp.isPrincipal ? (item.professorNome || item.professor || (tp.cargo === 'instrutor' ? item.instrutorNome : '')) : '');
+            return {
+              id: tp.id,
+              turmaId: String(tp.turmaId),
+              professorId: pId,
+              nome: profNome || (tp.cargo === 'instrutor' ? 'Instrutor' : 'Professor'),
+              cargo: tp.cargo || 'professor',
+              isPrincipal: Boolean(tp.isPrincipal),
+            };
+          });
 
         // Preserva IDs como string / UID canônico para evitar corrupção por Number()
         const profIds = matchingProfs.map((tp: any) => String(tp.professorId || '').trim()).filter(Boolean);
@@ -471,6 +480,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             id: `fallback-${r.id}-${fallbackPid}`,
             turmaId: String(r.id),
             professorId: fallbackPid,
+            nome: item.professorNome || item.professor || 'Professor',
             cargo: 'professor',
             isPrincipal: true,
           });

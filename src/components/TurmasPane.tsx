@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ClassUnit, Student, User } from '../types';
 import { isStrictAdmin, canUserViewTurma, canUserDeleteTurma } from '../utils/authorizationUtils';
-import { resolveCanonicalResponsibleUser } from '../utils/professorUtils';
+import { resolveCanonicalResponsibleUser, cleanProfessorBaseName } from '../utils/professorUtils';
 import { Calendar, Trash2, Clock, Shield, Check, Lock, Unlock, AlertTriangle, UserCheck, Edit, Users, Crown, X } from 'lucide-react';
 
 export function formatDiasSemana(diasStr: string): string {
@@ -608,9 +608,10 @@ export default function TurmasPane({
             <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-neutral-850/50">
               <span className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider mr-1">Equipe Docente:</span>
               {selectedProfIds.map((pId) => {
-                const u = usuarios.find((usr) => String(usr.id) === String(pId));
-                const isUri = u?.tipo === 'admin' || u?.email === 'admin@admin.com' || u?.nome?.toLowerCase().includes('uri cruz');
-                const displayName = isUri ? 'PROF. YURI CRUZ' : u?.nome || `Prof. #${pId}`;
+                const u = resolveCanonicalResponsibleUser(pId, usuarios) || usuarios.find((usr) => String(usr.id) === String(pId) || String(usr.uid) === String(pId));
+                const isUri = u?.tipo === 'admin' || u?.email === 'admin@admin.com' || (u?.nome && cleanProfessorBaseName(u.nome).toLowerCase().includes('uri cruz'));
+                const cleanName = u?.nome ? cleanProfessorBaseName(u.nome) : (String(pId) === '349' ? 'YURI CRUZ' : String(pId) === '420' ? 'GIOVANNA COUTO BARBOSA' : String(pId) === '385' ? 'PAULA MARINE' : '');
+                const displayName = isUri ? 'Prof. YURI CRUZ' : cleanName ? `${u?.tipo === 'instrutor' ? 'Instr.' : 'Prof.'} ${cleanName}` : `Docente #${pId}`;
                 const isPrincipal = String(pId) === String(responsavelPrincipalId);
                 const isInst = u?.tipo === 'instrutor';
 
@@ -714,7 +715,7 @@ export default function TurmasPane({
                                 <Shield className="w-2.5 h-2.5 text-orange-500" />
                               )}
                               <span>
-                                {isInst ? 'Instr.' : 'Prof.'} {p.nome}
+                                {isInst ? 'Instr.' : 'Prof.'} {cleanProfessorBaseName(p.nome)}
                               </span>
                               {p.isPrincipal && <span className="text-[9px] text-amber-400/80 font-black">(Principal)</span>}
                             </span>
