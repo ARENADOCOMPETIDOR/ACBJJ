@@ -120,7 +120,7 @@ import {
   isDocenteOperacional,
 } from './utils/operationalEligibility';
 import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from './utils/scheduleUtils';
-import { isStrictAdmin, isPendingRequestAssignedToProfessor, isStudentAssignedToProfessor } from './utils/authorizationUtils';
+import { isStrictAdmin, isPendingRequestAssignedToProfessor, isStudentAssignedToProfessor, canAccessModule } from './utils/authorizationUtils';
 import {
   AulaCancelada
 } from './types';
@@ -2301,6 +2301,14 @@ export default function App() {
   // Quick Action Shortcuts Panel toggle on Dashboard (starts hidden on each login)
   const [showAdminShortcuts, setShowAdminShortcuts] = useState<boolean>(false);
 
+  // Redirecionamento automático caso usuário não possua permissão de acesso à aba ativa
+  useEffect(() => {
+    if (usuarioLogado && !canAccessModule(usuarioLogado, activeAdminTab)) {
+      console.warn(`[Security] Usuário ${usuarioLogado.nome} (tipo: ${usuarioLogado.tipo}) não possui autorização para o módulo '${activeAdminTab}'. Redirecionando ao dashboard.`);
+      setActiveAdminTab('dashboard');
+    }
+  }, [usuarioLogado?.tipo, usuarioLogado?.id, activeAdminTab]);
+
   useEffect(() => {
     setShowAdminShortcuts(false);
   }, [usuarioLogado?.id]);
@@ -2875,6 +2883,17 @@ export default function App() {
 
   // Admin / Professor: Checkin management
   const handleAprovarCheckin = (alunoId: number, dataStr?: string) => {
+    if (!usuarioLogado) return;
+
+    // Para docentes e instrutores, validar escopo estrito de suas turmas
+    if (usuarioLogado.tipo !== 'admin') {
+      const targetStudent = alunosComCheckinsReais.find((a) => Number(a.id) === Number(alunoId));
+      if (targetStudent && !isStudentAssignedToProfessor(targetStudent, usuarioLogado, turmas)) {
+        console.warn(`[Security] Usuário ${usuarioLogado.nome} (tipo: ${usuarioLogado.tipo}) não possui permissão para aprovar check-in do aluno ${targetStudent.nome} (fora de suas turmas).`);
+        return;
+      }
+    }
+
     const matchIdx = checkinsPendentes.findIndex((c) => {
       if (dataStr) {
         return Number(c.alunoId) === Number(alunoId) && c.data === dataStr;
@@ -3183,6 +3202,14 @@ export default function App() {
     const targetAlunoIdStr = String(targetJust.alunoId);
     const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr || (a.usuarioId && String(a.usuarioId) === targetAlunoIdStr));
 
+    // Para professores/instrutores, validar se o aluno pertence às turmas sob sua responsabilidade
+    if (usuarioLogado && usuarioLogado.tipo !== 'admin' && studentToUpdate) {
+      if (!isStudentAssignedToProfessor(studentToUpdate, usuarioLogado, turmas)) {
+        console.warn(`[Security] Usuário ${usuarioLogado.nome} tentou aprovar justificativa do aluno ${studentToUpdate.nome} fora de suas turmas.`);
+        return false;
+      }
+    }
+
     // RESOLUÇÃO DE CONFLITOS (Seção 4):
     // Checar se já existe um registro em checkinsConfirmados para o mesmo aluno e mesma data
     const conflitosCheckin = checkinsConfirmados.filter((c) => {
@@ -3335,6 +3362,15 @@ export default function App() {
 
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
     const targetAlunoIdStr = String(targetJust.alunoId);
+    const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr || (a.usuarioId && String(a.usuarioId) === targetAlunoIdStr));
+
+    // Para professores/instrutores, validar se o aluno pertence às turmas sob sua responsabilidade
+    if (usuarioLogado && usuarioLogado.tipo !== 'admin' && studentToUpdate) {
+      if (!isStudentAssignedToProfessor(studentToUpdate, usuarioLogado, turmas)) {
+        console.warn(`[Security] Usuário ${usuarioLogado.nome} tentou rejeitar justificativa do aluno ${studentToUpdate.nome} fora de suas turmas.`);
+        return false;
+      }
+    }
 
     const updatedJust: JustificativaFalta = {
       ...targetJust,
@@ -3381,7 +3417,6 @@ export default function App() {
 
     // 3. Ao rejeitar: o dia deve contar como FALTA.
     // Garantir que NÃO conste em checkins e NÃO conste em diasIgnoradosFrequencia
-    const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr);
     if (studentToUpdate) {
       const currentCheckins = Array.isArray(studentToUpdate.checkins) ? studentToUpdate.checkins : [];
       const currentIgnorados = Array.isArray(studentToUpdate.diasIgnoradosFrequencia)
@@ -6298,6 +6333,14 @@ export default function App() {
         (a.nome && (a.nome.toUpperCase().includes('URI CRUZ') || a.nome.toUpperCase().includes('YURI CRUZ') || a.nome.toUpperCase().includes('ADMINISTRADOR'))) ||
         (a.email && (a.email.includes('admin') || a.email.includes('uricruz') || a.email.includes('yuricruz')));
       if (isUriOrAdmin) return false;
+
+      // Para Professor ou Instrutor Geral: restringir estritamente aos alunos sob sua responsabilidade
+      if (usuarioLogado.tipo !== 'admin') {
+        if (!isStudentAssignedToProfessor(a, usuarioLogado, turmas)) {
+          return false;
+        }
+      }
+
       return true;
     });
 
@@ -6338,6 +6381,29 @@ export default function App() {
 
       return true;
     });
+
+    // Guarda de autorização canônica por módulo
+    if (!canAccessModule(usuarioLogado, activeAdminTab)) {
+      return (
+        <div className="bg-[#141414] border border-red-500/30 p-8 rounded-3xl text-center space-y-4 max-w-md mx-auto my-8 shadow-2xl animate-scale-in">
+          <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl w-14 h-14 mx-auto flex items-center justify-center">
+            <ShieldAlert className="w-8 h-8" />
+          </div>
+          <h3 className="text-lg font-black text-white uppercase tracking-wider">Acesso Restrito</h3>
+          <p className="text-xs text-neutral-400 leading-relaxed">
+            Este módulo é de acesso exclusivo do perfil <strong>Administrador (ADM)</strong>.
+          </p>
+          <div className="pt-2">
+            <button
+              onClick={() => setActiveAdminTab('dashboard')}
+              className="bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-white font-bold py-2.5 px-6 rounded-xl text-xs uppercase tracking-wider transition cursor-pointer"
+            >
+              Voltar ao Dashboard
+            </button>
+          </div>
+        </div>
+      );
+    }
 
     switch (activeAdminTab) {
       case 'dashboard':
@@ -8133,13 +8199,13 @@ export default function App() {
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'centralPublicidade', label: 'Central de Publicidade Patrocinada' }] : []),
                         ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' ? [{ id: 'comunicacaoRetencao', label: 'Comunicação & Notificações' }] : []),
                         ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' ? [{ id: 'centralDocumentos', label: 'Central de Documentos do Aluno' }] : []),
-                        ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' ? [{ id: 'filaTarefas', label: 'Fila de Tarefas Operacionais' }] : []),
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'filaTarefas', label: 'Fila de Tarefas Operacionais' }] : []),
                         { id: 'calendarioCompleto', label: 'Calendário Geral da Academia' },
                         ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' ? [{ id: 'registroPresenca', label: 'Registro de Presença' }] : []),
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'placar', label: 'Placar e Cronômetro (CBJJ)' }] : []),
                         { id: 'checkin', label: 'Check-in' },
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'checkinLocations', label: 'Locais de Check-in (GPS)' }] : []),
-                        { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas' },
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'gamificacao', label: 'Gamificação, Metas & Conquistas' }] : []),
                         { id: 'provas', label: 'Provas & Avaliações' },
                         { id: 'videos', label: 'VÍDEO AULAS / AO VIVO' },
                         { id: 'certificados', label: 'Certificados e Contratos' },
@@ -8193,7 +8259,7 @@ export default function App() {
                               : 'bg-black/30 text-white/95 border border-white/20'
                           }`}
                         >
-                          {usuarioLogado.tipo === 'admin' ? '7 Ações Rápidas' : '5 Ações Rápidas'}
+                          {usuarioLogado.tipo === 'admin' ? '7 Ações Rápidas' : '4 Ações Rápidas'}
                         </span>
 
                         {showAdminShortcuts ? (
@@ -8215,17 +8281,19 @@ export default function App() {
                           <span>COMUNICAÇÃO & NOTIFICAÇÕES (CAMPANHAS & RETENÇÃO)</span>
                         </button>
 
-                        {/* GAMIFICAÇÃO, METAS & CONQUISTAS */}
-                        <button
-                          onClick={() => setActiveAdminTab('gamificacao')}
-                          className="w-full py-4 px-6 rounded-2xl border-2 border-orange-500/80 bg-gradient-to-r from-orange-950/40 via-amber-950/30 to-red-950/40 hover:from-orange-900/50 hover:to-amber-900/50 text-orange-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(249,115,22,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
-                        >
-                          <Zap className="w-5 h-5 text-orange-400 animate-pulse" />
-                          <span>GAMIFICAÇÃO, METAS & CONQUISTAS</span>
-                        </button>
+                        {/* GAMIFICAÇÃO, METAS & CONQUISTAS (Apenas ADM) */}
+                        {usuarioLogado.tipo === 'admin' && (
+                          <button
+                            onClick={() => setActiveAdminTab('gamificacao')}
+                            className="w-full py-4 px-6 rounded-2xl border-2 border-orange-500/80 bg-gradient-to-r from-orange-950/40 via-amber-950/30 to-red-950/40 hover:from-orange-900/50 hover:to-amber-900/50 text-orange-400 font-extrabold text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-3 shadow-[0_0_25px_rgba(249,115,22,0.25)] transition-all transform active:scale-[0.99] cursor-pointer"
+                          >
+                            <Zap className="w-5 h-5 text-orange-400 animate-pulse" />
+                            <span>GAMIFICAÇÃO, METAS & CONQUISTAS</span>
+                          </button>
+                        )}
 
                         {/* BLOCO 2 OPERAÇÃO SHORTCUTS */}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className={`grid gap-3 ${usuarioLogado.tipo === 'admin' ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
                           <button
                             onClick={() => setActiveAdminTab('centralDocumentos')}
                             className="w-full py-3.5 px-4 rounded-2xl border border-blue-500/50 bg-[#0d1624] hover:bg-[#121f33] text-blue-400 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(59,130,246,0.15)] transition-all transform active:scale-[0.99] cursor-pointer"
@@ -8234,13 +8302,15 @@ export default function App() {
                             <span>Central de Documentos</span>
                           </button>
 
-                          <button
-                            onClick={() => setActiveAdminTab('filaTarefas')}
-                            className="w-full py-3.5 px-4 rounded-2xl border border-indigo-500/50 bg-[#121124] hover:bg-[#1a1836] text-indigo-400 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(99,102,241,0.15)] transition-all transform active:scale-[0.99] cursor-pointer"
-                          >
-                            <CheckSquare className="w-4 h-4 text-indigo-400" />
-                            <span>Fila de Tarefas</span>
-                          </button>
+                          {usuarioLogado.tipo === 'admin' && (
+                            <button
+                              onClick={() => setActiveAdminTab('filaTarefas')}
+                              className="w-full py-3.5 px-4 rounded-2xl border border-indigo-500/50 bg-[#121124] hover:bg-[#1a1836] text-indigo-400 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(99,102,241,0.15)] transition-all transform active:scale-[0.99] cursor-pointer"
+                            >
+                              <CheckSquare className="w-4 h-4 text-indigo-400" />
+                              <span>Fila de Tarefas</span>
+                            </button>
+                          )}
 
                           <button
                             onClick={() => setActiveAdminTab('calendarioCompleto')}
@@ -8367,7 +8437,7 @@ export default function App() {
 
                       {[
                         { id: 'dashboard', label: 'Dashboard', icon: Grid },
-                        { id: 'gamificacao', label: 'Gamificação, Metas & Conquistas', icon: Zap },
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'gamificacao', label: 'Gamificação, Metas & Conquistas', icon: Zap }] : []),
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'placar', label: 'Placar e Cronômetro (CBJJ)', icon: Timer }] : []),
                         { id: 'checkin', label: 'Check-in', icon: Clock },
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'checkinLocations', label: 'Locais de Check-in (GPS)', icon: MapPin }] : []),
@@ -8385,9 +8455,9 @@ export default function App() {
                           ? [
                               { id: 'comunicacaoRetencao', label: 'Comunicação & Notificações', icon: Bell },
                               { id: 'centralDocumentos', label: 'Documentos do Aluno', icon: FolderOpen },
-                              { id: 'filaTarefas', label: 'Fila de Tarefas', icon: CheckSquare },
                             ]
                           : []),
+                        ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'filaTarefas', label: 'Fila de Tarefas', icon: CheckSquare }] : []),
                         { id: 'calendarioCompleto', label: 'Calendário Geral', icon: Calendar },
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'evolucaoEmpresarial', label: 'Governança & Evolução', icon: ShieldCheck }] : []),
                         ...(isConfrontoAdmin ? [{ id: 'confrontoAdmin', label: 'Admin CAMPEONATOS / INSCRIÇÕES', icon: Trophy }] : []),

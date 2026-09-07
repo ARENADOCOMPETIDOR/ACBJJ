@@ -182,11 +182,11 @@ export const requireAdmin = async (
       }
 
       const isPermitted = isStrictAdmin(req.user) ||
-        ['admin', 'professor', 'instrutor', 'organizador'].includes(req.user.tipo || '') ||
+        req.user.tipo === 'admin' ||
         Boolean((req.user as any).admin);
 
       if (!isPermitted) {
-        return res.status(403).json({ error: 'Forbidden: Permissão insuficiente', code: 'FORBIDDEN' });
+        return res.status(403).json({ error: 'Forbidden: Acesso restrito a Administradores (ADM)', code: 'FORBIDDEN' });
       }
 
       next();
@@ -194,11 +194,11 @@ export const requireAdmin = async (
   }
 
   const isPermitted = isStrictAdmin(req.user) ||
-    ['admin', 'professor', 'instrutor', 'organizador'].includes(req.user.tipo || '') ||
+    req.user.tipo === 'admin' ||
     Boolean((req.user as any).admin);
 
   if (!isPermitted) {
-    return res.status(403).json({ error: 'Forbidden: Permissão insuficiente', code: 'FORBIDDEN' });
+    return res.status(403).json({ error: 'Forbidden: Acesso restrito a Administradores (ADM)', code: 'FORBIDDEN' });
   }
 
   next();

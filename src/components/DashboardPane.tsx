@@ -170,7 +170,16 @@ export default function DashboardPane({
 }: DashboardPaneProps) {
   const [currentSlide, setCurrentSlide] = useState(0);
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
-  const [dashboardMode, setDashboardMode] = useState<'inteligencia' | 'operacional'>('inteligencia');
+  const isAdmin = user?.tipo === 'admin';
+  const [dashboardMode, setDashboardMode] = useState<'inteligencia' | 'operacional'>(() => {
+    return user?.tipo === 'admin' ? 'inteligencia' : 'operacional';
+  });
+
+  useEffect(() => {
+    if (!isAdmin && dashboardMode !== 'operacional') {
+      setDashboardMode('operacional');
+    }
+  }, [isAdmin, dashboardMode]);
 
   // Management Intelligence Filter State
   const [analyticsFilters, setAnalyticsFilters] = useState<DashboardFilterState>({
@@ -535,25 +544,29 @@ export default function DashboardPane({
     return u.tipo === 'aluno' || u.tipo === 'professor' || u.tipo === 'instrutor';
   };
 
-  // 1. Total de Cadastrados: Alunos, professores e instrutores APROVADOS. Exclui pendentes e contas administrativas (REGRA 1).
-  const totalCadastrados = usuarios.filter((u) => isOperationalUser(u) && u.aprovado !== false).length;
+  // 1. Total de Cadastrados: Alunos, professores e instrutores APROVADOS (Admin) ou alunos das turmas sob responsabilidade (Professor/Instrutor).
+  const totalCadastrados = isAdmin
+    ? usuarios.filter((u) => isOperationalUser(u) && u.aprovado !== false).length
+    : operationalAlunos.length;
 
-  // 2. Cadastros Ativos: Alunos, professores e instrutores APROVADOS e ativos. Exclui pendentes e contas administrativas (REGRA 1 & REGRA 9).
-  const cadastrosAtivos = usuarios.filter((u) => {
-    if (!isOperationalUser(u)) return false;
-    if (u.aprovado === false) return false;
+  // 2. Cadastros Ativos: Alunos, professores e instrutores APROVADOS e ativos (Admin) ou alunos ativos das turmas sob responsabilidade (Professor/Instrutor).
+  const cadastrosAtivos = isAdmin
+    ? usuarios.filter((u) => {
+        if (!isOperationalUser(u)) return false;
+        if (u.aprovado === false) return false;
 
-    // Se houver vinculo com cadastro de aluno em 'alunos', verificar se não está inativo
-    const matchingAluno = alunos.find(
-      (a) => a.usuarioId != null && Number(a.usuarioId) === Number(u.id)
-    );
+        // Se houver vinculo com cadastro de aluno em 'alunos', verificar se não está inativo
+        const matchingAluno = alunos.find(
+          (a) => a.usuarioId != null && Number(a.usuarioId) === Number(u.id)
+        );
 
-    if (matchingAluno && matchingAluno.ativo === false) {
-      return false;
-    }
+        if (matchingAluno && matchingAluno.ativo === false) {
+          return false;
+        }
 
-    return true;
-  }).length;
+        return true;
+      }).length
+    : operationalAlunos.filter((a) => a.ativo !== false).length;
   const hojeStr = getSaoPauloDateInfo().dateStr;
   const presencasHoje = checkinsConfirmados.filter((c) => c.data === hojeStr && operationalAlunos.some((a) => a.id === c.alunoId)).length;
   const pendentesCount = checkinsPendentes.filter((req) => operationalAlunos.some((a) => a.id === req.alunoId)).length;
@@ -587,44 +600,53 @@ export default function DashboardPane({
             </span>
             <div>
               <h2 className="text-lg font-black text-white uppercase tracking-wider flex items-center gap-2">
-                <span>Painel de Gestão & Inteligência ACBJJ</span>
+                <span>{isAdmin ? 'Painel de Gestão & Inteligência ACBJJ' : `Painel Operacional do Docente - ${user.nome}`}</span>
               </h2>
               <p className="text-xs text-neutral-400 mt-0.5">
-                Métricas auditáveis em tempo real para tomada de decisão estratégica e operacional
+                {isAdmin
+                  ? 'Métricas auditáveis em tempo real para tomada de decisão estratégica e operacional'
+                  : 'Acompanhamento operacional em tempo real das turmas sob sua responsabilidade'}
               </p>
             </div>
           </div>
         </div>
 
-        {/* Switcher de Visão: Inteligência Executiva vs Operação Diária */}
-        <div className="flex bg-[#0c0c0c] p-1 rounded-2xl border border-neutral-800 self-stretch md:self-auto shrink-0">
-          <button
-            onClick={() => setDashboardMode('inteligencia')}
-            className={`flex-1 md:flex-initial flex items-center justify-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              dashboardMode === 'inteligencia'
-                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md font-extrabold'
-                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Inteligência & Analytics</span>
-          </button>
-          <button
-            onClick={() => setDashboardMode('operacional')}
-            className={`flex-1 md:flex-initial flex items-center justify-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              dashboardMode === 'operacional'
-                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md font-extrabold'
-                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            <span>Operação Diária</span>
-          </button>
-        </div>
+        {/* Switcher de Visão: Inteligência Executiva vs Operação Diária (Apenas Admin) */}
+        {isAdmin ? (
+          <div className="flex bg-[#0c0c0c] p-1 rounded-2xl border border-neutral-800 self-stretch md:self-auto shrink-0">
+            <button
+              onClick={() => setDashboardMode('inteligencia')}
+              className={`flex-1 md:flex-initial flex items-center justify-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                dashboardMode === 'inteligencia'
+                  ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md font-extrabold'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Inteligência & Analytics</span>
+            </button>
+            <button
+              onClick={() => setDashboardMode('operacional')}
+              className={`flex-1 md:flex-initial flex items-center justify-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                dashboardMode === 'operacional'
+                  ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md font-extrabold'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Operação Diária</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 bg-[#0c0c0c] px-3.5 py-1.5 rounded-xl border border-neutral-800 shrink-0 self-start md:self-auto">
+            <Clock className="w-3.5 h-3.5 text-orange-500" />
+            <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">Modo Operação Diária</span>
+          </div>
+        )}
       </div>
 
-      {/* RENDERIZAÇÃO CONFORME MODO */}
-      {dashboardMode === 'inteligencia' ? (
+      {/* RENDERIZAÇÃO CONFORME MODO (Apenas Admin tem acesso à inteligência executiva) */}
+      {isAdmin && dashboardMode === 'inteligencia' ? (
         <ManagementIntelligenceView
           analytics={executiveAnalytics}
           filters={analyticsFilters}
@@ -649,14 +671,18 @@ export default function DashboardPane({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* CARD 1: TOTAL DE CADASTRADOS */}
         <div
-          title="Quantidade total de alunos, professores e instrutores cadastrados no sistema, incluindo cadastros pendentes e aprovados. Contas administrativas não são contabilizadas."
+          title={isAdmin
+            ? "Quantidade total de alunos, professores e instrutores cadastrados no sistema, incluindo cadastros pendentes e aprovados. Contas administrativas não são contabilizadas."
+            : "Quantidade total de alunos matriculados nas turmas sob sua responsabilidade docente."}
           className="bg-[#141414] p-4 sm:p-5 rounded-2xl border border-neutral-800 shadow-lg relative overflow-hidden group cursor-help transition-all duration-300 hover:border-orange-500/50"
         >
           <div className="absolute top-2 right-2 sm:top-0 sm:right-0 p-2 sm:p-4 text-orange-500/30 sm:text-orange-500/80 group-hover:scale-110 transition-transform pointer-events-none">
             <Users className="w-10 h-10 sm:w-16 sm:h-16" />
           </div>
           <div className="flex items-center gap-1.5 relative z-10">
-            <p className="text-neutral-400 text-[10px] sm:text-xs font-bold uppercase tracking-wider">Total de Cadastrados</p>
+            <p className="text-neutral-400 text-[10px] sm:text-xs font-bold uppercase tracking-wider">
+              {isAdmin ? 'Total de Cadastrados' : 'Alunos da(s) Turma(s)'}
+            </p>
             <Info className="w-3.5 h-3.5 text-neutral-500 hover:text-orange-400 transition" />
           </div>
           <p className="text-2xl sm:text-3xl font-extrabold text-orange-500 mt-1.5 sm:mt-2 relative z-10">{totalCadastrados}</p>
@@ -665,14 +691,18 @@ export default function DashboardPane({
 
         {/* CARD 2: CADASTROS ATIVOS */}
         <div
-          title="Quantidade de alunos, professores e instrutores aprovados e ativos no sistema. Contas administrativas e cadastros pendentes não são contabilizados."
+          title={isAdmin
+            ? "Quantidade de alunos, professores e instrutores aprovados e ativos no sistema. Contas administrativas e cadastros pendentes não são contabilizados."
+            : "Quantidade de alunos ativos matriculados nas turmas sob sua responsabilidade docente."}
           className="bg-[#141414] p-4 sm:p-5 rounded-2xl border border-neutral-800 shadow-lg relative overflow-hidden group cursor-help transition-all duration-300 hover:border-emerald-500/50"
         >
           <div className="absolute top-2 right-2 sm:top-0 sm:right-0 p-2 sm:p-4 text-emerald-500/30 sm:text-emerald-500/80 group-hover:scale-110 transition-transform pointer-events-none">
             <UserCheck className="w-10 h-10 sm:w-16 sm:h-16" />
           </div>
           <div className="flex items-center gap-1.5 relative z-10">
-            <p className="text-neutral-400 text-[10px] sm:text-xs font-bold uppercase tracking-wider">Cadastros Ativos</p>
+            <p className="text-neutral-400 text-[10px] sm:text-xs font-bold uppercase tracking-wider">
+              {isAdmin ? 'Cadastros Ativos' : 'Alunos Ativos'}
+            </p>
             <Info className="w-3.5 h-3.5 text-neutral-500 hover:text-emerald-400 transition" />
           </div>
           <p className="text-2xl sm:text-3xl font-extrabold text-emerald-500 mt-1.5 sm:mt-2 relative z-10">{cadastrosAtivos}</p>

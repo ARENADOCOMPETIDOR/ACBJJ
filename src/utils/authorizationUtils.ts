@@ -899,3 +899,71 @@ export function getAuthorizedProfessorClasses<T = any>(
     return false;
   });
 }
+
+/**
+ * Lists the modules that require strict administrator privileges (users.tipo === 'admin').
+ * Professors and Instructors are blocked from accessing these modules in all layers.
+ */
+export const ADMIN_ONLY_MODULES = [
+  'centralAtendimento',
+  'centralPublicidade',
+  'carteirinhaAdmin',
+  'placar',
+  'checkinLocations',
+  'locaisCheckin',
+  'geolocalizacao',
+  'evolucaoEmpresarial',
+  'filaTarefas',
+  'tarefas',
+  'gamificacao',
+  'rankingPresenca',
+] as const;
+
+/**
+ * Checks if a user has authorization to access a given module/tab.
+ * Authority is based canonical on users.tipo === 'admin'.
+ */
+export function canAccessModule(user?: Partial<User> | null, moduleTab?: string): boolean {
+  if (!user || !moduleTab) return false;
+
+  const isAdmin = user.tipo === 'admin' || isStrictAdmin(user);
+
+  // Administrative-only modules
+  if (ADMIN_ONLY_MODULES.includes(moduleTab as any)) {
+    return isAdmin;
+  }
+
+  // Modules available to Admin, Professor and Instructor
+  const operationalModules = [
+    'dashboard',
+    'alunos',
+    'checkin',
+    'provas',
+    'avaliacoes',
+    'videos',
+    'certificados',
+    'minhaCarteirinha',
+    'agenda',
+    'professores',
+    'comunicacaoRetencao',
+    'noticias',
+    'centralDocumentos',
+    'documentos',
+    'calendarioCompleto',
+    'calendario',
+    'registroPresenca',
+    'aniversariantes',
+  ];
+
+  if (operationalModules.includes(moduleTab)) {
+    return isAdmin || user.tipo === 'professor' || user.tipo === 'instrutor';
+  }
+
+  // Campeonato module
+  if (moduleTab === 'confrontoAdmin') {
+    return isAdmin || (user as any).isConfrontoAdmin === true;
+  }
+
+  // Default allow if admin, block otherwise
+  return isAdmin;
+}
