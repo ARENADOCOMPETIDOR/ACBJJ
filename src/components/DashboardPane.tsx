@@ -234,44 +234,66 @@ export default function DashboardPane({
     return alunos.filter((aluno) => isAlunoOperacional(aluno, usuarios));
   }, [alunos, usuarios]);
 
-  const [selectedStudentId, setSelectedStudentId] = useState<number>(operationalAlunos[0]?.id || alunos[0]?.id || 0);
+  const [selectedStudentId, setSelectedStudentId] = useState<number | string>(operationalAlunos[0]?.id || alunos[0]?.id || 0);
 
-  // Sync selectedStudentId when operationalAlunos changes
+  // Sync selectedStudentId when operationalAlunos or alunos list changes (preserving current selection if still valid)
   useEffect(() => {
-    if (operationalAlunos.length > 0) {
-      if (!operationalAlunos.some((a) => a.id === selectedStudentId)) {
-        setSelectedStudentId(operationalAlunos[0].id);
-      }
-    } else if (alunos.length > 0) {
-      if (!alunos.some((a) => a.id === selectedStudentId)) {
-        setSelectedStudentId(alunos[0].id);
+    const list = operationalAlunos.length > 0 ? operationalAlunos : alunos;
+    if (list.length > 0) {
+      const stillExists = list.some(
+        (a) => String(a.id) === String(selectedStudentId) || Number(a.id) === Number(selectedStudentId)
+      );
+      if (!stillExists) {
+        setSelectedStudentId(list[0].id);
       }
     } else {
       setSelectedStudentId(0);
     }
-  }, [operationalAlunos, alunos, selectedStudentId]);
+  }, [operationalAlunos, alunos]);
 
   const selectedStudent = useMemo(() => {
-    return operationalAlunos.find((a) => a.id === selectedStudentId) || alunos.find((a) => a.id === selectedStudentId) || null;
+    const list = operationalAlunos.length > 0 ? operationalAlunos : alunos;
+    return (
+      list.find((a) => String(a.id) === String(selectedStudentId) || Number(a.id) === Number(selectedStudentId)) ||
+      alunos.find((a) => String(a.id) === String(selectedStudentId) || Number(a.id) === Number(selectedStudentId)) ||
+      list[0] ||
+      null
+    );
   }, [operationalAlunos, alunos, selectedStudentId]);
 
   const selectedStudentConfirmedDates = useMemo(() => {
     const dates = new Set<string>();
     if (!selectedStudent) return dates;
+
+    // 1. Check-ins salvos diretamente no registro do aluno
     if (Array.isArray(selectedStudent.checkins)) {
       selectedStudent.checkins.forEach((d) => {
         if (d) dates.add(d);
       });
     }
+
+    // 2. Check-ins confirmados globais cruzando id, usuarioId e userId
+    const sIdStr = String(selectedStudent.id);
+    const sIdNum = Number(selectedStudent.id);
+    const sUsuarioIdStr = selectedStudent.usuarioId ? String(selectedStudent.usuarioId) : null;
+    const sUsuarioIdNum = selectedStudent.usuarioId ? Number(selectedStudent.usuarioId) : null;
+    const sUserIdStr = selectedStudent.userId ? String(selectedStudent.userId) : null;
+
     checkinsConfirmados.forEach((c) => {
+      const isMatch =
+        (c.alunoId !== undefined && (String(c.alunoId) === sIdStr || Number(c.alunoId) === sIdNum)) ||
+        (sUsuarioIdStr && (String(c.alunoId) === sUsuarioIdStr || Number(c.alunoId) === sUsuarioIdNum)) ||
+        (sUserIdStr && (String(c.alunoId) === sUserIdStr || String(c.userId) === sUserIdStr));
+
       if (
-        (String(c.alunoId) === String(selectedStudent.id) || Number(c.alunoId) === Number(selectedStudent.id)) &&
+        isMatch &&
         (c.status === 'confirmado' || c.status === 'confirmada' || !c.status) &&
         c.data
       ) {
         dates.add(c.data);
       }
     });
+
     return dates;
   }, [selectedStudent, checkinsConfirmados]);
 
@@ -1259,11 +1281,12 @@ export default function DashboardPane({
             <Calendar className="w-5 h-5" />
             <h3 className="text-base font-bold text-white">Presença Mensal</h3>
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 items-center flex-wrap">
             <select
+              id="select-presenca-mensal-mes"
               value={selectedMonth}
-              onChange={(e) => setSelectedMonth(parseInt(e.target.value))}
-              className="bg-[#1a1a1a] text-xs text-white border border-neutral-800 rounded-lg py-1 px-2 focus:border-orange-500 outline-none cursor-pointer"
+              onChange={(e) => setSelectedMonth(parseInt(e.target.value, 10))}
+              className="bg-[#1a1a1a] text-xs text-white border border-neutral-800 rounded-lg py-1 px-2.5 focus:border-orange-500 outline-none cursor-pointer font-medium"
             >
               {meses.map((m, i) => (
                 <option key={i} value={i}>
@@ -1272,24 +1295,40 @@ export default function DashboardPane({
               ))}
             </select>
             <select
-              value={selectedStudentId}
-              onChange={(e) => setSelectedStudentId(parseInt(e.target.value))}
-              className="bg-[#1a1a1a] text-xs text-white border border-neutral-800 rounded-lg py-1 px-2 focus:border-orange-500 outline-none max-w-[150px] cursor-pointer"
+              id="select-presenca-mensal-aluno"
+              value={selectedStudent ? String(selectedStudent.id) : ''}
+              onChange={(e) => {
+                const chosenVal = e.target.value;
+                const found =
+                  operationalAlunos.find((a) => String(a.id) === chosenVal || Number(a.id) === Number(chosenVal)) ||
+                  alunos.find((a) => String(a.id) === chosenVal || Number(a.id) === Number(chosenVal));
+                if (found) {
+                  setSelectedStudentId(found.id);
+                }
+              }}
+              className="bg-[#1a1a1a] text-xs text-white border border-neutral-800 rounded-lg py-1 px-2.5 focus:border-orange-500 outline-none w-auto min-w-[140px] max-w-[200px] sm:max-w-xs cursor-pointer font-medium transition-colors"
             >
               {operationalAlunos.length > 0 ? (
                 operationalAlunos.map((a) => (
-                  <option key={a.id} value={a.id}>
+                  <option key={a.id} value={String(a.id)}>
+                    {a.nome}
+                  </option>
+                ))
+              ) : alunos.length > 0 ? (
+                alunos.map((a) => (
+                  <option key={a.id} value={String(a.id)}>
                     {a.nome}
                   </option>
                 ))
               ) : (
-                <option value={0}>Nenhum aluno ativo</option>
+                <option value="">Nenhum aluno ativo</option>
               )}
             </select>
           </div>
         </div>
 
         <FrequencyCalendar
+          key={`freq-cal-${selectedStudent?.id || 'none'}-${selectedMonth}`}
           student={selectedStudent}
           confirmedDates={selectedStudentConfirmedDates}
           justificativasFaltas={justificativasFaltas}

@@ -76,9 +76,17 @@ export const FrequencyCalendar: React.FC<FrequencyCalendarProps> = ({
     // 2. Justifications
     if (student && justificativasFaltas.length > 0) {
       const studentIdStr = String(student.id);
-      const just = justificativasFaltas.find(
-        (j) => (String(j.alunoId) === studentIdStr || Number(j.alunoId) === Number(student.id)) && j.data === dataStr
-      );
+      const studentIdNum = Number(student.id);
+      const studentUsuarioIdStr = student.usuarioId ? String(student.usuarioId) : null;
+      const studentUsuarioIdNum = student.usuarioId ? Number(student.usuarioId) : null;
+
+      const just = justificativasFaltas.find((j) => {
+        const match =
+          String(j.alunoId) === studentIdStr ||
+          Number(j.alunoId) === studentIdNum ||
+          (studentUsuarioIdStr && (String(j.alunoId) === studentUsuarioIdStr || Number(j.alunoId) === studentUsuarioIdNum));
+        return match && j.data === dataStr;
+      });
       if (just) {
         if (just.status === 'aprovada') return 'justificada';
         if (just.status === 'pendente') return 'pendente';
@@ -155,10 +163,13 @@ export const FrequencyCalendar: React.FC<FrequencyCalendarProps> = ({
 
   const justificadasNoMes = student
     ? justificativasFaltas.filter(
-        (j) =>
-          (String(j.alunoId) === String(student.id) || Number(j.alunoId) === Number(student.id)) &&
-          j.data.startsWith(selMonthPrefix) &&
-          j.status === 'aprovada'
+        (j) => {
+          const match =
+            String(j.alunoId) === String(student.id) ||
+            Number(j.alunoId) === Number(student.id) ||
+            (student.usuarioId && (String(j.alunoId) === String(student.usuarioId) || Number(j.alunoId) === Number(student.usuarioId)));
+          return match && j.data.startsWith(selMonthPrefix) && j.status === 'aprovada';
+        }
       ).length
     : 0;
 

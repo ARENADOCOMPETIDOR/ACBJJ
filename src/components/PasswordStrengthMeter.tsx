@@ -77,13 +77,13 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
 
   return (
     <div
-      className={`rounded-2xl border bg-[#121212] p-3 sm:p-3.5 transition-all duration-300 ${
+      className={`w-full max-w-full box-border overflow-hidden rounded-2xl border bg-[#121212] p-3 sm:p-3.5 transition-all duration-300 ${
         isEmpty ? 'border-neutral-850 opacity-75' : `${tierColor.border} shadow-lg ${tierColor.glow}`
       } ${className}`}
     >
-      <div className="flex items-center gap-3.5">
+      <div className="flex items-center gap-3 sm:gap-3.5 w-full min-w-0">
         {/* ANIMATED LOCK VAULT ICON CHAMBER */}
-        <div className="w-16 h-16 sm:w-18 sm:h-18 rounded-xl bg-[#181818] border border-neutral-800 flex items-center justify-center relative overflow-hidden shrink-0 shadow-inner">
+        <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-18 md:h-18 rounded-xl bg-[#181818] border border-neutral-800 flex items-center justify-center relative overflow-hidden shrink-0 shadow-inner">
           <AnimatePresence mode="wait">
             {strength.tier === 0 && (
               <motion.div
@@ -329,12 +329,12 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
           </div>
 
           {/* LABELS & METRICS */}
-          <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2">
-              <h5 className={`text-[11px] sm:text-xs font-black uppercase tracking-wider truncate ${isEmpty ? 'text-neutral-400' : tierColor.text}`}>
+          <div className="min-w-0 w-full">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+              <h5 className={`text-[11px] sm:text-xs font-black uppercase tracking-wider truncate min-w-0 ${isEmpty ? 'text-neutral-400' : tierColor.text}`}>
                 {isEmpty ? 'Nenhuma proteção' : strength.iconTitle}
               </h5>
-              <div className="flex items-center gap-1.5 relative flex-wrap sm:flex-nowrap" ref={infoRef}>
+              <div className="flex items-center gap-1.5 relative flex-wrap min-w-0" ref={infoRef}>
                 <span className="text-[9px] sm:text-[10px] font-mono text-neutral-400 shrink-0">
                   {strength.bits} bits de entropia
                 </span>
@@ -342,16 +342,16 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
                   type="button"
                   onClick={() => setShowEntropyInfo(!showEntropyInfo)}
                   onMouseEnter={() => setShowEntropyInfo(true)}
-                  className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] text-orange-400 hover:text-orange-300 font-medium px-1.5 py-0.5 rounded-md bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 transition cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] text-orange-400 hover:text-orange-300 font-semibold px-1.5 py-0.5 rounded-md bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 transition cursor-pointer shrink-0"
                   title="Clique ou passe o mouse para saber o que é Entropia"
                 >
                   <Info className="w-3 h-3 shrink-0 text-orange-400" />
-                  <span className="truncate">O que é Entropia?</span>
+                  <span className="whitespace-nowrap">O que é Entropia?</span>
                 </button>
               </div>
             </div>
 
-            <p className="text-[11px] text-neutral-400 mt-0.5 leading-snug">
+            <p className="text-[11px] text-neutral-400 mt-0.5 leading-snug break-words">
               {isEmpty ? 'A porta está totalmente aberta.' : strength.crackTimeLabel}
             </p>
           </div>
@@ -366,62 +366,63 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
             animate={{ opacity: 1, height: 'auto', marginTop: 10 }}
             exit={{ opacity: 0, height: 0, marginTop: 0 }}
             transition={{ duration: 0.25 }}
-            className="overflow-hidden"
+            className="w-full max-w-full overflow-hidden"
           >
-            <div className="rounded-xl bg-[#181818] border border-orange-500/30 p-3 text-left space-y-2 shadow-xl">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-orange-400">
+            <div className="w-full max-w-full box-border rounded-xl bg-[#181818] border border-orange-500/30 p-2.5 sm:p-3 text-left space-y-2 shadow-xl min-w-0 overflow-hidden">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-orange-400 min-w-0">
                   <Info className="w-3.5 h-3.5 shrink-0" />
-                  <span>O que é Entropia de Senha?</span>
+                  <span className="truncate">O que é Entropia de Senha?</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowEntropyInfo(false)}
-                  className="text-neutral-500 hover:text-neutral-300 p-0.5 rounded-md hover:bg-neutral-800 transition"
+                  className="text-neutral-500 hover:text-neutral-300 p-0.5 rounded-md hover:bg-neutral-800 transition shrink-0"
+                  aria-label="Fechar explicação"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <p className="text-[11px] text-neutral-300 leading-relaxed">
+              <p className="text-[11px] text-neutral-300 leading-relaxed break-words">
                 <strong className="text-white">Entropia</strong> é a medida matemática (em bits) da aleatoriedade, imprevisibilidade e força de uma senha. Quanto maior o número de bits, mais combinações um invasor precisa testar:
               </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px]">
-                <div className="flex items-start gap-1.5 bg-neutral-900/90 p-1.5 rounded-lg border border-neutral-800">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px] w-full min-w-0">
+                <div className="flex items-start gap-1.5 bg-neutral-900/90 p-1.5 rounded-lg border border-neutral-800 min-w-0 overflow-hidden">
                   <span className="w-2 h-2 rounded-full bg-red-500 mt-1 shrink-0" />
-                  <div>
-                    <span className="font-bold text-red-400">&lt; 30 bits (Fraca):</span>
-                    <span className="text-neutral-400 block">Quebrada em milissegundos.</span>
+                  <div className="min-w-0">
+                    <span className="font-bold text-red-400 block truncate">&lt; 30 bits (Fraca):</span>
+                    <span className="text-neutral-400 block break-words">Quebrada em milissegundos.</span>
                   </div>
                 </div>
 
-                <div className="flex items-start gap-1.5 bg-neutral-900/90 p-1.5 rounded-lg border border-neutral-800">
+                <div className="flex items-start gap-1.5 bg-neutral-900/90 p-1.5 rounded-lg border border-neutral-800 min-w-0 overflow-hidden">
                   <span className="w-2 h-2 rounded-full bg-orange-500 mt-1 shrink-0" />
-                  <div>
-                    <span className="font-bold text-orange-400">30–49 bits (Razoável):</span>
-                    <span className="text-neutral-400 block">Quebrada em segundos.</span>
+                  <div className="min-w-0">
+                    <span className="font-bold text-orange-400 block truncate">30–49 bits (Razoável):</span>
+                    <span className="text-neutral-400 block break-words">Quebrada em segundos.</span>
                   </div>
                 </div>
 
-                <div className="flex items-start gap-1.5 bg-neutral-900/90 p-1.5 rounded-lg border border-neutral-800">
+                <div className="flex items-start gap-1.5 bg-neutral-900/90 p-1.5 rounded-lg border border-neutral-800 min-w-0 overflow-hidden">
                   <span className="w-2 h-2 rounded-full bg-yellow-400 mt-1 shrink-0" />
-                  <div>
-                    <span className="font-bold text-yellow-400">50–69 bits (Boa):</span>
-                    <span className="text-neutral-400 block">Leva dias a semanas.</span>
+                  <div className="min-w-0">
+                    <span className="font-bold text-yellow-400 block truncate">50–69 bits (Boa):</span>
+                    <span className="text-neutral-400 block break-words">Leva dias a semanas.</span>
                   </div>
                 </div>
 
-                <div className="flex items-start gap-1.5 bg-neutral-900/90 p-1.5 rounded-lg border border-neutral-800">
+                <div className="flex items-start gap-1.5 bg-neutral-900/90 p-1.5 rounded-lg border border-neutral-800 min-w-0 overflow-hidden">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 mt-1 shrink-0" />
-                  <div>
-                    <span className="font-bold text-emerald-400">≥ 70 bits (Cofre):</span>
-                    <span className="text-neutral-400 block">Levaria milhares de anos.</span>
+                  <div className="min-w-0">
+                    <span className="font-bold text-emerald-400 block truncate">≥ 70 bits (Cofre):</span>
+                    <span className="text-neutral-400 block break-words">Levaria milhares de anos.</span>
                   </div>
                 </div>
               </div>
 
-              <p className="text-[10px] text-neutral-400 bg-orange-500/5 border border-orange-500/15 rounded-lg p-2 leading-relaxed">
+              <p className="text-[10px] text-neutral-400 bg-orange-500/5 border border-orange-500/15 rounded-lg p-2 leading-relaxed break-words">
                 💡 <strong className="text-orange-300">Dica:</strong> Misture letras maiúsculas, minúsculas, números e símbolos sem repetir padrões para atingir a proteção máxima.
               </p>
             </div>
