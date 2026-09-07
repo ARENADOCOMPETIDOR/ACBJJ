@@ -7,6 +7,7 @@ import {
   getOrCreateUserCredential,
   isCarteirinhaProfessorOrInstrutor,
   resolveCarteirinhaRelationship,
+  formatPraticanteDesde,
 } from './carteirinhaUtils';
 import { formatProfessorDisplayName } from './professorUtils';
 
@@ -89,6 +90,8 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
   const status = userCardData?.status || credential.status || 'ativo';
   const viasEmitidas = userCardData?.viasEmitidas || credential.viasEmitidas || 1;
   const validadeStr = userCardData?.validade || credential.validade || 'DEZ/2026';
+  const rawDataInicioTreino = student?.dataInicioTreino || user?.dataInicioTreino || '';
+  const praticanteDesdeStr = formatPraticanteDesde(rawDataInicioTreino);
 
   const rawCpf = student?.cpf || user.cpf || '';
   const isCpfProvisorio = Boolean(
@@ -136,21 +139,46 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
     console.error('Erro ao gerar QR Code para impressão:', e);
   }
 
-  let barcodeDataUrl = '';
+  let barcodeHtml = '';
   try {
-    const canvas = document.createElement('canvas');
-    JsBarcode(canvas, credential.credentialId, {
-      format: 'CODE128',
-      width: 4,
-      height: 90,
-      displayValue: false,
-      margin: 8,
-      background: '#ffffff',
-      lineColor: '#000000',
-    });
-    barcodeDataUrl = canvas.toDataURL('image/png', 1.0);
+    if (typeof document !== 'undefined' && typeof XMLSerializer !== 'undefined') {
+      const svgNode = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      JsBarcode(svgNode, credential.credentialId, {
+        format: 'CODE128',
+        width: 2.2,
+        height: 48,
+        displayValue: false,
+        margin: 4,
+        background: '#ffffff',
+        lineColor: '#000000',
+      });
+      svgNode.setAttribute('style', 'width: 100%; height: 46px; max-width: 330px; display: block; margin: 0 auto; shape-rendering: crispEdges;');
+      const serializer = new XMLSerializer();
+      barcodeHtml = serializer.serializeToString(svgNode);
+    }
   } catch (e) {
-    console.error('Erro ao gerar código de barras para impressão:', e);
+    console.warn('Fallback para canvas no código de barras de impressão:', e);
+  }
+
+  if (!barcodeHtml) {
+    try {
+      if (typeof document !== 'undefined') {
+        const canvas = document.createElement('canvas');
+        JsBarcode(canvas, credential.credentialId, {
+          format: 'CODE128',
+          width: 3,
+          height: 70,
+          displayValue: false,
+          margin: 4,
+          background: '#ffffff',
+          lineColor: '#000000',
+        });
+        const dataUrl = canvas.toDataURL('image/png', 1.0);
+        barcodeHtml = `<img src="${dataUrl}" style="height: 46px; width: 100%; max-width: 330px; object-fit: contain; display: block; margin: 0 auto; image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges;" alt="Código de Barras" />`;
+      }
+    } catch (e) {
+      console.error('Erro ao gerar código de barras para impressão:', e);
+    }
   }
 
   let cssBeltBg = 'background-color: #ffffff; color: #000000; border: 1px solid #cccccc;';
@@ -232,6 +260,10 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
     <polygon points="360,36 684,252 360,468 36,252" fill="#FFCC00"/>
     <circle cx="360" cy="252" r="126" fill="#002776"/>
     <path d="M 238,270 A 136,136 0 0,1 482,234" stroke="#FFFFFF" stroke-width="16" fill="none"/>
+  </svg>`;
+
+  const locationPinSvgString = `<svg style="width: 10px; height: 10px; flex-shrink: 0; display: inline-block; vertical-align: -1px; margin-right: 3px;" viewBox="0 0 24 24" fill="#ef4444">
+    <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
   </svg>`;
 
   return `
@@ -755,7 +787,10 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                   config.exibirLocalizacao
                     ? `
                   <div class="location-text">
-                    <span>${config.localizacaoTexto || 'São Luís – Maranhão / Brasil'}</span>
+                    <span style="display: inline-flex; align-items: center;">
+                      ${locationPinSvgString}
+                      ${config.localizacaoTexto || 'São Luís – Maranhão / Brasil'}
+                    </span>
                     ${config.exibirBandeiraBrasil ? flagSvgString : ''}
                   </div>
                 `
@@ -817,21 +852,35 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
               </div>
 
               <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding-top: 0px;">
-                <div>
-                  <span style="font-size: 7px; color: #888888; font-weight: 800; text-transform: uppercase; display: block; line-height: 9px; height: 9px;">CÓDIGO DE AUTENTICAÇÃO</span>
-                  <div style="font-size: 13px; font-weight: 900; color: #f97316; font-family: 'JetBrains Mono', 'Courier New', monospace; letter-spacing: 1px; line-height: 16px; height: 16px;">
-                    ${credential.authCode}
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; width: 100%;">
+                  <div style="min-width: 0; flex: 1;">
+                    <span style="font-size: 7px; color: #888888; font-weight: 800; text-transform: uppercase; display: block; line-height: 9px; height: 9px;">CÓDIGO DE AUTENTICAÇÃO</span>
+                    <div style="font-size: 13px; font-weight: 900; color: #f97316; font-family: 'JetBrains Mono', 'Courier New', monospace; letter-spacing: 1px; line-height: 16px; height: 16px;">
+                      ${credential.authCode}
+                    </div>
                   </div>
+                  ${
+                    config.versoExibirRegistro !== false
+                      ? `
+                    <div style="text-align: right; padding-left: 8px; flex-shrink: 0;">
+                      <span style="font-size: 7px; color: #888888; font-weight: 800; text-transform: uppercase; display: block; line-height: 9px; height: 9px;">REGISTRO</span>
+                      <div style="font-size: 10px; font-weight: 900; color: #ffffff; font-family: 'JetBrains Mono', 'Courier New', monospace; line-height: 16px; height: 16px;">
+                        ${credential.registro}
+                      </div>
+                    </div>
+                  `
+                      : ''
+                  }
                 </div>
 
                 <div style="display: flex; flex-direction: row; justify-content: space-between; gap: 8px; width: 100%;">
                   <div style="flex: 1; min-width: 0;">
-                    <span style="font-size: 7px; color: #888888; font-weight: 800; text-transform: uppercase; display: block; line-height: 9px; height: 9px;">REGISTRO</span>
-                    <div style="font-size: 10px; font-weight: 900; color: #ffffff; font-family: 'JetBrains Mono', 'Courier New', monospace; line-height: 13px; height: 13px;">${credential.registro}</div>
-                  </div>
-                  <div style="flex: 1; min-width: 0;">
                     <span style="font-size: 7px; color: #888888; font-weight: 800; text-transform: uppercase; display: block; line-height: 9px; height: 9px;">VALIDADE</span>
                     <div style="font-size: 10px; font-weight: 900; color: #ffffff; line-height: 13px; height: 13px;">${validadeStr}</div>
+                  </div>
+                  <div style="flex: 1; min-width: 0;">
+                    <span style="font-size: 7px; color: #888888; font-weight: 800; text-transform: uppercase; display: block; line-height: 9px; height: 9px;">PRATICANTE DESDE</span>
+                    <div style="font-size: 10px; font-weight: 900; color: #ffffff; font-family: 'JetBrains Mono', 'Courier New', monospace; line-height: 13px; height: 13px;">${praticanteDesdeStr}</div>
                   </div>
                   <div style="flex: 1; min-width: 0;">
                     <span style="font-size: 7px; color: #888888; font-weight: 800; text-transform: uppercase; display: block; line-height: 9px; height: 9px;">EMISSÃO</span>
@@ -840,11 +889,13 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                 </div>
 
                 ${
-                  barcodeDataUrl
+                  barcodeHtml
                     ? `
-                  <div style="margin-top: 4px; padding: 3px 6px 2px 6px; background-color: #ffffff; border-radius: 7px; text-align: center; border: 1px solid #e5e5e5; box-shadow: 0 2px 6px rgba(0,0,0,0.15); display: flex; flex-direction: column; align-items: center; width: 100%; box-sizing: border-box;">
-                    <img src="${barcodeDataUrl}" style="height: 24px; width: 100%; max-width: 250px; object-fit: fill; display: block; margin: 0 auto; image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges;" alt="Código de Barras" />
-                    <div style="font-size: 7px; font-weight: 900; color: #000000; font-family: 'JetBrains Mono', 'Courier New', monospace; margin-top: 1px; text-align: center; letter-spacing: 0.8px; line-height: 9px; height: 9px;">
+                  <div style="margin-top: 5px; padding: 5px 8px 4px 8px; background-color: #ffffff; border-radius: 8px; text-align: center; border: 1px solid #e5e5e5; box-shadow: 0 2px 6px rgba(0,0,0,0.15); display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; box-sizing: border-box;">
+                    <div style="width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; background-color: #ffffff;">
+                      ${barcodeHtml}
+                    </div>
+                    <div style="font-size: 7.5px; font-weight: 900; color: #000000; font-family: 'JetBrains Mono', 'Courier New', monospace; margin-top: 2px; text-align: center; letter-spacing: 0.8px; line-height: 10px; height: 10px; text-transform: uppercase;">
                       ID CREDENCIAL: ${credential.credentialId}
                     </div>
                   </div>

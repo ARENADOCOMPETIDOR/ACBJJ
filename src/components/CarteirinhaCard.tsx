@@ -40,6 +40,12 @@ export const BrazilFlagSvg = () => (
   </svg>
 );
 
+export const LocationPinSvg = () => (
+  <svg className="w-2.5 h-2.5 inline-block mr-1 shrink-0" viewBox="0 0 24 24" fill="#ef4444">
+    <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
+  </svg>
+);
+
 export default function CarteirinhaCard({
   user,
   student,
@@ -448,7 +454,10 @@ export default function CarteirinhaCard({
 
                 {config.exibirLocalizacao && (
                   <div className="flex items-center gap-1 text-[8px] font-bold text-neutral-400">
-                    <span>📍 {config.localizacaoTexto || 'São Luís – Maranhão / Brasil'}</span>
+                    <span className="flex items-center">
+                      <LocationPinSvg />
+                      {config.localizacaoTexto || 'São Luís – Maranhão / Brasil'}
+                    </span>
                     {config.exibirBandeiraBrasil && <BrazilFlagSvg />}
                   </div>
                 )}

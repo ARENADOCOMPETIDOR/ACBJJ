@@ -2,7 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import QRCode from 'qrcode';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData, CarteirinhaCredential } from '../types';
 import { Shield, QrCode as QrIcon, CheckCircle, AlertTriangle, Lock } from 'lucide-react';
-import { getUserCredential, getOrCreateUserCredential, getCarteirinhaConfig } from '../utils/carteirinhaUtils';
+import { getUserCredential, getOrCreateUserCredential, getCarteirinhaConfig, formatPraticanteDesde } from '../utils/carteirinhaUtils';
 import BarcodeSvg from './BarcodeSvg';
 
 interface CarteirinhaBackProps {
@@ -56,6 +56,8 @@ export default function CarteirinhaBack({
   }, [initialCredential, student, user]);
   const status = userCardData?.status || credential.status || 'ativo';
   const validadeStr = userCardData?.validade || credential.validade || 'DEZ/2027';
+  const rawDataInicioTreino = student?.dataInicioTreino || user?.dataInicioTreino || '';
+  const praticanteDesdeStr = formatPraticanteDesde(rawDataInicioTreino);
 
   // Logo URL: Dark background strictly requires white logo
   const logoUrl = config.logoPrincipalUrl || '/Logo%20branca.png';
@@ -195,34 +197,36 @@ export default function CarteirinhaBack({
 
         {/* Individual Authentication Details & Barcode */}
         <div className="flex-1 min-w-0 space-y-1 pl-1">
-          <div>
-            <span className="text-[6.5px] text-neutral-400 font-extrabold uppercase tracking-widest block">
-              CÓDIGO DE AUTENTICAÇÃO
-            </span>
-            <span
-              className="text-orange-400 font-black block tracking-wider truncate"
-              style={{
-                fontFamily: `'${config.versoCodigoFonte || 'JetBrains Mono'}', monospace`,
-                fontSize: `${config.versoCodigoTamanho || 11}px`,
-              }}
-            >
-              {credential.authCode}
-            </span>
-          </div>
+          <div className="flex justify-between items-start">
+            <div className="min-w-0 flex-1">
+              <span className="text-[6.5px] text-neutral-400 font-extrabold uppercase tracking-widest block">
+                CÓDIGO DE AUTENTICAÇÃO
+              </span>
+              <span
+                className="text-orange-400 font-black block tracking-wider truncate"
+                style={{
+                  fontFamily: `'${config.versoCodigoFonte || 'JetBrains Mono'}', monospace`,
+                  fontSize: `${config.versoCodigoTamanho || 11}px`,
+                }}
+              >
+                {credential.authCode}
+              </span>
+            </div>
 
-          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
             {config.versoExibirRegistro !== false && (
-              <div>
-                <span className="text-[6px] text-neutral-400 font-bold uppercase tracking-wider block">
+              <div className="text-right pl-2 shrink-0">
+                <span className="text-[6.5px] text-neutral-400 font-extrabold uppercase tracking-widest block">
                   REGISTRO
                 </span>
-                <span className="text-white font-mono text-[9px] font-bold block truncate">
+                <span className="text-white font-mono text-[9px] font-black block tracking-wider">
                   {credential.registro}
                 </span>
               </div>
             )}
+          </div>
 
-            {config.versoExibirValidade !== false && (
+          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+            {config.versoExibirValidade !== false ? (
               <div>
                 <span className="text-[6px] text-neutral-400 font-bold uppercase tracking-wider block">
                   VALIDADE
@@ -231,7 +235,18 @@ export default function CarteirinhaBack({
                   {validadeStr}
                 </span>
               </div>
+            ) : (
+              <div />
             )}
+
+            <div>
+              <span className="text-[6px] text-neutral-400 font-bold uppercase tracking-wider block">
+                PRATICANTE DESDE
+              </span>
+              <span className="text-white font-mono text-[9px] font-black block truncate">
+                {praticanteDesdeStr}
+              </span>
+            </div>
 
             <div>
               <span className="text-[6px] text-neutral-400 font-bold uppercase tracking-wider block">

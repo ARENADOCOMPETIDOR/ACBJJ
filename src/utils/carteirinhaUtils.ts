@@ -2091,3 +2091,60 @@ export function resolveCarteirinhaRelationship(
   };
 }
 
+/**
+ * Formata a data de início de treino para exibição na carteirinha no formato MM/AAAA.
+ * Exemplo: '23/12/2006' -> '12/2006'
+ * Trata graciosamente dados ausentes, nulos ou inválidos retornando '—'.
+ */
+export function formatPraticanteDesde(dataStr?: string | null): string {
+  if (!dataStr) return '—';
+  const s = String(dataStr).trim();
+  if (!s || s === 'undefined' || s === 'null' || s === '—' || s === '-' || s.toLowerCase() === 'não inf.') {
+    return '—';
+  }
+
+  // 1. DD/MM/YYYY ou D/M/YYYY
+  const brMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (brMatch) {
+    const mes = brMatch[2].padStart(2, '0');
+    const ano = brMatch[3];
+    return `${mes}/${ano}`;
+  }
+
+  // 2. MM/YYYY
+  const mmYyyyMatch = s.match(/^(\d{1,2})\/(\d{4})$/);
+  if (mmYyyyMatch) {
+    const mes = mmYyyyMatch[1].padStart(2, '0');
+    const ano = mmYyyyMatch[2];
+    return `${mes}/${ano}`;
+  }
+
+  // 3. YYYY-MM-DD (ISO)
+  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    const ano = isoMatch[1];
+    const mes = isoMatch[2].padStart(2, '0');
+    return `${mes}/${ano}`;
+  }
+
+  // 4. YYYY-MM
+  const yyyyMmMatch = s.match(/^(\d{4})-(\d{1,2})$/);
+  if (yyyyMmMatch) {
+    const ano = yyyyMmMatch[1];
+    const mes = yyyyMmMatch[2].padStart(2, '0');
+    return `${mes}/${ano}`;
+  }
+
+  // 5. Fallback com Date parsing seguro
+  const d = new Date(s);
+  if (!isNaN(d.getTime())) {
+    const mes = String((s.includes('T') || s.includes('Z') ? d.getUTCMonth() : d.getMonth()) + 1).padStart(2, '0');
+    const ano = s.includes('T') || s.includes('Z') ? d.getUTCFullYear() : d.getFullYear();
+    if (ano >= 1950 && ano <= 2100) {
+      return `${mes}/${ano}`;
+    }
+  }
+
+  return '—';
+}
+
