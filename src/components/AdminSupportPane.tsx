@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { updateSystemStateKey } from '../lib/systemState';
+import { getAuthHeaders } from '../utils/authHeaders';
 
 const savePersistentState = (key: string, data: any, forceImmediate = false) => {
   try {
@@ -50,7 +51,10 @@ import {
   Trash2,
   Eye,
   Archive,
-  Edit3
+  Edit3,
+  Sparkles,
+  Terminal,
+  Layers
 } from 'lucide-react';
 
 export interface ProtocolResponse {
@@ -145,13 +149,30 @@ export default function AdminSupportPane({ notificacoes, onUpdateNotificacoes, o
   const [orphanScanError, setOrphanScanError] = useState<string | null>(null);
   const [copySuccessNotice, setCopySuccessNotice] = useState<boolean>(false);
 
+  // Inteligência de Prompt com Gemini (Item, Tabela e Geral)
+  const [generatingPromptKey, setGeneratingPromptKey] = useState<string | null>(null);
+  const [promptCache, setPromptCache] = useState<Record<string, { prompt: string; metadata: any }>>({});
+  const [activeModalPrompt, setActiveModalPrompt] = useState<{
+    prompt: string;
+    metadata: any;
+    title: string;
+    scope: 'item' | 'table' | 'global';
+    tableName?: string;
+    itemId?: string;
+  } | null>(null);
+  const [copiedPromptKey, setCopiedPromptKey] = useState<string | null>(null);
+  const [promptError, setPromptError] = useState<string | null>(null);
+
   const handleRunOrphanScan = async () => {
     setOrphanScanLoading(true);
     setOrphanScanError(null);
     try {
       const res = await fetch('/api/cloudsql/audit/orphans-scan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
       });
       if (!res.ok) {
         throw new Error(`Servidor respondeu com código de erro HTTP ${res.status}`);
@@ -175,6 +196,108 @@ export default function AdminSupportPane({ notificacoes, onUpdateNotificacoes, o
     navigator.clipboard.writeText(JSON.stringify(orphanScanReport, null, 2));
     setCopySuccessNotice(true);
     setTimeout(() => setCopySuccessNotice(false), 3000);
+  };
+
+  const handleGeneratePrompt = async (params: {
+    scope: 'item' | 'table' | 'global';
+    tableName?: string;
+    item?: any;
+    items?: any[];
+    forceRegenerate?: boolean;
+  }) => {
+    const { scope, tableName, item, items, forceRegenerate } = params;
+    const cacheKey =
+      scope === 'global'
+        ? 'global'
+        : scope === 'table'
+        ? `table:${tableName}`
+        : `item:${item?.id || item?.identifier}`;
+
+    // Se já estiver em cache e não for forçado, abre diretamente
+    if (!forceRegenerate && promptCache[cacheKey]) {
+      setActiveModalPrompt({
+        prompt: promptCache[cacheKey].prompt,
+        metadata: promptCache[cacheKey].metadata,
+        title:
+          scope === 'global'
+            ? 'PROMPT GERAL CONSOLIDADO DE CORREÇÃO (AI STUDIO)'
+            : scope === 'table'
+            ? `PROMPT DE CORREÇÃO - TABELA ${tableName?.toUpperCase()}`
+            : `PROMPT DE CORREÇÃO CIRÚRGICA - ID ${item?.identifier || item?.id}`,
+        scope,
+        tableName,
+        itemId: item?.id || item?.identifier,
+      });
+      return;
+    }
+
+    setGeneratingPromptKey(cacheKey);
+    setPromptError(null);
+
+    try {
+      const bodyPayload: any = {
+        scope,
+        scanId: orphanScanReport?.scanId,
+      };
+
+      if (scope === 'global') {
+        bodyPayload.report = orphanScanReport;
+      } else if (scope === 'table') {
+        bodyPayload.tableName = tableName;
+        bodyPayload.items = items || (tableName ? orphanScanReport?.tables?.[tableName]?.items : []);
+      } else if (scope === 'item') {
+        bodyPayload.tableName = tableName;
+        bodyPayload.item = item;
+      }
+
+      const res = await fetch('/api/cloudsql/audit/generate-fix-prompt', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify(bodyPayload),
+      });
+
+      if (!res.ok) {
+        throw new Error(`Erro na geração de prompt: HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (!data.success || !data.prompt) {
+        throw new Error(data.error || 'Não foi possível gerar o prompt de correção.');
+      }
+
+      const newEntry = { prompt: data.prompt, metadata: data.metadata };
+      setPromptCache((prev) => ({ ...prev, [cacheKey]: newEntry }));
+
+      setActiveModalPrompt({
+        prompt: data.prompt,
+        metadata: data.metadata,
+        title:
+          scope === 'global'
+            ? 'PROMPT GERAL CONSOLIDADO DE CORREÇÃO (AI STUDIO)'
+            : scope === 'table'
+            ? `PROMPT DE CORREÇÃO - TABELA ${tableName?.toUpperCase()}`
+            : `PROMPT DE CORREÇÃO CIRÚRGICA - ID ${item?.identifier || item?.id}`,
+        scope,
+        tableName,
+        itemId: item?.id || item?.identifier,
+      });
+    } catch (err: any) {
+      console.error('Falha ao gerar prompt de auditoria:', err);
+      setPromptError(err?.message || 'Erro ao gerar prompt com IA.');
+    } finally {
+      setGeneratingPromptKey(null);
+    }
+  };
+
+  const handleCopyPromptText = (text: string, keyToMark: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedPromptKey(keyToMark);
+    setTimeout(() => {
+      setCopiedPromptKey(null);
+    }, 3000);
   };
 
   // Incidents State
@@ -2304,13 +2427,17 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
       {/* TAB 5: AUDITORIA ADMINISTRATIVA & LOGS */}
       {activeTab === 'auditoria' && (
         <div className="space-y-6 animate-fade-in">
-          {/* VARREDURA DE INTEGRIDADE & REGISTROS ÓRFÃOS (ETAPA 1) */}
+          {/* VARREDURA DE INTEGRIDADE & REGISTROS ÓRFÃOS (ETAPA 1 + IA) */}
           <div className="bg-[#181818] p-6 rounded-2xl border border-neutral-850 space-y-5">
             <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
               <div className="space-y-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="bg-orange-500/10 text-orange-400 border border-orange-500/30 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider">
-                    DIAGNÓSTICO PREVENTIVO (ETAPA 1)
+                    DIAGNÓSTICO PREVENTIVO & IA
+                  </span>
+                  <span className="bg-purple-500/10 text-purple-400 border border-purple-500/30 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 text-purple-400" />
+                    DESCOBERTA DINÂMICA
                   </span>
                   {orphanScanReport && (
                     <span
@@ -2332,10 +2459,10 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                 </div>
                 <h3 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
                   <ShieldAlert className="w-5 h-5 text-orange-500" />
-                  Varredura de Integridade & Registros Órfãos (Cloud SQL)
+                  Varredura de Integridade, Órfãos & Inteligência Artificial (Cloud SQL)
                 </h3>
                 <p className="text-xs text-neutral-400">
-                  Audita todas as 10 tabelas relacionais em busca de registros sem vínculos de usuários, CPFs inválidos/zerados e dados corrompidos (somente leitura / sem deleções automáticas).
+                  Audita dinamicamente todas as tabelas do banco em busca de registros órfãos, CPFs inválidos e dados corrompidos. Gera prompts técnicos de 16 seções para o Google AI Studio.
                 </p>
               </div>
 
@@ -2350,14 +2477,36 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                 </button>
 
                 {orphanScanReport && (
-                  <button
-                    onClick={handleCopyReportJson}
-                    className="px-4 py-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
-                    title="Copiar JSON bruto do relatório para a área de transferência"
-                  >
-                    <Copy className="w-4 h-4 text-neutral-400" />
-                    <span>{copySuccessNotice ? 'JSON Copiado!' : 'Copiar Relatório'}</span>
-                  </button>
+                  <>
+                    <button
+                      onClick={handleCopyReportJson}
+                      className="px-4 py-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                      title="Copiar JSON bruto do relatório para a área de transferência"
+                    >
+                      <Copy className="w-4 h-4 text-neutral-400" />
+                      <span>{copySuccessNotice ? 'JSON Copiado!' : 'Copiar Relatório'}</span>
+                    </button>
+
+                    <button
+                      onClick={() => handleGeneratePrompt({ scope: 'global' })}
+                      disabled={generatingPromptKey === 'global'}
+                      className={`px-4 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center justify-center gap-2 cursor-pointer border shadow-lg ${
+                        promptCache['global']
+                          ? 'bg-purple-600 hover:bg-purple-500 text-white border-purple-500/40 shadow-purple-900/30'
+                          : 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white border-purple-500/40 shadow-purple-900/30'
+                      } disabled:opacity-50`}
+                      title="Gerar prompt técnico consolidado de todas as anomalias para o Google AI Studio"
+                    >
+                      <Sparkles className={`w-4 h-4 ${generatingPromptKey === 'global' ? 'animate-spin' : 'text-amber-300'}`} />
+                      <span>
+                        {generatingPromptKey === 'global'
+                          ? 'Analisando com Gemini...'
+                          : promptCache['global']
+                          ? 'Ver Prompt Geral'
+                          : 'Gerar Prompt Geral com IA'}
+                      </span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -2372,14 +2521,77 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
               </div>
             )}
 
+            {promptError && (
+              <div className="bg-amber-500/10 border border-amber-500/30 p-4 rounded-xl text-amber-400 text-xs flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <AlertTriangle className="w-5 h-5 shrink-0 text-amber-500" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold">Aviso na geração de prompt com IA:</p>
+                    <p className="text-amber-300 text-[11px]">{promptError}</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setPromptError(null)}
+                  className="p-1 text-neutral-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {orphanScanReport && (
               <div className="space-y-5 animate-fade-in border-t border-neutral-850 pt-5">
+                {/* HERO PROMPT BANNER FOR AI STUDIO */}
+                <div className="bg-gradient-to-r from-purple-950/40 via-indigo-950/20 to-neutral-900/60 p-4.5 rounded-2xl border border-purple-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                  <div className="space-y-1.5 max-w-2xl">
+                    <div className="flex items-center gap-2">
+                      <span className="bg-purple-500/20 text-purple-300 border border-purple-500/40 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5">
+                        <Sparkles className="w-3 h-3 text-purple-300" />
+                        GEMINI 3.8 FLASH ENGINE
+                      </span>
+                      <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider">
+                        16 Seções Estruturadas & Sanitização LGPD
+                      </span>
+                    </div>
+                    <h4 className="text-sm font-black text-white uppercase tracking-wider">
+                      Central de Inteligência de Auditoria para o Google AI Studio
+                    </h4>
+                    <p className="text-xs text-neutral-300 leading-relaxed">
+                      Transforme qualquer anomalia individual, tabela ou o diagnóstico global em prompts técnicos de altíssima precisão com contexto arquitetural, causa raiz e roteiro de saneamento seguro.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => handleGeneratePrompt({ scope: 'global' })}
+                      disabled={generatingPromptKey === 'global'}
+                      className="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider transition shadow-lg shadow-purple-900/40 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className={`w-3.5 h-3.5 ${generatingPromptKey === 'global' ? 'animate-spin' : ''}`} />
+                      <span>{generatingPromptKey === 'global' ? 'Gerando...' : promptCache['global'] ? 'Visualizar Prompt Geral' : 'Gerar Prompt Geral'}</span>
+                    </button>
+
+                    {promptCache['global'] && (
+                      <button
+                        onClick={() => handleCopyPromptText(promptCache['global'].prompt, 'global')}
+                        className="px-3.5 py-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-200 border border-neutral-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                        title="Copiar prompt geral consolidado"
+                      >
+                        {copiedPromptKey === 'global' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-neutral-400" />}
+                        <span>{copiedPromptKey === 'global' ? 'Copiado!' : 'Copiar'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {/* METRICS ROW */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="bg-[#121212] p-3.5 rounded-xl border border-neutral-800 space-y-1">
                     <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Total Analisado</span>
                     <span className="text-xl font-black text-white font-mono">{orphanScanReport.totalRecordsScanned || 0}</span>
-                    <span className="text-[10px] text-neutral-500 block">em 10 tabelas</span>
+                    <span className="text-[10px] text-neutral-500 block">
+                      em {orphanScanReport.totalTablesScanned || Object.keys(orphanScanReport.tables || {}).length} tabelas
+                    </span>
                   </div>
 
                   <div className="bg-[#121212] p-3.5 rounded-xl border border-neutral-800 space-y-1">
@@ -2387,7 +2599,7 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                     <span className={`text-xl font-black font-mono ${orphanScanReport.summary?.totalOrphans > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
                       {orphanScanReport.summary?.totalOrphans || 0}
                     </span>
-                    <span className="text-[10px] text-neutral-500 block">sem pai/usuário</span>
+                    <span className="text-[10px] text-neutral-500 block">sem vínculo de pai</span>
                   </div>
 
                   <div className="bg-[#121212] p-3.5 rounded-xl border border-neutral-800 space-y-1">
@@ -2395,11 +2607,11 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                     <span className={`text-xl font-black font-mono ${orphanScanReport.summary?.totalCorrupted > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
                       {orphanScanReport.summary?.totalCorrupted || 0}
                     </span>
-                    <span className="text-[10px] text-neutral-500 block">CPFs ou nomes inválidos</span>
+                    <span className="text-[10px] text-neutral-500 block">CPFs/dados inválidos</span>
                   </div>
 
                   <div className="bg-[#121212] p-3.5 rounded-xl border border-neutral-800 space-y-1">
-                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Status Geral</span>
+                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Tempo & Status</span>
                     <span
                       className={`text-sm font-black uppercase tracking-wider ${
                         orphanScanReport.summary?.status === 'CLEAN'
@@ -2412,7 +2624,7 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                       {orphanScanReport.summary?.status === 'CLEAN' ? '100% LIMPO' : 'REQUER ATENÇÃO'}
                     </span>
                     <span className="text-[10px] text-neutral-500 block font-mono text-[9px] truncate">
-                      {new Date(orphanScanReport.timestamp).toLocaleTimeString()}
+                      {orphanScanReport.scanDurationMs ? `${(orphanScanReport.scanDurationMs / 1000).toFixed(2)}s de varredura` : new Date(orphanScanReport.timestamp).toLocaleTimeString()}
                     </span>
                   </div>
                 </div>
@@ -2436,14 +2648,22 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
 
                 {/* TABLES BREAKDOWN GRID */}
                 <div className="space-y-2">
-                  <span className="text-[11px] font-black text-neutral-400 uppercase tracking-wider block">
-                    Detalhamento por Tabela:
-                  </span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-black text-neutral-400 uppercase tracking-wider block">
+                      Detalhamento das Tabelas Descobertas:
+                    </span>
+                    <span className="text-[10px] text-neutral-500 font-mono">
+                      {Object.keys(orphanScanReport.tables || {}).length} tabelas no catálogo
+                    </span>
+                  </div>
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {Object.keys(orphanScanReport.tables || {}).map((tableKey) => {
                       const t = orphanScanReport.tables[tableKey];
                       const isSelected = selectedTableDetails === tableKey;
                       const hasIssues = t.issuesCount > 0;
+                      const isTableGenerating = generatingPromptKey === `table:${tableKey}`;
+                      const hasTablePrompt = Boolean(promptCache[`table:${tableKey}`]);
 
                       return (
                         <div
@@ -2461,6 +2681,11 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                               <span className="text-[10px] font-mono text-neutral-500 bg-neutral-900 px-2 py-0.5 rounded border border-neutral-800">
                                 {t.totalRecords} reg.
                               </span>
+                              {t.category && (
+                                <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400">
+                                  {t.category}
+                                </span>
+                              )}
                             </div>
 
                             <span
@@ -2482,37 +2707,138 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                             </span>
                           </div>
 
+                          {/* TABLE PROMPT ACTIONS */}
+                          {hasIssues && (
+                            <div className="mt-3 pt-2.5 border-t border-neutral-800/80 flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
+                              <span className="text-[10px] font-bold text-neutral-400">
+                                Prompt da Tabela ({t.issuesCount} itens):
+                              </span>
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  onClick={() => handleGeneratePrompt({ scope: 'table', tableName: t.tableName, items: t.items })}
+                                  disabled={isTableGenerating}
+                                  className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/40 text-[10px] font-bold uppercase tracking-wider transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Sparkles className={`w-3 h-3 ${isTableGenerating ? 'animate-spin' : ''}`} />
+                                  <span>{isTableGenerating ? 'Gerando...' : hasTablePrompt ? 'Ver Prompt' : 'Gerar Prompt'}</span>
+                                </button>
+
+                                {hasTablePrompt && (
+                                  <button
+                                    onClick={() => handleCopyPromptText(promptCache[`table:${tableKey}`].prompt, `table:${tableKey}`)}
+                                    className="px-2 py-1 rounded-lg bg-neutral-850 hover:bg-neutral-800 text-neutral-300 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
+                                    title="Copiar prompt da tabela"
+                                  >
+                                    {copiedPromptKey === `table:${tableKey}` ? (
+                                      <Check className="w-3 h-3 text-emerald-400" />
+                                    ) : (
+                                      <Copy className="w-3 h-3 text-neutral-400" />
+                                    )}
+                                    <span>{copiedPromptKey === `table:${tableKey}` ? 'Copiado!' : 'Copiar'}</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
                           {/* EXPANDED ITEMS LIST */}
                           {isSelected && (
-                            <div className="mt-4 pt-3 border-t border-neutral-800/80 space-y-2">
+                            <div className="mt-4 pt-3 border-t border-neutral-800/80 space-y-2.5">
                               {t.items.length === 0 ? (
                                 <p className="text-[11px] text-emerald-400 flex items-center gap-1.5">
                                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                                   Nenhum registro órfão ou corrompido encontrado nesta tabela.
                                 </p>
                               ) : (
-                                t.items.map((item: any, itemIdx: number) => (
-                                  <div
-                                    key={itemIdx}
-                                    className="bg-black/40 p-3 rounded-lg border border-neutral-800 space-y-1 text-xs"
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span className="font-mono text-orange-400 font-bold text-[11px]">
-                                        ID: {item.identifier || item.id}
-                                      </span>
-                                      <span className="text-[9px] uppercase font-black px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                                        {item.issueType}
-                                      </span>
+                                t.items.map((item: any, itemIdx: number) => {
+                                  const itemId = item.identifier || item.id;
+                                  const isItemGenerating = generatingPromptKey === `item:${itemId}`;
+                                  const hasItemPrompt = Boolean(promptCache[`item:${itemId}`]);
+
+                                  return (
+                                    <div
+                                      key={itemIdx}
+                                      className="bg-black/50 p-3.5 rounded-xl border border-neutral-800 space-y-2 text-xs"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-mono text-orange-400 font-bold text-[11px]">
+                                          ID: {itemId}
+                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                          {item.severity && (
+                                            <span
+                                              className={`text-[9px] uppercase font-black px-1.5 py-0.5 rounded border ${
+                                                item.severity === 'CRITICAL'
+                                                  ? 'bg-rose-500/20 text-rose-400 border-rose-500/30'
+                                                  : item.severity === 'HIGH'
+                                                  ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                                                  : 'bg-blue-500/20 text-blue-400 border-blue-500/30'
+                                              }`}
+                                            >
+                                              {item.severity}
+                                            </span>
+                                          )}
+                                          <span className="text-[9px] uppercase font-black px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                                            {item.issueType}
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      {item.name && (
+                                        <p className="text-white font-medium text-xs">
+                                          Nome: <strong>{item.name}</strong>
+                                        </p>
+                                      )}
+
+                                      {item.humanSummary && (
+                                        <p className="text-neutral-200 text-[11px] leading-relaxed">
+                                          <strong className="text-orange-400">Diagnóstico:</strong> {item.humanSummary}
+                                        </p>
+                                      )}
+
+                                      <p className="text-neutral-400 text-[11px]">{item.details}</p>
+
+                                      {item.relationalContext?.brokenRelation && (
+                                        <p className="text-neutral-500 font-mono text-[10px]">
+                                          Relação: {item.relationalContext.brokenRelation} (esperado em {item.relationalContext.expectedParent})
+                                        </p>
+                                      )}
+
+                                      {item.foreignKeyRef && (
+                                        <p className="text-neutral-500 font-mono text-[10px]">{item.foreignKeyRef}</p>
+                                      )}
+
+                                      {/* ANOMALY ACTIONS BAR */}
+                                      <div className="pt-2 border-t border-neutral-850 flex items-center justify-end gap-2">
+                                        <button
+                                          onClick={() => handleGeneratePrompt({ scope: 'item', tableName: t.tableName, item })}
+                                          disabled={isItemGenerating}
+                                          className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/40 text-[10px] font-bold uppercase tracking-wider transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                        >
+                                          <Sparkles className={`w-3 h-3 ${isItemGenerating ? 'animate-spin' : ''}`} />
+                                          <span>{isItemGenerating ? 'Gerando...' : hasItemPrompt ? 'Ver Prompt' : 'Criar Prompt com IA'}</span>
+                                        </button>
+
+                                        {hasItemPrompt && (
+                                          <button
+                                            onClick={() => handleCopyPromptText(promptCache[`item:${itemId}`].prompt, `item:${itemId}`)}
+                                            className="px-2.5 py-1 rounded-lg bg-neutral-850 hover:bg-neutral-800 text-neutral-300 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
+                                            title="Copiar prompt da anomalia"
+                                          >
+                                            {copiedPromptKey === `item:${itemId}` ? (
+                                              <Check className="w-3 h-3 text-emerald-400" />
+                                            ) : (
+                                              <Copy className="w-3 h-3 text-neutral-400" />
+                                            )}
+                                            <span>{copiedPromptKey === `item:${itemId}` ? 'Copiado!' : 'Copiar'}</span>
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
-                                    {item.name && (
-                                      <p className="text-white font-medium text-xs">Nome: <strong>{item.name}</strong></p>
-                                    )}
-                                    <p className="text-neutral-300 text-[11px]">{item.details}</p>
-                                    {item.foreignKeyRef && (
-                                      <p className="text-neutral-500 font-mono text-[10px]">{item.foreignKeyRef}</p>
-                                    )}
-                                  </div>
-                                ))
+                                  );
+                                })
                               )}
                             </div>
                           )}
@@ -2902,6 +3228,117 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
               >
                 Confirmar Exclusão
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE VISUALIZAÇÃO E CÓPIA DO PROMPT TÉCNICO DO GOOGLE AI STUDIO */}
+      {activeModalPrompt && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[1400] flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#141414] rounded-3xl max-w-4xl w-full border border-purple-500/40 shadow-2xl shadow-purple-950/40 flex flex-col max-h-[90vh] overflow-hidden">
+            {/* MODAL HEADER */}
+            <div className="p-5 border-b border-neutral-800 flex items-center justify-between gap-4 bg-[#181818]">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-400 shrink-0">
+                  <Sparkles className="w-5 h-5 text-purple-400" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                    Prompt Técnico para Google AI Studio
+                    <span className="text-[10px] px-2 py-0.5 rounded font-mono bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                      16 SEÇÕES
+                    </span>
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2 mt-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-neutral-800 text-neutral-300">
+                      Escopo: {activeModalPrompt.scope}
+                    </span>
+                    {activeModalPrompt.tableName && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-neutral-800 text-amber-400">
+                        {activeModalPrompt.tableName}
+                      </span>
+                    )}
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-neutral-850 text-neutral-400">
+                      Motor: {activeModalPrompt.source}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setActiveModalPrompt(null)}
+                className="p-2 text-neutral-400 hover:text-white rounded-xl hover:bg-neutral-800 transition cursor-pointer"
+                title="Fechar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* NOTICE BAR */}
+            <div className="bg-purple-950/20 border-b border-purple-500/20 px-5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <span className="text-neutral-300 text-[11px] leading-tight">
+                Copie o prompt estruturado abaixo e cole diretamente na conversa do Google AI Studio para execução imediata.
+              </span>
+              <span className="text-[10px] text-purple-400 font-mono shrink-0">
+                {activeModalPrompt.prompt.length} caracteres
+              </span>
+            </div>
+
+            {/* CODE / PROMPT PREVIEW */}
+            <div className="p-5 flex-1 overflow-y-auto bg-[#0d0d0d]">
+              <pre className="font-mono text-xs text-neutral-200 whitespace-pre-wrap select-all leading-relaxed p-4 bg-black/60 rounded-2xl border border-neutral-850 selection:bg-purple-500/40">
+                {activeModalPrompt.prompt}
+              </pre>
+            </div>
+
+            {/* MODAL FOOTER ACTIONS */}
+            <div className="p-4 border-t border-neutral-800 bg-[#181818] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() =>
+                    handleGeneratePrompt({
+                      scope: activeModalPrompt.scope,
+                      tableName: activeModalPrompt.tableName,
+                      item: activeModalPrompt.item,
+                      items: activeModalPrompt.items,
+                      forceRegenerate: true,
+                    })
+                  }
+                  disabled={Boolean(generatingPromptKey)}
+                  className="px-3 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs font-bold transition flex items-center gap-1.5 border border-neutral-800 cursor-pointer disabled:opacity-50"
+                  title="Regenerar prompt usando o Gemini"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${generatingPromptKey ? 'animate-spin' : ''}`} />
+                  <span>{generatingPromptKey ? 'Regenerando...' : 'Regenerar com IA'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => handleCopyPromptText(activeModalPrompt.prompt, activeModalPrompt.key)}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-black uppercase tracking-wider transition shadow-lg shadow-purple-900/40 flex items-center gap-2 cursor-pointer"
+                >
+                  {copiedPromptKey === activeModalPrompt.key ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-300" />
+                      <span>PROMPT COPIADO COM SUCESSO!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 text-white" />
+                      <span>COPIAR PROMPT COMPLETO</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  onClick={() => setActiveModalPrompt(null)}
+                  className="px-4 py-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs font-bold transition border border-neutral-800 cursor-pointer"
+                >
+                  Fechar
+                </button>
+              </div>
             </div>
           </div>
         </div>
