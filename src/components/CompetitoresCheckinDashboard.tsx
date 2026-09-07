@@ -5,6 +5,13 @@ import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import { formatProfessorDisplayName, cleanProfessorBaseName, getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { isProtectedMasterAdminUser, normalizeAuthText, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
+import {
+  canDeleteJustification,
+  canApproveJustification,
+  canRejectJustification,
+  isJustificationPending,
+  getJustificationStatusDisplay,
+} from '../utils/justificativasPermissions';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 import {
   Users,
@@ -98,6 +105,7 @@ export default function CompetitoresCheckinDashboard({
   const [selectedJustification, setSelectedJustification] = useState<JustificativaFalta | null>(null);
   const [replyObservation, setReplyObservation] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [feedbackModal, setFeedbackModal] = useState<{ tipo: 'sucesso' | 'erro'; mensagem: string } | null>(null);
   const [analisandoJustificativa, setAnalisandoJustificativa] = useState(false);
 
@@ -1083,24 +1091,17 @@ export default function CompetitoresCheckinDashboard({
                     <div className="space-y-1.5 flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <strong className="text-white text-sm font-bold">{just.alunoNome}</strong>
-                        {just.status === 'pendente' && (
-                          <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30 flex items-center gap-1">
-                            <Clock className="w-3 h-3 animate-pulse" />
-                            <span>Aguardando Análise</span>
-                          </span>
-                        )}
-                        {just.status === 'aprovada' && (
-                          <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/30 flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>Presença Justificada</span>
-                          </span>
-                        )}
-                        {just.status === 'rejeitada' && (
-                          <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-red-500/10 text-red-400 border border-red-500/30 flex items-center gap-1">
-                            <XCircle className="w-3 h-3" />
-                            <span>Falta (Rejeitada)</span>
-                          </span>
-                        )}
+                        {(() => {
+                          const statusInfo = getJustificationStatusDisplay(just.status);
+                          return (
+                            <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${statusInfo.badgeClass} flex items-center gap-1`}>
+                              {just.status === 'pendente' && <Clock className="w-3 h-3 animate-pulse" />}
+                              {just.status === 'aprovada' && <CheckCircle2 className="w-3 h-3" />}
+                              {just.status === 'rejeitada' && <XCircle className="w-3 h-3" />}
+                              <span>{statusInfo.badgeLabel}</span>
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <div className="text-xs text-neutral-400 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono">
@@ -1135,13 +1136,16 @@ export default function CompetitoresCheckinDashboard({
                         className="py-2.5 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-750 hover:border-orange-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition cursor-pointer"
                       >
                         <Eye className="w-4 h-4 text-orange-500" />
-                        <span>Detalhes / Analisar</span>
+                        <span>{just.status === 'pendente' ? 'Analisar Justificativa' : 'Ver Detalhes'}</span>
                       </button>
 
-                      {onExcluirJustificativa && (
+                      {onExcluirJustificativa && canDeleteJustification(currentUser, just, { alunos, turmas, usuarios }) && (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(just.id)}
+                          onClick={() => {
+                            setConfirmDeleteId(just.id);
+                            setConfirmPermanentDelete(false);
+                          }}
                           className="p-2.5 bg-neutral-900 hover:bg-red-950/40 border border-neutral-750 hover:border-red-500/50 text-neutral-400 hover:text-red-400 rounded-xl transition cursor-pointer"
                           title="Excluir justificativa definitivamente"
                         >
@@ -1163,15 +1167,25 @@ export default function CompetitoresCheckinDashboard({
           <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-6 sm:p-8 max-w-lg w-full space-y-6 relative overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between border-b border-neutral-850 pb-4">
               <div className="flex items-center gap-3">
-                <div className="p-3 bg-orange-500/10 border border-orange-500/30 text-orange-500 rounded-2xl">
+                <div className={`p-3 rounded-2xl border ${
+                  selectedJustification.status === 'aprovada'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                    : selectedJustification.status === 'rejeitada'
+                    ? 'bg-red-500/10 border-red-500/30 text-red-400'
+                    : 'bg-orange-500/10 border-orange-500/30 text-orange-500'
+                }`}>
                   <FileText className="w-6 h-6" />
                 </div>
                 <div>
                   <h3 className="text-base font-black text-white uppercase tracking-wider">
-                    Análise de Justificativa
+                    {selectedJustification.status === 'pendente' ? 'Análise de Justificativa' : 'Detalhes da Justificativa'}
                   </h3>
                   <p className="text-xs text-neutral-400 mt-0.5">
-                    Detalhes do envio e validação pela equipe
+                    {selectedJustification.status === 'pendente'
+                      ? 'Detalhes do envio e validação pela equipe'
+                      : selectedJustification.status === 'aprovada'
+                      ? 'Registro finalizado e presença abonada'
+                      : 'Registro finalizado e falta mantida'}
                   </p>
                 </div>
               </div>
@@ -1184,6 +1198,37 @@ export default function CompetitoresCheckinDashboard({
               </button>
             </div>
 
+            {/* RESOLVED STATUS BANNER (IF ALREADY PROCESSED) */}
+            {selectedJustification.status === 'aprovada' && (
+              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 space-y-1">
+                <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs uppercase tracking-wider">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>✓ Justificativa já aprovada</span>
+                </div>
+                <div className="text-sm font-extrabold text-emerald-300">
+                  Presença Justificada — Resolvida
+                </div>
+                <p className="text-[11px] text-emerald-400/80">
+                  Este registro já foi analisado e não possui nenhuma ação pendente.
+                </p>
+              </div>
+            )}
+
+            {selectedJustification.status === 'rejeitada' && (
+              <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-4 space-y-1">
+                <div className="flex items-center gap-2 text-red-400 font-bold text-xs uppercase tracking-wider">
+                  <XCircle className="w-4 h-4" />
+                  <span>Falta Mantida — Resolvida</span>
+                </div>
+                <div className="text-sm font-extrabold text-red-300">
+                  Ausência Não Abonada
+                </div>
+                <p className="text-[11px] text-red-300/80">
+                  Justificativa analisada e não aprovada.
+                </p>
+              </div>
+            )}
+
             {/* DETAILS BODY */}
             <div className="space-y-3 text-xs">
               <div className="bg-[#1a1a1a] border border-neutral-800 rounded-2xl p-4 space-y-2">
@@ -1194,6 +1239,17 @@ export default function CompetitoresCheckinDashboard({
                 <div className="flex justify-between items-center text-neutral-400">
                   <span>Data da Aula:</span>
                   <strong className="text-orange-400 font-bold">{selectedJustification.data.split('-').reverse().join('/')}</strong>
+                </div>
+                <div className="flex justify-between items-center text-neutral-400">
+                  <span>Status:</span>
+                  {(() => {
+                    const statusInfo = getJustificationStatusDisplay(selectedJustification.status);
+                    return (
+                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${statusInfo.badgeClass}`}>
+                        {statusInfo.badgeLabel}
+                      </span>
+                    );
+                  })()}
                 </div>
                 {selectedJustification.turma && (
                   <div className="flex justify-between items-center text-neutral-400">
@@ -1226,97 +1282,122 @@ export default function CompetitoresCheckinDashboard({
               </div>
 
               {/* IF ALREADY ANALYZED */}
-              {selectedJustification.analisadoPor && (
-                <div className="bg-neutral-900/60 border border-neutral-800 rounded-2xl p-3 space-y-1 text-[11px] text-neutral-400">
-                  <div>Analisado por: <strong className="text-white">{selectedJustification.analisadoPor}</strong></div>
-                  {selectedJustification.dataAnalise && <div>Data da análise: <strong className="text-white">{selectedJustification.dataAnalise}</strong></div>}
+              {(selectedJustification.analisadoPor || selectedJustification.dataAnalise) && (
+                <div className="bg-neutral-900/60 border border-neutral-800 rounded-2xl p-3.5 space-y-1.5 text-xs text-neutral-400">
+                  {selectedJustification.analisadoPor && (
+                    <div className="flex justify-between items-center">
+                      <span>Analisado por:</span>
+                      <strong className="text-white font-semibold">{selectedJustification.analisadoPor}</strong>
+                    </div>
+                  )}
+                  {selectedJustification.dataAnalise && (
+                    <div className="flex justify-between items-center">
+                      <span>Data da análise:</span>
+                      <strong className="text-white font-mono">{selectedJustification.dataAnalise}</strong>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* OBSERVATION TEXTAREA */}
-              <div className="space-y-1.5 pt-1">
-                <label className="font-bold text-neutral-400 uppercase text-[10px] tracking-wider block">
-                  Observação / Resposta da Equipe (Opcional):
-                </label>
-                <textarea
-                  value={replyObservation}
-                  onChange={(e) => setReplyObservation(e.target.value)}
-                  placeholder="Ex: Justificativa aceita / Motivo insuficiente..."
-                  rows={2}
-                  className="w-full bg-[#0d0d0d] border border-neutral-800 focus:border-orange-500 rounded-xl p-3 text-xs text-white placeholder-neutral-600 focus:outline-none transition resize-none"
-                />
-              </div>
+              {/* OBSERVATION TEXTAREA (EDITABLE ONLY IF PENDENTE) */}
+              {selectedJustification.status === 'pendente' ? (
+                <div className="space-y-1.5 pt-1">
+                  <label className="font-bold text-neutral-400 uppercase text-[10px] tracking-wider block">
+                    Observação / Resposta da Equipe (Opcional):
+                  </label>
+                  <textarea
+                    value={replyObservation}
+                    onChange={(e) => setReplyObservation(e.target.value)}
+                    placeholder="Ex: Justificativa aceita / Motivo insuficiente..."
+                    rows={2}
+                    className="w-full bg-[#0d0d0d] border border-neutral-800 focus:border-orange-500 rounded-xl p-3 text-xs text-white placeholder-neutral-600 focus:outline-none transition resize-none"
+                  />
+                </div>
+              ) : selectedJustification.resposta ? (
+                <div className="space-y-1.5 pt-1">
+                  <span className="font-bold text-neutral-400 uppercase text-[10px] tracking-wider block">
+                    Observação / Resposta Registrada:
+                  </span>
+                  <div className="bg-[#0d0d0d] border border-neutral-800 rounded-xl p-3 text-xs text-neutral-200">
+                    "{selectedJustification.resposta}"
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {/* ACTION BUTTONS */}
             <div className="space-y-2.5 pt-2">
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  disabled={analisandoJustificativa}
-                  onClick={async () => {
-                    if (!onAprovarJustificativa || !selectedJustification) return;
-                    setAnalisandoJustificativa(true);
-                    const ok = await onAprovarJustificativa(
-                      selectedJustification.id,
-                      replyObservation.trim(),
-                      currentUser.nome || 'Administrador'
-                    );
-                    setAnalisandoJustificativa(false);
-                    if (ok) {
-                      const alunoNome = selectedJustification.alunoNome;
-                      setSelectedJustification(null);
-                      setFeedbackModal({
-                        tipo: 'sucesso',
-                        mensagem: `Justificativa de ${alunoNome} aprovada e presença abonada.`
-                      });
-                    } else {
-                      setFeedbackModal({
-                        tipo: 'erro',
-                        mensagem: 'Não foi possível aprovar esta justificativa. Veja detalhes abaixo e tente novamente.'
-                      });
-                    }
-                  }}
-                  className={`py-3 px-4 bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg shadow-orange-500/20 active:scale-95 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{analisandoJustificativa ? 'Aprovando...' : 'Aprovar (Presença)'}</span>
-                </button>
+              {/* APPROVE / REJECT: EXCLUSIVELY AVAILABLE WHEN STATUS === 'pendente' */}
+              {selectedJustification.status === 'pendente' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    disabled={analisandoJustificativa || !canApproveJustification(currentUser, selectedJustification, { alunos, turmas, usuarios })}
+                    onClick={async () => {
+                      if (!onAprovarJustificativa || !selectedJustification) return;
+                      setAnalisandoJustificativa(true);
+                      const ok = await onAprovarJustificativa(
+                        selectedJustification.id,
+                        replyObservation.trim(),
+                        currentUser.nome || 'Administrador'
+                      );
+                      setAnalisandoJustificativa(false);
+                      if (ok) {
+                        const alunoNome = selectedJustification.alunoNome;
+                        setSelectedJustification(null);
+                        setFeedbackModal({
+                          tipo: 'sucesso',
+                          mensagem: `Justificativa de ${alunoNome} aprovada e presença abonada.`
+                        });
+                      } else {
+                        setFeedbackModal({
+                          tipo: 'erro',
+                          mensagem: 'Não foi possível aprovar esta justificativa. Veja detalhes abaixo e tente novamente.'
+                        });
+                      }
+                    }}
+                    className={`py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-700 hover:brightness-110 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg shadow-emerald-500/20 active:scale-95 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{analisandoJustificativa ? 'Aprovando...' : 'Aprovar (Presença)'}</span>
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={analisandoJustificativa}
-                  onClick={async () => {
-                    if (!onRejeitarJustificativa || !selectedJustification) return;
-                    setAnalisandoJustificativa(true);
-                    const ok = await onRejeitarJustificativa(
-                      selectedJustification.id,
-                      replyObservation.trim(),
-                      currentUser.nome || 'Administrador'
-                    );
-                    setAnalisandoJustificativa(false);
-                    if (ok) {
-                      const alunoNome = selectedJustification.alunoNome;
-                      setSelectedJustification(null);
-                      setFeedbackModal({
-                        tipo: 'sucesso',
-                        mensagem: `Justificativa de ${alunoNome} rejeitada e falta mantida.`
-                      });
-                    } else {
-                      setFeedbackModal({
-                        tipo: 'erro',
-                        mensagem: 'Não foi possível rejeitar esta justificativa. Veja detalhes abaixo e tente novamente.'
-                      });
-                    }
-                  }}
-                  className={`py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition active:scale-95 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  <XCircle className="w-4 h-4" />
-                  <span>{analisandoJustificativa ? 'Rejeitando...' : 'Rejeitar (Falta)'}</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    disabled={analisandoJustificativa || !canRejectJustification(currentUser, selectedJustification, { alunos, turmas, usuarios })}
+                    onClick={async () => {
+                      if (!onRejeitarJustificativa || !selectedJustification) return;
+                      setAnalisandoJustificativa(true);
+                      const ok = await onRejeitarJustificativa(
+                        selectedJustification.id,
+                        replyObservation.trim(),
+                        currentUser.nome || 'Administrador'
+                      );
+                      setAnalisandoJustificativa(false);
+                      if (ok) {
+                        const alunoNome = selectedJustification.alunoNome;
+                        setSelectedJustification(null);
+                        setFeedbackModal({
+                          tipo: 'sucesso',
+                          mensagem: `Justificativa de ${alunoNome} rejeitada e falta mantida.`
+                        });
+                      } else {
+                        setFeedbackModal({
+                          tipo: 'erro',
+                          mensagem: 'Não foi possível rejeitar esta justificativa. Veja detalhes abaixo e tente novamente.'
+                        });
+                      }
+                    }}
+                    className={`py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition active:scale-95 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <XCircle className="w-4 h-4" />
+                    <span>{analisandoJustificativa ? 'Rejeitando...' : 'Rejeitar (Falta)'}</span>
+                  </button>
+                </div>
+              )}
 
-              {onExcluirJustificativa && (
+              {/* DELETE BUTTON (SUBJECT TO STRICT PERMISSIONS) */}
+              {onExcluirJustificativa && canDeleteJustification(currentUser, selectedJustification, { alunos, turmas, usuarios }) && (
                 <button
                   type="button"
                   disabled={analisandoJustificativa}
@@ -1324,6 +1405,7 @@ export default function CompetitoresCheckinDashboard({
                     const idToDelete = selectedJustification.id;
                     setSelectedJustification(null);
                     setConfirmDeleteId(idToDelete);
+                    setConfirmPermanentDelete(false);
                   }}
                   className="w-full py-2.5 px-4 bg-red-950/20 hover:bg-red-950/50 border border-red-900/40 hover:border-red-600/60 text-red-400 hover:text-red-300 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer"
                 >
@@ -1337,7 +1419,7 @@ export default function CompetitoresCheckinDashboard({
         document.body
       )}
 
-      {/* CONFIRM DELETE MODAL (WITHOUT window.confirm) */}
+      {/* CONFIRM DELETE MODAL (REINFORCED WITH CHECKBOX) */}
       {confirmDeleteId && createPortal(
         <div className="fixed inset-0 z-[10000] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in text-left">
           <div className="bg-[#141414] border border-red-500/40 rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-6 shadow-2xl">
@@ -1347,29 +1429,70 @@ export default function CompetitoresCheckinDashboard({
               </div>
               <div>
                 <h3 className="text-base font-black text-white uppercase tracking-wider">
-                  Excluir Justificativa
+                  Excluir Registro Permanentemente
                 </h3>
                 <p className="text-xs text-neutral-400 mt-0.5">
-                  Esta ação removerá o registro permanentemente do banco de dados.
+                  ATENÇÃO: Esta ação é permanente e removerá a justificativa do histórico.
                 </p>
               </div>
             </div>
 
-            <p className="text-xs text-neutral-300 leading-relaxed bg-[#0d0d0d] p-4 rounded-xl border border-neutral-800">
-              Tem certeza que deseja excluir esta justificativa de ausência? Ela deixará de constar no histórico, não contará como falta nem como presença, e não reaparecerá ao atualizar a página.
-            </p>
+            {/* DETAILS OF RECORD TO DELETE */}
+            {(() => {
+              const targetJust = justificativasFaltas?.find((j) => String(j.id) === String(confirmDeleteId));
+              const statusInfo = targetJust ? getJustificationStatusDisplay(targetJust.status) : null;
+              return (
+                <div className="space-y-3">
+                  {targetJust && (
+                    <div className="bg-[#0d0d0d] border border-neutral-850 rounded-2xl p-4 space-y-2 text-xs">
+                      <div className="flex justify-between items-center">
+                        <span className="text-neutral-400">Aluno:</span>
+                        <strong className="text-white font-bold">{targetJust.alunoNome}</strong>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-neutral-400">Data da Aula:</span>
+                        <strong className="text-orange-400 font-bold">{targetJust.data.split('-').reverse().join('/')}</strong>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-neutral-400">Status atual:</span>
+                        <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${statusInfo?.badgeClass}`}>
+                          {statusInfo?.badgeLabel}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="bg-red-950/20 border border-red-900/40 rounded-xl p-3.5 text-xs text-red-300 leading-relaxed">
+                    A justificativa será excluída do banco de dados e a data da aula será neutralizada na frequência do aluno.
+                  </div>
+
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-red-950/30 border border-red-900/50 cursor-pointer text-xs font-semibold text-red-200 hover:bg-red-950/50 transition select-none">
+                    <input
+                      type="checkbox"
+                      checked={confirmPermanentDelete}
+                      onChange={(e) => setConfirmPermanentDelete(e.target.checked)}
+                      className="rounded border-red-800 text-red-600 focus:ring-red-500 w-4 h-4 cursor-pointer"
+                    />
+                    <span>Entendo que esta exclusão é permanente</span>
+                  </label>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-2 gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setConfirmDeleteId(null)}
+                onClick={() => {
+                  setConfirmDeleteId(null);
+                  setConfirmPermanentDelete(false);
+                }}
                 className="py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 rounded-xl font-bold text-xs uppercase tracking-wider transition cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="button"
-                disabled={analisandoJustificativa}
+                disabled={!confirmPermanentDelete || analisandoJustificativa}
                 onClick={async () => {
                   if (onExcluirJustificativa && confirmDeleteId) {
                     setAnalisandoJustificativa(true);
@@ -1383,13 +1506,16 @@ export default function CompetitoresCheckinDashboard({
                     } else {
                       setFeedbackModal({
                         tipo: 'erro',
-                        mensagem: 'Não foi possível excluir a justificativa no servidor. Tente novamente.'
+                        mensagem: 'Não foi possível excluir a justificativa no servidor. Verifique permissões e tente novamente.'
                       });
                     }
                   }
                   setConfirmDeleteId(null);
+                  setConfirmPermanentDelete(false);
                 }}
-                className={`py-3 px-4 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg shadow-red-600/30 active:scale-95 ${analisandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                className={`py-3 px-4 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg shadow-red-600/30 active:scale-95 ${
+                  !confirmPermanentDelete || analisandoJustificativa ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
+                }`}
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{analisandoJustificativa ? 'Excluindo...' : 'Confirmar Exclusão'}</span>

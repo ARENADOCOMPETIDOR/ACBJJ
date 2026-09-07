@@ -50,6 +50,7 @@ import { sanitizeDocumentsForStorage, migrateLegacyDocuments, deleteDocumentFrom
 import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
 import { stableStringify, getStableNumericId } from './utils/stableStringify';
 import { getAuthHeaders, getFreshAuthHeaders } from './utils/authHeaders';
+import { canDeleteJustification } from './utils/justificativasPermissions';
 import {
   INITIAL_USERS,
   INITIAL_STUDENTS,
@@ -3172,6 +3173,12 @@ export default function App() {
       return false;
     }
 
+    // REGRA PERMANENTE: Uma justificativa já aprovada ou rejeitada NÃO pode ser reprocessada
+    if (targetJust.status !== 'pendente') {
+      console.warn('[handleAprovarJustificativa] Bloqueio: justificativa já foi finalizada com status:', targetJust.status);
+      return false;
+    }
+
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
     const targetAlunoIdStr = String(targetJust.alunoId);
     const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr || (a.usuarioId && String(a.usuarioId) === targetAlunoIdStr));
@@ -3320,6 +3327,12 @@ export default function App() {
       return false;
     }
 
+    // REGRA PERMANENTE: Uma justificativa já aprovada ou rejeitada NÃO pode ser reprocessada
+    if (targetJust.status !== 'pendente') {
+      console.warn('[handleRejeitarJustificativa] Bloqueio: justificativa já foi finalizada com status:', targetJust.status);
+      return false;
+    }
+
     const nomeAnalista = analisadoPor || usuarioLogado?.nome || 'Administrador';
     const targetAlunoIdStr = String(targetJust.alunoId);
 
@@ -3431,6 +3444,16 @@ export default function App() {
     const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
     if (!targetJust) {
       console.error('[handleExcluirJustificativa] id não encontrado no estado atual:', id, 'ids disponíveis:', justificativasFaltas.map(j => j.id));
+      return false;
+    }
+
+    // REGRA DE PERMISSÃO: Validar se o usuário logado possui autorização para excluir esta justificativa
+    if (!canDeleteJustification(usuarioLogado, targetJust, { alunos, turmas, usuarios })) {
+      console.warn('[handleExcluirJustificativa] Permissão negada: o usuário não tem permissão para excluir esta justificativa.', {
+        userId: usuarioLogado?.id,
+        userTipo: usuarioLogado?.tipo,
+        justStatus: targetJust.status,
+      });
       return false;
     }
 

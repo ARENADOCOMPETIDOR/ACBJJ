@@ -3914,7 +3914,7 @@ router.get('/justificativas', async (_req: Request, res: Response) => {
   }
 });
 
-router.post('/justificativas/save', async (req: Request, res: Response) => {
+router.post('/justificativas/save', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const j = req.body.justificativa || req.body;
     if (!j || !j.id) {
@@ -3924,8 +3924,47 @@ router.post('/justificativas/save', async (req: Request, res: Response) => {
     const alunoId = j.alunoId ? String(j.alunoId) : null;
     const dataFalta = j.dataFalta || j.data || null;
     const motivo = j.motivo || null;
-    const status = j.status || 'pendente';
+    const newStatus = j.status || 'pendente';
     const fotoComprovante = j.fotoComprovante || null;
+    const requester = req.user;
+
+    // Verificar se a justificativa já existe no banco de dados
+    const existingRows = await db
+      .select()
+      .from(schema.justificativasFaltas)
+      .where(eq(schema.justificativasFaltas.id, id))
+      .limit(1);
+
+    if (existingRows.length > 0) {
+      const existing = existingRows[0];
+      const currentStatus = existing.status || 'pendente';
+
+      // REGRA: Uma justificativa já aprovada ou rejeitada NÃO pode ser reprocessada
+      if (currentStatus !== 'pendente') {
+        if (newStatus !== currentStatus) {
+          return res.status(400).json({
+            error: `Transição inválida: esta justificativa já foi finalizada como '${currentStatus}' e não pode ter seu status alterado.`,
+            code: 'JUSTIFICATION_ALREADY_RESOLVED',
+            currentStatus
+          });
+        }
+        // Se o status for o mesmo, retornar a versão existente sem alteração indevida
+        return res.json({ success: true, justificativa: existing, unchanged: true });
+      }
+
+      // Se a justificativa era pendente e está sendo aprovada ou rejeitada, validar autoridade
+      if (newStatus === 'aprovada' || newStatus === 'rejeitada') {
+        const isAdmin = requester && (isStrictAdmin(requester) || requester.tipo === 'admin');
+        const isDocente = requester && (requester.tipo === 'professor' || requester.tipo === 'instrutor');
+
+        if (!isAdmin && !isDocente) {
+          return res.status(403).json({
+            error: 'Permissão negada: apenas administradores e professores/instrutores responsáveis podem analisar justificativas.',
+            code: 'FORBIDDEN'
+          });
+        }
+      }
+    }
 
     const result = await db.insert(schema.justificativasFaltas)
       .values({
@@ -3933,7 +3972,7 @@ router.post('/justificativas/save', async (req: Request, res: Response) => {
         alunoId,
         dataFalta,
         motivo,
-        status,
+        status: newStatus,
         fotoComprovante,
         rawJustificativa: j,
       })
@@ -3943,7 +3982,7 @@ router.post('/justificativas/save', async (req: Request, res: Response) => {
           alunoId,
           dataFalta,
           motivo,
-          status,
+          status: newStatus,
           fotoComprovante,
           rawJustificativa: j,
         }
@@ -3956,13 +3995,46 @@ router.post('/justificativas/save', async (req: Request, res: Response) => {
   }
 });
 
-router.delete('/justificativas/:id', async (req: Request, res: Response) => {
+const handleDeleteJustificativaWithPermissions = async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
+    const id = req.params?.id || req.body?.id;
     if (!id) {
       return res.status(400).json({ error: 'id is required' });
     }
     const cleanId = String(id);
+    const requester = req.user;
+
+    const existingRows = await db
+      .select()
+      .from(schema.justificativasFaltas)
+      .where(eq(schema.justificativasFaltas.id, cleanId))
+      .limit(1);
+
+    if (existingRows.length === 0) {
+      return res.json({ success: true, deletedId: cleanId, count: 0 });
+    }
+
+    const existing = existingRows[0];
+    const isAdmin = requester && (isStrictAdmin(requester) || requester.tipo === 'admin');
+    const isDocente = requester && (requester.tipo === 'professor' || requester.tipo === 'instrutor');
+
+    if (!isAdmin) {
+      if (!isDocente) {
+        return res.status(403).json({
+          error: 'Permissão negada: você não tem autorização para excluir justificativas de ausência.',
+          code: 'FORBIDDEN'
+        });
+      }
+
+      // Regra: Professor/Instrutor NUNCA pode excluir uma Presença Justificada ('aprovada')
+      if (existing.status === 'aprovada') {
+        return res.status(403).json({
+          error: 'Permissão negada: professores e instrutores não têm permissão para excluir uma Presença Justificada.',
+          code: 'CANNOT_DELETE_APPROVED_JUSTIFICATION'
+        });
+      }
+    }
+
     const deleted = await db.delete(schema.justificativasFaltas)
       .where(eq(schema.justificativasFaltas.id, cleanId))
       .returning();
@@ -3971,24 +4043,10 @@ router.delete('/justificativas/:id', async (req: Request, res: Response) => {
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete justificativa', details: err instanceof Error ? err.message : String(err) });
   }
-});
+};
 
-router.post('/justificativas/delete', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.body || {};
-    if (!id) {
-      return res.status(400).json({ error: 'id is required' });
-    }
-    const cleanId = String(id);
-    const deleted = await db.delete(schema.justificativasFaltas)
-      .where(eq(schema.justificativasFaltas.id, cleanId))
-      .returning();
-
-    res.json({ success: true, deletedId: cleanId, count: deleted.length });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to delete justificativa', details: err instanceof Error ? err.message : String(err) });
-  }
-});
+router.delete('/justificativas/:id', requireAuth, handleDeleteJustificativaWithPermissions);
+router.post('/justificativas/delete', requireAuth, handleDeleteJustificativaWithPermissions);
 
 // --- 4.1.2 JUSTIFICATIVAS DE FALTAS PROFESSOR ENDPOINTS ---
 router.get('/justificativas-faltas-professor', async (req: Request, res: Response) => {
