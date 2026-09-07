@@ -3070,17 +3070,23 @@ export default function App() {
     professorNome?: string,
     status: 'pendente' | 'aprovada' | 'rejeitada' = 'pendente'
   ): Promise<boolean> => {
+    // Trava preventiva e resolução do aluno canônico por ID
+    const student = alunos.find(a => String(a.id) === String(alunoId) || (a.usuarioId && String(a.usuarioId) === String(alunoId)));
+    const canonicalAlunoId = student ? student.id : (typeof alunoId === 'number' ? alunoId : Number(alunoId) || (alunoId as any));
+    const canonicalAlunoIdStr = String(canonicalAlunoId);
+
     // Normalizar ID e verificar se já existe justificativa para este aluno nesta data
-    const alunoIdStr = String(alunoId);
-    if (justificativasFaltas.some(j => String(j.alunoId) === alunoIdStr && j.data === data)) {
+    if (justificativasFaltas.some(j => 
+      (String(j.alunoId) === canonicalAlunoIdStr || 
+       (student?.usuarioId && (String(j.alunoId) === String(student.usuarioId) || String((j as any).userId) === String(student.usuarioId)))) && 
+      j.data === data
+    )) {
       return false;
     }
 
-    // Trava preventiva: se o aluno já possui presença confirmada nesta data
-    const student = alunos.find(a => String(a.id) === alunoIdStr || (a.usuarioId && String(a.usuarioId) === alunoIdStr));
     const jaTemPresencaConfirmada = checkinsConfirmados.some((c) => {
       const dateOnly = (c.data || (c as any).dataHora || '').split('T')[0];
-      const mesmoAluno = String(c.alunoId) === alunoIdStr || (student?.usuarioId && String((c as any).userId) === String(student.usuarioId));
+      const mesmoAluno = String(c.alunoId) === canonicalAlunoIdStr || (student?.usuarioId && String((c as any).userId) === String(student.usuarioId));
       return mesmoAluno && dateOnly === data;
     }) || (student?.checkins && Array.isArray(student.checkins) && student.checkins.includes(data));
 
@@ -3091,8 +3097,9 @@ export default function App() {
 
     const newJust: JustificativaFalta = {
       id: `just_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      alunoId: typeof alunoId === 'number' ? alunoId : Number(alunoId) || (alunoId as any),
-      alunoNome,
+      alunoId: canonicalAlunoId,
+      userId: student?.usuarioId ? String(student.usuarioId) : undefined,
+      alunoNome: student?.nome || alunoNome,
       turma: turma || '',
       horario: horario || '',
       professorNome: professorNome || '',

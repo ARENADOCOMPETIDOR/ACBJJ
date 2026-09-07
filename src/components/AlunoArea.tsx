@@ -538,7 +538,11 @@ export default function AlunoArea({
         const hasJustification = justificativasFaltas.some(
           (j) =>
             (String(j.alunoId) === String(currentStudent.id) ||
-              Number(j.alunoId) === Number(currentStudent.id)) &&
+              Number(j.alunoId) === Number(currentStudent.id) ||
+              (currentStudent.usuarioId && (String(j.alunoId) === String(currentStudent.usuarioId) || Number(j.alunoId) === Number(currentStudent.usuarioId))) ||
+              String(j.alunoId) === String(user.id) ||
+              Number(j.alunoId) === Number(user.id) ||
+              (j.userId && (String(j.userId) === String(user.id) || (currentStudent.usuarioId && String(j.userId) === String(currentStudent.usuarioId))))) &&
             j.data === dateStr
         );
 
@@ -1146,32 +1150,40 @@ export default function AlunoArea({
     const dates = new Set<string>();
     if (!currentStudent) return dates;
     justificativasFaltas.forEach((j) => {
-      if (
-        (String(j.alunoId) === String(currentStudent.id) || Number(j.alunoId) === Number(currentStudent.id)) &&
-        j.status === 'aprovada' &&
-        j.data
-      ) {
+      const matchId = 
+        String(j.alunoId) === String(currentStudent.id) || 
+        Number(j.alunoId) === Number(currentStudent.id) ||
+        (currentStudent.usuarioId && (String(j.alunoId) === String(currentStudent.usuarioId) || Number(j.alunoId) === Number(currentStudent.usuarioId))) ||
+        String(j.alunoId) === String(user.id) ||
+        Number(j.alunoId) === Number(user.id) ||
+        (j.userId && (String(j.userId) === String(user.id) || (currentStudent.usuarioId && String(j.userId) === String(currentStudent.usuarioId))));
+
+      if (matchId && j.status === 'aprovada' && j.data) {
         dates.add(j.data);
       }
     });
     return dates;
-  }, [currentStudent, justificativasFaltas]);
+  }, [currentStudent, justificativasFaltas, user.id]);
 
   // Set of rejected justification dates (explicit absences)
   const rejectedJustificationDates = React.useMemo(() => {
     const dates = new Set<string>();
     if (!currentStudent) return dates;
     justificativasFaltas.forEach((j) => {
-      if (
-        (String(j.alunoId) === String(currentStudent.id) || Number(j.alunoId) === Number(currentStudent.id)) &&
-        j.status === 'rejeitada' &&
-        j.data
-      ) {
+      const matchId = 
+        String(j.alunoId) === String(currentStudent.id) || 
+        Number(j.alunoId) === Number(currentStudent.id) ||
+        (currentStudent.usuarioId && (String(j.alunoId) === String(currentStudent.usuarioId) || Number(j.alunoId) === Number(currentStudent.usuarioId))) ||
+        String(j.alunoId) === String(user.id) ||
+        Number(j.alunoId) === Number(user.id) ||
+        (j.userId && (String(j.userId) === String(user.id) || (currentStudent.usuarioId && String(j.userId) === String(currentStudent.usuarioId))));
+
+      if (matchId && j.status === 'rejeitada' && j.data) {
         dates.add(j.data);
       }
     });
     return dates;
-  }, [currentStudent, justificativasFaltas]);
+  }, [currentStudent, justificativasFaltas, user.id]);
 
   // Data de corte oficial no sistema - presença e aproveitamento contam ESTRITAMENTE a partir dessa data
   const effectiveApprovalDate = getStudentEffectiveCutoffDate(currentStudent, user);
@@ -1585,7 +1597,12 @@ export default function AlunoArea({
 
     const justificativaHoje = justificativasFaltas?.find(
       (j) =>
-        (String(j.alunoId) === String(currentStudent.id) || Number(j.alunoId) === Number(currentStudent.id)) &&
+        (String(j.alunoId) === String(currentStudent.id) || 
+         Number(j.alunoId) === Number(currentStudent.id) ||
+         (currentStudent.usuarioId && (String(j.alunoId) === String(currentStudent.usuarioId) || Number(j.alunoId) === Number(currentStudent.usuarioId))) ||
+         String(j.alunoId) === String(user.id) ||
+         Number(j.alunoId) === Number(user.id) ||
+         (j.userId && (String(j.userId) === String(user.id) || (currentStudent.usuarioId && String(j.userId) === String(currentStudent.usuarioId))))) &&
         j.data === hojeStr
     );
 
@@ -2185,8 +2202,9 @@ export default function AlunoArea({
               {/* MEUS DOCUMENTOS & SOLICITAÇÕES QUICK ACCESS BANNER */}
               {(() => {
                 const myDocs = (studentDocuments || []).filter((doc) => {
-                  if (currentStudent && Number(doc.alunoId) === Number(currentStudent.id)) return true;
-                  if (Number(doc.alunoId) === Number(user.id)) return true;
+                  if (currentStudent && (String(doc.alunoId) === String(currentStudent.id) || Number(doc.alunoId) === Number(currentStudent.id))) return true;
+                  if (currentStudent?.usuarioId && (String(doc.alunoId) === String(currentStudent.usuarioId) || Number(doc.alunoId) === Number(currentStudent.usuarioId))) return true;
+                  if (String(doc.alunoId) === String(user.id) || Number(doc.alunoId) === Number(user.id)) return true;
                   if (userCpfClean && doc.alunoCpf && doc.alunoCpf.replace(/\D/g, '') === userCpfClean) return true;
                   if (doc.alunoNome && user.nome && doc.alunoNome.trim().toLowerCase() === user.nome.trim().toLowerCase()) return true;
                   return false;

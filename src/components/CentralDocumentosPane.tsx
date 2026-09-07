@@ -140,10 +140,13 @@ export default function CentralDocumentosPane({
     return documents.filter((doc) => {
       // User permission filter
       if (!isStaff) {
-        const matchesStudent = (currentStudent && Number(doc.alunoId) === Number(currentStudent.id)) ||
-          Number(doc.alunoId) === Number(currentUser.id) ||
-          (doc.alunoCpf && currentUser.cpf && doc.alunoCpf === currentUser.cpf) ||
-          (doc.alunoNome && currentUser.nome && doc.alunoNome.toLowerCase() === currentUser.nome.toLowerCase());
+        const matchesStudent = 
+          (currentStudent && (String(doc.alunoId) === String(currentStudent.id) || Number(doc.alunoId) === Number(currentStudent.id))) ||
+          (currentStudent?.usuarioId && (String(doc.alunoId) === String(currentStudent.usuarioId) || Number(doc.alunoId) === Number(currentStudent.usuarioId))) ||
+          (String(doc.alunoId) === String(currentUser.id) || Number(doc.alunoId) === Number(currentUser.id)) ||
+          (currentUser.uid && String(doc.alunoId) === String(currentUser.uid)) ||
+          (doc.alunoCpf && currentUser.cpf && doc.alunoCpf.replace(/\D/g, '') === currentUser.cpf.replace(/\D/g, '')) ||
+          (doc.alunoNome && currentUser.nome && doc.alunoNome.trim().toLowerCase() === currentUser.nome.trim().toLowerCase());
         if (!matchesStudent) return false;
       } else {
         if (selectedStudentFilter !== 'todos' && String(doc.alunoId) !== selectedStudentFilter) {

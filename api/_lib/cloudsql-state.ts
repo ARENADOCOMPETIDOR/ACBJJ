@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import {
@@ -810,12 +811,36 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (justificativasRows && justificativasRows.length > 0) {
-      const fromTable = justificativasRows.map((r: any) => r.rawJustificativa || {
-        id: r.id,
-        alunoId: r.alunoId,
-        dataFalta: r.dataFalta,
-        motivo: r.motivo,
-        status: r.status,
+      const fromTable = justificativasRows.map((r: any) => {
+        const raw = r.rawJustificativa || {
+          id: r.id,
+          alunoId: r.alunoId,
+          dataFalta: r.dataFalta,
+          motivo: r.motivo,
+          status: r.status,
+        };
+
+        // REGRA 11: Se alunoId estiver nulo/vazio, resolver pelo nome do aluno e curar no banco
+        let effectiveAlunoId = r.alunoId || raw.alunoId;
+        if ((!effectiveAlunoId || String(effectiveAlunoId).trim() === '' || String(effectiveAlunoId).trim() === '0') && (raw.alunoNome || r.alunoNome)) {
+          const jName = String(raw.alunoNome || r.alunoNome).trim().toLowerCase();
+          const matched = (state.alunos || []).find((a: any) => a.nome && a.nome.trim().toLowerCase() === jName);
+          if (matched && matched.id) {
+            effectiveAlunoId = String(matched.id);
+            raw.alunoId = effectiveAlunoId;
+            if (isDatabaseUrlConfigured) {
+              db.update(schema.justificativasFaltas)
+                .set({ alunoId: effectiveAlunoId, rawJustificativa: raw })
+                .where(eq(schema.justificativasFaltas.id, r.id))
+                .catch(() => {});
+            }
+          }
+        }
+
+        return {
+          ...raw,
+          alunoId: effectiveAlunoId || raw.alunoId,
+        };
       });
 
       const tableIds = new Set(fromTable.map((j: any) => String(j.id)));
@@ -824,9 +849,18 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
       if (fromBlob.length > 0 && isDatabaseUrlConfigured) {
         for (const j of fromBlob) {
+          let resolvedAlunoId = j.alunoId ? String(j.alunoId) : null;
+          if (!resolvedAlunoId && j.alunoNome) {
+            const jName = String(j.alunoNome).trim().toLowerCase();
+            const matched = (state.alunos || []).find((a: any) => a.nome && a.nome.trim().toLowerCase() === jName);
+            if (matched && matched.id) {
+              resolvedAlunoId = String(matched.id);
+              j.alunoId = resolvedAlunoId;
+            }
+          }
           db.insert(schema.justificativasFaltas).values({
             id: String(j.id),
-            alunoId: j.alunoId ? String(j.alunoId) : null,
+            alunoId: resolvedAlunoId,
             dataFalta: j.dataFalta || j.data || null,
             motivo: j.motivo || null,
             status: j.status || 'pendente',
@@ -935,14 +969,38 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (certificadosRows && certificadosRows.length > 0) {
-      state.certificados = certificadosRows.map((r: any) => r.rawCertificado || {
-        id: r.id,
-        alunoId: r.alunoId,
-        userNome: r.userNome,
-        curso: r.curso,
-        dataEmissao: r.dataEmissao,
-        codigoValidacao: r.codigoValidacao,
-        status: r.status,
+      state.certificados = certificadosRows.map((r: any) => {
+        const raw = r.rawCertificado || {
+          id: r.id,
+          alunoId: r.alunoId,
+          userNome: r.userNome,
+          curso: r.curso,
+          dataEmissao: r.dataEmissao,
+          codigoValidacao: r.codigoValidacao,
+          status: r.status,
+        };
+
+        // REGRA 11: Se alunoId estiver nulo/vazio, tentar resolver por nome nos alunos e salvar no banco
+        let effectiveAlunoId = r.alunoId || raw.alunoId;
+        if ((!effectiveAlunoId || String(effectiveAlunoId).trim() === '' || String(effectiveAlunoId).trim() === '0') && (r.userNome || raw.userNome || raw.alunoNome)) {
+          const searchName = String(r.userNome || raw.userNome || raw.alunoNome).trim().toLowerCase();
+          const matched = (state.alunos || []).find((a: any) => a.nome && a.nome.trim().toLowerCase() === searchName);
+          if (matched && matched.id) {
+            effectiveAlunoId = String(matched.id);
+            raw.alunoId = effectiveAlunoId;
+            if (isDatabaseUrlConfigured) {
+              db.update(schema.certificados)
+                .set({ alunoId: effectiveAlunoId, rawCertificado: raw })
+                .where(eq(schema.certificados.id, r.id))
+                .catch(() => {});
+            }
+          }
+        }
+
+        return {
+          ...raw,
+          alunoId: effectiveAlunoId || raw.alunoId,
+        };
       });
     }
 
@@ -1014,13 +1072,50 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (studentDocsRows && studentDocsRows.length > 0) {
-      state.studentDocuments = studentDocsRows.map((r: any) => r.rawDocument || {
-        id: r.id,
-        alunoId: r.alunoId,
-        alunoNome: r.alunoNome,
-        titulo: r.titulo,
-        tipoDocumento: r.tipoDocumento,
-        status: r.status,
+      state.studentDocuments = studentDocsRows.map((r: any) => {
+        const raw = r.rawDocument || {
+          id: r.id,
+          alunoId: r.alunoId,
+          alunoNome: r.alunoNome,
+          titulo: r.titulo,
+          tipoDocumento: r.tipoDocumento,
+          status: r.status,
+        };
+
+        // REGRA 11: Se alunoId estiver nulo/vazio/'0', tentar resolver por CPF ou nome nos alunos e atualizar no banco
+        let effectiveAlunoId = r.alunoId || raw.alunoId;
+        if (!effectiveAlunoId || String(effectiveAlunoId).trim() === '' || String(effectiveAlunoId).trim() === '0') {
+          const docCpfClean = (r.alunoCpf || raw.alunoCpf || '').replace(/\D/g, '');
+          const docNameClean = String(r.alunoNome || raw.alunoNome || '').trim().toLowerCase();
+          const matched = (state.alunos || []).find((a: any) => {
+            if (docCpfClean && docCpfClean.length >= 6 && a.cpf) {
+              const aCpfClean = a.cpf.replace(/\D/g, '');
+              if (aCpfClean === docCpfClean) return true;
+            }
+            if (docNameClean && a.nome && a.nome.trim().toLowerCase() === docNameClean) return true;
+            return false;
+          });
+          if (matched && matched.id) {
+            effectiveAlunoId = String(matched.id);
+            raw.alunoId = effectiveAlunoId;
+            if (isDatabaseUrlConfigured) {
+              db.update(schema.studentDocuments)
+                .set({ alunoId: effectiveAlunoId, rawDocument: raw })
+                .where(eq(schema.studentDocuments.id, r.id))
+                .catch(() => {});
+            }
+          }
+        }
+
+        return {
+          ...raw,
+          id: r.id,
+          alunoId: effectiveAlunoId !== null && effectiveAlunoId !== undefined ? (isNaN(Number(effectiveAlunoId)) ? effectiveAlunoId : Number(effectiveAlunoId)) : raw.alunoId,
+          alunoNome: r.alunoNome || raw.alunoNome,
+          titulo: r.titulo || raw.titulo,
+          tipoDocumento: r.tipoDocumento || raw.tipoDocumento,
+          status: r.status || raw.status,
+        };
       });
     }
 

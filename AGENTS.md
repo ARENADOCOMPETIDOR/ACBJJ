@@ -56,5 +56,12 @@ O sistema utiliza uma tabela `checkins` compartilhada (`tipo_checkin = 'aluno' |
   - Na aprovação (`handleAprovarJustificativa`): verificar se existe registro conflitante em `checkinsConfirmados` para o mesmo aluno e data. Se existir, remover do estado e excluir do backend (`DELETE /api/cloudsql/checkins/:id`), garantindo que o abono da justificativa seja a única fonte da presença para aquele dia.
 - Entidades com tabela dedicada própria no banco de dados devem ter persistência direta na tabela em TODOS os pontos do seu ciclo de vida (criar, atualizar, analisar, excluir), nunca apenas em ações finais.
 
+## 11. VÍNCULO DE IDENTIDADE ESTRITAMENTE POR ID (NUNCA POR NOME) E IMUTABILIDADE DE IDS EM EDIÇÕES
+- A identidade de qualquer pessoa no sistema (aluno, professor, instrutor, usuário) é definida exclusivamente pelo seu ID interno (`id`). Nome, CPF e e-mail podem ser editados ao longo do tempo; o ID NUNCA muda depois de criado.
+- Nenhuma rota de edição de cadastro (`/users/save`, `/students/save` ou qualquer outra) pode, sob nenhuma hipótese, gerar um novo ID para uma pessoa que já existe. Toda edição é estritamente um UPDATE preservando o `id` da pessoa.
+- Toda entidade ou registro vinculado a uma pessoa (documentos, certificados, justificativas de ausência, graduações, contratos, medalhas, check-ins) DEVE gravar o `alunoId` e/ou `userId` no momento da criação, e usar prioritariamente esse ID para filtragem e exibição.
+- Nomes armazenados em registros vinculados servem estritamente como cópia de conveniência visual (`alunoNome`), nunca como critério exclusivo de correspondência.
+- Ao salvar documentos e certificados, o backend e frontend devem assegurar que `alunoId` seja preenchido com o ID canônico do aluno. Registros legados sem `alunoId` devem ser curados retroativamente no banco.
+
 
 

@@ -1682,17 +1682,34 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
 
           const existingStudent = existingStudentRows[0];
           
-          // Lifecyle check: Se a ficha encontrada pertencer a um userId diferente, é uma conta/ciclo de vida diferente
+          // REGRA 11: IDENTIDADE É EXCLUSIVAMENTE POR ID.
+          // Nenhuma rota de edição de cadastro pode gerar um novo ID para quem já existe.
+          // Checar se existingStudent é a mesma pessoa (por ID, CPF, e-mail ou usuarioId)
+          const isSamePerson = Boolean(
+            existingStudent && (
+              (user.id != null && (String(existingStudent.id) === String(user.id) || String((existingStudent.rawStudent as any)?.id) === String(user.id))) ||
+              (user.alunoId != null && String(existingStudent.id) === String(user.alunoId)) ||
+              (studentNumericId != null && String(existingStudent.id) === String(studentNumericId)) ||
+              (existingStudent.userId && (String(existingStudent.userId) === String(studentUserId) || (studentNumericId && String(existingStudent.userId) === String(studentNumericId)))) ||
+              ((existingStudent.rawStudent as any)?.usuarioId != null && (String((existingStudent.rawStudent as any).usuarioId) === String(studentNumericId) || String((existingStudent.rawStudent as any).usuarioId) === String(user.id))) ||
+              (cleanCpf && existingStudent.cpf && existingStudent.cpf.replace(/\D/g, '') === cleanCpf) ||
+              (user.email && existingStudent.email && !user.email.endsWith('@arena.com') && existingStudent.email.trim().toLowerCase() === user.email.trim().toLowerCase())
+            )
+          );
+
+          // Ciclo de vida diferente só pode ocorrer se NÃO for a mesma pessoa comprovadamente
           const isDifferentLifecycle = Boolean(
             existingStudent &&
+            !isSamePerson &&
             existingStudent.userId &&
             studentUserId &&
             String(existingStudent.userId).trim() !== String(studentUserId).trim()
           );
 
-          const studentDbId = isDifferentLifecycle
-            ? `aluno-${studentUserId}`
-            : String(existingStudent?.id || (studentNumericId ? studentNumericId : `aluno-${studentUserId}`));
+          // O ID do aluno NUNCA muda se existingStudent já existe!
+          const studentDbId = existingStudent?.id
+            ? String(existingStudent.id)
+            : (studentNumericId ? String(studentNumericId) : (user.id ? String(user.id) : `aluno-${studentUserId}`));
 
           if (isDifferentLifecycle) {
             try {
@@ -11318,11 +11335,38 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
 
     const id = String(doc.id).trim();
 
+    // REGRA 11: Documentos SEMPRE vinculados a alunoId válido (nunca nulo/vazio)
+    let resolvedAlunoId = (doc.alunoId !== undefined && doc.alunoId !== null && String(doc.alunoId).trim() !== '' && String(doc.alunoId).trim() !== '0')
+      ? String(doc.alunoId).trim()
+      : null;
+
+    if (!resolvedAlunoId && isDatabaseUrlConfigured) {
+      try {
+        const cleanDocCpf = doc.alunoCpf ? doc.alunoCpf.replace(/\D/g, '') : '';
+        const docConds = [];
+        if (cleanDocCpf && cleanDocCpf.length >= 6) {
+          docConds.push(sql`REGEXP_REPLACE(${schema.alunos.cpf}, '[^0-9]', '', 'g') = ${cleanDocCpf}`);
+        }
+        if (doc.alunoNome && doc.alunoNome.trim().length >= 3) {
+          docConds.push(sql`LOWER(TRIM(${schema.alunos.nome})) = LOWER(TRIM(${doc.alunoNome.trim()}))`);
+        }
+        if (docConds.length > 0) {
+          const matchedAlunos = await db.select({ id: schema.alunos.id, nome: schema.alunos.nome }).from(schema.alunos).where(or(...docConds)).limit(1);
+          if (matchedAlunos.length > 0 && matchedAlunos[0].id) {
+            resolvedAlunoId = String(matchedAlunos[0].id);
+            doc.alunoId = resolvedAlunoId;
+          }
+        }
+      } catch (lookupDocErr) {
+        console.warn('[Doc Save] Error resolving alunoId for document:', lookupDocErr);
+      }
+    }
+
     if (isDatabaseUrlConfigured) {
       await db.insert(schema.studentDocuments)
         .values({
           id,
-          alunoId: doc.alunoId !== undefined && doc.alunoId !== null ? String(doc.alunoId) : null,
+          alunoId: resolvedAlunoId,
           alunoNome: doc.alunoNome || null,
           alunoCpf: doc.alunoCpf || null,
           titulo: doc.titulo || 'Documento do Aluno',
@@ -11349,7 +11393,7 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
         .onConflictDoUpdate({
           target: schema.studentDocuments.id,
           set: {
-            alunoId: doc.alunoId !== undefined && doc.alunoId !== null ? String(doc.alunoId) : null,
+            alunoId: resolvedAlunoId,
             alunoNome: doc.alunoNome || null,
             alunoCpf: doc.alunoCpf || null,
             titulo: doc.titulo || 'Documento do Aluno',

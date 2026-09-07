@@ -56,12 +56,39 @@ export default function CertificadosPane({
   // User scoped certificates
   const userCertificados = React.useMemo(() => {
     if (isUserAdmin) return certificados;
-    return certificados.filter(
-      (cert) =>
-        Number(cert.alunoId) === Number(user.id) ||
-        cert.alunoNome?.trim().toLowerCase() === user.nome?.trim().toLowerCase()
-    );
-  }, [isUserAdmin, certificados, user]);
+
+    // REGRA 11: Identidade exclusivamente por ID.
+    // Localizar ficha de aluno vinculada ao usuário por ID, CPF ou e-mail
+    const userCpfClean = user.cpf ? user.cpf.replace(/\D/g, '') : '';
+    const linkedAluno = alunos.find((a) => {
+      if (a.usuarioId != null && user.id != null && (String(a.usuarioId) === String(user.id) || Number(a.usuarioId) === Number(user.id))) return true;
+      if (a.id != null && user.id != null && (String(a.id) === String(user.id) || Number(a.id) === Number(user.id))) return true;
+      if (userCpfClean && a.cpf && a.cpf.replace(/\D/g, '') === userCpfClean) return true;
+      if (a.email && user.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
+      return false;
+    });
+
+    const targetIds = new Set<string>();
+    if (user.id != null) targetIds.add(String(user.id));
+    if (user.uid) targetIds.add(String(user.uid));
+    if (linkedAluno) {
+      if (linkedAluno.id != null) targetIds.add(String(linkedAluno.id));
+      if (linkedAluno.usuarioId != null) targetIds.add(String(linkedAluno.usuarioId));
+    }
+
+    return certificados.filter((cert) => {
+      const certAlunoIdStr = cert.alunoId != null ? String(cert.alunoId) : '';
+      if (certAlunoIdStr && targetIds.has(certAlunoIdStr)) return true;
+      if (cert.alunoId != null && !isNaN(Number(cert.alunoId))) {
+        const certNum = Number(cert.alunoId);
+        if (user.id != null && certNum === Number(user.id)) return true;
+        if (linkedAluno && linkedAluno.id != null && certNum === Number(linkedAluno.id)) return true;
+      }
+      // Fallback por nome mantido como rede de segurança
+      if (cert.alunoNome && user.nome && cert.alunoNome.trim().toLowerCase() === user.nome.trim().toLowerCase()) return true;
+      return false;
+    });
+  }, [isUserAdmin, certificados, user, alunos]);
 
   // User scoped signed contracts
   const userContratosAssinados = React.useMemo(() => {

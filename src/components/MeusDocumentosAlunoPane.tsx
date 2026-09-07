@@ -83,8 +83,9 @@ export default function MeusDocumentosAlunoPane({
   // Isolate documents to current student
   const myDocuments = useMemo(() => {
     return studentDocuments.filter((doc) => {
-      if (currentStudent && Number(doc.alunoId) === Number(currentStudent.id)) return true;
-      if (Number(doc.alunoId) === Number(user.id)) return true;
+      if (currentStudent && (String(doc.alunoId) === String(currentStudent.id) || Number(doc.alunoId) === Number(currentStudent.id))) return true;
+      if (currentStudent?.usuarioId && (String(doc.alunoId) === String(currentStudent.usuarioId) || Number(doc.alunoId) === Number(currentStudent.usuarioId))) return true;
+      if (String(doc.alunoId) === String(user.id) || Number(doc.alunoId) === Number(user.id)) return true;
       if (studentCpfClean && doc.alunoCpf && doc.alunoCpf.replace(/\D/g, '') === studentCpfClean) return true;
       if (doc.alunoNome && user.nome && doc.alunoNome.trim().toLowerCase() === user.nome.trim().toLowerCase()) return true;
       return false;
