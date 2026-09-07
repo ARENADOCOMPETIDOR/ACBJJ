@@ -101,6 +101,10 @@ import CalendarioCompletoPane from './components/CalendarioCompletoPane';
 import GamificacaoPane from './components/GamificacaoPane';
 import CheckinLocationsPane from './components/CheckinLocationsPane';
 import PasswordStrengthMeter from './components/PasswordStrengthMeter';
+import ArenaFeedbackModal from './components/ArenaFeedbackModal';
+import { FeedbackItem } from './types/feedback';
+import { classifyAlertMessage } from './utils/feedbackClassifier';
+import { feedbackManager } from './utils/feedbackManager';
 import { getCarteirinhaConfig, getUserCarteirinhaData, removeCarteirinhaFromLocalCache, updateUserCarteirinhaStatus, getOrCreateUserCredential, saveSingleCredentialCloudSQL } from './utils/carteirinhaUtils';
 import {
   persistLightweightUsersCache,
@@ -1163,14 +1167,24 @@ export default function App() {
 
   const [checkinSubTab, setCheckinSubTab] = useState<'competidores' | 'professores' | 'professorUriCruz' | 'locaisCheckin'>('competidores');
 
-  const [alertQueue, setAlertQueue] = useState<{ id: string; message: string }[]>([]);
+  const [alertQueue, setAlertQueue] = useState<FeedbackItem[]>([]);
 
   useEffect(() => {
     const customAlert = (msg: string) => {
       if (!msg) return;
-      setAlertQueue((prev) => [...prev, { id: Math.random().toString(), message: String(msg) }]);
+      const item = classifyAlertMessage(String(msg));
+      setAlertQueue((prev) => [...prev, item]);
     };
     window.alert = customAlert;
+
+    // Subscrever ao feedbackManager global para feedbacks programáticos e confirmações
+    const unsubscribe = feedbackManager.subscribe((item) => {
+      setAlertQueue((prev) => [...prev, item]);
+    });
+
+    return () => {
+      unsubscribe();
+    };
   }, []);
 
   const [notificacoes, setNotificacoes] = useState<Notification[]>(() => safeStorageParse('arena_notificacoes', [
@@ -9529,27 +9543,40 @@ export default function App() {
           );
         }
 
-        return createPortal(
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
-            <div className="bg-[#141414] rounded-3xl p-6 max-w-sm w-full border border-neutral-800 shadow-2xl relative animate-scale-in text-left">
-              <h3 className={`text-lg font-bold mb-2 flex items-center gap-2 ${getThemeClasses().text}`}>
-                <AlertCircle className="w-5 h-5 animate-pulse" />
-                Arena do Competidor
-              </h3>
-              <p className="text-neutral-300 text-xs leading-relaxed mb-6 whitespace-pre-wrap">
-                {currentAlert.message}
-              </p>
-              <div className="flex justify-end">
-                <button
-                  onClick={() => setAlertQueue((prev) => prev.slice(1))}
-                  className={`${getThemeClasses().bgBtn} ${getThemeClasses().shadow} hover:brightness-110 text-white font-extrabold text-xs py-2 px-5 rounded-xl shadow-lg transition cursor-pointer`}
-                >
-                  OK
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
+        return (
+          <ArenaFeedbackModal
+            item={currentAlert}
+            onConfirm={() => {
+              if (currentAlert.onConfirm) {
+                try {
+                  currentAlert.onConfirm();
+                } catch (e) {
+                  console.error(e);
+                }
+              }
+              setAlertQueue((prev) => prev.slice(1));
+            }}
+            onCancel={() => {
+              if (currentAlert.onCancel) {
+                try {
+                  currentAlert.onCancel();
+                } catch (e) {
+                  console.error(e);
+                }
+              }
+              setAlertQueue((prev) => prev.slice(1));
+            }}
+            onClose={() => {
+              if (currentAlert.onClose) {
+                try {
+                  currentAlert.onClose();
+                } catch (e) {
+                  console.error(e);
+                }
+              }
+              setAlertQueue((prev) => prev.slice(1));
+            }}
+          />
         );
       })()}
 

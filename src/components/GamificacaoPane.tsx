@@ -68,6 +68,7 @@ import {
   LEVELS_CONFIG,
 } from '../utils/gamificationEngine';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { showConfirmation } from '../utils/feedbackManager';
 
 export type { RewardItem };
 
@@ -715,9 +716,17 @@ export default function GamificacaoPane({
     }
   };
 
-  const handleDeleteGoalClick = (goalId: string) => {
+  const handleDeleteGoalClick = async (goalId: string) => {
     if (!inspectedStudent) return;
-    if (!window.confirm('Deseja realmente excluir esta meta personalizada do atleta?')) return;
+    const confirmed = await showConfirmation({
+      title: 'Excluir Meta Personalizada?',
+      message: 'Deseja realmente excluir esta meta personalizada do atleta? O progresso registrado será removido.',
+      confirmLabel: 'Excluir Meta',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      category: 'CONFIRMAÇÃO',
+    });
+    if (!confirmed) return;
     setCustomGoals((prev) => prev.filter((g) => g.id !== goalId));
 
     fetch('/api/cloudsql/gamificacao/goals/delete', {
@@ -1061,7 +1070,15 @@ export default function GamificacaoPane({
   };
 
   const handleEstornoResgate = async (redemptionId: string) => {
-    if (!window.confirm('Deseja estornar/cancelar esta solicitação de resgate? O benefício voltará a ficar disponível para o atleta no catálogo.')) return;
+    const confirmed = await showConfirmation({
+      title: 'Estornar Solicitação de Resgate?',
+      message: 'Deseja estornar/cancelar esta solicitação de resgate? O benefício voltará a ficar disponível para o atleta no catálogo.',
+      confirmLabel: 'Confirmar Estorno',
+      cancelLabel: 'Voltar',
+      destructive: false,
+      category: 'CONFIRMAÇÃO',
+    });
+    if (!confirmed) return;
     setRedemptionsList((prev) =>
       prev.map((rg) => (rg.id === redemptionId ? { ...rg, status: 'cancelado', observacoes: (rg.observacoes ? `${rg.observacoes} - ` : '') + 'Cancelado/Estornado pela Administração' } : rg))
     );
