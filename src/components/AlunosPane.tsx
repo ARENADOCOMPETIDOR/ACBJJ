@@ -186,43 +186,28 @@ export default function AlunosPane({
 
     setEditUserNaoPossuiWhatsapp(Boolean(user.naoPossuiWhatsapp || matchedStudent?.naoPossuiWhatsapp || (!user.whatsapp && !matchedStudent?.whatsapp)));
 
-    const userInitialTurmaIds: string[] = [];
-    const userInitialTurmas: string[] = [];
-
-    const addTurmaVal = (val: any) => {
-      if (!val) return;
-      const str = String(val).trim();
-      if (!str) return;
-      if (/^\d+$/.test(str)) {
-        if (!userInitialTurmaIds.includes(str)) userInitialTurmaIds.push(str);
-      } else {
-        if (!userInitialTurmas.includes(str)) userInitialTurmas.push(str);
-      }
-    };
-
+    // Fonte canônica de turmas: turmaIds. Nunca fazer merge com turmas antigas ou strings legadas.
+    let userRawTurmaIds: string[] = [];
     if (Array.isArray((user as any).turmaIds)) {
-      (user as any).turmaIds.forEach((t: any) => addTurmaVal(t));
+      userRawTurmaIds = (user as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean);
+    } else if (matchedStudent && Array.isArray((matchedStudent as any).turmaIds)) {
+      userRawTurmaIds = (matchedStudent as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean);
+    } else if ((user as any).turmaId) {
+      userRawTurmaIds = [String((user as any).turmaId).trim()];
+    } else if ((matchedStudent as any)?.turmaId) {
+      userRawTurmaIds = [String((matchedStudent as any).turmaId).trim()];
     }
-    if (Array.isArray((user as any).turmas)) {
-      (user as any).turmas.forEach((t: any) => addTurmaVal(t));
-    }
-    if (matchedStudent) {
-      if (Array.isArray((matchedStudent as any).turmaIds)) {
-        (matchedStudent as any).turmaIds.forEach((t: any) => addTurmaVal(t));
-      }
-      if (Array.isArray((matchedStudent as any).turmas)) {
-        (matchedStudent as any).turmas.forEach((t: any) => addTurmaVal(t));
-      }
-      if ((matchedStudent as any).turmaId) addTurmaVal((matchedStudent as any).turmaId);
-      if (matchedStudent.turma) addTurmaVal(matchedStudent.turma);
-    }
-    if ((user as any).turmaId) addTurmaVal((user as any).turmaId);
-    if ((user as any).turma) addTurmaVal((user as any).turma);
 
-    setEditUserTurma(matchedStudent?.turma || (user as any).turma || userInitialTurmas[0] || '');
-    setEditUserTurmaId((matchedStudent as any)?.turmaId || (user as any).turmaId || userInitialTurmaIds[0] || '');
-    setEditUserTurmas(userInitialTurmas);
-    setEditUserTurmaIds(userInitialTurmaIds);
+    const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
+    const userValidInitIds = Array.from(new Set(userRawTurmaIds.filter((id) => existingTurmaIds.has(id))));
+    const userValidInitNomes = userValidInitIds
+      .map((id) => turmas.find((t) => String(t.id) === id)?.nome)
+      .filter(Boolean) as string[];
+
+    setEditUserTurma(userValidInitNomes[0] || '');
+    setEditUserTurmaId(userValidInitIds[0] || '');
+    setEditUserTurmas(userValidInitNomes);
+    setEditUserTurmaIds(userValidInitIds);
     setEditUserDataInicioTreino(matchedStudent?.dataInicioTreino || user.dataInicioTreino || '');
   };
 
@@ -251,38 +236,23 @@ export default function AlunosPane({
 
     setEditNaoPossuiWhatsapp(Boolean(aluno.naoPossuiWhatsapp || matchedUser?.naoPossuiWhatsapp || (!aluno.whatsapp && !matchedUser?.whatsapp)));
 
-    const initTurmaIds: string[] = [];
-    const initTurmas: string[] = [];
-
-    const addStudentTurmaVal = (val: any) => {
-      if (!val) return;
-      const str = String(val).trim();
-      if (!str) return;
-      if (/^\d+$/.test(str)) {
-        if (!initTurmaIds.includes(str)) initTurmaIds.push(str);
-      } else {
-        if (!initTurmas.includes(str)) initTurmas.push(str);
-      }
-    };
-
+    // Fonte canônica de turmas: aluno.turmaIds. Nunca fazer merge com turmas antigas ou strings legadas.
+    let studentRawTurmaIds: string[] = [];
     if (Array.isArray(aluno.turmaIds)) {
-      aluno.turmaIds.forEach((t) => addStudentTurmaVal(t));
+      studentRawTurmaIds = aluno.turmaIds.map((t) => String(t).trim()).filter(Boolean);
+    } else if (matchedUser && Array.isArray((matchedUser as any).turmaIds)) {
+      studentRawTurmaIds = (matchedUser as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean);
+    } else if ((aluno as any).turmaId) {
+      studentRawTurmaIds = [String((aluno as any).turmaId).trim()];
+    } else if ((matchedUser as any)?.turmaId) {
+      studentRawTurmaIds = [String((matchedUser as any).turmaId).trim()];
     }
-    if (Array.isArray(aluno.turmas)) {
-      aluno.turmas.forEach((t) => addStudentTurmaVal(t));
-    }
-    if (matchedUser) {
-      if (Array.isArray((matchedUser as any).turmaIds)) {
-        (matchedUser as any).turmaIds.forEach((t: any) => addStudentTurmaVal(t));
-      }
-      if (Array.isArray((matchedUser as any).turmas)) {
-        (matchedUser as any).turmas.forEach((t: any) => addStudentTurmaVal(t));
-      }
-      if ((matchedUser as any)?.turmaId) addStudentTurmaVal((matchedUser as any).turmaId);
-      if ((matchedUser as any)?.turma) addStudentTurmaVal((matchedUser as any).turma);
-    }
-    if ((aluno as any).turmaId) addStudentTurmaVal((aluno as any).turmaId);
-    if (aluno.turma) addStudentTurmaVal(aluno.turma);
+
+    const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
+    const validInitIds = Array.from(new Set(studentRawTurmaIds.filter((id) => existingTurmaIds.has(id))));
+    const validInitNomes = validInitIds
+      .map((id) => turmas.find((t) => String(t.id) === id)?.nome)
+      .filter(Boolean) as string[];
 
     let initialProfId: number | '' = aluno.professorResponsavelId ? Number(aluno.professorResponsavelId) : '';
     let initialProfNome = aluno.professorResponsavelNome || '';
@@ -303,8 +273,8 @@ export default function AlunosPane({
       }
     }
 
-    if (!initialProfId && (initTurmaIds.length > 0 || initTurmas.length > 0)) {
-      const matchedT = turmas.find((t) => initTurmaIds.includes(String(t.id)) || initTurmas.includes(t.nome));
+    if (!initialProfId && validInitIds.length > 0) {
+      const matchedT = turmas.find((t) => validInitIds.includes(String(t.id)));
       if (matchedT) {
         const resp = getTurmaOperationalResponsible(matchedT, usuarios);
         if (resp?.user) {
@@ -319,13 +289,6 @@ export default function AlunosPane({
         }
       }
     }
-
-    // Manter todas as turmas cadastradas do aluno sem descartar de outros professores
-    const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
-    const existingTurmaNames = new Set(turmas.map((t) => t.nome));
-
-    const validInitIds = initTurmaIds.filter((id) => existingTurmaIds.has(String(id)));
-    const validInitNomes = initTurmas.filter((name) => existingTurmaNames.has(name));
 
     setEditTurma(validInitNomes[0] || '');
     setEditTurmaId(validInitIds[0] || '');
@@ -1725,9 +1688,7 @@ export default function AlunosPane({
                   }
 
                   const finalUpperNome = editNome.trim().toUpperCase();
-                  const selectedTurmaObjs = turmas.filter(
-                    (t) => editTurmaIds.includes(String(t.id)) || editTurmas.includes(t.nome)
-                  );
+                  const selectedTurmaObjs = turmas.filter((t) => editTurmaIds.includes(String(t.id)));
                   const finalTurmaIds = selectedTurmaObjs.map((t) => String(t.id));
                   const finalTurmas = selectedTurmaObjs.map((t) => t.nome);
                   const primaryTurma = selectedTurmaObjs[0];
@@ -1951,7 +1912,7 @@ export default function AlunosPane({
                         <div className="p-2 bg-[#1a1a1a] rounded-xl border border-neutral-800 max-h-48 overflow-y-auto space-y-1.5">
                           {turmas.map((t) => {
                             const tIdStr = String(t.id);
-                            const isSelected = editTurmaIds.includes(tIdStr) || editTurmas.includes(t.nome);
+                            const isSelected = editTurmaIds.includes(tIdStr);
                             const responsaveisText = getTurmaResponsaveisDisplay(t, usuarios);
 
                             return (
@@ -1968,11 +1929,17 @@ export default function AlunosPane({
                                   checked={isSelected}
                                   onChange={(e) => {
                                     if (e.target.checked) {
-                                      setEditTurmaIds((prev) => Array.from(new Set([...prev, tIdStr])));
-                                      setEditTurmas((prev) => Array.from(new Set([...prev, t.nome])));
+                                      const nextIds = Array.from(new Set([...editTurmaIds, tIdStr]));
+                                      setEditTurmaIds(nextIds);
+                                      setEditTurmas(
+                                        nextIds.map((id) => turmas.find((item) => String(item.id) === id)?.nome).filter(Boolean) as string[]
+                                      );
                                     } else {
-                                      setEditTurmaIds((prev) => prev.filter((id) => id !== tIdStr));
-                                      setEditTurmas((prev) => prev.filter((nome) => nome !== t.nome));
+                                      const nextIds = editTurmaIds.filter((id) => id !== tIdStr);
+                                      setEditTurmaIds(nextIds);
+                                      setEditTurmas(
+                                        nextIds.map((id) => turmas.find((item) => String(item.id) === id)?.nome).filter(Boolean) as string[]
+                                      );
                                     }
                                   }}
                                   className="w-3.5 h-3.5 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500 shrink-0"
@@ -2229,9 +2196,7 @@ export default function AlunosPane({
                     updatedUserIsProvisorio = false;
                   }
 
-                  const selectedTurmaObjs = turmas.filter(
-                    (t) => editUserTurmaIds.includes(String(t.id)) || editUserTurmas.includes(t.nome)
-                  );
+                  const selectedTurmaObjs = turmas.filter((t) => editUserTurmaIds.includes(String(t.id)));
                   const finalUserTurmaIds = selectedTurmaObjs.map((t) => String(t.id));
                   const finalUserTurmas = selectedTurmaObjs.map((t) => t.nome);
                   const primaryUserTurma = selectedTurmaObjs[0];
@@ -2497,7 +2462,7 @@ export default function AlunosPane({
                         <div className="p-2 bg-[#1a1a1a] rounded-xl border border-neutral-800 max-h-40 overflow-y-auto space-y-1.5">
                           {turmas.map((t) => {
                             const tIdStr = String(t.id);
-                            const isSelected = editUserTurmaIds.includes(tIdStr) || editUserTurmas.includes(t.nome);
+                            const isSelected = editUserTurmaIds.includes(tIdStr);
                             return (
                               <label
                                 key={t.id}
@@ -2512,11 +2477,17 @@ export default function AlunosPane({
                                   checked={isSelected}
                                   onChange={(e) => {
                                     if (e.target.checked) {
-                                      setEditUserTurmaIds((prev) => Array.from(new Set([...prev, tIdStr])));
-                                      setEditUserTurmas((prev) => Array.from(new Set([...prev, t.nome])));
+                                      const nextIds = Array.from(new Set([...editUserTurmaIds, tIdStr]));
+                                      setEditUserTurmaIds(nextIds);
+                                      setEditUserTurmas(
+                                        nextIds.map((id) => turmas.find((item) => String(item.id) === id)?.nome).filter(Boolean) as string[]
+                                      );
                                     } else {
-                                      setEditUserTurmaIds((prev) => prev.filter((id) => id !== tIdStr));
-                                      setEditUserTurmas((prev) => prev.filter((nome) => nome !== t.nome));
+                                      const nextIds = editUserTurmaIds.filter((id) => id !== tIdStr);
+                                      setEditUserTurmaIds(nextIds);
+                                      setEditUserTurmas(
+                                        nextIds.map((id) => turmas.find((item) => String(item.id) === id)?.nome).filter(Boolean) as string[]
+                                      );
                                     }
                                   }}
                                   className="w-3.5 h-3.5 rounded border-neutral-700 bg-neutral-900 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500 shrink-0"

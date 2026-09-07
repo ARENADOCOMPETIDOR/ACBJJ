@@ -3996,50 +3996,46 @@ export default function App() {
     let resolvedProfId = cleanedFields.professorResponsavelId || targetStudent.professorResponsavelId;
     let resolvedProfNome = cleanedFields.professorResponsavelNome || targetStudent.professorResponsavelNome;
 
+    const isExplicitTurmaUpdate = (cleanedFields as any).turmaIds !== undefined;
     if (isAluno) {
-      if (Array.isArray((cleanedFields as any).turmaIds) && (cleanedFields as any).turmaIds.length > 0) {
-        resolvedTurmaIds = (cleanedFields as any).turmaIds.map(String);
+      if (isExplicitTurmaUpdate) {
+        resolvedTurmaIds = Array.isArray((cleanedFields as any).turmaIds)
+          ? (cleanedFields as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+          : [];
         resolvedTurmas = resolvedTurmaIds.map((tid: string) => {
-          const found = turmas.find(t => String(t.id) === String(tid));
+          const found = turmas.find((t) => String(t.id) === tid);
           return found ? found.nome : tid;
         });
         resolvedTurmaId = resolvedTurmaIds[0] || '';
-        resolvedTurmaNome = resolvedTurmas[0] || '';
-      } else if (Array.isArray((cleanedFields as any).turmas) && (cleanedFields as any).turmas.length > 0) {
-        resolvedTurmas = (cleanedFields as any).turmas;
+        resolvedTurmaNome = resolvedTurmas.join(', ');
+      } else if (Array.isArray((cleanedFields as any).turmas)) {
+        resolvedTurmas = (cleanedFields as any).turmas.map((t: any) => String(t).trim()).filter(Boolean);
         resolvedTurmaIds = resolvedTurmas.map((tName: string) => {
-          const found = turmas.find(t => t.nome === tName || String(t.id) === String(tName));
+          const found = turmas.find((t) => t.nome === tName || String(t.id) === String(tName));
           return found ? String(found.id) : tName;
         });
         resolvedTurmaId = resolvedTurmaIds[0] || '';
-        resolvedTurmaNome = resolvedTurmas[0] || '';
+        resolvedTurmaNome = resolvedTurmas.join(', ');
       } else {
-        const selectedTurmaId = (cleanedFields as any).turmaId || (cleanedFields as any).turma || targetStudent.turmaId || targetStudent.turma || '';
-        if (selectedTurmaId) {
-          const foundClass = turmas.find((t) => String(t.id) === String(selectedTurmaId) || t.nome.toLowerCase() === String(selectedTurmaId).toLowerCase());
-          if (foundClass) {
-            resolvedTurmaId = String(foundClass.id);
-            resolvedTurmaNome = foundClass.nome;
-            resolvedTurmas = [foundClass.nome];
-            resolvedTurmaIds = [String(foundClass.id)];
-            if (foundClass.professorNome) resolvedProfNome = foundClass.professorNome;
-            if (foundClass.professorId) resolvedProfId = foundClass.professorId;
-          } else {
-            resolvedTurmaId = String(selectedTurmaId);
-            resolvedTurmaNome = String(selectedTurmaId);
-            resolvedTurmas = [String(selectedTurmaId)];
-            resolvedTurmaIds = [String(selectedTurmaId)];
-          }
-        }
+        // Not modifying turmas: PRESERVE canonical selection without blind fallback or reset
+        resolvedTurmaIds = Array.isArray(targetStudent.turmaIds)
+          ? targetStudent.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+          : (targetStudent.turmaId ? [String(targetStudent.turmaId)] : []);
+        resolvedTurmas = Array.isArray(targetStudent.turmas) && targetStudent.turmas.length > 0
+          ? targetStudent.turmas
+          : resolvedTurmaIds.map((tid) => turmas.find((t) => String(t.id) === tid)?.nome || tid);
+        resolvedTurmaId = resolvedTurmaIds[0] || targetStudent.turmaId || '';
+        resolvedTurmaNome = resolvedTurmas.join(', ') || targetStudent.turma || '';
       }
-    } else if (isInstrutor) {
-      resolvedTurmaNome = '';
-      resolvedTurmaId = '';
-      resolvedProfId = MASTER_ADMIN_USER_ID;
-      resolvedProfNome = MASTER_ADMIN_NAME;
     } else {
       resolvedTurmaNome = '';
       resolvedTurmaId = '';
+      resolvedTurmas = [];
+      resolvedTurmaIds = [];
+      if (isInstrutor) {
+        resolvedProfId = MASTER_ADMIN_USER_ID;
+        resolvedProfNome = MASTER_ADMIN_NAME;
+      }
     }
 
     const finalDataInicio = (cleanedFields as any).dataInicioTreino || targetStudent.dataInicioTreino || targetStudent.dataCadastro || getSaoPauloDateInfo().dateStr;
@@ -4192,9 +4188,40 @@ export default function App() {
         setAuditLogs((prev) => [newLog, ...prev]);
       }
 
-      // REGRA 7: Sincronizar tabela usuario_turmas chamando rota de sincronização
+      // Auditoria de alteração de turmas (Item 28)
+      const prevAlunoTurmaIds = Array.isArray(targetStudent.turmaIds)
+        ? targetStudent.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+        : (targetStudent.turmaId ? [String(targetStudent.turmaId).trim()] : []);
+      const turmaListChanged = isExplicitTurmaUpdate && (
+        prevAlunoTurmaIds.length !== resolvedTurmaIds.length ||
+        prevAlunoTurmaIds.some((tid) => !resolvedTurmaIds.includes(tid)) ||
+        resolvedTurmaIds.some((tid) => !prevAlunoTurmaIds.includes(tid))
+      );
+
+      if (turmaListChanged) {
+        const prevNames = prevAlunoTurmaIds.map((tid) => turmas.find((t) => String(t.id) === tid)?.nome || tid);
+        const nextNames = resolvedTurmas;
+        const added = nextNames.filter((n) => !prevNames.includes(n));
+        const removed = prevNames.filter((n) => !nextNames.includes(n));
+
+        const turmaLog: AuditLog = {
+          id: `log_turma_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+          timestamp: new Date().toISOString(),
+          usuarioId: usuarioLogado?.id || 349,
+          usuarioNome: usuarioLogado?.nome || 'Administrador',
+          usuarioEmail: usuarioLogado?.email || 'admin@admin.com',
+          acao: 'ATUALIZACAO_TURMAS',
+          modulo: 'Turmas',
+          descricao: `Turmas de ${targetStudent.nome} alteradas: [${nextNames.join(', ')}]. Removidas: [${removed.join(', ')}]. Adicionadas: [${added.join(', ')}].`,
+          dadosAnteriores: { turmaIds: prevAlunoTurmaIds, turmas: prevNames },
+          dadosNovos: { turmaIds: resolvedTurmaIds, turmas: nextNames, adicionadas: added, removidas: removed },
+        };
+        setAuditLogs((prev) => [turmaLog, ...prev]);
+      }
+
+      // REGRA 7: Sincronizar tabela usuario_turmas apenas quando turmas forem explicitamente alteradas
       const syncUid = matchedUserId || targetStudent.usuarioId || id;
-      if (syncUid) {
+      if (syncUid && (isExplicitTurmaUpdate || (cleanedFields as any).turmas !== undefined)) {
         await fetch('/api/cloudsql/usuario-turmas/sync', {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -4243,54 +4270,46 @@ export default function App() {
     let resolvedProfId = cleanedFields.professorResponsavelId !== undefined ? cleanedFields.professorResponsavelId : targetUser.professorResponsavelId;
     let resolvedProfNome = cleanedFields.professorResponsavelNome !== undefined ? cleanedFields.professorResponsavelNome : targetUser.professorResponsavelNome;
 
+    const isExplicitUserTurmaUpdate = (cleanedFields as any).turmaIds !== undefined;
     if (isAluno) {
-      if (Array.isArray(cleanedFields.turmaIds)) {
-        resolvedTurmaIds = cleanedFields.turmaIds.map(String);
-        resolvedTurmas = resolvedTurmaIds.map((tid) => {
-          const found = turmas.find((t) => String(t.id) === String(tid));
+      if (isExplicitUserTurmaUpdate) {
+        resolvedTurmaIds = Array.isArray((cleanedFields as any).turmaIds)
+          ? (cleanedFields as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+          : [];
+        resolvedTurmas = resolvedTurmaIds.map((tid: string) => {
+          const found = turmas.find((t) => String(t.id) === tid);
           return found ? found.nome : tid;
         });
         resolvedTurmaId = resolvedTurmaIds[0] || '';
-        resolvedTurmaNome = resolvedTurmas[0] || '';
+        resolvedTurmaNome = resolvedTurmas.join(', ');
       } else if (Array.isArray((cleanedFields as any).turmas)) {
-        resolvedTurmas = (cleanedFields as any).turmas;
-        resolvedTurmaIds = resolvedTurmas.map((tName) => {
+        resolvedTurmas = (cleanedFields as any).turmas.map((t: any) => String(t).trim()).filter(Boolean);
+        resolvedTurmaIds = resolvedTurmas.map((tName: string) => {
           const found = turmas.find((t) => t.nome === tName || String(t.id) === String(tName));
           return found ? String(found.id) : tName;
         });
         resolvedTurmaId = resolvedTurmaIds[0] || '';
-        resolvedTurmaNome = resolvedTurmas[0] || '';
+        resolvedTurmaNome = resolvedTurmas.join(', ');
       } else {
-        const selectedTurmaId = (cleanedFields as any).turmaId || (cleanedFields as any).turma || targetUser.turmaId || targetUser.turma || '';
-        if (selectedTurmaId) {
-          const foundClass = turmas.find((t) => String(t.id) === String(selectedTurmaId) || t.nome.toLowerCase() === String(selectedTurmaId).toLowerCase());
-          if (foundClass) {
-            resolvedTurmaId = String(foundClass.id);
-            resolvedTurmaNome = foundClass.nome;
-            resolvedTurmas = [foundClass.nome];
-            resolvedTurmaIds = [String(foundClass.id)];
-            if (foundClass.professorNome) resolvedProfNome = foundClass.professorNome;
-            if (foundClass.professorId) resolvedProfId = foundClass.professorId;
-          } else {
-            resolvedTurmaId = String(selectedTurmaId);
-            resolvedTurmaNome = String(selectedTurmaId);
-            resolvedTurmas = [String(selectedTurmaId)];
-            resolvedTurmaIds = [String(selectedTurmaId)];
-          }
-        }
+        // Not modifying turmas: PRESERVE canonical selection without blind fallback or reset
+        resolvedTurmaIds = Array.isArray(targetUser.turmaIds)
+          ? targetUser.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+          : (targetUser.turmaId ? [String(targetUser.turmaId)] : []);
+        resolvedTurmas = Array.isArray(targetUser.turmas) && targetUser.turmas.length > 0
+          ? targetUser.turmas
+          : resolvedTurmaIds.map((tid) => turmas.find((t) => String(t.id) === tid)?.nome || tid);
+        resolvedTurmaId = resolvedTurmaIds[0] || targetUser.turmaId || '';
+        resolvedTurmaNome = resolvedTurmas.join(', ') || targetUser.turma || '';
       }
-    } else if (isInstrutor) {
-      resolvedTurmaNome = '';
-      resolvedTurmaId = '';
-      resolvedTurmas = [];
-      resolvedTurmaIds = [];
-      resolvedProfId = 349;
-      resolvedProfNome = 'PROFESSOR YURI CRUZ';
     } else {
       resolvedTurmaNome = '';
       resolvedTurmaId = '';
       resolvedTurmas = [];
       resolvedTurmaIds = [];
+      if (isInstrutor) {
+        resolvedProfId = 349;
+        resolvedProfNome = 'PROFESSOR YURI CRUZ';
+      }
     }
 
     const finalDataInicio = (cleanedFields as any).dataInicioTreino || (targetUser as any).dataInicioTreino || targetUser.dataCadastro || getSaoPauloDateInfo().dateStr;
@@ -4553,16 +4572,49 @@ export default function App() {
         setAuditLogs((prev) => [newLog, ...prev]);
       }
 
-      // REGRA 7: Sincronizar tabela usuario_turmas chamando rota de sincronização
-      await fetch('/api/cloudsql/usuario-turmas/sync', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          usuarioId: id,
-          turmaIds: isAluno ? resolvedTurmaIds : [],
-          turmas: isAluno ? resolvedTurmas : [],
-        }),
-      }).catch((err) => console.warn('Cloud SQL usuario-turmas sync err:', err));
+      // Auditoria de alteração de turmas (Item 28)
+      const prevUserTurmaIds = Array.isArray(targetUser.turmaIds)
+        ? targetUser.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+        : (targetUser.turmaId ? [String(targetUser.turmaId).trim()] : []);
+      const userTurmaListChanged = isExplicitUserTurmaUpdate && (
+        prevUserTurmaIds.length !== resolvedTurmaIds.length ||
+        prevUserTurmaIds.some((tid) => !resolvedTurmaIds.includes(tid)) ||
+        resolvedTurmaIds.some((tid) => !prevUserTurmaIds.includes(tid))
+      );
+
+      if (userTurmaListChanged) {
+        const prevNames = prevUserTurmaIds.map((tid) => turmas.find((t) => String(t.id) === tid)?.nome || tid);
+        const nextNames = resolvedTurmas;
+        const added = nextNames.filter((n) => !prevNames.includes(n));
+        const removed = prevNames.filter((n) => !nextNames.includes(n));
+
+        const turmaLog: AuditLog = {
+          id: `log_turma_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+          timestamp: new Date().toISOString(),
+          usuarioId: usuarioLogado?.id || 349,
+          usuarioNome: usuarioLogado?.nome || 'Administrador',
+          usuarioEmail: usuarioLogado?.email || 'admin@admin.com',
+          acao: 'ATUALIZACAO_TURMAS',
+          modulo: 'Turmas',
+          descricao: `Turmas de ${targetUser.nome} alteradas: [${nextNames.join(', ')}]. Removidas: [${removed.join(', ')}]. Adicionadas: [${added.join(', ')}].`,
+          dadosAnteriores: { turmaIds: prevUserTurmaIds, turmas: prevNames },
+          dadosNovos: { turmaIds: resolvedTurmaIds, turmas: nextNames, adicionadas: added, removidas: removed },
+        };
+        setAuditLogs((prev) => [turmaLog, ...prev]);
+      }
+
+      // REGRA 7: Sincronizar tabela usuario_turmas apenas quando turmas forem explicitamente alteradas
+      if (isExplicitUserTurmaUpdate || (cleanedFields as any).turmas !== undefined) {
+        await fetch('/api/cloudsql/usuario-turmas/sync', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            usuarioId: id,
+            turmaIds: isAluno ? resolvedTurmaIds : [],
+            turmas: isAluno ? resolvedTurmas : [],
+          }),
+        }).catch((err) => console.warn('Cloud SQL usuario-turmas sync err:', err));
+      }
 
       alert('Cadastro atualizado com sucesso!');
       return true;

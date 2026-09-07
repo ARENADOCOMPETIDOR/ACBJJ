@@ -103,40 +103,25 @@ export default function ProfessoresPane({
 
     setEditUserNaoPossuiWhatsapp(Boolean(user.naoPossuiWhatsapp || matchedStudent?.naoPossuiWhatsapp || (!user.whatsapp && !matchedStudent?.whatsapp)));
 
-    const initialTurmaIds: string[] = [];
+    // Fonte canônica de turmas: turmaIds. Nunca fazer merge com turmas antigas ou strings legadas.
+    let rawTurmaIds: string[] = [];
     if (Array.isArray((user as any).turmaIds)) {
-      (user as any).turmaIds.forEach((tid: any) => { if (tid) initialTurmaIds.push(String(tid)); });
-    }
-    if (Array.isArray(matchedStudent?.turmaIds)) {
-      matchedStudent!.turmaIds!.forEach((tid: any) => { if (tid && !initialTurmaIds.includes(String(tid))) initialTurmaIds.push(String(tid)); });
-    }
-    if (initialTurmaIds.length === 0) {
-      if ((user as any).turmaId) initialTurmaIds.push(String((user as any).turmaId));
-      else if ((matchedStudent as any)?.turmaId) initialTurmaIds.push(String((matchedStudent as any).turmaId));
-    }
-    if (initialTurmaIds.length === 0) {
-      const candidateNames = [
-        ...(Array.isArray((user as any).turmas) ? (user as any).turmas : []),
-        ...(Array.isArray(matchedStudent?.turmas) ? matchedStudent!.turmas! : []),
-        ...((user as any).turma ? [(user as any).turma] : []),
-        ...(matchedStudent?.turma ? [matchedStudent.turma] : []),
-      ];
-      candidateNames.forEach((name) => {
-        if (!name) return;
-        const norm = String(name).trim().toLowerCase();
-        const found = turmas.find((t) => t.nome?.trim().toLowerCase() === norm || String(t.id) === norm);
-        if (found && !initialTurmaIds.includes(String(found.id))) {
-          initialTurmaIds.push(String(found.id));
-        }
-      });
+      rawTurmaIds = (user as any).turmaIds.map((tid: any) => String(tid).trim()).filter(Boolean);
+    } else if (matchedStudent && Array.isArray((matchedStudent as any).turmaIds)) {
+      rawTurmaIds = (matchedStudent as any).turmaIds.map((tid: any) => String(tid).trim()).filter(Boolean);
+    } else if ((user as any).turmaId) {
+      rawTurmaIds = [String((user as any).turmaId).trim()];
+    } else if ((matchedStudent as any)?.turmaId) {
+      rawTurmaIds = [String((matchedStudent as any).turmaId).trim()];
     }
 
-    const resolvedNames = initialTurmaIds.map((tid) => {
-      const found = turmas.find((t) => String(t.id) === tid);
-      return found ? found.nome : tid;
-    });
+    const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
+    const validInitIds = Array.from(new Set(rawTurmaIds.filter((id) => existingTurmaIds.has(id))));
+    const resolvedNames = validInitIds
+      .map((id) => turmas.find((t) => String(t.id) === id)?.nome)
+      .filter(Boolean) as string[];
 
-    setEditUserTurmaIds(initialTurmaIds);
+    setEditUserTurmaIds(validInitIds);
     setEditUserTurmas(resolvedNames);
     setEditUserDataInicioTreino(matchedStudent?.dataInicioTreino || user.dataInicioTreino || '');
   };

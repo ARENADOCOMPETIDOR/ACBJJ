@@ -796,7 +796,7 @@ export interface AuditLog {
   usuarioNome?: string;
   usuarioEmail?: string;
   userTipo?: string;
-  acao: 'CRIACAO' | 'ATUALIZACAO' | 'EXCLUSAO' | 'SINCRONIZACAO' | 'AUTENTICACAO' | 'UPLOAD' | 'ERRO' | 'RESTAURACAO' | 'MIGRACAO_PERFIL';
+  acao: 'CRIACAO' | 'ATUALIZACAO' | 'EXCLUSAO' | 'SINCRONIZACAO' | 'AUTENTICACAO' | 'UPLOAD' | 'ERRO' | 'RESTAURACAO' | 'MIGRACAO_PERFIL' | 'ATUALIZACAO_TURMAS';
   entidade?: string;
   modulo?: string;
   detalhes?: string;

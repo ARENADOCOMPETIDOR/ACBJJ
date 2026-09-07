@@ -601,8 +601,8 @@ export async function syncUsuarioTurmasServer(
     resolvedTurmaIds.add(turmaIdsInput.trim());
   }
 
-  // If turmaIds are not provided or need resolving from names
-  if (turmaNamesInput && resolvedTurmaIds.size === 0) {
+  // If turmaIds are not provided (undefined) and need resolving from names
+  if (turmaIdsInput === undefined && turmaNamesInput && resolvedTurmaIds.size === 0) {
     const allTurmas = await db.select().from(schema.turmas).catch(() => []);
     const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
     const nameList = Array.isArray(turmaNamesInput)
@@ -1227,21 +1227,26 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       ? String(incomingSenha).trim()
       : (existingSenha ? String(existingSenha).trim() : undefined);
 
-    const userTurmaIds = Array.isArray(user.turmaIds)
-      ? user.turmaIds.map((t: any) => String(t))
+    const isExplicitUserTurmaUpdate = Array.isArray(user.turmaIds) || user.turmaIds !== undefined;
+    const userTurmaIds = isExplicitUserTurmaUpdate
+      ? (Array.isArray(user.turmaIds) ? user.turmaIds.map((t: any) => String(t).trim()).filter(Boolean) : [])
       : (user.turmaId !== undefined
-          ? (user.turmaId ? [String(user.turmaId)] : [])
+          ? (user.turmaId ? [String(user.turmaId).trim()] : [])
           : (Array.isArray(existingRawUser.turmaIds)
-              ? existingRawUser.turmaIds.map((t: any) => String(t))
-              : (existingRawUser.turmaId ? [String(existingRawUser.turmaId)] : [])));
+              ? existingRawUser.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+              : (existingRawUser.turmaId ? [String(existingRawUser.turmaId).trim()] : [])));
 
-    const userTurmaNames = Array.isArray(user.turmas)
-      ? user.turmas.map((t: any) => String(t))
-      : (user.turma !== undefined
-          ? (user.turma ? [String(user.turma)] : [])
-          : (Array.isArray(existingRawUser.turmas)
-              ? existingRawUser.turmas.map((t: any) => String(t))
-              : (existingRawUser.turma ? [String(existingRawUser.turma)] : [])));
+    const userTurmaNames = isExplicitUserTurmaUpdate
+      ? (Array.isArray(user.turmas) && user.turmas.length === userTurmaIds.length
+          ? user.turmas.map((t: any) => String(t).trim()).filter(Boolean)
+          : userTurmaIds)
+      : (Array.isArray(user.turmas)
+          ? user.turmas.map((t: any) => String(t).trim()).filter(Boolean)
+          : (user.turma !== undefined
+              ? (user.turma ? [String(user.turma).trim()] : [])
+              : (Array.isArray(existingRawUser.turmas)
+                  ? existingRawUser.turmas.map((t: any) => String(t).trim()).filter(Boolean)
+                  : (existingRawUser.turma ? [String(existingRawUser.turma).trim()] : []))));
 
     const updatedRawUser = typeof user === 'object' ? {
       ...existingRawUser,
@@ -1252,8 +1257,8 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       status: userStatus,
       turmaIds: userTurmaIds,
       turmas: userTurmaNames,
-      turma: user.turma !== undefined ? user.turma : (userTurmaNames.length > 0 ? userTurmaNames.join(', ') : ''),
-      turmaId: user.turmaId !== undefined ? user.turmaId : (userTurmaIds.length > 0 ? userTurmaIds[0] : ''),
+      turma: userTurmaNames.join(', '),
+      turmaId: userTurmaIds[0] || '',
       contatoEmergenciaNome: user.contatoEmergenciaNome !== undefined ? user.contatoEmergenciaNome : (existingRawUser.contatoEmergenciaNome || ''),
       contatoEmergenciaTelefone: user.contatoEmergenciaTelefone !== undefined ? user.contatoEmergenciaTelefone : (existingRawUser.contatoEmergenciaTelefone || ''),
       ...(finalSenha ? { senha: finalSenha } : {}),
@@ -1872,11 +1877,12 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
 
           // Synchronize usuario_turmas (sem passar o ID do ciclo de vida antigo)
           try {
-            await syncUsuarioTurmasServer(
-              [targetUid, incomingUid, incomingId, studentUserId, studentDbId].filter(Boolean),
-              userTurmaIds,
-              userTurmaNames
-            );
+            if (isExplicitUserTurmaUpdate || user.turmas !== undefined) {
+              await syncUsuarioTurmasServer(
+                [targetUid, incomingUid, incomingId, studentUserId, studentDbId].filter(Boolean),
+                userTurmaIds
+              );
+            }
           } catch (syncErr: any) {
             console.error('[POST /users/save] Critical syncUsuarioTurmasServer error:', syncErr);
             return res.status(500).json({
@@ -2593,12 +2599,26 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       ? String(incomingStudentSenha).trim()
       : (existingStudentSenha ? String(existingStudentSenha).trim() : undefined);
 
-    const studentTurmaIds = Array.isArray(a.turmaIds)
-      ? a.turmaIds.map((t: any) => String(t))
-      : (Array.isArray(existingRawStudent.turmaIds) ? existingRawStudent.turmaIds.map((t: any) => String(t)) : (a.turmaId ? [String(a.turmaId)] : (existingRawStudent.turmaId ? [String(existingRawStudent.turmaId)] : [])));
-    const studentTurmaNames = Array.isArray(a.turmas)
-      ? a.turmas.map((t: any) => String(t))
-      : (Array.isArray(existingRawStudent.turmas) ? existingRawStudent.turmas.map((t: any) => String(t)) : (a.turma ? [String(a.turma)] : (existingRawStudent.turma ? [String(existingRawStudent.turma)] : [])));
+    const isExplicitStudentTurmaUpdate = Array.isArray(a.turmaIds) || a.turmaIds !== undefined;
+    const studentTurmaIds = isExplicitStudentTurmaUpdate
+      ? (Array.isArray(a.turmaIds) ? a.turmaIds.map((t: any) => String(t).trim()).filter(Boolean) : [])
+      : (a.turmaId !== undefined
+          ? (a.turmaId ? [String(a.turmaId).trim()] : [])
+          : (Array.isArray(existingRawStudent.turmaIds)
+              ? existingRawStudent.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+              : (existingRawStudent.turmaId ? [String(existingRawStudent.turmaId).trim()] : [])));
+
+    const studentTurmaNames = isExplicitStudentTurmaUpdate
+      ? (Array.isArray(a.turmas) && a.turmas.length === studentTurmaIds.length
+          ? a.turmas.map((t: any) => String(t).trim()).filter(Boolean)
+          : studentTurmaIds)
+      : (Array.isArray(a.turmas)
+          ? a.turmas.map((t: any) => String(t).trim()).filter(Boolean)
+          : (a.turma !== undefined
+              ? (a.turma ? [String(a.turma).trim()] : [])
+              : (Array.isArray(existingRawStudent.turmas)
+                  ? existingRawStudent.turmas.map((t: any) => String(t).trim()).filter(Boolean)
+                  : (existingRawStudent.turma ? [String(existingRawStudent.turma).trim()] : []))));
 
     const updatedRawStudent = typeof a === 'object' ? {
       ...existingRawStudent,
@@ -2608,8 +2628,8 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       status: studentStatus,
       turmaIds: studentTurmaIds,
       turmas: studentTurmaNames,
-      ...(studentTurmaNames.length > 0 && !a.turma ? { turma: studentTurmaNames.join(', ') } : {}),
-      ...(studentTurmaIds.length > 0 && !a.turmaId ? { turmaId: studentTurmaIds[0] } : {}),
+      turma: studentTurmaNames.join(', '),
+      turmaId: studentTurmaIds[0] || '',
       ...(finalStudentSenha ? { senha: finalStudentSenha } : {}),
     } : a;
 
@@ -2954,7 +2974,9 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
           ...userMatches.map((u) => String(u.id)),
         ].filter((k): k is string => Boolean(k) && k !== MASTER_ADMIN_UID && k !== String(MASTER_ADMIN_USER_ID));
 
-        await syncUsuarioTurmasServer(userSyncKeys, studentTurmaIds, studentTurmaNames);
+        if (isExplicitStudentTurmaUpdate || a.turmas !== undefined) {
+          await syncUsuarioTurmasServer(userSyncKeys, studentTurmaIds);
+        }
       } catch (userSyncErr: any) {
         console.error('[POST /students/save] Critical user/usuario_turmas sync error:', userSyncErr);
         return res.status(500).json({

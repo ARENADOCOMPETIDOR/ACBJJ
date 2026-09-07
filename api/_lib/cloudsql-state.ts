@@ -538,12 +538,11 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           }
         });
 
-        // 2. ONLY if usuario_turmas has NO entries for this user, do initial migration fallback from raw user
-        const hasExistingLinks = allUsuarioTurmas.some((ut: any) => 
-          (uIdStr && ut.usuarioId === uIdStr) || (uUidStr && ut.usuarioId === uUidStr)
-        );
-
-        if (!hasExistingLinks && userLinkedTurmaIds.length === 0) {
+        // 2. Canonical resolution: usuario_turmas is the single source of truth.
+        // If usuario_turmas table already has records, do NOT resurrect old classes from legacy strings.
+        // Having 0 links in usuario_turmas means the user explicitly has NO active classes.
+        const isTablePopulated = allUsuarioTurmas.length > 0;
+        if (!isTablePopulated && userLinkedTurmaIds.length === 0) {
           if (Array.isArray(u.turmaIds)) {
             u.turmaIds.forEach((tid: any) => {
               if (tid && !userLinkedTurmaIds.includes(String(tid))) {
@@ -556,17 +555,6 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             userLinkedTurmaIds.push(turmaMapByName.get(String(u.turma).trim().toLowerCase())!);
           } else if (u.turmaId) {
             userLinkedTurmaIds.push(String(u.turmaId));
-          }
-
-          if (userLinkedTurmaIds.length > 0 && isDatabaseUrlConfigured) {
-            for (const tid of userLinkedTurmaIds) {
-              const targetKey = uUidStr || uIdStr;
-              if (targetKey) {
-                db.insert(schema.usuarioTurmas)
-                  .values({ usuarioId: targetKey, turmaId: tid })
-                  .catch(() => {});
-              }
-            }
           }
         }
 
@@ -601,18 +589,11 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           return false;
         });
 
-        const hasExistingStudentLinks = studentLinkedTurmaIds.length > 0 || allUsuarioTurmas.some((ut: any) => 
-          (aIdStr && ut.usuarioId === aIdStr) || (aUserIdStr && ut.usuarioId === aUserIdStr)
-        );
-
-        // 3. ONLY if usuario_turmas has NO entries for this student, do initial migration fallback
-        if (!hasExistingStudentLinks && studentLinkedTurmaIds.length === 0) {
-          if (matchedUser && Array.isArray(matchedUser.turmaIds)) {
-            matchedUser.turmaIds.forEach((tid: string) => {
-              if (!studentLinkedTurmaIds.includes(tid)) studentLinkedTurmaIds.push(tid);
-            });
-          }
-
+        // 2. Canonical resolution: usuario_turmas is the single source of truth.
+        // If usuario_turmas table already has records, do NOT resurrect old classes from legacy strings.
+        // Having 0 links in usuario_turmas means the student explicitly has NO active classes.
+        const isTablePopulated = allUsuarioTurmas.length > 0;
+        if (!isTablePopulated && studentLinkedTurmaIds.length === 0) {
           if (Array.isArray(a.turmaIds)) {
             a.turmaIds.forEach((tid: any) => {
               if (tid && !studentLinkedTurmaIds.includes(String(tid))) {
@@ -625,17 +606,6 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             studentLinkedTurmaIds.push(turmaMapByName.get(String(a.turma).trim().toLowerCase())!);
           } else if (a.turmaId) {
             studentLinkedTurmaIds.push(String(a.turmaId));
-          }
-
-          if (studentLinkedTurmaIds.length > 0 && isDatabaseUrlConfigured) {
-            for (const tid of studentLinkedTurmaIds) {
-              const targetKey = aUserIdStr || aIdStr;
-              if (targetKey) {
-                db.insert(schema.usuarioTurmas)
-                  .values({ usuarioId: targetKey, turmaId: tid })
-                  .catch(() => {});
-              }
-            }
           }
         }
 
