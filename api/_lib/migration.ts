@@ -502,19 +502,8 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
         }
       }
 
-      // Delete notifications from Cloud SQL that are no longer present in the incoming payload (if incoming list was non-empty)
-      if (incomingIds.size > 0) {
-        try {
-          const existingNotifs = await db.select({ id: schema.notificacoes.id }).from(schema.notificacoes);
-          for (const existing of existingNotifs) {
-            if (!incomingIds.has(String(existing.id))) {
-              await db.delete(schema.notificacoes).where(eq(schema.notificacoes.id, existing.id));
-            }
-          }
-        } catch (err) {
-          console.error('Error deleting removed notificacoes from Cloud SQL:', err);
-        }
-      }
+      // Notifications in Cloud SQL are persistent and must NEVER be deleted automatically by state migration.
+      // Explicit deletion is handled exclusively by dedicated endpoints (/notificacoes/:id, /notificacoes/delete-batch, /notificacoes/clear-all).
 
       stats.notificacoes = notifCount;
     }

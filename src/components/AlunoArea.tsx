@@ -4199,6 +4199,17 @@ export default function AlunoArea({
             {/* Background Glow */}
             <div className="absolute -top-10 -right-10 w-44 h-44 bg-amber-500/15 rounded-full blur-3xl pointer-events-none" />
 
+            {activeWelcomeModal.imagemUrl && (
+              <div className="w-full max-h-56 sm:max-h-72 rounded-2xl overflow-hidden border border-neutral-800 bg-black/60 shadow-inner">
+                <img
+                  src={activeWelcomeModal.imagemUrl}
+                  alt={activeWelcomeModal.titulo || 'Boas-Vindas'}
+                  className="w-full h-full object-cover max-h-56 sm:max-h-72"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+            )}
+
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-3 bg-gradient-to-br from-amber-500/20 to-orange-500/20 border border-amber-500/40 rounded-2xl text-amber-400 shadow-lg">

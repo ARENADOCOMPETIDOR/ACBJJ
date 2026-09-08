@@ -339,6 +339,8 @@ export interface Notification {
   audienceType?: PersistentAudienceType | string;
   dataInicio?: string; // YYYY-MM-DD
   dataFim?: string; // YYYY-MM-DD (Expiration date)
+  semExpiracao?: boolean; // Vigência permanente / indeterminada (nunca sai automaticamente)
+  imagemUrl?: string; // Imagem / banner opcional anexado à notificação ou comunicado
   regraExibicao?: PersistentDisplayRule; // 'uma_vez' | 'nao_lida' | 'sempre_ativa'
   ativo?: boolean; // Can be activated / paused / archived without deleting history
   canal?: CanalComunicacao; // 'notificacao_app' | 'whatsapp' | 'email' | 'todos'

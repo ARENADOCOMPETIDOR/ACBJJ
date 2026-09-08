@@ -93,12 +93,75 @@ export async function markNotificationAsReadRemotely(
 }
 
 /**
+ * Normalizes dates from various formats (YYYY-MM-DD, DD/MM/YYYY, YYYY, ISO string)
+ * into standard YYYY-MM-DD for reliable lexical comparison.
+ */
+export function normalizeDateToISO(dateStr?: string | null): string | null {
+  if (!dateStr) return null;
+  const s = String(dateStr).trim();
+  if (
+    !s ||
+    s.toLowerCase() === 'sem expiração' ||
+    s.toLowerCase() === 'sem_expiracao' ||
+    s.toLowerCase() === 'indeterminada' ||
+    s.toLowerCase() === 'permanente' ||
+    s.toLowerCase() === 'null' ||
+    s.toLowerCase() === 'undefined'
+  ) {
+    return null;
+  }
+
+  // DD/MM/YYYY (e.g. "31/12/2099" or "01/01/2099")
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(s)) {
+    const parts = s.split('/');
+    const d = parts[0].padStart(2, '0');
+    const m = parts[1].padStart(2, '0');
+    const y = parts[2].substring(0, 4);
+    return `${y}-${m}-${d}`;
+  }
+
+  // YYYY-MM-DD
+  if (/^\d{4}-\d{1,2}-\d{1,2}/.test(s)) {
+    const parts = s.split('-');
+    const y = parts[0];
+    const m = parts[1].padStart(2, '0');
+    const d = parts[2].substring(0, 2).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  // Pure Year (e.g. "2099")
+  if (/^\d{4}$/.test(s)) {
+    return `${s}-12-31`;
+  }
+
+  // Fallback via Date parsing
+  const parsed = Date.parse(s);
+  if (!isNaN(parsed)) {
+    const dt = new Date(parsed);
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  return s;
+}
+
+/**
  * Checks if a communication has reached its end/expiration date.
+ * If semExpiracao is true, or dataFim is missing/empty/permanente, it NEVER expires.
  */
 export function isCommunicationExpired(notif: Notification, currentDateStr?: string): boolean {
-  if (!notif.dataFim) return false;
+  if (notif.semExpiracao === true) return false;
+  if (!notif.dataFim || !String(notif.dataFim).trim()) return false;
+
+  const endIso = normalizeDateToISO(notif.dataFim);
+  if (!endIso) return false;
+
   const today = currentDateStr || getSaoPauloDateInfo().dateStr;
-  return notif.dataFim < today;
+  const todayIso = normalizeDateToISO(today) || today;
+
+  return endIso < todayIso;
 }
 
 /**
@@ -257,6 +320,7 @@ export function getUserScopedNotifications(
       n.audienceType === 'todos_inclusive_futuros' ||
       n.audienceType === 'novos_usuarios_primeiro_login' ||
       n.audienceType === 'institucional_persistente' ||
+      n.semExpiracao === true ||
       (n.categoria && n.categoria.toLowerCase() === 'boas-vindas') ||
       (n.categoria && n.categoria.toLowerCase() === 'institucional');
 
@@ -425,6 +489,7 @@ export function getPendingPersistentNoticesForUser(
   return notificacoes
     .filter((n) => {
       const isPersistentNotice =
+        n.semExpiracao === true ||
         n.tipoComunicacao === 'institucional_persistente' ||
         n.tipoPersistencia === 'institucional_persistente' ||
         n.audienceType === 'institucional_persistente' ||

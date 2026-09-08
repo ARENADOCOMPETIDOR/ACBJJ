@@ -30,6 +30,9 @@ import {
   CalendarClock,
   UserCheck,
   UserPlus,
+  Infinity,
+  Image as ImageIcon,
+  Upload,
 } from 'lucide-react';
 import {
   Student,
@@ -144,6 +147,8 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
   // Persistent Communication Settings
   const [dataInicio, setDataInicio] = useState<string>(todayStr);
   const [dataFim, setDataFim] = useState<string>('');
+  const [semExpiracao, setSemExpiracao] = useState<boolean>(true); // Default true: nunca expira automaticamente
+  const [imagemUrl, setImagemUrl] = useState<string>('');
   const [regraExibicao, setRegraExibicao] = useState<PersistentDisplayRule>('uma_vez');
 
   // Active persistent receipts modal
@@ -289,6 +294,8 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
       setCommTitle('Seja bem-vindo(a) à Família ACBJJ!');
       setCommPriority('Importante');
       setRegraExibicao('uma_vez');
+      setSemExpiracao(true);
+      setDataFim('');
       if (!commMessage) {
         setCommMessage(
           'Seja muito bem-vindo(a) à ACBJJ, {{nome}}! Seu acesso na turma {{turma}} está liberado. Acesse sua Carteirinha Digital, confira os horários de treino e venha pronto para evoluir no Jiu-Jitsu com o(a) {{professor}}. OSS!'
@@ -299,6 +306,8 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
       setCommCategory('Institucional');
       setCommPriority('Importante');
       setRegraExibicao('nao_lida');
+      setSemExpiracao(true);
+      setDataFim('');
     } else if (tipo === 'agendada') {
       if (commTargetType === 'novos_usuarios_primeiro_login' || commTargetType === 'institucional_persistente') {
         setCommTargetType('todos');
@@ -429,6 +438,7 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
         n.audienceType === 'todos_inclusive_futuros' ||
         n.audienceType === 'novos_usuarios_primeiro_login' ||
         n.audienceType === 'institucional_persistente' ||
+        n.semExpiracao === true ||
         n.categoria === 'Boas-vindas' ||
         n.categoria === 'Institucional'
       );
@@ -509,7 +519,9 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
         : 'nenhuma',
       audienceType: commTargetType as PersistentAudienceType,
       dataInicio: dataInicio || dataStr,
-      dataFim: dataFim || undefined,
+      dataFim: isPersistentMode && semExpiracao ? undefined : (dataFim.trim() || undefined),
+      semExpiracao: isPersistentMode ? semExpiracao : !dataFim.trim(),
+      imagemUrl: imagemUrl.trim() || undefined,
       regraExibicao: isPersistentMode ? regraExibicao : 'uma_vez',
       ativo: true,
       canal: commChannel,
@@ -907,7 +919,7 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
               </div>
             </div>
 
-            {/* Persistent Display Rules & Validity Dates */}
+            {/* Persistent Display Rules, Validity & Banner Options */}
             {(tipoComunicacao === 'boas_vindas' ||
               tipoComunicacao === 'institucional_persistente' ||
               commTargetType === 'novos_usuarios_primeiro_login' ||
@@ -929,31 +941,129 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
-                      Data Início
+                {/* Vigência / Prazo de Expiração */}
+                <div className="p-3 bg-neutral-950/80 rounded-2xl border border-neutral-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Infinity className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span className="text-xs font-bold text-white">Vigência Permanente (Sem Expiração)</span>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={semExpiracao}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSemExpiracao(checked);
+                          if (checked) setDataFim('');
+                        }}
+                        className="sr-only peer"
+                      />
+                      <div className="w-9 h-5 bg-neutral-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500" />
                     </label>
-                    <input
-                      type="date"
-                      value={dataInicio}
-                      onChange={(e) => setDataInicio(e.target.value)}
-                      className="w-full bg-neutral-900 text-white text-xs border border-neutral-800 rounded-xl py-2 px-2.5 focus:border-orange-500 outline-none"
-                    />
                   </div>
 
-                  <div>
-                    <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
-                      Data Término (Expiração)
+                  {semExpiracao ? (
+                    <div className="flex items-start gap-2 text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 p-2.5 rounded-xl leading-relaxed">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Vigência Indeterminada Ativa:</strong> Esta mensagem permanecerá no ar e nunca sairá sozinha. Você pode pausá-la ou excluí-la manualmente a qualquer momento.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
+                          Data Início
+                        </label>
+                        <input
+                          type="date"
+                          value={dataInicio}
+                          onChange={(e) => setDataInicio(e.target.value)}
+                          className="w-full bg-neutral-900 text-white text-xs border border-neutral-800 rounded-xl py-2 px-2.5 focus:border-orange-500 outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
+                          Data Término (Expiração)
+                        </label>
+                        <input
+                          type="date"
+                          value={dataFim}
+                          onChange={(e) => setDataFim(e.target.value)}
+                          className="w-full bg-neutral-900 text-white text-xs border border-neutral-800 rounded-xl py-2 px-2.5 focus:border-orange-500 outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Imagem ou Banner Opcional */}
+                <div className="p-3 bg-neutral-950/80 rounded-2xl border border-neutral-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Imagem / Banner da Mensagem (Opcional)</span>
                     </label>
-                    <input
-                      type="date"
-                      value={dataFim}
-                      onChange={(e) => setDataFim(e.target.value)}
-                      placeholder="Sem expiração"
-                      className="w-full bg-neutral-900 text-white text-xs border border-neutral-800 rounded-xl py-2 px-2.5 focus:border-orange-500 outline-none"
-                    />
+                    {imagemUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setImagemUrl('')}
+                        className="text-[10px] font-bold text-red-400 hover:text-red-300 flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remover</span>
+                      </button>
+                    )}
                   </div>
+
+                  {imagemUrl ? (
+                    <div className="relative rounded-xl overflow-hidden border border-neutral-700 max-h-36 bg-black/60 flex items-center justify-center">
+                      <img
+                        src={imagemUrl}
+                        alt="Banner Preview"
+                        className="w-full h-full object-cover max-h-36"
+                        referrerPolicy="no-referrer"
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <label className="w-full py-2.5 px-3 bg-neutral-900 hover:bg-neutral-850 border border-dashed border-neutral-750 hover:border-orange-500/50 rounded-xl cursor-pointer text-center transition flex items-center justify-center gap-2 text-xs text-neutral-300">
+                        <Upload className="w-3.5 h-3.5 text-orange-400" />
+                        <span>Carregar Foto ou Banner do Dispositivo</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              if (file.size > 5 * 1024 * 1024) {
+                                alert('A imagem deve ter no máximo 5MB.');
+                                return;
+                              }
+                              const reader = new FileReader();
+                              reader.onload = (ev) => {
+                                const result = ev.target?.result;
+                                if (typeof result === 'string') {
+                                  setImagemUrl(result);
+                                }
+                              };
+                              reader.readAsDataURL(file);
+                            }
+                          }}
+                        />
+                      </label>
+                      <input
+                        type="url"
+                        placeholder="Ou cole a URL direta da imagem (https://...)"
+                        value={imagemUrl}
+                        onChange={(e) => setImagemUrl(e.target.value)}
+                        className="w-full bg-neutral-900 text-white text-xs border border-neutral-800 rounded-xl py-2 px-2.5 focus:border-orange-500 outline-none"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1126,7 +1236,17 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
                   </select>
                 </div>
               </div>
-              <div className="text-xs text-neutral-200 bg-neutral-950/80 p-3.5 rounded-xl border border-neutral-900 leading-relaxed whitespace-pre-line">
+              <div className="text-xs text-neutral-200 bg-neutral-950/80 p-3.5 rounded-xl border border-neutral-900 leading-relaxed whitespace-pre-line space-y-2">
+                {imagemUrl && (
+                  <div className="w-full max-h-40 rounded-lg overflow-hidden border border-neutral-800 bg-black/40">
+                    <img
+                      src={imagemUrl}
+                      alt="Banner Preview"
+                      className="w-full h-full object-cover max-h-40"
+                      referrerPolicy="no-referrer"
+                    />
+                  </div>
+                )}
                 {previewMessage ? (
                   <div>
                     {commTitle && <div className="font-bold text-amber-400 mb-1">{replaceTemplatePlaceholders(commTitle, { nome: previewStudent.nome })}</div>}
@@ -1228,6 +1348,17 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
                       </span>
                     </div>
 
+                    {notif.imagemUrl && (
+                      <div className="w-full h-28 rounded-xl overflow-hidden border border-neutral-800 bg-black/40">
+                        <img
+                          src={notif.imagemUrl}
+                          alt={notif.titulo || 'Banner'}
+                          className="w-full h-full object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      </div>
+                    )}
+
                     <h5 className="text-xs font-bold text-white leading-tight">
                       {notif.titulo || 'Comunicado Persistente'}
                     </h5>
@@ -1246,9 +1377,15 @@ export const MensagensTab: React.FC<MensagensTabProps> = ({
                       </span>
                     </div>
 
-                    {notif.dataFim && (
-                      <div className="text-[10px] text-neutral-500">
-                        Vigência até: <span className="text-neutral-300 font-mono">{notif.dataFim}</span>
+                    {notif.semExpiracao || !notif.dataFim ? (
+                      <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20">
+                        <Infinity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Vigência: <strong>Permanente (Sem Expiração)</strong></span>
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-neutral-400 bg-neutral-900 px-2.5 py-1 rounded-lg border border-neutral-800 flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                        <span>Vigência até: <strong className="text-white font-mono">{notif.dataFim}</strong></span>
                       </div>
                     )}
 

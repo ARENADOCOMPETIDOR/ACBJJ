@@ -740,7 +740,7 @@ export default function App() {
     const PROTECTED_KEYS = [
       'usuarios', 'alunos', 'professores', 'contratosOficiais', 'contratoAceites',
       'auditLogs', 'healthRecords', 'backupRecords', 'mensalidadesAlunos',
-      'mensalidadesPlanos', 'graduacoes'
+      'mensalidadesPlanos', 'graduacoes', 'notificacoes'
     ];
 
     // Do not attempt to save protected keys to Cloud SQL when unauthenticated
@@ -2132,6 +2132,11 @@ export default function App() {
   }, [professorCheckins]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem('arena_notificacoes', JSON.stringify(notificacoes));
+    } catch (e) {
+      console.warn('Erro ao salvar arena_notificacoes em localStorage:', e);
+    }
     syncState('notificacoes', notificacoes);
   }, [notificacoes]);
 
