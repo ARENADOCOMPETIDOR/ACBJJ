@@ -1277,26 +1277,25 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       ? String(incomingSenha).trim()
       : (existingSenha ? String(existingSenha).trim() : undefined);
 
-    const isExplicitUserTurmaUpdate = Array.isArray(user.turmaIds) || user.turmaIds !== undefined;
+    const isNewUserRecord = !existingUserRecord && Object.keys(existingRawUser).length === 0;
+    const isExplicitUserTurmaUpdate = Boolean(
+      user.isExplicitTurmaUpdate === true ||
+      req.body?.isExplicitTurmaUpdate === true ||
+      (isNewUserRecord && (Array.isArray(user.turmaIds) || user.turmaId))
+    );
     const userTurmaIds = isExplicitUserTurmaUpdate
-      ? (Array.isArray(user.turmaIds) ? user.turmaIds.map((t: any) => String(t).trim()).filter(Boolean) : [])
-      : (user.turmaId !== undefined
-          ? (user.turmaId ? [String(user.turmaId).trim()] : [])
-          : (Array.isArray(existingRawUser.turmaIds)
-              ? existingRawUser.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
-              : (existingRawUser.turmaId ? [String(existingRawUser.turmaId).trim()] : [])));
+      ? (Array.isArray(user.turmaIds) ? user.turmaIds.map((t: any) => String(t).trim()).filter(Boolean) : (user.turmaId ? [String(user.turmaId).trim()] : []))
+      : (Array.isArray(existingRawUser.turmaIds)
+          ? existingRawUser.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+          : (existingRawUser.turmaId ? [String(existingRawUser.turmaId).trim()] : []));
 
     const userTurmaNames = isExplicitUserTurmaUpdate
       ? (Array.isArray(user.turmas) && user.turmas.length === userTurmaIds.length
           ? user.turmas.map((t: any) => String(t).trim()).filter(Boolean)
           : userTurmaIds)
-      : (Array.isArray(user.turmas)
-          ? user.turmas.map((t: any) => String(t).trim()).filter(Boolean)
-          : (user.turma !== undefined
-              ? (user.turma ? [String(user.turma).trim()] : [])
-              : (Array.isArray(existingRawUser.turmas)
-                  ? existingRawUser.turmas.map((t: any) => String(t).trim()).filter(Boolean)
-                  : (existingRawUser.turma ? [String(existingRawUser.turma).trim()] : []))));
+      : (Array.isArray(existingRawUser.turmas)
+          ? existingRawUser.turmas.map((t: any) => String(t).trim()).filter(Boolean)
+          : (existingRawUser.turma ? [String(existingRawUser.turma).trim()] : userTurmaIds));
 
     const updatedRawUser = typeof user === 'object' ? {
       ...existingRawUser,
@@ -1927,11 +1926,17 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
 
           // Synchronize usuario_turmas (sem passar o ID do ciclo de vida antigo)
           try {
-            if (isExplicitUserTurmaUpdate || user.turmas !== undefined) {
+            if (isExplicitUserTurmaUpdate) {
+              console.log(`[POST /users/save] EXPLICIT TURMA SYNC para usuário ${targetUid} (${user.nome || existingRawUser.nome}):`, {
+                turmasAnteriores: existingRawUser.turmaIds || [],
+                turmasNovas: userTurmaIds,
+              });
               await syncUsuarioTurmasServer(
                 [targetUid, incomingUid, incomingId, studentUserId, studentDbId].filter(Boolean),
                 userTurmaIds
               );
+            } else {
+              console.log(`[POST /users/save] TURMAS PRESERVADAS para usuário ${targetUid} (${user.nome || existingRawUser.nome}): [${(existingRawUser.turmaIds || []).join(', ')}]. Chamada secundária sem alteração de turmas.`);
             }
           } catch (syncErr: any) {
             console.error('[POST /users/save] Critical syncUsuarioTurmasServer error:', syncErr);
@@ -2621,15 +2626,14 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
 
         if (studentLookupConds.length > 0) {
           const existingAlunos = await db.select().from(schema.alunos).where(or(...studentLookupConds));
-          if (existingAlunos.length > 0 && existingAlunos[0]?.rawStudent) {
-            const foundRec = existingAlunos[0];
-            const incomingUid = a.userId || a.uid || authenticatedUser?.uid;
-            const isDiff = Boolean(
-              foundRec.userId &&
-              incomingUid &&
-              String(foundRec.userId).trim() !== String(incomingUid).trim()
-            );
-            if (!isDiff) {
+          if (existingAlunos.length > 0) {
+            // REGRA 11: Priorizar correspondência estritamente por ID canônico, depois userId, depois CPF
+            const exactIdMatch = (a.id !== undefined && a.id !== null) ? existingAlunos.find(al => String(al.id) === String(a.id)) : null;
+            const exactUserIdMatch = (a.userId || a.uid) ? existingAlunos.find(al => String(al.userId) === String(a.userId || a.uid)) : null;
+            const exactCpfMatch = cleanCpf ? existingAlunos.find(al => al.cpf === cleanCpf) : null;
+            const foundRec = exactIdMatch || exactUserIdMatch || exactCpfMatch || existingAlunos[0];
+
+            if (foundRec?.rawStudent) {
               const raw = foundRec.rawStudent;
               existingRawStudent = typeof raw === 'string' ? JSON.parse(raw) : raw;
             }
@@ -2649,26 +2653,30 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       ? String(incomingStudentSenha).trim()
       : (existingStudentSenha ? String(existingStudentSenha).trim() : undefined);
 
-    const isExplicitStudentTurmaUpdate = Array.isArray(a.turmaIds) || a.turmaIds !== undefined;
+    // REGRA PERMANENTE: Turmas só devem ser atualizadas se a requisição for EXPLICITAMENTE de atualização de turmas.
+    // Chamadas secundárias (check-in, notas, medalhas, avaliações, graduações, etc.) NUNCA devem sobrescrever turmas!
+    const isNewStudentRecord = !existingRawStudent || Object.keys(existingRawStudent).length === 0;
+    const isExplicitStudentTurmaUpdate = Boolean(
+      a.isExplicitTurmaUpdate === true ||
+      req.body?.isExplicitTurmaUpdate === true ||
+      (isNewStudentRecord && (Array.isArray(a.turmaIds) || a.turmaId))
+    );
+
     const studentTurmaIds = isExplicitStudentTurmaUpdate
-      ? (Array.isArray(a.turmaIds) ? a.turmaIds.map((t: any) => String(t).trim()).filter(Boolean) : [])
-      : (a.turmaId !== undefined
-          ? (a.turmaId ? [String(a.turmaId).trim()] : [])
-          : (Array.isArray(existingRawStudent.turmaIds)
-              ? existingRawStudent.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
-              : (existingRawStudent.turmaId ? [String(existingRawStudent.turmaId).trim()] : [])));
+      ? (Array.isArray(a.turmaIds)
+          ? a.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+          : (a.turmaId ? [String(a.turmaId).trim()] : []))
+      : (Array.isArray(existingRawStudent.turmaIds)
+          ? existingRawStudent.turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+          : (existingRawStudent.turmaId ? [String(existingRawStudent.turmaId).trim()] : []));
 
     const studentTurmaNames = isExplicitStudentTurmaUpdate
       ? (Array.isArray(a.turmas) && a.turmas.length === studentTurmaIds.length
           ? a.turmas.map((t: any) => String(t).trim()).filter(Boolean)
           : studentTurmaIds)
-      : (Array.isArray(a.turmas)
-          ? a.turmas.map((t: any) => String(t).trim()).filter(Boolean)
-          : (a.turma !== undefined
-              ? (a.turma ? [String(a.turma).trim()] : [])
-              : (Array.isArray(existingRawStudent.turmas)
-                  ? existingRawStudent.turmas.map((t: any) => String(t).trim()).filter(Boolean)
-                  : (existingRawStudent.turma ? [String(existingRawStudent.turma).trim()] : []))));
+      : (Array.isArray(existingRawStudent.turmas)
+          ? existingRawStudent.turmas.map((t: any) => String(t).trim()).filter(Boolean)
+          : (existingRawStudent.turma ? [String(existingRawStudent.turma).trim()] : studentTurmaIds));
 
     const updatedRawStudent = typeof a === 'object' ? {
       ...existingRawStudent,
@@ -3024,8 +3032,37 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
           ...userMatches.map((u) => String(u.id)),
         ].filter((k): k is string => Boolean(k) && k !== MASTER_ADMIN_UID && k !== String(MASTER_ADMIN_USER_ID));
 
-        if (isExplicitStudentTurmaUpdate || a.turmas !== undefined) {
+        if (isExplicitStudentTurmaUpdate) {
+          console.log(`[POST /students/save] EXPLICIT TURMA SYNC para aluno ${id} (${a.nome || existingRawStudent.nome}):`, {
+            turmasAnteriores: existingRawStudent.turmaIds || [],
+            turmasNovas: studentTurmaIds,
+            userSyncKeys,
+          });
+
           await syncUsuarioTurmasServer(userSyncKeys, studentTurmaIds);
+
+          // Audit log específico para sincronização de turmas
+          try {
+            await db.insert(schema.auditLogs).values({
+              id: `audit-turma-${id}-${Date.now()}`,
+              userId: authenticatedUser?.uid || id,
+              acao: 'TURMAS_SYNC_STUDENT',
+              detalhe: `Turmas do aluno ${a.nome || existingRawStudent.nome || id} atualizadas explicitamente: [${(existingRawStudent.turmaIds || []).join(', ')}] -> [${studentTurmaIds.join(', ')}]`,
+              rawLog: {
+                alunoId: id,
+                alunoNome: a.nome || existingRawStudent.nome,
+                turmasAnteriores: existingRawStudent.turmaIds || [],
+                turmasNovas: studentTurmaIds,
+                isExplicitTurmaUpdate: true,
+                savedBy: authenticatedUser?.uid,
+              },
+              createdAt: new Date(),
+            });
+          } catch (auditErr) {
+            console.warn('Non-blocking turma sync audit log error:', auditErr);
+          }
+        } else {
+          console.log(`[POST /students/save] TURMAS PRESERVADAS para aluno ${id} (${a.nome || existingRawStudent.nome}): [${(existingRawStudent.turmaIds || []).join(', ')}]. Chamada secundária sem alteração de turmas.`);
         }
       } catch (userSyncErr: any) {
         console.error('[POST /students/save] Critical user/usuario_turmas sync error:', userSyncErr);

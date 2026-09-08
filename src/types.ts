@@ -94,6 +94,7 @@ export interface User {
   turmaId?: string;
   turmaIds?: string[];
   turmas?: string[];
+  isExplicitTurmaUpdate?: boolean;
   horario?: string;
   statusAnuidade?: string;
   statusMensalidade?: string;
@@ -162,6 +163,7 @@ export interface Student {
   turmaId?: string;
   turmaIds?: string[];
   turmas?: string[];
+  isExplicitTurmaUpdate?: boolean;
   horario?: string;
   dataInicioTreino?: string;
   contatoEmergenciaNome?: string;
@@ -178,6 +180,15 @@ export interface Student {
   dataCadastro?: string;
   createdAt?: string;
   isHistorico?: boolean;
+}
+
+/**
+ * Remove campos de turma do payload para evitar que chamadas secundárias
+ * (check-in, notas, medalhas, graduações, etc.) sobrescrevam as turmas salvas no banco.
+ */
+export function stripTurmaFields<T extends Record<string, any>>(obj: T): Omit<T, 'turmaIds' | 'turmas' | 'turma' | 'turmaId' | 'isExplicitTurmaUpdate'> {
+  const { turmaIds, turmas, turma, turmaId, isExplicitTurmaUpdate, ...rest } = obj;
+  return rest as any;
 }
 
 export interface HistoricoMedalha {

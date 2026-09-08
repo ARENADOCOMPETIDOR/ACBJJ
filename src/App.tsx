@@ -45,6 +45,7 @@ import {
   CalendarEventItem,
   getRandomHonorQuote,
   HistoricoMedalha,
+  stripTurmaFields,
 } from './types';
 import { sanitizeDocumentsForStorage, migrateLegacyDocuments, deleteDocumentFromServer, saveDocumentToServer } from './services/documentService';
 import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
@@ -2504,7 +2505,7 @@ export default function App() {
             fetch('/api/cloudsql/students/save', {
               method: 'POST',
               headers: getAuthHeaders(),
-              body: JSON.stringify(newStudent),
+              body: JSON.stringify(stripTurmaFields(newStudent)),
             }).catch((err) => console.warn('Cloud SQL student auto-heal save notice:', err));
           }
         }
@@ -2785,7 +2786,7 @@ export default function App() {
       const response = await fetch('/api/cloudsql/users/save', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify(updatedUser),
+        body: JSON.stringify(stripTurmaFields(updatedUser)),
       });
 
       const data = await response.json().catch(() => ({}));
@@ -2963,7 +2964,7 @@ export default function App() {
         fetch('/api/cloudsql/students/save', {
           method: 'POST',
           headers: getAuthHeaders(),
-          body: JSON.stringify(approvedStudent),
+          body: JSON.stringify(stripTurmaFields(approvedStudent)),
         }).catch((err) => console.warn('Cloud SQL student checkin save notice:', err));
       }
 
@@ -3080,7 +3081,7 @@ export default function App() {
       fetch('/api/cloudsql/students/save', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify(stu),
+        body: JSON.stringify(stripTurmaFields(stu)),
       }).catch((err) => console.error('Error persisting updated student in batch approval:', err));
     }
 
@@ -3332,7 +3333,7 @@ export default function App() {
         await fetch('/api/cloudsql/students/save', {
           method: 'POST',
           headers: getAuthHeaders(),
-          body: JSON.stringify(updatedStudent),
+          body: JSON.stringify(stripTurmaFields(updatedStudent)),
         });
       } catch (saveErr) {
         console.warn('Erro ao salvar presença abonada do aluno no servidor:', saveErr);
@@ -3458,7 +3459,7 @@ export default function App() {
           await fetch('/api/cloudsql/students/save', {
             method: 'POST',
             headers: getAuthHeaders(),
-            body: JSON.stringify(updatedStudent),
+            body: JSON.stringify(stripTurmaFields(updatedStudent)),
           });
         } catch (saveErr) {
           console.warn('Erro ao atualizar falta do aluno no servidor:', saveErr);
@@ -3571,7 +3572,7 @@ export default function App() {
         await fetch('/api/cloudsql/students/save', {
           method: 'POST',
           headers: getAuthHeaders(),
-          body: JSON.stringify(updatedStudent),
+          body: JSON.stringify(stripTurmaFields(updatedStudent)),
         });
       } catch (saveErr) {
         console.warn('Erro ao atualizar diasIgnoradosFrequencia do aluno pós exclusão:', saveErr);
@@ -3742,7 +3743,7 @@ export default function App() {
                   fetch('/api/cloudsql/students/save', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify(updatedStu),
+                    body: JSON.stringify(stripTurmaFields(updatedStu)),
                   }).catch((err) => console.error('Error saving student grade in Cloud SQL:', err));
                   return updatedStu;
                 }
@@ -3839,6 +3840,7 @@ export default function App() {
       dataCadastro: todaySp,
       dataInicioTreino: todaySp,
       createdAt: nowIsoStr,
+      isExplicitTurmaUpdate: true,
     };
     setAlunos((prev) => [...prev, novoAluno]);
 
@@ -3898,7 +3900,7 @@ export default function App() {
     fetch('/api/cloudsql/students/save', {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ ...student, ativo: newAtivo, status: newAtivo ? 'ativo' : 'inativo' }),
+      body: JSON.stringify(stripTurmaFields({ ...student, ativo: newAtivo, status: newAtivo ? 'ativo' : 'inativo' })),
     }).catch((err) => console.warn('Cloud SQL student toggle status err:', err));
   };
 
@@ -4015,7 +4017,7 @@ export default function App() {
     let resolvedProfId = cleanedFields.professorResponsavelId || targetStudent.professorResponsavelId;
     let resolvedProfNome = cleanedFields.professorResponsavelNome || targetStudent.professorResponsavelNome;
 
-    const isExplicitTurmaUpdate = (cleanedFields as any).turmaIds !== undefined;
+    const isExplicitTurmaUpdate = (cleanedFields as any).turmaIds !== undefined || (cleanedFields as any).isExplicitTurmaUpdate === true;
     if (isAluno) {
       if (isExplicitTurmaUpdate) {
         resolvedTurmaIds = Array.isArray((cleanedFields as any).turmaIds)
@@ -4077,10 +4079,14 @@ export default function App() {
 
     try {
       // REGRA 7: AWAIT backend confirmation before updating local state
+      const studentPayload = isExplicitTurmaUpdate
+        ? { ...updatedStudentData, isExplicitTurmaUpdate: true }
+        : stripTurmaFields(updatedStudentData);
+
       const response = await fetch('/api/cloudsql/students/save', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify(updatedStudentData),
+        body: JSON.stringify(studentPayload),
       });
 
       const data = await response.json().catch(() => ({}));
@@ -4118,10 +4124,14 @@ export default function App() {
           status: 'ativo' as const,
         };
 
+        const userPayload = isExplicitTurmaUpdate
+          ? { ...updatedUser, isExplicitTurmaUpdate: true }
+          : stripTurmaFields(updatedUser);
+
         const userRes = await fetch('/api/cloudsql/users/save', {
           method: 'POST',
           headers: getAuthHeaders(),
-          body: JSON.stringify(updatedUser),
+          body: JSON.stringify(userPayload),
         });
 
         const userData = await userRes.json().catch(() => ({}));
@@ -4348,10 +4358,14 @@ export default function App() {
 
     try {
       // REGRA 7: AWAIT backend confirmation before updating local state
+      const userPayload = isExplicitUserTurmaUpdate
+        ? { ...updatedUserData, isExplicitTurmaUpdate: true }
+        : stripTurmaFields(updatedUserData);
+
       const response = await fetch('/api/cloudsql/users/save', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify(updatedUserData),
+        body: JSON.stringify(userPayload),
       });
 
       const data = await response.json().catch(() => ({}));
@@ -4493,10 +4507,14 @@ export default function App() {
       }
 
       if (studentToSave) {
+        const studentPayload = isExplicitUserTurmaUpdate
+          ? { ...studentToSave, isExplicitTurmaUpdate: true }
+          : stripTurmaFields(studentToSave);
+
         const studentRes = await fetch('/api/cloudsql/students/save', {
           method: 'POST',
           headers: getAuthHeaders(),
-          body: JSON.stringify(studentToSave),
+          body: JSON.stringify(studentPayload),
         });
 
         const studentData = await studentRes.json().catch(() => ({}));
@@ -4971,7 +4989,7 @@ export default function App() {
       fetch('/api/cloudsql/students/save', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify(updatedStudent),
+        body: JSON.stringify(stripTurmaFields(updatedStudent)),
       }).catch((err) => console.warn('Cloud SQL student medal update save notice:', err));
 
       fetch('/api/cloudsql/gamificacao/medalhas/add', {
@@ -5035,7 +5053,7 @@ export default function App() {
       fetch('/api/cloudsql/students/save', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify(updatedStudent),
+        body: JSON.stringify(stripTurmaFields(updatedStudent)),
       }).catch((err) => console.warn('Cloud SQL student medal delete save notice:', err));
 
       fetch('/api/cloudsql/gamificacao/medalhas/delete', {
@@ -5083,7 +5101,7 @@ export default function App() {
       fetch('/api/cloudsql/students/save', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify(updatedStudent),
+        body: JSON.stringify(stripTurmaFields(updatedStudent)),
       }).catch((err) => console.warn('Cloud SQL student medal adjust save notice:', err));
     }
   };
@@ -5097,7 +5115,7 @@ export default function App() {
           fetch('/api/cloudsql/students/save', {
             method: 'POST',
             headers: getAuthHeaders(),
-            body: JSON.stringify(updated),
+            body: JSON.stringify(stripTurmaFields(updated)),
           }).catch((err) => console.error('Error updating student evaluation grade in Cloud SQL:', err));
           return updated;
         }
@@ -5394,7 +5412,7 @@ export default function App() {
           fetch('/api/cloudsql/students/save', {
             method: 'POST',
             headers: getAuthHeaders(),
-            body: JSON.stringify(updatedStu),
+            body: JSON.stringify(stripTurmaFields(updatedStu)),
           }).catch((err) => console.error('Error saving student reset grade in Cloud SQL:', err));
           return updatedStu;
         }
@@ -5593,7 +5611,7 @@ export default function App() {
           fetch('/api/cloudsql/students/save', {
             method: 'POST',
             headers: getAuthHeaders(),
-            body: JSON.stringify(updated),
+            body: JSON.stringify(stripTurmaFields(updated)),
           }).catch((err) => console.error('Error saving student graduation in Cloud SQL:', err));
           return updated;
         }
@@ -5778,7 +5796,7 @@ export default function App() {
       const userRes = await fetch('/api/cloudsql/users/save', {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify(updatedUser),
+        body: JSON.stringify(stripTurmaFields(updatedUser)),
       });
       const userData = await userRes.json().catch(() => ({}));
 
@@ -5853,7 +5871,7 @@ export default function App() {
         const studentRes = await fetch('/api/cloudsql/students/save', {
           method: 'POST',
           headers: authHeaders,
-          body: JSON.stringify(updatedStudentToSave),
+          body: JSON.stringify(stripTurmaFields(updatedStudentToSave)),
         });
         const studentData = await studentRes.json().catch(() => ({}));
 
@@ -6059,7 +6077,7 @@ export default function App() {
       await fetch('/api/cloudsql/users/save', {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify(u),
+        body: JSON.stringify(stripTurmaFields(u)),
       });
 
       // 2. Persist associated student entity if existing
@@ -6087,7 +6105,7 @@ export default function App() {
         await fetch('/api/cloudsql/students/save', {
           method: 'POST',
           headers: authHeaders,
-          body: JSON.stringify(studentPayload),
+          body: JSON.stringify(stripTurmaFields(studentPayload)),
         });
       }
     } catch (saveErr) {
@@ -6148,7 +6166,7 @@ export default function App() {
       const response = await fetch('/api/cloudsql/users/save', {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify(updatedUserPayload),
+        body: JSON.stringify(stripTurmaFields(updatedUserPayload)),
       });
 
       if (!response.ok) {
