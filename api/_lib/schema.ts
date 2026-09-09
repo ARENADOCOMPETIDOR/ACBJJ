@@ -567,6 +567,10 @@ export const gratificacoesRecompensas = pgTable('gratificacoes_recompensas', {
   valorEstimado: text('valor_estimado'),
   regrasResgate: text('regras_resgate'),
   limiteEstoque: integer('limite_estoque'),
+  estoqueTotal: integer('estoque_total'),
+  estoqueReservado: integer('estoque_reservado').default(0),
+  estoqueDisponivel: integer('estoque_disponivel'),
+  regraTipo: text('regra_tipo').default('AND'),
   ativo: boolean('ativo').default(true),
   ordem: integer('ordem').default(0),
   rawReward: jsonb('raw_reward'),
@@ -587,6 +591,9 @@ export const resgatesRecompensas = pgTable('resgates_recompensas', {
   status: text('status').default('solicitado'),
   observacoes: text('observacoes'),
   atendidoPor: text('atendido_por'),
+  motivo: text('motivo'),
+  xpDebitado: integer('xp_debitado').default(0),
+  transacaoLedgerId: integer('transacao_ledger_id'),
   rawResgate: jsonb('raw_resgate'),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
@@ -600,6 +607,7 @@ export const metasAlunos = pgTable('metas_alunos', {
   titulo: text('titulo').notNull(),
   descricao: text('descricao'),
   tipo: text('tipo').default('semanal'),
+  cicloPeriodo: text('ciclo_periodo'),
   metaAlvo: integer('meta_alvo').default(1),
   progressoAtual: integer('progresso_atual').default(0),
   unidade: text('unidade').default('treinos'),
@@ -657,6 +665,27 @@ export const historicoMedalhas = pgTable('historico_medalhas', {
   concedidoPor: text('concedido_por'),
   dataConcessao: timestamp('data_concessao').notNull().defaultNow(),
 });
+
+// 37. XP LEDGER (LIVRO-RAZÃO CONTÁBIL DE GAMIFICAÇÃO)
+export const xpLedger = pgTable('xp_ledger', {
+  id: serial('id').primaryKey(),
+  alunoId: text('aluno_id').notNull(),
+  tipoEvento: text('tipo_evento').notNull(),
+  categoria: text('categoria').notNull(), // 'frequencia' | 'competicao' | 'graduacao' | 'meta' | 'conquista' | 'resgate' | 'ajuste'
+  deltaXp: integer('delta_xp').notNull(),
+  natureza: text('natureza').notNull(), // 'CREDITO_PROGRESSAO' | 'ESTORNO_PROGRESSAO' | 'DEBITO_RECOMPENSA' | 'ESTORNO_RECOMPENSA' | 'AJUSTE_ADMINISTRATIVO'
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  referenciaTipo: text('referencia_tipo'), // 'checkin' | 'justificativa' | 'historico_medalha' | 'meta' | 'conquista' | 'resgate' | 'graduacao' | 'ajuste'
+  referenciaId: text('referencia_id'),
+  transacaoOrigemId: integer('transacao_origem_id'),
+  descricao: text('descricao').notNull(),
+  autorId: text('autor_id'),
+  autorNome: text('autor_nome'),
+  motivo: text('motivo'),
+  metadata: jsonb('metadata'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 
 
 

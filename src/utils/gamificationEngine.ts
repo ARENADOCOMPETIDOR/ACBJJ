@@ -326,8 +326,8 @@ export function calculateStudentStreaks(checkinDates: string[]): { dias: number;
     return { dias: 0, semanas: 0, recorde: 0 };
   }
 
-  // Calculate distinct ISO weeks that have at least 1 checkin
-  const weekKeySet = new Set<string>();
+  // Group unique training dates by ISO week (minimum 2 checkins required per week to be an active week)
+  const weekCounts = new Map<string, number>();
   for (const dateStr of uniqueDates) {
     const d = new Date(`${dateStr}T12:00:00Z`);
     if (!isNaN(d.getTime())) {
@@ -336,13 +336,19 @@ export function calculateStudentStreaks(checkinDates: string[]): { dias: number;
       tempDate.setUTCDate(tempDate.getUTCDate() + 4 - (tempDate.getUTCDay() || 7));
       const yearStart = new Date(Date.UTC(tempDate.getUTCFullYear(), 0, 1));
       const weekNo = Math.ceil(((tempDate.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-      weekKeySet.add(`${tempDate.getUTCFullYear()}-W${weekNo}`);
+      const weekKey = `${tempDate.getUTCFullYear()}-W${weekNo}`;
+      weekCounts.set(weekKey, (weekCounts.get(weekKey) || 0) + 1);
     }
   }
 
-  const sortedWeeks = Array.from(weekKeySet).sort();
-  let currentWeekStreak = 1;
-  let maxWeekStreak = 1;
+  // Active weeks require AT LEAST 2 confirmed training sessions in that week
+  const sortedWeeks = Array.from(weekCounts.entries())
+    .filter(([_, count]) => count >= 2)
+    .map(([weekKey]) => weekKey)
+    .sort();
+
+  let currentWeekStreak = sortedWeeks.length > 0 ? 1 : 0;
+  let maxWeekStreak = sortedWeeks.length > 0 ? 1 : 0;
 
   for (let i = 1; i < sortedWeeks.length; i++) {
     const prev = sortedWeeks[i - 1];

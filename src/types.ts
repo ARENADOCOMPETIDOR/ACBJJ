@@ -1552,7 +1552,7 @@ export interface RewardItem {
   atualizadoEm?: string;
 }
 
-export type StatusResgate = 'solicitado' | 'em_analise' | 'entregue' | 'cancelado';
+export type StatusResgate = 'solicitado' | 'em_analise' | 'aprovado' | 'entregue' | 'cancelado' | 'estornado';
 
 export interface RewardRedemptionItem {
   id: string;

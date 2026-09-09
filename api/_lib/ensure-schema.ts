@@ -658,6 +658,41 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       data_concessao TIMESTAMP DEFAULT NOW()
     );`,
     `CREATE INDEX IF NOT EXISTS idx_historico_medalhas_aluno ON historico_medalhas(aluno_id);`,
+
+    `CREATE TABLE IF NOT EXISTS xp_ledger (
+      id SERIAL PRIMARY KEY,
+      aluno_id TEXT NOT NULL,
+      tipo_evento TEXT NOT NULL,
+      categoria TEXT NOT NULL,
+      delta_xp INTEGER NOT NULL,
+      natureza TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL,
+      referencia_tipo TEXT,
+      referencia_id TEXT,
+      transacao_origem_id INTEGER,
+      descricao TEXT NOT NULL,
+      autor_id TEXT,
+      autor_nome TEXT,
+      motivo TEXT,
+      metadata JSONB,
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+    `CREATE INDEX IF NOT EXISTS idx_xp_ledger_aluno ON xp_ledger(aluno_id);`,
+    `CREATE INDEX IF NOT EXISTS idx_xp_ledger_tipo_evento ON xp_ledger(tipo_evento);`,
+    `CREATE INDEX IF NOT EXISTS idx_xp_ledger_natureza ON xp_ledger(natureza);`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_xp_ledger_idempotency ON xp_ledger(idempotency_key);`,
+    `CREATE INDEX IF NOT EXISTS idx_xp_ledger_created_at ON xp_ledger(created_at);`,
+
+    `ALTER TABLE gratificacoes_recompensas ADD COLUMN IF NOT EXISTS estoque_total INTEGER;`,
+    `ALTER TABLE gratificacoes_recompensas ADD COLUMN IF NOT EXISTS estoque_reservado INTEGER DEFAULT 0;`,
+    `ALTER TABLE gratificacoes_recompensas ADD COLUMN IF NOT EXISTS estoque_disponivel INTEGER;`,
+    `ALTER TABLE gratificacoes_recompensas ADD COLUMN IF NOT EXISTS regra_tipo TEXT DEFAULT 'AND';`,
+
+    `ALTER TABLE resgates_recompensas ADD COLUMN IF NOT EXISTS xp_debitado INTEGER DEFAULT 0;`,
+    `ALTER TABLE resgates_recompensas ADD COLUMN IF NOT EXISTS motivo TEXT;`,
+    `ALTER TABLE resgates_recompensas ADD COLUMN IF NOT EXISTS transacao_ledger_id INTEGER;`,
+
+    `ALTER TABLE metas_alunos ADD COLUMN IF NOT EXISTS ciclo_periodo TEXT;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS professor_id TEXT;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_id TEXT;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_nome TEXT;`,

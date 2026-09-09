@@ -22,6 +22,14 @@ import { INITIAL_REWARDS } from './initial-data.js';
 import { validatePersonName, validateCPF } from './input-validation.js';
 import { runContaminatedStudentsScan } from './contaminated-students-service.js';
 import { checkNameStatus, checkCpfStatus } from './orphan-scan-service.js';
+import {
+  registerLedgerEntry,
+  registerLedgerReversal,
+  calculateAlunoBalances,
+  processRedemptionRequest,
+  transitionRedemptionStatus,
+  reconcileGamificationLedger,
+} from './gamification-ledger-service.js';
 
 const router = Router();
 
@@ -3694,6 +3702,23 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
                 await db.update(schema.alunos).set({ rawStudent: updatedRaw }).where(eq(schema.alunos.id, cleanAlunoId));
               }
             }
+
+            // Gamification Ledger Hook (Idempotent by chk:id)
+            if (isDatabaseUrlConfigured) {
+              registerLedgerEntry({
+                alunoId: cleanAlunoId,
+                tipoEvento: 'CHECKIN_CONFIRMADO',
+                categoria: 'frequencia',
+                deltaXp: 50,
+                natureza: 'CREDITO_PROGRESSAO',
+                idempotencyKey: `chk:${id}`,
+                referenciaTipo: 'checkin',
+                referenciaId: id,
+                descricao: `Presença confirmada no treino em ${dateStr}`,
+                autorId: (req as any).user?.uid,
+                autorNome: (req as any).user?.name,
+              }).catch((e) => console.warn('[Ledger Checkin Save Notice]:', e));
+            }
           }
         }
       } catch (presErr) {
@@ -3813,6 +3838,23 @@ router.post('/checkins/add', async (req: Request, res: Response) => {
               await db.update(schema.alunos).set({ rawStudent: updatedRaw }).where(eq(schema.alunos.id, cleanAlunoId));
             }
           }
+
+          // Gamification Ledger Hook (Idempotent by chk:id)
+          if (isDatabaseUrlConfigured) {
+            registerLedgerEntry({
+              alunoId: cleanAlunoId,
+              tipoEvento: 'CHECKIN_CONFIRMADO',
+              categoria: 'frequencia',
+              deltaXp: 50,
+              natureza: 'CREDITO_PROGRESSAO',
+              idempotencyKey: `chk:${id}`,
+              referenciaTipo: 'checkin',
+              referenciaId: id,
+              descricao: `Presença confirmada no treino em ${dateStr}`,
+              autorId: (req as any).user?.uid,
+              autorNome: (req as any).user?.name,
+            }).catch((e) => console.warn('[Ledger Checkin Add Notice]:', e));
+          }
         }
       } catch (presErr) {
         console.warn('Notice syncing checkin to presencas table:', presErr);
@@ -3881,6 +3923,42 @@ router.post('/checkins/status', async (req: Request, res: Response) => {
           const updatedRaw = { ...rawSt, checkins: newCheckins };
           await db.update(schema.alunos).set({ rawStudent: updatedRaw }).where(eq(schema.alunos.id, cleanAlunoId));
         }
+
+        // Gamification Ledger Hook: status transition
+        if (isDatabaseUrlConfigured) {
+          const wasConfirmed = current.status === 'confirmado' || current.status === 'confirmada';
+          const isNowConfirmed = status === 'confirmado' || status === 'confirmada';
+          if (wasConfirmed && !isNowConfirmed) {
+            registerLedgerReversal({
+              alunoId: cleanAlunoId,
+              tipoEventoEstorno: 'ESTORNO_CHECKIN',
+              categoria: 'frequencia',
+              deltaXp: 50,
+              natureza: 'ESTORNO_PROGRESSAO',
+              idempotencyKey: `rev_chk:${id}:${Date.now()}`,
+              referenciaTipo: 'checkin',
+              referenciaId: String(id),
+              descricao: `Status do check-in alterado de ${current.status} para ${status}`,
+              motivo: `Status do check-in alterado de ${current.status} para ${status}`,
+              autorId: (req as any).user?.uid,
+              autorNome: (req as any).user?.name,
+            }).catch((e) => console.warn('[Ledger Checkin Status Reversal Notice]:', e));
+          } else if (!wasConfirmed && isNowConfirmed) {
+            registerLedgerEntry({
+              alunoId: cleanAlunoId,
+              tipoEvento: 'CHECKIN_CONFIRMADO',
+              categoria: 'frequencia',
+              deltaXp: 50,
+              natureza: 'CREDITO_PROGRESSAO',
+              idempotencyKey: `chk:${id}`,
+              referenciaTipo: 'checkin',
+              referenciaId: String(id),
+              descricao: `Presença confirmada no treino em ${dataVal}`,
+              autorId: (req as any).user?.uid,
+              autorNome: (req as any).user?.name,
+            }).catch((e) => console.warn('[Ledger Checkin Status Confirm Notice]:', e));
+          }
+        }
       } catch (syncErr) {
         console.warn('Notice syncing checkins/status to presencas/alunos:', syncErr);
       }
@@ -3919,6 +3997,30 @@ router.delete('/checkins/:id', async (req: Request, res: Response) => {
     const { id } = req.params;
     if (!id) {
       return res.status(400).json({ error: 'id is required' });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      const existing = await db.select().from(schema.checkins).where(eq(schema.checkins.id, String(id))).limit(1);
+      if (existing.length > 0 && existing[0].alunoId) {
+        const chk = existing[0];
+        const isConfirmed = chk.status === 'confirmado' || chk.status === 'confirmada';
+        if (isConfirmed) {
+          registerLedgerReversal({
+            alunoId: String(chk.alunoId),
+            tipoEventoEstorno: 'ESTORNO_CHECKIN',
+            categoria: 'frequencia',
+            deltaXp: 50,
+            natureza: 'ESTORNO_PROGRESSAO',
+            idempotencyKey: `rev_chk_del:${id}`,
+            referenciaTipo: 'checkin',
+            referenciaId: String(id),
+            descricao: 'Check-in excluído do sistema',
+            motivo: 'Check-in excluído do sistema',
+            autorId: (req as any).user?.uid,
+            autorNome: (req as any).user?.name,
+          }).catch((e) => console.warn('[Ledger Checkin Delete Reversal Notice]:', e));
+        }
+      }
     }
 
     await db.delete(schema.checkins).where(eq(schema.checkins.id, String(id)));
@@ -4098,6 +4200,23 @@ router.post('/justificativas/save', requireAuth, async (req: AuthRequest, res: R
       })
       .returning();
 
+    // Gamification Ledger Hook: falta justificada aprovada conta como presença oficial e gera XP
+    if (newStatus === 'aprovada' && alunoId && isDatabaseUrlConfigured) {
+      registerLedgerEntry({
+        alunoId: String(alunoId),
+        tipoEvento: 'FALTA_JUSTIFICADA_APROVADA',
+        categoria: 'frequencia',
+        deltaXp: 50,
+        natureza: 'CREDITO_PROGRESSAO',
+        idempotencyKey: `just:${id}`,
+        referenciaTipo: 'justificativa',
+        referenciaId: id,
+        descricao: `Presença homologada por falta justificada aprovada em ${dataFalta || 'data registrada'}`,
+        autorId: requester?.uid,
+        autorNome: requester?.name,
+      }).catch((e) => console.warn('[Ledger Justificativa Approve Notice]:', e));
+    }
+
     res.json({ success: true, justificativa: result[0] });
   } catch (err) {
     res.status(500).json({ error: 'Failed to save justificativa', details: err instanceof Error ? err.message : String(err) });
@@ -4142,6 +4261,24 @@ const handleDeleteJustificativaWithPermissions = async (req: AuthRequest, res: R
           code: 'CANNOT_DELETE_APPROVED_JUSTIFICATION'
         });
       }
+    }
+
+    // Gamification Ledger Hook: se uma falta justificada aprovada for excluída, estornar o XP
+    if (existing.status === 'aprovada' && existing.alunoId && isDatabaseUrlConfigured) {
+      registerLedgerReversal({
+        alunoId: String(existing.alunoId),
+        tipoEventoEstorno: 'ESTORNO_FALTA_JUSTIFICADA',
+        categoria: 'frequencia',
+        deltaXp: 50,
+        natureza: 'ESTORNO_PROGRESSAO',
+        idempotencyKey: `rev_just:${cleanId}`,
+        referenciaTipo: 'justificativa',
+        referenciaId: cleanId,
+        descricao: 'Falta justificada aprovada foi excluída pelo administrador',
+        motivo: 'Falta justificada aprovada foi excluída pelo administrador',
+        autorId: requester?.uid,
+        autorNome: requester?.name,
+      }).catch((e) => console.warn('[Ledger Justificativa Delete Reversal Notice]:', e));
     }
 
     const deleted = await db.delete(schema.justificativasFaltas)
@@ -10591,6 +10728,15 @@ router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
       }
     }
 
+    let balances: any = null;
+    if (isDatabaseUrlConfigured) {
+      try {
+        balances = await calculateAlunoBalances(alunoIdStr);
+      } catch (balErr) {
+        console.warn('[Gamification] Failed to calculate balances from ledger:', balErr);
+      }
+    }
+
     return res.json({
       success: true,
       alunoId: alunoIdStr,
@@ -10599,6 +10745,12 @@ router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
       achievements: achievementsData,
       checkins: checkinDates,
       checkinsPendentesCount,
+      balances,
+      xp: balances?.xpProgressaoValido ?? 0,
+      xpDisponivel: balances?.xpDisponivel ?? 0,
+      xpGasto: balances?.xpGasto ?? 0,
+      xpReservado: balances?.xpReservado ?? 0,
+      nivel: balances?.nivel ?? 1,
     });
   } catch (err: any) {
     console.error('[Gamification] Error in /gamificacao/aluno/:id:', err);
@@ -10611,7 +10763,7 @@ router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
 });
 
 // 2. Salvar ou Atualizar Metas do Aluno
-router.post('/gamificacao/goals/save', async (req: Request, res: Response) => {
+router.post('/gamificacao/goals/save', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const goal = req.body || {};
@@ -10655,7 +10807,7 @@ router.post('/gamificacao/goals/save', async (req: Request, res: Response) => {
 });
 
 // 3. Completar Meta do Aluno (com suporte a Upsert de Metas Padrão e histórico de progresso)
-router.post('/gamificacao/goals/complete', async (req: Request, res: Response) => {
+router.post('/gamificacao/goals/complete', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const { goalId, id: bodyId, alunoId, goal } = req.body || {};
@@ -10836,8 +10988,8 @@ const handleRevokeGoalAction = async (req: Request, res: Response) => {
   }
 };
 
-router.post('/gamificacao/goals/revoke', handleRevokeGoalAction);
-router.post('/gamificacao/goals/:id/revoke', handleRevokeGoalAction);
+router.post('/gamificacao/goals/revoke', requireAdmin, handleRevokeGoalAction);
+router.post('/gamificacao/goals/:id/revoke', requireAdmin, handleRevokeGoalAction);
 
 // 3b. Excluir Meta Personalizada
 const handleDeleteGoalAction = async (req: Request, res: Response) => {
@@ -10873,11 +11025,11 @@ const handleDeleteGoalAction = async (req: Request, res: Response) => {
   }
 };
 
-router.post('/gamificacao/goals/delete', handleDeleteGoalAction);
-router.delete('/gamificacao/goals/:id', handleDeleteGoalAction);
+router.post('/gamificacao/goals/delete', requireAdmin, handleDeleteGoalAction);
+router.delete('/gamificacao/goals/:id', requireAdmin, handleDeleteGoalAction);
 
 // 4. Registrar Desbloqueio de Conquista
-router.post('/gamificacao/achievements/unlock', async (req: Request, res: Response) => {
+router.post('/gamificacao/achievements/unlock', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const achievement = req.body || {};
@@ -10923,7 +11075,7 @@ router.post('/gamificacao/achievements/unlock', async (req: Request, res: Respon
 });
 
 // 4a-2. Revogar / Remover Conquista
-router.post('/gamificacao/achievements/revoke', async (req: Request, res: Response) => {
+router.post('/gamificacao/achievements/revoke', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const { id, alunoId } = req.body || {};
@@ -10956,7 +11108,7 @@ router.post('/gamificacao/achievements/revoke', async (req: Request, res: Respon
 });
 
 // 4b. Histórico de Medalhas: Adicionar
-router.post('/gamificacao/medalhas/add', async (req: Request, res: Response) => {
+router.post('/gamificacao/medalhas/add', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const { id, alunoId, tipo, evento, pontosXP, concedidoPor, dataConcessao } = req.body || {};
@@ -10994,7 +11146,7 @@ router.post('/gamificacao/medalhas/add', async (req: Request, res: Response) => 
 });
 
 // 4c. Histórico de Medalhas: Excluir / Reverter
-router.post('/gamificacao/medalhas/delete', async (req: Request, res: Response) => {
+router.post('/gamificacao/medalhas/delete', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const { id, alunoId } = req.body || {};
@@ -11894,7 +12046,7 @@ const handleDeleteRecompensa = async (req: Request, res: Response) => {
   }
 };
 
-// 6f. Solicitar Resgate / Reconhecimento de Recompensa
+// 6f. Solicitar Resgate / Reconhecimento de Recompensa (ACID Gamification Ledger)
 const handleResgatarRecompensa = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
@@ -11903,52 +12055,31 @@ const handleResgatarRecompensa = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'recompensaId e alunoId são obrigatórios' });
     }
 
-    const resgateId = `resg-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-    let recompensaTitulo = '';
+    const requesterUid = (req as any).user?.uid;
+    const requesterName = (req as any).user?.name;
+    const result = await processRedemptionRequest({
+      recompensaId: String(recompensaId),
+      alunoId: String(alunoId),
+      alunoNome,
+      alunoCpf,
+      observacoes,
+      autorId: requesterUid,
+      autorNome: requesterName,
+    });
 
-    if (isDatabaseUrlConfigured) {
-      const rewRow = await db.select().from(schema.gratificacoesRecompensas).where(eq(schema.gratificacoesRecompensas.id, recompensaId));
-      if (rewRow && rewRow.length > 0) {
-        recompensaTitulo = rewRow[0].titulo;
-      }
+    if (!result.success) {
+      return res.status(400).json(result);
     }
 
-    const resgatePayload = {
-      id: resgateId,
-      recompensaId,
-      recompensaTitulo: recompensaTitulo || 'Gratificação ACBJJ',
-      alunoId: isNaN(Number(alunoId)) ? alunoId : Number(alunoId),
-      alunoNome: alunoNome || 'Atleta',
-      alunoCpf: alunoCpf || null,
-      dataSolicitacao: new Date().toISOString(),
-      status: 'solicitado' as const,
-      observacoes: observacoes || null,
-    };
-
-    if (isDatabaseUrlConfigured) {
-      await db.insert(schema.resgatesRecompensas).values({
-        id: resgateId,
-        recompensaId,
-        recompensaTitulo: resgatePayload.recompensaTitulo,
-        alunoId: String(alunoId),
-        alunoNome: resgatePayload.alunoNome,
-        alunoCpf: resgatePayload.alunoCpf,
-        dataSolicitacao: resgatePayload.dataSolicitacao,
-        status: resgatePayload.status,
-        observacoes: resgatePayload.observacoes,
-        rawResgate: resgatePayload,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-
-      // Gerar notificação no sistema para administradores
+    // Gerar notificação no sistema para administradores
+    if (isDatabaseUrlConfigured && result.resgate) {
       try {
         await db.insert(schema.notificacoes).values({
           id: `notif-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-          texto: `🎁 Solicitação de Recompensa: O atleta ${resgatePayload.alunoNome} solicitou o resgate da gratificação "${resgatePayload.recompensaTitulo}".`,
+          texto: `🎁 Solicitação de Recompensa: O atleta ${result.resgate.alunoNome} solicitou o resgate da gratificação "${result.resgate.recompensaTitulo}".`,
           data: new Date().toISOString().split('T')[0],
           para: 'admin',
-          de: resgatePayload.alunoNome,
+          de: result.resgate.alunoNome,
           lida: false,
           categoria: 'sistema',
           prioridade: 'alta',
@@ -11957,10 +12088,9 @@ const handleResgatarRecompensa = async (req: Request, res: Response) => {
       } catch (notifErr) {
         console.warn('[Notification Error Notice]:', notifErr);
       }
-
     }
 
-    return res.status(200).json({ success: true, resgate: resgatePayload });
+    return res.status(200).json(result);
   } catch (err: any) {
     console.error('[Gamificacao Resgate] Error:', err);
     return res.status(500).json({ success: false, error: 'Erro ao solicitar resgate', details: err?.message || String(err) });
@@ -12008,7 +12138,7 @@ const handleGetResgates = async (req: Request, res: Response) => {
   }
 };
 
-// 6h. Atualizar Status do Resgate (Admin / Professor)
+// 6h. Atualizar Status do Resgate (Admin / Professor - Transição Segura de Ledger)
 const handleUpdateResgateStatus = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
@@ -12018,95 +12148,172 @@ const handleUpdateResgateStatus = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'ID e status são obrigatórios' });
     }
 
-    if (isDatabaseUrlConfigured) {
-      const existing = await db.select().from(schema.resgatesRecompensas).where(eq(schema.resgatesRecompensas.id, id));
-      if (existing && existing.length > 0) {
-        const raw = (existing[0].rawResgate as any) || {};
-        const updatedRaw = {
-          ...raw,
-          status,
-          observacoes: observacoes !== undefined ? observacoes : raw.observacoes,
-          atendidoPor: atendidoPor !== undefined ? atendidoPor : raw.atendidoPor,
-          dataAtendimento: status === 'entregue' ? new Date().toISOString() : raw.dataAtendimento,
-          updatedAt: new Date().toISOString(),
-        };
-        await db.update(schema.resgatesRecompensas).set({
-          status,
-          observacoes: updatedRaw.observacoes,
-          atendidoPor: updatedRaw.atendidoPor,
-          dataAtendimento: updatedRaw.dataAtendimento,
-          rawResgate: updatedRaw,
-          updatedAt: new Date(),
-        }).where(eq(schema.resgatesRecompensas.id, id));
-      }
-    }
+    const operatorUser = (req as any).user;
+    const result = await transitionRedemptionStatus({
+      resgateId: String(id),
+      novoStatus: status,
+      motivo: observacoes,
+      autorNome: atendidoPor || operatorUser?.name,
+      autorId: operatorUser?.uid,
+    });
 
-    return res.status(200).json({ success: true, id, status });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.status(200).json(result);
   } catch (err: any) {
     console.error('[Gamificacao Resgate Status Update] Error:', err);
     return res.status(500).json({ success: false, error: 'Erro ao atualizar status do resgate', details: err?.message || String(err) });
   }
 };
 
-// 6m. Estornar / Cancelar Resgate de Recompensa
+// 6m. Estornar / Cancelar Resgate de Recompensa (Restauração Automática de XP via Ledger)
 const handleEstornoResgate = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    const { id: bodyId, resgateId } = req.body || {};
+    const { id: bodyId, resgateId, motivo } = req.body || {};
     const id = req.params?.id || resgateId || bodyId;
     if (!id) {
       return res.status(400).json({ success: false, error: 'ID do resgate é obrigatório' });
     }
 
-    if (isDatabaseUrlConfigured) {
-      const existing = await db.select().from(schema.resgatesRecompensas).where(eq(schema.resgatesRecompensas.id, id));
-      if (existing && existing.length > 0) {
-        const raw = (existing[0].rawResgate as any) || {};
-        const updatedRaw = {
-          ...raw,
-          status: 'estornado',
-          observacoes: (raw.observacoes ? `${raw.observacoes} - ` : '') + 'Resgate estornado/cancelado pelo administrador',
-          updatedAt: new Date().toISOString(),
-        };
-        await db.update(schema.resgatesRecompensas).set({
-          status: 'estornado',
-          observacoes: updatedRaw.observacoes,
-          rawResgate: updatedRaw,
-          updatedAt: new Date(),
-        }).where(eq(schema.resgatesRecompensas.id, id));
-      }
-    }
+    const operatorUser = (req as any).user;
+    const result = await transitionRedemptionStatus({
+      resgateId: String(id),
+      novoStatus: 'estornado',
+      motivo: motivo || 'Resgate estornado pelo administrador',
+      autorNome: operatorUser?.name || 'Administrador',
+      autorId: operatorUser?.uid,
+    });
 
-    return res.status(200).json({ success: true, id, status: 'estornado' });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.status(200).json(result);
   } catch (err: any) {
     console.error('[Gamificacao Resgate Estorno] Error:', err);
     return res.status(500).json({ success: false, error: 'Erro ao estornar resgate', details: err?.message || String(err) });
   }
 };
 
+// 6n. Obter Extrato do Ledger de XP do Aluno
+const handleGetAlunoLedger = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { alunoId } = req.params;
+    if (!alunoId) {
+      return res.status(400).json({ success: false, error: 'alunoId é obrigatório' });
+    }
+
+    if (!isDatabaseUrlConfigured) {
+      return res.status(200).json({ success: true, alunoId, balances: null, entries: [] });
+    }
+
+    const balances = await calculateAlunoBalances(String(alunoId));
+    const entries = await db.select()
+      .from(schema.xpLedger)
+      .where(eq(schema.xpLedger.alunoId, String(alunoId)))
+      .orderBy(desc(schema.xpLedger.createdAt))
+      .limit(200);
+
+    return res.status(200).json({
+      success: true,
+      alunoId: String(alunoId),
+      balances,
+      entries,
+    });
+  } catch (err: any) {
+    console.error('[Gamificacao Ledger Get] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao obter extrato de XP', details: err?.message || String(err) });
+  }
+};
+
+// 6o. Ajuste Manual de XP pelo Administrador
+const handleManualLedgerAdjustment = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { alunoId, deltaXp, natureza, motivo, categoria } = req.body || {};
+    if (!alunoId || deltaXp === undefined || deltaXp === null || !motivo) {
+      return res.status(400).json({ success: false, error: 'alunoId, deltaXp e motivo são obrigatórios' });
+    }
+
+    const delta = Number(deltaXp);
+    if (isNaN(delta) || delta === 0) {
+      return res.status(400).json({ success: false, error: 'deltaXp deve ser um número diferente de zero' });
+    }
+
+    const nat = natureza || (delta > 0 ? 'CREDITO_PROGRESSAO' : 'ESTORNO_ADMINISTRATIVO');
+    const operator = (req as any).user;
+
+    const entry = await registerLedgerEntry({
+      alunoId: String(alunoId),
+      tipoEvento: 'AJUSTE_ADMINISTRATIVO',
+      categoria: categoria || 'admin',
+      deltaXp: delta,
+      natureza: nat,
+      idempotencyKey: `adj:${alunoId}:${Date.now()}:${Math.random().toString(36).substr(2, 4)}`,
+      descricao: `Ajuste manual: ${motivo}`,
+      motivo: motivo,
+      autorId: operator?.uid,
+      autorNome: operator?.name || 'Administrador',
+    });
+
+    const newBalances = await calculateAlunoBalances(String(alunoId));
+
+    return res.status(200).json({
+      success: true,
+      entry,
+      balances: newBalances,
+      message: 'Ajuste de XP aplicado com sucesso!',
+    });
+  } catch (err: any) {
+    console.error('[Gamificacao Ajuste Manual] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao aplicar ajuste de XP', details: err?.message || String(err) });
+  }
+};
+
+// 6p. Executar Reconciliação do Ledger de Gamificação (Audit / Fix)
+const handleGamificationReconcile = async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const dryRun = req.query?.dryRun === 'true' || req.body?.dryRun === true;
+    const report = await reconcileGamificationLedger({ dryRun });
+    return res.status(200).json({ success: true, dryRun, report });
+  } catch (err: any) {
+    console.error('[Gamificacao Reconcile] Error:', err);
+    return res.status(500).json({ success: false, error: 'Erro ao reconciliar ledger', details: err?.message || String(err) });
+  }
+};
+
 // Gamification Endpoints Registration
 router.get('/gamificacao/recompensas', handleGetRecompensas);
 router.get('/recompensas', handleGetRecompensas);
-router.post('/gamificacao/recompensas', handleSaveRecompensa);
-router.post('/recompensas', handleSaveRecompensa);
-router.post('/gamificacao/recompensas/save', handleSaveRecompensa);
-router.put('/gamificacao/recompensas/:id', handleSaveRecompensa);
-router.post('/gamificacao/recompensas/:id/update', handleSaveRecompensa);
-router.patch('/gamificacao/recompensas/:id/toggle-ativo', handleToggleRecompensaAtivo);
-router.post('/gamificacao/recompensas/:id/toggle-ativo', handleToggleRecompensaAtivo);
-router.post('/gamificacao/recompensas/reorder', handleReorderRecompensas);
-router.delete('/gamificacao/recompensas/:id', handleDeleteRecompensa);
-router.post('/gamificacao/recompensas/:id/delete', handleDeleteRecompensa);
-router.post('/gamificacao/recompensas/delete', handleDeleteRecompensa);
+router.post('/gamificacao/recompensas', requireAdmin, handleSaveRecompensa);
+router.post('/recompensas', requireAdmin, handleSaveRecompensa);
+router.post('/gamificacao/recompensas/save', requireAdmin, handleSaveRecompensa);
+router.put('/gamificacao/recompensas/:id', requireAdmin, handleSaveRecompensa);
+router.post('/gamificacao/recompensas/:id/update', requireAdmin, handleSaveRecompensa);
+router.patch('/gamificacao/recompensas/:id/toggle-ativo', requireAdmin, handleToggleRecompensaAtivo);
+router.post('/gamificacao/recompensas/:id/toggle-ativo', requireAdmin, handleToggleRecompensaAtivo);
+router.post('/gamificacao/recompensas/reorder', requireAdmin, handleReorderRecompensas);
+router.delete('/gamificacao/recompensas/:id', requireAdmin, handleDeleteRecompensa);
+router.post('/gamificacao/recompensas/:id/delete', requireAdmin, handleDeleteRecompensa);
+router.post('/gamificacao/recompensas/delete', requireAdmin, handleDeleteRecompensa);
 
 router.post('/gamificacao/recompensas/resgatar', handleResgatarRecompensa);
 router.post('/recompensas/resgatar', handleResgatarRecompensa);
 router.get('/gamificacao/resgates', handleGetResgates);
 router.get('/resgates-recompensas', handleGetResgates);
-router.patch('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
-router.post('/gamificacao/resgates/:id/status', handleUpdateResgateStatus);
-router.post('/gamificacao/resgates/:id/estorno', handleEstornoResgate);
-router.post('/gamificacao/resgates/estorno', handleEstornoResgate);
+router.patch('/gamificacao/resgates/:id/status', requireAdmin, handleUpdateResgateStatus);
+router.post('/gamificacao/resgates/:id/status', requireAdmin, handleUpdateResgateStatus);
+router.post('/gamificacao/resgates/:id/estorno', requireAdmin, handleEstornoResgate);
+router.post('/gamificacao/resgates/estorno', requireAdmin, handleEstornoResgate);
+
+// Ledger & Reconciliação Endpoints
+router.get('/gamificacao/ledger/:alunoId', handleGetAlunoLedger);
+router.post('/gamificacao/ledger/ajuste', requireAdmin, handleManualLedgerAdjustment);
+router.get('/gamificacao/reconciliar/relatorio', requireAdmin, (req, res) => handleGamificationReconcile({ ...req, query: { ...req.query, dryRun: 'true' } } as any, res));
+router.post('/gamificacao/reconciliar', requireAdmin, handleGamificationReconcile);
 
 // --- 8. CHECKIN LOCATIONS (GEOLOCALIZAÇÃO / UNIDADES COM RAIO) ---
 const handleGetCheckinLocations = async (req: Request, res: Response) => {

@@ -1,0 +1,1314 @@
+import { eq, and, or, inArray, desc, sql } from 'drizzle-orm';
+import { db, isDatabaseUrlConfigured } from './db.js';
+import * as schema from './schema.js';
+
+export type TipoEventoGamificacao =
+  | 'CHECKIN_CONFIRMADO'
+  | 'FALTA_JUSTIFICADA_APROVADA'
+  | 'MEDALHA_OURO'
+  | 'MEDALHA_PRATA'
+  | 'MEDALHA_BRONZE'
+  | 'GRADUACAO_FAIXA'
+  | 'PROMOCAO_GRAU'
+  | 'STREAK_SEMANAL_BONUS'
+  | 'META_CONCLUIDA'
+  | 'CONQUISTA_DESBLOQUEADA'
+  | 'RESGATE_RECOMPENSA'
+  | 'ESTORNO_RESGATE'
+  | 'ESTORNO_CHECKIN'
+  | 'ESTORNO_FALTA_JUSTIFICADA'
+  | 'ESTORNO_MEDALHA'
+  | 'ESTORNO_GRADUACAO'
+  | 'ESTORNO_META'
+  | 'ESTORNO_CONQUISTA'
+  | 'AJUSTE_ADMINISTRATIVO';
+
+export type NaturezaTransacao =
+  | 'CREDITO_PROGRESSAO'
+  | 'ESTORNO_PROGRESSAO'
+  | 'DEBITO_RECOMPENSA'
+  | 'ESTORNO_RECOMPENSA'
+  | 'AJUSTE_ADMINISTRATIVO';
+
+export type CategoriaEvento =
+  | 'frequencia'
+  | 'competicao'
+  | 'graduacao'
+  | 'meta'
+  | 'conquista'
+  | 'resgate'
+  | 'ajuste';
+
+export type StatusResgate =
+  | 'solicitado'
+  | 'em_analise'
+  | 'aprovado'
+  | 'entregue'
+  | 'cancelado'
+  | 'estornado';
+
+export interface LevelDefinition {
+  nivel: number;
+  titulo: string;
+  minXP: number;
+  maxXP: number;
+  icone: string;
+  badgeCor: string;
+}
+
+export const LEVELS_CONFIG: LevelDefinition[] = [
+  { nivel: 1, titulo: 'Faixa Branca Iniciante', minXP: 0, maxXP: 249, icone: '🥋', badgeCor: 'text-neutral-300' },
+  { nivel: 2, titulo: 'Guerreiro Dedicado', minXP: 250, maxXP: 599, icone: '⚡', badgeCor: 'text-blue-400' },
+  { nivel: 3, titulo: 'Samurai do Tatame', minXP: 600, maxXP: 1199, icone: '🗡️', badgeCor: 'text-purple-400' },
+  { nivel: 4, titulo: 'Guardião da Arte Suave', minXP: 1200, maxXP: 1999, icone: '🛡️', badgeCor: 'text-emerald-400' },
+  { nivel: 5, titulo: 'Competidor Destemido', minXP: 2000, maxXP: 3199, icone: '🏆', badgeCor: 'text-amber-400' },
+  { nivel: 6, titulo: 'Mestre Estrategista', minXP: 3200, maxXP: 4799, icone: '🥋⭐', badgeCor: 'text-orange-400' },
+  { nivel: 7, titulo: 'Campeão de Elite', minXP: 4800, maxXP: 6999, icone: '👑', badgeCor: 'text-red-400' },
+  { nivel: 8, titulo: 'Lenda ACBJJ', minXP: 7000, maxXP: 999999, icone: '🌟', badgeCor: 'text-yellow-400' },
+];
+
+export interface RegisterLedgerParams {
+  alunoId: string;
+  tipoEvento: TipoEventoGamificacao;
+  categoria: CategoriaEvento;
+  deltaXp: number;
+  natureza: NaturezaTransacao;
+  idempotencyKey: string;
+  referenciaTipo?: string;
+  referenciaId?: string;
+  transacaoOrigemId?: number;
+  descricao: string;
+  autorId?: string;
+  autorNome?: string;
+  motivo?: string;
+  metadata?: Record<string, any>;
+}
+
+export interface AlunoGamificationBalances {
+  alunoId: string;
+  xpProgressaoValido: number;
+  xpGasto: number;
+  xpReservado: number;
+  xpDisponivel: number;
+  nivel: number;
+  tituloNivel: string;
+  iconeNivel: string;
+  badgeCorNivel: string;
+  proximoNivel: number | null;
+  xpParaProximoNivel: number;
+  progressoNivelPct: number;
+  totalTransacoes: number;
+}
+
+/**
+ * Registra um evento no livro-razão (xp_ledger) com proteção estrita de idempotência.
+ */
+export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient: any = db) {
+  if (!isDatabaseUrlConfigured) {
+    return {
+      success: true,
+      code: 'OFFLINE_MODE',
+      message: 'Ledger operando em modo offline / fallback',
+      entry: {
+        id: -1,
+        ...params,
+        createdAt: new Date(),
+      },
+    };
+  }
+
+  try {
+    // 1. Verificar se a chave de idempotência já foi processada
+    const existing = await dbClient
+      .select()
+      .from(schema.xpLedger)
+      .where(eq(schema.xpLedger.idempotencyKey, params.idempotencyKey))
+      .limit(1);
+
+    if (existing.length > 0) {
+      return {
+        success: false,
+        code: 'EVENTO_JA_PROCESSADO',
+        message: `Evento já registrado no ledger (ID ${existing[0].id})`,
+        entry: existing[0],
+      };
+    }
+
+    // 2. Inserir atomicamente o registro contábil
+    const [inserted] = await dbClient
+      .insert(schema.xpLedger)
+      .values({
+        alunoId: String(params.alunoId),
+        tipoEvento: params.tipoEvento,
+        categoria: params.categoria,
+        deltaXp: Number(params.deltaXp),
+        natureza: params.natureza,
+        idempotencyKey: params.idempotencyKey,
+        referenciaTipo: params.referenciaTipo || null,
+        referenciaId: params.referenciaId ? String(params.referenciaId) : null,
+        transacaoOrigemId: params.transacaoOrigemId ? Number(params.transacaoOrigemId) : null,
+        descricao: params.descricao,
+        autorId: params.autorId ? String(params.autorId) : null,
+        autorNome: params.autorNome ? String(params.autorNome) : null,
+        motivo: params.motivo ? String(params.motivo) : null,
+        metadata: params.metadata || null,
+        createdAt: new Date(),
+      })
+      .returning();
+
+    return {
+      success: true,
+      code: 'REGISTRADO',
+      entry: inserted,
+      message: 'Lançamento contábil de XP registrado com sucesso',
+    };
+  } catch (err: any) {
+    // Código de violação de unicidade do PostgreSQL (23505)
+    if (err?.code === '23505') {
+      const existing = await dbClient
+        .select()
+        .from(schema.xpLedger)
+        .where(eq(schema.xpLedger.idempotencyKey, params.idempotencyKey))
+        .limit(1);
+
+      return {
+        success: false,
+        code: 'EVENTO_JA_PROCESSADO',
+        message: 'Evento já registrado no ledger por transação concorrente',
+        entry: existing[0] || null,
+      };
+    }
+
+    console.error('[GamificationLedger] Erro ao registrar entrada no ledger:', err);
+    throw err;
+  }
+}
+
+/**
+ * Registra o estorno de um evento do ledger de forma idempotente e segura.
+ */
+export async function registerLedgerReversal(params: {
+  alunoId: string;
+  tipoEventoEstorno: TipoEventoGamificacao;
+  idempotencyKey: string;
+  transacaoOrigemId?: number;
+  referenciaTipo?: string;
+  referenciaId?: string;
+  deltaXp: number;
+  natureza: NaturezaTransacao;
+  categoria: CategoriaEvento;
+  descricao: string;
+  autorId?: string;
+  autorNome?: string;
+  motivo?: string;
+}, dbClient: any = db) {
+  if (!isDatabaseUrlConfigured) {
+    return {
+      success: true,
+      code: 'OFFLINE_MODE',
+      message: 'Estorno operando em modo offline / fallback',
+    };
+  }
+
+  // Verificar se o estorno já foi emitido
+  const existingReversal = await dbClient
+    .select()
+    .from(schema.xpLedger)
+    .where(eq(schema.xpLedger.idempotencyKey, params.idempotencyKey))
+    .limit(1);
+
+  if (existingReversal.length > 0) {
+    return {
+      success: false,
+      code: 'ESTORNO_JA_REALIZADO',
+      message: 'Este estorno já foi realizado anteriormente no ledger',
+      entry: existingReversal[0],
+    };
+  }
+
+  return registerLedgerEntry({
+    alunoId: params.alunoId,
+    tipoEvento: params.tipoEventoEstorno,
+    categoria: params.categoria,
+    deltaXp: params.deltaXp,
+    natureza: params.natureza,
+    idempotencyKey: params.idempotencyKey,
+    referenciaTipo: params.referenciaTipo,
+    referenciaId: params.referenciaId,
+    transacaoOrigemId: params.transacaoOrigemId,
+    descricao: params.descricao,
+    autorId: params.autorId,
+    autorNome: params.autorNome,
+    motivo: params.motivo,
+  }, dbClient);
+}
+
+/**
+ * Calcula com precisão os 4 saldos oficiais de XP do aluno:
+ * 1. XP de Progressão Válido (acumulado histórico para graduação/ranking, nunca reduzido por resgates)
+ * 2. XP Gasto (consumido em recompensas aprovadas/entregues)
+ * 3. XP Reservado (bloqueado em resgates pendentes/em análise)
+ * 4. XP Disponível = MAX(0, xpProgressaoValido - xpGasto - xpReservado)
+ */
+export async function calculateAlunoBalances(alunoId: string, dbClient: any = db): Promise<AlunoGamificationBalances> {
+  const defaultBalances: AlunoGamificationBalances = {
+    alunoId,
+    xpProgressaoValido: 0,
+    xpGasto: 0,
+    xpReservado: 0,
+    xpDisponivel: 0,
+    nivel: 1,
+    tituloNivel: LEVELS_CONFIG[0].titulo,
+    iconeNivel: LEVELS_CONFIG[0].icone,
+    badgeCorNivel: LEVELS_CONFIG[0].badgeCor,
+    proximoNivel: 2,
+    xpParaProximoNivel: 250,
+    progressoNivelPct: 0,
+    totalTransacoes: 0,
+  };
+
+  if (!isDatabaseUrlConfigured || !alunoId) {
+    return defaultBalances;
+  }
+
+  try {
+    const aidStr = String(alunoId).trim();
+    // 1. Buscar todas as transações do ledger para o aluno
+    const transactions = await dbClient
+      .select()
+      .from(schema.xpLedger)
+      .where(eq(schema.xpLedger.alunoId, aidStr))
+      .orderBy(schema.xpLedger.createdAt);
+
+    let xpProgressaoValido = 0;
+    let xpGasto = 0;
+
+    for (const tx of transactions) {
+      const delta = tx.deltaXp || 0;
+      const nat = tx.natureza;
+
+      if (nat === 'CREDITO_PROGRESSAO' || nat === 'ESTORNO_PROGRESSAO') {
+        xpProgressaoValido += delta;
+      } else if (nat === 'DEBITO_RECOMPENSA') {
+        xpGasto += Math.abs(delta);
+      } else if (nat === 'ESTORNO_RECOMPENSA') {
+        xpGasto = Math.max(0, xpGasto - Math.abs(delta));
+      } else if (nat === 'AJUSTE_ADMINISTRATIVO') {
+        // Por padrão, ajustes administrativos com delta positivo somam à progressão
+        // a menos que metadata explicite 'apenasSaldoDisponivel'
+        const meta = (tx.metadata as any) || {};
+        if (meta.afetaProgressao !== false) {
+          xpProgressaoValido += delta;
+        }
+      }
+    }
+
+    xpProgressaoValido = Math.max(0, xpProgressaoValido);
+
+    // 2. Buscar resgates pendentes/reservados para calcular XP Reservado
+    const openResgates = await dbClient
+      .select()
+      .from(schema.resgatesRecompensas)
+      .where(
+        and(
+          eq(schema.resgatesRecompensas.alunoId, aidStr),
+          or(
+            eq(schema.resgatesRecompensas.status, 'solicitado'),
+            eq(schema.resgatesRecompensas.status, 'em_analise'),
+            eq(schema.resgatesRecompensas.status, 'aprovado')
+          )
+        )
+      );
+
+    let xpReservado = 0;
+    for (const r of openResgates) {
+      const raw = (r.rawResgate as any) || {};
+      const deb = r.xpDebitado || raw.xpRequerido || 0;
+      xpReservado += Math.max(0, deb);
+    }
+
+    const xpDisponivel = Math.max(0, xpProgressaoValido - xpGasto - xpReservado);
+
+    // 3. Determinar o nível correspondente com base no XP de Progressão Válido
+    let currentLevel = LEVELS_CONFIG[0];
+    for (const lvl of LEVELS_CONFIG) {
+      if (xpProgressaoValido >= lvl.minXP) {
+        currentLevel = lvl;
+      } else {
+        break;
+      }
+    }
+
+    const nextLevel = LEVELS_CONFIG.find((lvl) => lvl.nivel === currentLevel.nivel + 1) || null;
+    let xpParaProximoNivel = 0;
+    let progressoNivelPct = 100;
+
+    if (nextLevel) {
+      xpParaProximoNivel = Math.max(0, nextLevel.minXP - xpProgressaoValido);
+      const span = nextLevel.minXP - currentLevel.minXP;
+      const currentProgress = xpProgressaoValido - currentLevel.minXP;
+      progressoNivelPct = span > 0 ? Math.min(100, Math.max(0, Math.round((currentProgress / span) * 100))) : 100;
+    }
+
+    return {
+      alunoId: aidStr,
+      xpProgressaoValido,
+      xpGasto,
+      xpReservado,
+      xpDisponivel,
+      nivel: currentLevel.nivel,
+      tituloNivel: currentLevel.titulo,
+      iconeNivel: currentLevel.icone,
+      badgeCorNivel: currentLevel.badgeCor,
+      proximoNivel: nextLevel ? nextLevel.nivel : null,
+      xpParaProximoNivel,
+      progressoNivelPct,
+      totalTransacoes: transactions.length,
+    };
+  } catch (err) {
+    console.error('[GamificationLedger] Erro ao calcular saldos:', err);
+    return defaultBalances;
+  }
+}
+
+export type ProcessRedemptionResult =
+  | {
+      success: true;
+      code: string;
+      resgateId: string;
+      resgate: any;
+      balances: AlunoGamificationBalances;
+      message: string;
+    }
+  | {
+      success: false;
+      code: string;
+      error: string;
+      details?: any;
+    };
+
+export type TransitionRedemptionResult =
+  | {
+      success: true;
+      code: string;
+      resgateId: string;
+      status: StatusResgate;
+      statusAnterior?: StatusResgate;
+      novoStatus?: StatusResgate;
+      balances: AlunoGamificationBalances;
+      message: string;
+    }
+  | {
+      success: false;
+      code: string;
+      error: string;
+      details?: any;
+    };
+
+/**
+ * Realiza uma solicitação de resgate de recompensa com consistência transacional e idempotência.
+ */
+export async function processRedemptionRequest(params: {
+  alunoId: string;
+  recompensaId: string;
+  alunoNome?: string;
+  alunoCpf?: string;
+  autorId?: string;
+  autorNome?: string;
+  observacoes?: string;
+}): Promise<ProcessRedemptionResult> {
+  if (!isDatabaseUrlConfigured) {
+    return {
+      success: false,
+      code: 'DATABASE_UNAVAILABLE',
+      error: 'Banco de dados não configurado para processar resgate transacional',
+    };
+  }
+
+  const { alunoId, recompensaId } = params;
+  if (!alunoId || !recompensaId) {
+    return {
+      success: false,
+      code: 'PARAMETROS_INVALIDOS',
+      error: 'alunoId e recompensaId são obrigatórios',
+    };
+  }
+
+  const rawId = String(recompensaId).trim();
+  const normalizedId = rawId.replace(/^rew_/, 'rew-');
+  const altId = rawId.startsWith('rew-') ? rawId.replace(/^rew-/, 'rew_') : rawId.replace(/^rew_/, 'rew-');
+  const aidStr = String(alunoId).trim();
+
+  try {
+    return await db.transaction(async (tx) => {
+      // 1. Lock do aluno para evitar concorrência/double-spending em resgates simultâneos
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${'gamificacao_aluno_' + aidStr}))`);
+
+      // 2. Carregar e bloquear a linha da recompensa (FOR UPDATE)
+      const rewardRows = await tx
+        .select()
+        .from(schema.gratificacoesRecompensas)
+        .where(
+          or(
+            eq(schema.gratificacoesRecompensas.id, rawId),
+            eq(schema.gratificacoesRecompensas.id, normalizedId),
+            eq(schema.gratificacoesRecompensas.id, altId)
+          )
+        )
+        .limit(1)
+        .for('update');
+
+      const reward = rewardRows[0];
+
+      if (!reward) {
+        return {
+          success: false,
+          code: 'RECOMPENSA_NAO_ENCONTRADA',
+          error: 'Recompensa não encontrada no catálogo oficial',
+        };
+      }
+
+      if (reward.ativo === false) {
+        return {
+          success: false,
+          code: 'RECOMPENSA_INATIVA',
+          error: 'Esta recompensa não está mais disponível para resgate',
+        };
+      }
+
+      // 3. Verificar estoque atômico
+      const estoqueDisp =
+        reward.estoqueDisponivel !== null && reward.estoqueDisponivel !== undefined
+          ? reward.estoqueDisponivel
+          : reward.limiteEstoque !== null && reward.limiteEstoque !== undefined
+          ? reward.limiteEstoque
+          : null;
+
+      if (estoqueDisp !== null && estoqueDisp <= 0) {
+        return {
+          success: false,
+          code: 'ESTOQUE_ESGOTADO',
+          error: 'Estoque desta recompensa esgotado no momento',
+        };
+      }
+
+      // 4. Calcular saldos atuais do aluno no ledger dentro da transação isolada
+      const balances = await calculateAlunoBalances(aidStr, tx);
+      const xpRequerido = reward.xpRequerido || 0;
+      const nivelRequerido = reward.nivelRequerido || 1;
+      const regraTipo = reward.regraTipo || 'AND';
+
+      // 5. Validar requisitos de nível e XP conforme regraTipo ('AND' vs 'OR')
+      const meetsNivel = balances.nivel >= nivelRequerido;
+      const meetsXP = balances.xpDisponivel >= xpRequerido;
+
+      if (regraTipo === 'AND') {
+        if (!meetsNivel) {
+          return {
+            success: false,
+            code: 'NIVEL_INSUFICIENTE',
+            error: `Nível insuficiente. Nível requerido: ${nivelRequerido} (Seu nível: ${balances.nivel})`,
+          };
+        }
+        if (!meetsXP) {
+          return {
+            success: false,
+            code: 'XP_INSUFICIENTE',
+            error: `XP disponível insuficiente. Requerido: ${xpRequerido} XP (Disponível: ${balances.xpDisponivel} XP)`,
+          };
+        }
+      } else {
+        // Regra 'OR': basta cumprir um dos critérios
+        if (!meetsNivel && !meetsXP) {
+          return {
+            success: false,
+            code: 'REQUISITOS_NAO_ATENDIDOS',
+            error: `É necessário ter Nível ${nivelRequerido} OU ${xpRequerido} XP disponíveis`,
+          };
+        }
+      }
+
+      // 6. Gerar ID canônico e registrar o resgate
+      const resgateId = `resg-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+      const idempotencyKey = `resg:debito:${resgateId}`;
+      const nowIso = new Date().toISOString();
+
+      const rawResgate = {
+        id: resgateId,
+        recompensaId: reward.id,
+        recompensaTitulo: reward.titulo,
+        alunoId: aidStr,
+        alunoNome: params.alunoNome || reward.titulo,
+        alunoCpf: params.alunoCpf || '',
+        dataSolicitacao: nowIso,
+        status: 'solicitado' as StatusResgate,
+        observacoes: params.observacoes || '',
+        xpDebitado: xpRequerido,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      // 7. Criar entrada contábil de débito no ledger
+      const ledgerResult = await registerLedgerEntry({
+        alunoId: aidStr,
+        tipoEvento: 'RESGATE_RECOMPENSA',
+        categoria: 'resgate',
+        deltaXp: -Math.abs(xpRequerido),
+        natureza: 'DEBITO_RECOMPENSA',
+        idempotencyKey,
+        referenciaTipo: 'resgate',
+        referenciaId: resgateId,
+        descricao: `Resgate da recompensa "${reward.titulo}"`,
+        autorId: params.autorId,
+        autorNome: params.autorNome,
+        motivo: params.observacoes,
+        metadata: {
+          recompensaId: reward.id,
+          recompensaTitulo: reward.titulo,
+          valorEstimado: reward.valorEstimado,
+        },
+      }, tx);
+
+      const transacaoLedgerId = ledgerResult.entry?.id || null;
+
+      // 8. Inserir registro na tabela de resgates
+      await tx.insert(schema.resgatesRecompensas).values({
+        id: resgateId,
+        recompensaId: reward.id,
+        recompensaTitulo: reward.titulo,
+        alunoId: aidStr,
+        alunoNome: params.alunoNome || '',
+        alunoCpf: params.alunoCpf || '',
+        dataSolicitacao: nowIso,
+        status: 'solicitado',
+        observacoes: params.observacoes || null,
+        xpDebitado: xpRequerido,
+        transacaoLedgerId: transacaoLedgerId ? Number(transacaoLedgerId) : null,
+        rawResgate,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      // 9. Atualizar estoque reservado e disponível na recompensa
+      if (estoqueDisp !== null) {
+        const novoReservado = (reward.estoqueReservado || 0) + 1;
+        const novoDisponivel = Math.max(0, estoqueDisp - 1);
+        await tx
+          .update(schema.gratificacoesRecompensas)
+          .set({
+            estoqueReservado: novoReservado,
+            estoqueDisponivel: novoDisponivel,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.gratificacoesRecompensas.id, reward.id));
+      }
+
+      // 10. Recalcular saldos atualizados após a transação
+      const updatedBalances = await calculateAlunoBalances(aidStr, tx);
+
+      return {
+        success: true,
+        code: 'RESGATE_SOLICITADO',
+        resgateId,
+        resgate: rawResgate,
+        balances: updatedBalances,
+        message: `Resgate da recompensa "${reward.titulo}" solicitado com sucesso!`,
+      };
+    });
+  } catch (err: any) {
+    console.error('[GamificationLedger] Erro no processRedemptionRequest:', err);
+    return {
+      success: false,
+      code: 'ERRO_INTERNO',
+      error: 'Erro ao processar resgate de recompensa',
+      details: err?.message || String(err),
+    };
+  }
+}
+
+/**
+ * Transição de status do resgate de recompensa com segurança transacional e estorno contábil.
+ */
+export async function transitionRedemptionStatus(params: {
+  resgateId: string;
+  novoStatus: StatusResgate;
+  autorId?: string;
+  autorNome?: string;
+  motivo?: string;
+}): Promise<TransitionRedemptionResult> {
+  if (!isDatabaseUrlConfigured) {
+    return {
+      success: false,
+      code: 'DATABASE_UNAVAILABLE',
+      error: 'Banco de dados não configurado',
+    };
+  }
+
+  const { resgateId, novoStatus, autorId, autorNome, motivo } = params;
+
+  try {
+    return await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(schema.resgatesRecompensas)
+        .where(eq(schema.resgatesRecompensas.id, resgateId))
+        .limit(1)
+        .for('update');
+
+      if (!existing) {
+        return {
+          success: false,
+          code: 'RESGATE_NAO_ENCONTRADO',
+          error: 'Resgate não encontrado',
+        };
+      }
+
+      const currentStatus = (existing.status || 'solicitado') as StatusResgate;
+
+      // Máquina de estados: validar transição
+      const validTransitions: Record<StatusResgate, StatusResgate[]> = {
+        solicitado: ['em_analise', 'aprovado', 'entregue', 'cancelado', 'estornado'],
+        em_analise: ['aprovado', 'entregue', 'cancelado', 'estornado'],
+        aprovado: ['entregue', 'cancelado', 'estornado'],
+        entregue: ['estornado'],
+        cancelado: [],
+        estornado: [],
+      };
+
+      if (!validTransitions[currentStatus]?.includes(novoStatus)) {
+        return {
+          success: false,
+          code: 'TRANSICAO_INVALIDA',
+          error: `Transição inválida de status "${currentStatus}" para "${novoStatus}"`,
+        };
+      }
+
+      const isCancelOrEstorno = novoStatus === 'cancelado' || novoStatus === 'estornado';
+      const raw = (existing.rawResgate as any) || {};
+      const xpDebitado = existing.xpDebitado || raw.xpDebitado || 0;
+      const nowIso = new Date().toISOString();
+
+      // Lock do aluno para garantir coerência contábil
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${'gamificacao_aluno_' + String(existing.alunoId).trim()}))`);
+
+      // Se for cancelamento ou estorno, devolver XP ao aluno no ledger e liberar estoque
+      if (isCancelOrEstorno && xpDebitado > 0) {
+        const idempotencyKey = `resg:estorno:${resgateId}`;
+        await registerLedgerReversal({
+          alunoId: existing.alunoId,
+          tipoEventoEstorno: 'ESTORNO_RESGATE',
+          categoria: 'resgate',
+          deltaXp: Math.abs(xpDebitado),
+          natureza: 'ESTORNO_RECOMPENSA',
+          idempotencyKey,
+          referenciaTipo: 'resgate',
+          referenciaId: resgateId,
+          transacaoOrigemId: existing.transacaoLedgerId || undefined,
+          descricao: `Estorno do resgate "${existing.recompensaTitulo || resgateId}"`,
+          autorId,
+          autorNome,
+          motivo: motivo || 'Cancelamento/estorno administrativo do resgate',
+        }, tx);
+
+        // Liberar estoque na recompensa
+        if (existing.recompensaId) {
+          const rewardRows = await tx
+            .select()
+            .from(schema.gratificacoesRecompensas)
+            .where(
+              or(
+                eq(schema.gratificacoesRecompensas.id, existing.recompensaId),
+                eq(schema.gratificacoesRecompensas.id, existing.recompensaId.replace(/^rew_/, 'rew-')),
+                eq(schema.gratificacoesRecompensas.id, existing.recompensaId.replace(/^rew-/, 'rew_'))
+              )
+            )
+            .limit(1)
+            .for('update');
+
+          const reward = rewardRows[0];
+          if (reward) {
+            const wasPending = currentStatus === 'solicitado' || currentStatus === 'em_analise' || currentStatus === 'aprovado';
+            const novoReservado = wasPending ? Math.max(0, (reward.estoqueReservado || 1) - 1) : (reward.estoqueReservado || 0);
+            const novoDisp =
+              reward.estoqueDisponivel !== null && reward.estoqueDisponivel !== undefined
+                ? reward.estoqueDisponivel + 1
+                : null;
+            const novoTotal =
+              currentStatus === 'entregue' && reward.estoqueTotal !== null && reward.estoqueTotal !== undefined
+                ? reward.estoqueTotal + 1
+                : reward.estoqueTotal;
+
+            await tx
+              .update(schema.gratificacoesRecompensas)
+              .set({
+                estoqueReservado: novoReservado,
+                estoqueDisponivel: novoDisp,
+                ...(novoTotal !== null && novoTotal !== undefined ? { estoqueTotal: novoTotal } : {}),
+                updatedAt: new Date(),
+              })
+              .where(eq(schema.gratificacoesRecompensas.id, reward.id));
+          }
+        }
+      } else if (novoStatus === 'entregue' && currentStatus !== 'entregue') {
+        // Ao entregar, reduzir estoque reservado e estoque total
+        if (existing.recompensaId) {
+          const rewardRows = await tx
+            .select()
+            .from(schema.gratificacoesRecompensas)
+            .where(
+              or(
+                eq(schema.gratificacoesRecompensas.id, existing.recompensaId),
+                eq(schema.gratificacoesRecompensas.id, existing.recompensaId.replace(/^rew_/, 'rew-')),
+                eq(schema.gratificacoesRecompensas.id, existing.recompensaId.replace(/^rew-/, 'rew_'))
+              )
+            )
+            .limit(1)
+            .for('update');
+
+          const reward = rewardRows[0];
+          if (reward) {
+            const novoReservado = Math.max(0, (reward.estoqueReservado || 1) - 1);
+            const novoTotal =
+              reward.estoqueTotal !== null && reward.estoqueTotal !== undefined
+                ? Math.max(0, reward.estoqueTotal - 1)
+                : null;
+
+            await tx
+              .update(schema.gratificacoesRecompensas)
+              .set({
+                estoqueReservado: novoReservado,
+                ...(novoTotal !== null ? { estoqueTotal: novoTotal } : {}),
+                updatedAt: new Date(),
+              })
+              .where(eq(schema.gratificacoesRecompensas.id, reward.id));
+          }
+        }
+      }
+
+      const updatedRaw = {
+        ...raw,
+        status: novoStatus,
+        dataAtendimento: novoStatus === 'entregue' ? nowIso : raw.dataAtendimento,
+        atendidoPor: autorNome || raw.atendidoPor,
+        motivo: motivo || raw.motivo,
+        updatedAt: nowIso,
+      };
+
+      await tx
+        .update(schema.resgatesRecompensas)
+        .set({
+          status: novoStatus,
+          dataAtendimento: novoStatus === 'entregue' ? nowIso : existing.dataAtendimento,
+          atendidoPor: autorNome || existing.atendidoPor,
+          motivo: motivo || existing.motivo,
+          rawResgate: updatedRaw,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.resgatesRecompensas.id, resgateId));
+
+      const updatedBalances = await calculateAlunoBalances(existing.alunoId, tx);
+
+      return {
+        success: true,
+        code: 'STATUS_ATUALIZADO',
+        resgateId,
+        status: novoStatus,
+        balances: updatedBalances,
+        message: `Status do resgate atualizado para "${novoStatus}" com sucesso`,
+      };
+    });
+  } catch (err: any) {
+    console.error('[GamificationLedger] Erro ao transicionar status de resgate:', err);
+    return {
+      success: false,
+      code: 'ERRO_INTERNO',
+      error: 'Erro ao atualizar status do resgate',
+      details: err?.message || String(err),
+    };
+  }
+}
+
+/**
+ * Reconciliação histórica e auditoria idempotente de todos os dados de gamificação.
+ * Analisa:
+ * - Checkins confirmados (+50 XP) — preserva 2 treinos no mesmo dia se confirmados!
+ * - Faltas justificadas aprovadas (+50 XP)
+ * - Medalhas históricas (Ouro +300, Prata +200, Bronze +150)
+ * - Conquistas desbloqueadas (XP de cada conquista)
+ * - Metas concluídas (XP da meta)
+ * - Resgates de recompensas (débitos e estornos)
+ */
+export async function reconcileGamificationLedger(options?: {
+  alunoId?: string;
+  dryRun?: boolean;
+  authorId?: string;
+  authorNome?: string;
+}) {
+  const isDryRun = options?.dryRun !== false; // Padrão seguro: dryRun = true se não especificado explicitamente
+  const targetAlunoId = options?.alunoId ? String(options.alunoId).trim() : null;
+
+  const report = {
+    dryRun: isDryRun,
+    targetAlunoId,
+    timestamp: new Date().toISOString(),
+    analisados: {
+      checkins: 0,
+      justificativas: 0,
+      medalhas: 0,
+      conquistas: 0,
+      metas: 0,
+      resgates: 0,
+    },
+    classificacao: {
+      coerentes: 0,
+      inconsistentesCorrigiveis: 0,
+      ambiguos: 0,
+    },
+    detalhesInconsistencias: [] as Array<{
+      tipo: string;
+      id: string;
+      alunoId: string;
+      motivo: string;
+      deltaXp: number;
+      idempotencyKey: string;
+      acao: string;
+    }>,
+    acoesExecutadas: {
+      lancamentosInseridos: 0,
+      falhas: 0,
+    },
+  };
+
+  if (!isDatabaseUrlConfigured) {
+    return {
+      success: false,
+      error: 'Banco de dados Cloud SQL indisponível para reconciliação',
+      report,
+    };
+  }
+
+  try {
+    // 1. Carregar mapeamento de alunos para validação forte de identidade
+    const allAlunos = await db.select().from(schema.alunos);
+    const validAlunoIds = new Set(allAlunos.map((a) => String(a.id).trim()));
+
+    // 2. Coletar e reconciliar Checkins confirmados (+50 XP)
+    let checkinQuery = db
+      .select()
+      .from(schema.checkins)
+      .where(
+        or(
+          eq(schema.checkins.status, 'confirmado'),
+          eq(schema.checkins.status, 'CONFIRMADO'),
+          eq(schema.checkins.status, 'aprovado'),
+          eq(schema.checkins.status, 'APROVADO')
+        )
+      );
+
+    const checkinRows = await checkinQuery;
+    for (const c of checkinRows) {
+      const aid = String(c.alunoId || c.userId || '').trim();
+      if (!aid) {
+        report.classificacao.ambiguos++;
+        continue;
+      }
+      if (targetAlunoId && aid !== targetAlunoId) {
+        continue;
+      }
+      report.analisados.checkins++;
+
+      // Verificar se é aluno válido no banco
+      if (!validAlunoIds.has(aid)) {
+        report.classificacao.ambiguos++;
+        report.detalhesInconsistencias.push({
+          tipo: 'checkin',
+          id: String(c.id),
+          alunoId: aid,
+          motivo: 'Checkin associado a ID de aluno inexistente na tabela alunos',
+          deltaXp: 50,
+          idempotencyKey: `chk:${c.id}`,
+          acao: 'IGNORADO_AMBIGUO',
+        });
+        continue;
+      }
+
+      const idempotencyKey = `chk:${c.id}`;
+      const [existingLedger] = await db
+        .select()
+        .from(schema.xpLedger)
+        .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+        .limit(1);
+
+      if (existingLedger) {
+        report.classificacao.coerentes++;
+      } else {
+        report.classificacao.inconsistentesCorrigiveis++;
+        report.detalhesInconsistencias.push({
+          tipo: 'checkin',
+          id: String(c.id),
+          alunoId: aid,
+          motivo: 'Checkin confirmado sem lançamento correspondente no ledger',
+          deltaXp: 50,
+          idempotencyKey,
+          acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
+        });
+
+        if (!isDryRun) {
+          try {
+            await registerLedgerEntry({
+              alunoId: aid,
+              tipoEvento: 'CHECKIN_CONFIRMADO',
+              categoria: 'frequencia',
+              deltaXp: 50,
+              natureza: 'CREDITO_PROGRESSAO',
+              idempotencyKey,
+              referenciaTipo: 'checkin',
+              referenciaId: String(c.id),
+              descricao: `Treino confirmado em ${c.dataHora || 'data histórica'}`,
+              autorId: options?.authorId,
+              autorNome: options?.authorNome || 'Sistema (Reconciliação)',
+            });
+            report.acoesExecutadas.lancamentosInseridos++;
+          } catch (insErr) {
+            report.acoesExecutadas.falhas++;
+          }
+        }
+      }
+    }
+
+    // 3. Coletar e reconciliar Faltas Justificadas aprovadas (+50 XP)
+    const justificativas = await db
+      .select()
+      .from(schema.justificativasFaltas)
+      .where(
+        or(
+          eq(schema.justificativasFaltas.status, 'aprovada'),
+          eq(schema.justificativasFaltas.status, 'APROVADA')
+        )
+      );
+
+    for (const j of justificativas) {
+      const aid = String(j.alunoId || '').trim();
+      if (!aid) {
+        report.classificacao.ambiguos++;
+        continue;
+      }
+      if (targetAlunoId && aid !== targetAlunoId) {
+        continue;
+      }
+      report.analisados.justificativas++;
+
+      const idempotencyKey = `just:${j.id}`;
+      const [existingLedger] = await db
+        .select()
+        .from(schema.xpLedger)
+        .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+        .limit(1);
+
+      if (existingLedger) {
+        report.classificacao.coerentes++;
+      } else {
+        report.classificacao.inconsistentesCorrigiveis++;
+        report.detalhesInconsistencias.push({
+          tipo: 'justificativa',
+          id: String(j.id),
+          alunoId: aid,
+          motivo: 'Falta justificada aprovada sem lançamento no ledger',
+          deltaXp: 50,
+          idempotencyKey,
+          acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
+        });
+
+        if (!isDryRun) {
+          try {
+            await registerLedgerEntry({
+              alunoId: aid,
+              tipoEvento: 'FALTA_JUSTIFICADA_APROVADA',
+              categoria: 'frequencia',
+              deltaXp: 50,
+              natureza: 'CREDITO_PROGRESSAO',
+              idempotencyKey,
+              referenciaTipo: 'justificativa',
+              referenciaId: String(j.id),
+              descricao: `Presença homologada por falta justificada aprovada em ${j.dataFalta || 'data registrada'}`,
+              autorId: options?.authorId,
+              autorNome: options?.authorNome || 'Sistema (Reconciliação)',
+            });
+            report.acoesExecutadas.lancamentosInseridos++;
+          } catch (insErr) {
+            report.acoesExecutadas.falhas++;
+          }
+        }
+      }
+    }
+
+    // 4. Coletar e reconciliar Medalhas Históricas (+300 / +200 / +150 XP)
+    const medalhas = await db.select().from(schema.historicoMedalhas);
+    for (const m of medalhas) {
+      const aid = String(m.alunoId || '').trim();
+      if (!aid) {
+        report.classificacao.ambiguos++;
+        continue;
+      }
+      if (targetAlunoId && aid !== targetAlunoId) {
+        continue;
+      }
+      report.analisados.medalhas++;
+
+      const tipoStr = String(m.tipo || 'ouro').toLowerCase();
+      const deltaXp =
+        m.pontosXP ||
+        (tipoStr === 'ouro' ? 300 : tipoStr === 'prata' ? 200 : 150);
+
+      const tipoEvento: TipoEventoGamificacao =
+        tipoStr === 'ouro'
+          ? 'MEDALHA_OURO'
+          : tipoStr === 'prata'
+          ? 'MEDALHA_PRATA'
+          : 'MEDALHA_BRONZE';
+
+      const idempotencyKey = `med:${m.id}`;
+      const [existingLedger] = await db
+        .select()
+        .from(schema.xpLedger)
+        .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+        .limit(1);
+
+      if (existingLedger) {
+        report.classificacao.coerentes++;
+      } else {
+        report.classificacao.inconsistentesCorrigiveis++;
+        report.detalhesInconsistencias.push({
+          tipo: 'medalha',
+          id: String(m.id),
+          alunoId: aid,
+          motivo: `Medalha de ${tipoStr} sem lançamento no ledger`,
+          deltaXp,
+          idempotencyKey,
+          acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
+        });
+
+        if (!isDryRun) {
+          try {
+            await registerLedgerEntry({
+              alunoId: aid,
+              tipoEvento,
+              categoria: 'competicao',
+              deltaXp,
+              natureza: 'CREDITO_PROGRESSAO',
+              idempotencyKey,
+              referenciaTipo: 'historico_medalha',
+              referenciaId: String(m.id),
+              descricao: `Medalha de ${tipoStr.toUpperCase()} conquistada em ${m.evento}`,
+              autorId: options?.authorId,
+              autorNome: m.concedidoPor || options?.authorNome || 'Sistema (Reconciliação)',
+            });
+            report.acoesExecutadas.lancamentosInseridos++;
+          } catch (insErr) {
+            report.acoesExecutadas.falhas++;
+          }
+        }
+      }
+    }
+
+    // 5. Coletar e reconciliar Conquistas Desbloqueadas
+    const achievements = await db.select().from(schema.studentAchievements);
+    for (const ach of achievements) {
+      const aid = String(ach.alunoId || '').trim();
+      if (!aid) {
+        report.classificacao.ambiguos++;
+        continue;
+      }
+      if (targetAlunoId && aid !== targetAlunoId) {
+        continue;
+      }
+      report.analisados.conquistas++;
+
+      const raw = (ach.rawAchievement as any) || {};
+      const achKey = raw.id || ach.id;
+      const pontosXP = Number(raw.pontosXP) || 100;
+      const idempotencyKey = `achiv:${aid}:${achKey}`;
+
+      const [existingLedger] = await db
+        .select()
+        .from(schema.xpLedger)
+        .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+        .limit(1);
+
+      if (existingLedger) {
+        report.classificacao.coerentes++;
+      } else {
+        report.classificacao.inconsistentesCorrigiveis++;
+        report.detalhesInconsistencias.push({
+          tipo: 'conquista',
+          id: String(ach.id),
+          alunoId: aid,
+          motivo: `Conquista "${raw.titulo || achKey}" sem lançamento no ledger`,
+          deltaXp: pontosXP,
+          idempotencyKey,
+          acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
+        });
+
+        if (!isDryRun) {
+          try {
+            await registerLedgerEntry({
+              alunoId: aid,
+              tipoEvento: 'CONQUISTA_DESBLOQUEADA',
+              categoria: 'conquista',
+              deltaXp: pontosXP,
+              natureza: 'CREDITO_PROGRESSAO',
+              idempotencyKey,
+              referenciaTipo: 'conquista',
+              referenciaId: String(achKey),
+              descricao: `Conquista desbloqueada: ${raw.titulo || achKey}`,
+              autorId: options?.authorId,
+              autorNome: options?.authorNome || 'Sistema (Reconciliação)',
+            });
+            report.acoesExecutadas.lancamentosInseridos++;
+          } catch (insErr) {
+            report.acoesExecutadas.falhas++;
+          }
+        }
+      }
+    }
+
+    // 6. Coletar e reconciliar Metas Concluídas
+    const goals = await db
+      .select()
+      .from(schema.studentGoals);
+
+    for (const g of goals) {
+      const raw = (g.rawGoal as any) || {};
+      const aid = String(g.alunoId || raw.alunoId || '').trim();
+      if (!aid) {
+        report.classificacao.ambiguos++;
+        continue;
+      }
+      if (targetAlunoId && aid !== targetAlunoId) {
+        continue;
+      }
+      report.analisados.metas++;
+
+      if (raw.status === 'concluida') {
+        const goalId = g.id;
+        const pontosXP = Number(raw.recompensaXp) || 100;
+        const idempotencyKey = `goal:${goalId}:${raw.dataConclusao || 'concluida'}`;
+
+        const [existingLedger] = await db
+          .select()
+          .from(schema.xpLedger)
+          .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+          .limit(1);
+
+        if (existingLedger) {
+          report.classificacao.coerentes++;
+        } else {
+          report.classificacao.inconsistentesCorrigiveis++;
+          report.detalhesInconsistencias.push({
+            tipo: 'meta',
+            id: String(g.id),
+            alunoId: aid,
+            motivo: `Meta concluída "${raw.titulo || goalId}" sem lançamento no ledger`,
+            deltaXp: pontosXP,
+            idempotencyKey,
+            acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
+          });
+
+          if (!isDryRun) {
+            try {
+              await registerLedgerEntry({
+                alunoId: aid,
+                tipoEvento: 'META_CONCLUIDA',
+                categoria: 'meta',
+                deltaXp: pontosXP,
+                natureza: 'CREDITO_PROGRESSAO',
+                idempotencyKey,
+                referenciaTipo: 'meta',
+                referenciaId: String(goalId),
+                descricao: `Meta concluída: ${raw.titulo || goalId}`,
+                autorId: options?.authorId,
+                autorNome: options?.authorNome || 'Sistema (Reconciliação)',
+              });
+              report.acoesExecutadas.lancamentosInseridos++;
+            } catch (insErr) {
+              report.acoesExecutadas.falhas++;
+            }
+          }
+        }
+      }
+    }
+
+    // 7. Coletar e reconciliar Resgates existentes
+    const resgates = await db.select().from(schema.resgatesRecompensas);
+    for (const resg of resgates) {
+      const aid = String(resg.alunoId || '').trim();
+      if (!aid) {
+        report.classificacao.ambiguos++;
+        continue;
+      }
+      if (targetAlunoId && aid !== targetAlunoId) {
+        continue;
+      }
+      report.analisados.resgates++;
+
+      const xpDeb = resg.xpDebitado || (resg.rawResgate as any)?.xpDebitado || 0;
+      if (xpDeb > 0) {
+        const idempotencyKey = `resg:debito:${resg.id}`;
+        const [existingLedger] = await db
+          .select()
+          .from(schema.xpLedger)
+          .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+          .limit(1);
+
+        if (existingLedger) {
+          report.classificacao.coerentes++;
+        } else {
+          report.classificacao.inconsistentesCorrigiveis++;
+          report.detalhesInconsistencias.push({
+            tipo: 'resgate',
+            id: String(resg.id),
+            alunoId: aid,
+            motivo: `Resgate "${resg.recompensaTitulo}" sem lançamento de débito no ledger`,
+            deltaXp: -xpDeb,
+            idempotencyKey,
+            acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
+          });
+
+          if (!isDryRun) {
+            try {
+              await registerLedgerEntry({
+                alunoId: aid,
+                tipoEvento: 'RESGATE_RECOMPENSA',
+                categoria: 'resgate',
+                deltaXp: -Math.abs(xpDeb),
+                natureza: 'DEBITO_RECOMPENSA',
+                idempotencyKey,
+                referenciaTipo: 'resgate',
+                referenciaId: String(resg.id),
+                descricao: `Resgate da recompensa "${resg.recompensaTitulo}"`,
+                autorId: options?.authorId,
+                autorNome: options?.authorNome || 'Sistema (Reconciliação)',
+              });
+              report.acoesExecutadas.lancamentosInseridos++;
+            } catch (insErr) {
+              report.acoesExecutadas.falhas++;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      success: true,
+      report,
+    };
+  } catch (err: any) {
+    console.error('[GamificationLedger] Erro durante reconciliação histórica:', err);
+    return {
+      success: false,
+      error: 'Erro durante execução da reconciliação histórica',
+      details: err?.message || String(err),
+      report,
+    };
+  }
+}

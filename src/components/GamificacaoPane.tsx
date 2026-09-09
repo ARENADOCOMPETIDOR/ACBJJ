@@ -99,9 +99,8 @@ interface GamificacaoPaneProps {
 }
 
 export const REWARDS_CATALOG: RewardItem[] = [
-
   {
-    id: 'rew_1',
+    id: 'rew-1',
     titulo: 'Grau Honorífico de Dedicação',
     descricao: 'Reconhecimento oficial de disciplina e assiduidade registrado na ficha do atleta.',
     nivelRequerido: 2,
@@ -111,7 +110,7 @@ export const REWARDS_CATALOG: RewardItem[] = [
     badge: 'Iniciante Dedicado',
   },
   {
-    id: 'rew_2',
+    id: 'rew-2',
     titulo: 'Certificado Digital de Destaque',
     descricao: 'Certificado oficial ACBJJ PRO para download e compartilhamento nas redes sociais.',
     nivelRequerido: 3,
@@ -121,7 +120,7 @@ export const REWARDS_CATALOG: RewardItem[] = [
     badge: 'Destaque Tatame',
   },
   {
-    id: 'rew_3',
+    id: 'rew-3',
     titulo: 'Patch Bordado Oficial ACBJJ',
     descricao: 'Patch de alta definição para kimono com o brasão oficial da Arena do Competidor.',
     nivelRequerido: 4,
@@ -132,7 +131,7 @@ export const REWARDS_CATALOG: RewardItem[] = [
     valorEstimado: 'R$ 45,00',
   },
   {
-    id: 'rew_4',
+    id: 'rew-4',
     titulo: 'Isenção / Desconto em Torneio Interno',
     descricao: 'Bônus de 50% de desconto na taxa de inscrição da próxima Copa ACBJJ PRO.',
     nivelRequerido: 5,
@@ -143,7 +142,7 @@ export const REWARDS_CATALOG: RewardItem[] = [
     valorEstimado: 'R$ 80,00',
   },
   {
-    id: 'rew_5',
+    id: 'rew-5',
     titulo: 'Rashguard / Camiseta Exclusiva',
     descricao: 'Camiseta de treino ou Rashguard dry-fit da equipe ACBJJ PRO Edição Limitada.',
     nivelRequerido: 6,
@@ -154,7 +153,7 @@ export const REWARDS_CATALOG: RewardItem[] = [
     valorEstimado: 'R$ 160,00',
   },
   {
-    id: 'rew_6',
+    id: 'rew-6',
     titulo: 'Acesso à Masterclass VIP com Mestres',
     descricao: 'Treino fechado exclusivo com análise técnica personalizada e seminário avançado.',
     nivelRequerido: 7,
@@ -164,7 +163,7 @@ export const REWARDS_CATALOG: RewardItem[] = [
     badge: 'Campeão de Elite',
   },
   {
-    id: 'rew_7',
+    id: 'rew-7',
     titulo: 'Troféu Anual & Destaque no Mural das Lendas',
     descricao: 'Premiação máxima com homenagem física e inclusão permanente no Hall da Fama da Arena.',
     nivelRequerido: 8,
@@ -346,6 +345,21 @@ export default function GamificacaoPane({
   const [fetchedCheckins, setFetchedCheckins] = useState<string[]>([]);
   const [fetchedCheckinsPendentesCount, setFetchedCheckinsPendentesCount] = useState<number>(0);
   const [fetchedStudentData, setFetchedStudentData] = useState<Partial<Student> | null>(null);
+  const [ledgerBalances, setLedgerBalances] = useState<{
+    alunoId: string;
+    xpProgressaoValido: number;
+    xpGasto: number;
+    xpReservado: number;
+    xpDisponivel: number;
+    nivel: number;
+    tituloNivel: string;
+    iconeNivel: string;
+    badgeCorNivel?: string;
+    proximoNivel?: number | null;
+    xpParaProximoNivel?: number;
+    progressoNivelPct?: number;
+    totalTransacoes?: number;
+  } | null>(null);
 
   // Inspected student with real-time merged attributes from database
   const inspectedStudent: Student | null = useMemo(() => {
@@ -457,17 +471,43 @@ export default function GamificacaoPane({
     return Array.from(set);
   }, [inspectedStudent?.checkins, fetchedCheckins]);
 
-  // Calculate profile for active inspected student (Single Source of Truth)
+  // Calculate profile for active inspected student (Merged with Official XP Ledger)
   const profile = useMemo(() => {
     if (!inspectedStudent) return null;
-    return calculateGamificationProfile(
+    const baseProfile = calculateGamificationProfile(
       inspectedStudent,
       effectiveCheckins,
       inspectedStudent.historicoProvas || [],
       customGoals.filter((g) => String(g.alunoId) === String(inspectedStudent.id)),
       customAchievements.filter((a) => String(a.alunoId) === String(inspectedStudent.id))
     );
-  }, [inspectedStudent, effectiveCheckins, customGoals, customAchievements]);
+
+    // Se houver saldos oficiais do XP Ledger para o atleta inspecionado, eles são a autoridade máxima e oficial
+    if (ledgerBalances && String(ledgerBalances.alunoId) === String(inspectedStudent.id)) {
+      const currentLevelObj = LEVELS_CONFIG.find((l) => l.nivel === ledgerBalances.nivel) || LEVELS_CONFIG[0];
+      const xpNivelAtual = Math.max(0, ledgerBalances.xpProgressaoValido - currentLevelObj.minXP);
+      const xpProximoNivel = currentLevelObj.maxXP < 999999 ? (currentLevelObj.maxXP - currentLevelObj.minXP + 1) : 1000;
+      const progressoNivelPct = ledgerBalances.progressoNivelPct !== undefined
+        ? ledgerBalances.progressoNivelPct
+        : Math.min(100, Math.round((xpNivelAtual / xpProximoNivel) * 100));
+
+      return {
+        ...baseProfile,
+        xpTotal: ledgerBalances.xpProgressaoValido,
+        xpDisponivel: ledgerBalances.xpDisponivel,
+        xpGasto: ledgerBalances.xpGasto,
+        xpReservado: ledgerBalances.xpReservado,
+        nivel: ledgerBalances.nivel,
+        nivelTitulo: ledgerBalances.tituloNivel || baseProfile.nivelTitulo,
+        nivelIcone: ledgerBalances.iconeNivel || baseProfile.nivelIcone,
+        xpNivelAtual,
+        xpProximoNivel,
+        progressoNivelPercent: progressoNivelPct,
+      };
+    }
+
+    return baseProfile;
+  }, [inspectedStudent, effectiveCheckins, customGoals, customAchievements, ledgerBalances]);
 
   // Ranking states
   const [rankingCriterio, setRankingCriterio] = useState<TipoCriterioRanking>(() => {
@@ -753,6 +793,7 @@ export default function GamificacaoPane({
       setFetchedCheckins([]);
       setFetchedCheckinsPendentesCount(0);
       setFetchedStudentData(null);
+      setLedgerBalances(null);
       return;
     }
     setCustomGoals([]);
@@ -760,11 +801,15 @@ export default function GamificacaoPane({
     setFetchedCheckins([]);
     setFetchedCheckinsPendentesCount(0);
     setFetchedStudentData(null);
+    setLedgerBalances(null);
     const loadStudentGamificationData = async () => {
       try {
         const res = await fetch(`/api/cloudsql/gamificacao/aluno/${baseInspectedStudent.id}`);
         const data = await res.json();
         if (data?.success) {
+          if (data.balances && typeof data.balances === 'object') {
+            setLedgerBalances(data.balances);
+          }
           if (Array.isArray(data.goals)) {
             setCustomGoals(data.goals);
           }
@@ -1042,16 +1087,26 @@ export default function GamificacaoPane({
         }),
       });
       const data = await res.json();
+
+      if (!res.ok || !data?.success) {
+        alert(data?.error || 'Não foi possível processar o resgate. Verifique o saldo de XP e o estoque.');
+        return;
+      }
+
       if (data?.resgate) {
         setRedemptionsList((prev) => [data.resgate, ...prev.filter((r) => r.id !== data.resgate.id)]);
       }
+      if (data?.balances) {
+        setLedgerBalances(data.balances);
+      }
+
+      alert(
+        `Reconhecimento "${targetReward.titulo}" solicitado com sucesso para o atleta ${targetStudentObj.nome}! A coordenação técnica e a secretaria foram notificadas para preparação da entrega.`
+      );
     } catch (err) {
       console.warn('[Gamification] Redemption notice:', err);
+      alert('Erro de conexão ao processar solicitação de resgate.');
     }
-
-    alert(
-      `Reconhecimento "${targetReward.titulo}" solicitado com sucesso para o atleta ${targetStudentObj.nome}! A coordenação técnica e a secretaria foram notificadas para preparação da entrega.`
-    );
   };
 
   const handleUpdateRedemptionStatus = async (
@@ -1064,7 +1119,7 @@ export default function GamificacaoPane({
     );
 
     try {
-      await fetch(`/api/cloudsql/gamificacao/resgates/${redemptionId}/status`, {
+      const res = await fetch(`/api/cloudsql/gamificacao/resgates/${redemptionId}/status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1073,6 +1128,10 @@ export default function GamificacaoPane({
           atendidoPor: currentUser?.nome || 'Administração ACBJJ',
         }),
       });
+      const data = await res.json();
+      if (data?.balances) {
+        setLedgerBalances(data.balances);
+      }
     } catch (err) {
       console.warn('[Gamification] Update redemption status notice:', err);
     }
@@ -1093,11 +1152,15 @@ export default function GamificacaoPane({
     );
 
     try {
-      await fetch('/api/cloudsql/gamificacao/resgates/estorno', {
+      const res = await fetch('/api/cloudsql/gamificacao/resgates/estorno', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: redemptionId }),
       });
+      const data = await res.json();
+      if (data?.balances) {
+        setLedgerBalances(data.balances);
+      }
     } catch (err) {
       console.warn('[Gamification] Estorno redemption notice:', err);
     }
