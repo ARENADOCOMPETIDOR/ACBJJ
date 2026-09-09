@@ -6815,11 +6815,11 @@ export default function App() {
         );
       }
       case 'rankings':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="ranking" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="ranking" />;
       case 'gamificacao':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} />;
       case 'rankingPresenca':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="frequencia" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="frequencia" />;
       case 'avaliacoes':
       case 'provas':
         return (

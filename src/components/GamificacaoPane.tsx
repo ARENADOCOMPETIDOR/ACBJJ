@@ -12,7 +12,10 @@ import {
   StatusResgate,
   HistoricoMedalha,
   ClassUnit,
+  JustificativaFalta,
 } from '../types';
+import { DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
+import { getTotalTreinosAluno } from '../utils/attendanceUtils';
 import {
   Trophy,
   Flame,
@@ -86,6 +89,7 @@ interface GamificacaoPaneProps {
   targetStudent?: Student;
   alunos: Student[];
   turmas?: ClassUnit[];
+  justificativasFaltas?: JustificativaFalta[];
   onSaveGoal?: (goal: StudentGoalItem) => void;
   onCompleteGoal?: (goalId: string, alunoId: number) => void;
   onAdicionarMedalha?: (alunoId: number, medalhaTipo: 'ouro' | 'prata' | 'bronze', evento: string) => void;
@@ -176,6 +180,7 @@ export default function GamificacaoPane({
   targetStudent,
   alunos,
   turmas = [],
+  justificativasFaltas = [],
   onSaveGoal,
   onCompleteGoal,
   onAdicionarMedalha,
@@ -503,8 +508,12 @@ export default function GamificacaoPane({
   const top3Comp = sortedComp.slice(0, 3);
 
   const sortedFreq = useMemo(() => {
-    return [...eligibleAlunos].sort((a, b) => (b.checkins?.length || 0) - (a.checkins?.length || 0));
-  }, [eligibleAlunos]);
+    return [...eligibleAlunos].sort((a, b) => {
+      const aCount = getTotalTreinosAluno(a, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+      const bCount = getTotalTreinosAluno(b, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+      return bCount - aCount;
+    });
+  }, [eligibleAlunos, justificativasFaltas]);
 
   const top5Freq = sortedFreq.slice(0, 5);
 
@@ -526,8 +535,8 @@ export default function GamificacaoPane({
     if (index === 0) return 1;
     let rank = 1;
     for (let i = 1; i <= index; i++) {
-      const prevVal = list[i - 1]?.checkins?.length || 0;
-      const currVal = list[i]?.checkins?.length || 0;
+      const prevVal = getTotalTreinosAluno(list[i - 1], justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+      const currVal = getTotalTreinosAluno(list[i], justificativasFaltas, DATA_CORTE_DADOS_REAIS);
       if (currVal < prevVal) {
         rank = i + 1;
       }
@@ -2439,7 +2448,7 @@ export default function GamificacaoPane({
                         {aluno.nome} {aluno.id === inspectedStudent?.id && <span className="text-[10px] text-orange-400 block">(Você)</span>}
                       </strong>
                       <span className="text-[9px] text-neutral-400 font-bold uppercase block mt-1">{aluno.faixa}</span>
-                      <p className="text-orange-500 text-sm font-black mt-3">{aluno.checkins?.length || 0} treinos</p>
+                      <p className="text-orange-500 text-sm font-black mt-3">{getTotalTreinosAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS)} treinos</p>
                     </div>
                   ))}
                 </div>

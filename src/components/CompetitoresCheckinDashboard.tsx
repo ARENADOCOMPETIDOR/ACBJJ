@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { User, Student, CheckinRequest, ClassUnit, Professor, JustificativaFalta } from '../types';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
+import { getTotalTreinosAluno, getDatasTreinosValidasAluno } from '../utils/attendanceUtils';
 import { formatProfessorDisplayName, cleanProfessorBaseName, getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { isProtectedMasterAdminUser, normalizeAuthText, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
 import {
@@ -209,10 +210,10 @@ export default function CompetitoresCheckinDashboard({
 
     // Filter Status
     if (filterStatus === 'presente_hoje') {
-      const temPresencaHoje = (aluno.checkins || []).includes(hojeStr);
+      const temPresencaHoje = getDatasTreinosValidasAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS).includes(hojeStr);
       if (!temPresencaHoje) return false;
     } else if (filterStatus === 'ausente_hoje') {
-      const temPresencaHoje = (aluno.checkins || []).includes(hojeStr);
+      const temPresencaHoje = getDatasTreinosValidasAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS).includes(hojeStr);
       if (temPresencaHoje) return false;
     } else if (filterStatus === 'pendente') {
       const temPendente = checkinsPendentes.some((p) => Number(p.alunoId) === Number(aluno.id));
@@ -221,7 +222,7 @@ export default function CompetitoresCheckinDashboard({
 
     // Filter Specific Date checkin
     if (filterData.trim()) {
-      const temNaData = (aluno.checkins || []).includes(filterData.trim());
+      const temNaData = getDatasTreinosValidasAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS).includes(filterData.trim());
       if (!temNaData) return false;
     }
 
@@ -231,9 +232,7 @@ export default function CompetitoresCheckinDashboard({
   // Calculate Metrics Strictly with Operational Students
   const totalAlunos = operationalAlunos.length;
   const alunosPresentesHoje = operationalAlunos.filter((a) => {
-    if (DATA_CORTE_DADOS_REAIS && hojeStr < DATA_CORTE_DADOS_REAIS) return false;
-    if (a.diasIgnoradosFrequencia?.includes(hojeStr)) return false;
-    return (a.checkins || []).includes(hojeStr);
+    return getDatasTreinosValidasAluno(a, justificativasFaltas, DATA_CORTE_DADOS_REAIS).includes(hojeStr);
   });
   const totalPresentesHoje = alunosPresentesHoje.length;
   const totalAusentesHoje = Math.max(0, totalAlunos - totalPresentesHoje);
@@ -243,26 +242,19 @@ export default function CompetitoresCheckinDashboard({
     operationalAlunos.some((a) => Number(a.id) === Number(req.alunoId))
   );
 
-  // Calculate total confirmados accumulated (filtrando dados anteriores a 31/08 e neutralizados)
+  // Calculate total confirmados accumulated (filtrando dados anteriores a 31/08 e neutralizados, incluindo faltas justificadas aprovadas)
   const totalCheckinsConfirmadosAcumulado = operationalAlunos.reduce((acc, a) => {
-    const validCheckins = (a.checkins || []).filter(
-      (d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !a.diasIgnoradosFrequencia?.includes(d)
-    );
-    return acc + validCheckins.length;
+    return acc + getTotalTreinosAluno(a, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
   }, 0);
 
   // Frequency average
   const mediaPresencasPorAluno = totalAlunos > 0 ? (totalCheckinsConfirmadosAcumulado / totalAlunos).toFixed(1) : '0';
 
-  // Ranking of top students (ONLY OPERATIONAL, com corte de dados e neutralidade)
+  // Ranking of top students (ONLY OPERATIONAL, com corte de dados e neutralidade, incluindo presenças justificadas)
   const rankingAlunos = [...operationalAlunos]
     .sort((a, b) => {
-      const aCount = (a.checkins || []).filter(
-        (d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !a.diasIgnoradosFrequencia?.includes(d)
-      ).length;
-      const bCount = (b.checkins || []).filter(
-        (d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !b.diasIgnoradosFrequencia?.includes(d)
-      ).length;
+      const aCount = getTotalTreinosAluno(a, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+      const bCount = getTotalTreinosAluno(b, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
       return bCount - aCount;
     })
     .slice(0, 10);
@@ -708,7 +700,7 @@ export default function CompetitoresCheckinDashboard({
                       className="bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 border border-orange-500/20 px-2 py-0.5 rounded-lg transition cursor-pointer active:scale-95 text-right block"
                     >
                       <strong className="font-extrabold text-sm block">
-                        {aluno.checkins ? aluno.checkins.length : 0} ↗
+                        {getTotalTreinosAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS)} ↗
                       </strong>
                       <span className="text-[9px] text-neutral-500 block">treinos</span>
                     </button>
@@ -856,7 +848,7 @@ export default function CompetitoresCheckinDashboard({
 
                 <div className="text-right font-mono shrink-0">
                   <span className="text-lg font-black text-orange-400">
-                    {aluno.checkins ? aluno.checkins.length : 0}
+                    {getTotalTreinosAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS)}
                   </span>
                   <span className="text-[10px] text-neutral-400 block uppercase font-sans font-bold">Aulas</span>
                 </div>
@@ -884,15 +876,11 @@ export default function CompetitoresCheckinDashboard({
           <div className="space-y-3">
             {filteredAlunos.length > 0 ? (
               filteredAlunos.map((aluno) => {
-                const totalTreinos = (aluno.checkins || []).filter(
-                  (d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !aluno.diasIgnoradosFrequencia?.includes(d)
-                ).length;
-                const presenteHoje = (aluno.checkins || []).includes(hojeStr) &&
-                  (!DATA_CORTE_DADOS_REAIS || hojeStr >= DATA_CORTE_DADOS_REAIS) &&
-                  !aluno.diasIgnoradosFrequencia?.includes(hojeStr);
+                const totalTreinos = getTotalTreinosAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+                const datasValidas = getDatasTreinosValidasAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+                const presenteHoje = datasValidas.includes(hojeStr);
                 const temPendente = checkinsPendentes.some((p) => Number(p.alunoId) === Number(aluno.id));
-                const ultimasDatas = (aluno.checkins || [])
-                  .filter((d) => (!DATA_CORTE_DADOS_REAIS || d >= DATA_CORTE_DADOS_REAIS) && !aluno.diasIgnoradosFrequencia?.includes(d))
+                const ultimasDatas = datasValidas
                   .slice(-3)
                   .reverse();
 

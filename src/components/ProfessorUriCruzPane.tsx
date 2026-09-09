@@ -4,6 +4,7 @@ import { User, ClassUnit, Student, CheckinRequest, JustificativaFalta, TrainingS
 import { isAlunoOperacional, isAlunoInTurma, normalizeText } from '../utils/operationalEligibility';
 import { isTurmaOwnedByProfessor, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
 import { DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
+import { getTotalTreinosAluno } from '../utils/attendanceUtils';
 import {
   canDeleteJustification,
   canApproveJustification,
@@ -604,7 +605,7 @@ export default function ProfessorUriCruzPane({
                     return a.nome.toLowerCase().includes(q) || (a.cpf && a.cpf.includes(q));
                   })
                   .map((aluno) => {
-                    const checkinsCount = aluno.checkins ? aluno.checkins.length : 0;
+                    const checkinsCount = getTotalTreinosAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
                     return (
                       <div
                         key={aluno.id}
