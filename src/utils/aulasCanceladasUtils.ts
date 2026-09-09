@@ -1,4 +1,5 @@
 import { AulaCancelada } from '../types';
+import { getSaoPauloDateInfo, parseScheduleDayIndices } from './scheduleUtils';
 
 export const STORAGE_KEY_AULAS_CANCELADAS = 'arena_aulas_canceladas';
 
@@ -171,4 +172,138 @@ export async function revertAulaCanceladaCloudSQL(
   }
 
   return updatedItem;
+}
+
+export interface WeeklyClassCancellationInfo {
+  isCancelled: boolean;
+  isFullyCancelled: boolean;
+  cancelledDays: {
+    dayIndex: number;
+    dayName: string;
+    dateStr: string;
+    motivo: string;
+    cancelItem: AulaCancelada;
+  }[];
+  primaryMotivo?: string;
+  firstCancelledDate?: string;
+}
+
+const WEEKDAY_NAMES_PT: Record<number, string> = {
+  0: 'Domingo',
+  1: 'Segunda-feira',
+  2: 'Terça-feira',
+  3: 'Quarta-feira',
+  4: 'Quinta-feira',
+  5: 'Sexta-feira',
+  6: 'Sábado',
+};
+
+/**
+ * Checks whether a training schedule item has cancellations in the current week.
+ */
+export function checkWeeklyClassCancellation(
+  scheduleItem: {
+    id?: string | number;
+    turmaId?: string | number;
+    nomeTurma?: string;
+    nome?: string;
+    diaSemana?: string | string[];
+    horario?: string;
+    status?: string;
+  },
+  aulasCanceladasList?: AulaCancelada[]
+): WeeklyClassCancellationInfo {
+  const isStatusCancelled = scheduleItem.status === 'cancelado';
+
+  const spNow = getSaoPauloDateInfo();
+  // spNow.dateStr is YYYY-MM-DD, spNow.dayOfWeek is 0..6
+  const [y, m, d] = spNow.dateStr.split('-').map(Number);
+  const todayDate = new Date(y, m - 1, d, 12, 0, 0);
+
+  // Determine current week days (mapping 0..6 dayOfWeek to date string)
+  const weekDates: Record<number, string> = {};
+  for (let i = 0; i <= 6; i++) {
+    const diff = i - spNow.dayOfWeek;
+    const target = new Date(todayDate);
+    target.setDate(todayDate.getDate() + diff);
+    const info = getSaoPauloDateInfo(target);
+    weekDates[i] = info.dateStr;
+  }
+
+  const rawDays = scheduleItem.diaSemana;
+  const dayIndices = parseScheduleDayIndices(rawDays);
+
+  const cancelledDays: WeeklyClassCancellationInfo['cancelledDays'] = [];
+
+  const checkTurmaKeys = [
+    scheduleItem.turmaId,
+    scheduleItem.id,
+    scheduleItem.nomeTurma,
+    scheduleItem.nome,
+  ].filter(Boolean);
+
+  if (dayIndices.size > 0) {
+    dayIndices.forEach((idx) => {
+      const dateStr = weekDates[idx];
+      if (!dateStr) return;
+
+      let foundCancel: AulaCancelada | null = null;
+      for (const key of checkTurmaKeys) {
+        foundCancel = isAulaCancelada(key as any, dateStr, scheduleItem.horario, aulasCanceladasList);
+        if (foundCancel) break;
+      }
+
+      if (foundCancel) {
+        cancelledDays.push({
+          dayIndex: idx,
+          dayName: WEEKDAY_NAMES_PT[idx] || 'Dia',
+          dateStr,
+          motivo: foundCancel.motivo || 'Cancelada pelo responsável',
+          cancelItem: foundCancel,
+        });
+      }
+    });
+  } else {
+    const sourceList = aulasCanceladasList && Array.isArray(aulasCanceladasList)
+      ? aulasCanceladasList
+      : getAulasCanceladasStorage();
+
+    const weekDateSet = new Set(Object.values(weekDates));
+    for (const ac of sourceList) {
+      if (ac.status === 'revertida') continue;
+      if (!weekDateSet.has(ac.data)) continue;
+
+      const acTurmaId = String(ac.turmaId || '').trim().toLowerCase();
+      const acTurmaNome = String(ac.turmaNome || '').trim().toLowerCase();
+
+      const matches = checkTurmaKeys.some((k) => {
+        const strK = String(k).trim().toLowerCase();
+        return strK && (acTurmaId === strK || acTurmaNome === strK || (strK.length > 3 && acTurmaNome.includes(strK)));
+      });
+
+      if (matches) {
+        cancelledDays.push({
+          dayIndex: spNow.dayOfWeek,
+          dayName: WEEKDAY_NAMES_PT[spNow.dayOfWeek] || 'Hoje',
+          dateStr: ac.data,
+          motivo: ac.motivo || 'Cancelada pelo responsável',
+          cancelItem: ac,
+        });
+        break;
+      }
+    }
+  }
+
+  const isCancelled = isStatusCancelled || cancelledDays.length > 0;
+  const isFullyCancelled = isStatusCancelled || (dayIndices.size > 0 && cancelledDays.length >= dayIndices.size);
+  const primaryMotivo = cancelledDays[0]?.motivo || (isStatusCancelled ? 'Turma com status cancelado' : undefined);
+  const firstCancelledDate = cancelledDays[0]?.dateStr || spNow.dateStr;
+
+  return {
+    isCancelled,
+    isFullyCancelled,
+    cancelledDays,
+    primaryMotivo,
+    firstCancelledDate,
+  };
 }

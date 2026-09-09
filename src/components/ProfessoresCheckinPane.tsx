@@ -78,6 +78,21 @@ export default function ProfessoresCheckinPane({
   const [rejectionReason, setRejectionReason] = useState('');
   const [deletingRecord, setDeletingRecord] = useState<ProfessorCheckinRecord | null>(null);
 
+  // Manual Attendance (Admin Only) states
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [manualDocenteId, setManualDocenteId] = useState<string>('');
+  const [manualData, setManualData] = useState<string>(getSaoPauloDateInfo().dateStr);
+  const [manualHorario, setManualHorario] = useState<string>('19:00');
+  const [manualTurma, setManualTurma] = useState<string>('');
+  const [manualJustificativa, setManualJustificativa] = useState<string>('');
+  const [isSubmittingManual, setIsSubmittingManual] = useState(false);
+
+  const docentesDisponiveis = useMemo(() => {
+    return (usuarios || [])
+      .filter((u) => u.tipo === 'professor' || u.tipo === 'instrutor')
+      .sort((a, b) => a.nome.localeCompare(b.nome));
+  }, [usuarios]);
+
   // Current Date / Time details
   const hojeStr = getSaoPauloDateInfo().dateStr;
   const anoMesStr = hojeStr.substring(0, 7);
@@ -304,6 +319,60 @@ export default function ProfessoresCheckinPane({
     }
   };
 
+  const handleConfirmManualPresenca = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualDocenteId) {
+      alert('Por favor, selecione o professor ou instrutor.');
+      return;
+    }
+    if (!manualData) {
+      alert('Por favor, informe a data da presença.');
+      return;
+    }
+
+    const selectedDocente = docentesDisponiveis.find((u) => String(u.id) === String(manualDocenteId));
+    if (!selectedDocente) {
+      alert('Docente não localizado.');
+      return;
+    }
+
+    setIsSubmittingManual(true);
+    try {
+      const horaFormatada = manualHorario ? `${manualHorario}:00`.substring(0, 8) : '12:00:00';
+      const horaSimples = manualHorario || '12:00';
+
+      const newRecord: ProfessorCheckinRecord = {
+        id: `chk-prof-manual-${selectedDocente.id}-${manualData}-${Date.now()}`,
+        usuarioId: selectedDocente.id,
+        nome: selectedDocente.nome,
+        cargo: selectedDocente.tipo === 'instrutor' ? 'instrutor' : 'professor',
+        data: manualData,
+        hora: horaFormatada,
+        timestamp: new Date(`${manualData}T${horaSimples}:00`).getTime() || Date.now(),
+        status: 'CONFIRMADO',
+        adminResponsavelNome: currentUser.nome,
+        adminResponsavelId: currentUser.id,
+        dataConfirmacao: new Date().toISOString(),
+        turma: manualTurma || '',
+        origem: 'manual',
+        cpf: selectedDocente.cpf,
+        tipoCheckin: selectedDocente.tipo === 'instrutor' ? 'instrutor' : 'professor',
+      };
+
+      onAddCheckin(newRecord);
+      setShowManualModal(false);
+      setManualDocenteId('');
+      setManualJustificativa('');
+      setManualTurma('');
+      alert(`Presença manual de ${selectedDocente.nome} registrada com sucesso na data ${manualData}!`);
+    } catch (err) {
+      console.error('Erro ao adicionar presença manual de docente:', err);
+      alert('Erro ao registrar presença manual.');
+    } finally {
+      setIsSubmittingManual(false);
+    }
+  };
+
   // REGRA 1 DO PROJETO ACBJJ: Cruzar estritamente com a tabela `users`
   // Registros de usuários que não existem ou que são do tipo 'aluno' DEVEM ser descartados/ocultados.
   const sanitizedProfessorCheckins = useMemo(() => {
@@ -422,6 +491,24 @@ export default function ProfessoresCheckinPane({
                 <span>Registrar Minha Presença de Hoje</span>
               </>
             )}
+          </button>
+        )}
+
+        {/* Action Button to Register Manual Presence - Only available for Admin */}
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              setManualData(getSaoPauloDateInfo().dateStr);
+              setManualHorario('19:00');
+              setManualTurma('');
+              setManualJustificativa('');
+              setShowManualModal(true);
+            }}
+            className="py-3 px-5 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition cursor-pointer shadow-lg active:scale-95 bg-gradient-to-r from-orange-500 to-amber-600 hover:brightness-110 text-white shadow-orange-500/20"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Adicionar Presença Manual</span>
           </button>
         )}
       </div>
@@ -646,6 +733,13 @@ export default function ProfessoresCheckinPane({
                           {isRejeitado && <XCircle className="w-3 h-3" />}
                           <span>{record.status}</span>
                         </span>
+
+                        {/* Manual Badge */}
+                        {((record as any).origem === 'manual' || (record as any).isManual) && (
+                          <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center gap-1 shadow-sm">
+                            <span>Manual</span>
+                          </span>
+                        )}
                       </div>
 
                       <div className="text-xs text-neutral-400 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono">
@@ -1680,6 +1774,153 @@ export default function ProfessoresCheckinPane({
                 <span>Sim, Excluir Registro</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: LANÇAMENTO MANUAL DE PRESENÇA (EXCLUSIVO ADMIN) */}
+      {showManualModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[1200] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-lg w-full border border-orange-500/40 shadow-2xl relative animate-scale-in text-left space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowManualModal(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-orange-500 border-b border-neutral-850 pb-3">
+              <div className="p-3 bg-orange-500/10 border border-orange-500/20 rounded-2xl shrink-0">
+                <Plus className="w-6 h-6 text-orange-500" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-white">Adicionar Presença Manual</h3>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Lançamento retroativo para professores e instrutores • Exclusivo Administrador
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleConfirmManualPresenca} className="space-y-3.5">
+              {/* Seleção do Docente */}
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                  Professor / Instrutor *
+                </label>
+                <select
+                  value={manualDocenteId}
+                  onChange={(e) => setManualDocenteId(e.target.value)}
+                  required
+                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+                >
+                  <option value="">Selecione um professor ou instrutor...</option>
+                  {docentesDisponiveis.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.nome} ({u.tipo === 'instrutor' ? 'Instrutor' : 'Professor'}{u.faixa ? ` - ${u.faixa}` : ''})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Data e Horário */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                    Data da Presença *
+                  </label>
+                  <input
+                    type="date"
+                    value={manualData}
+                    onChange={(e) => setManualData(e.target.value)}
+                    required
+                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+                  />
+                  <span className="text-[10px] text-neutral-500 mt-1 block">
+                    Permite datas retroativas
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                    Horário do Treino
+                  </label>
+                  <input
+                    type="time"
+                    value={manualHorario}
+                    onChange={(e) => setManualHorario(e.target.value)}
+                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* Turma (Opcional) */}
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                  Turma Vinculada (Opcional)
+                </label>
+                <select
+                  value={manualTurma}
+                  onChange={(e) => setManualTurma(e.target.value)}
+                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+                >
+                  <option value="">Selecione uma turma (ou deixe em branco)...</option>
+                  {(turmas || []).map((t: any) => (
+                    <option key={t.id} value={t.nome || t.id}>
+                      {t.nome} {t.horario ? `(${t.horario})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Justificativa / Observação */}
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                  Observação / Justificativa do Lançamento
+                </label>
+                <textarea
+                  value={manualJustificativa}
+                  onChange={(e) => setManualJustificativa(e.target.value)}
+                  placeholder="Ex.: Presença confirmada no treino de sábado, substituição de aula, etc."
+                  rows={2}
+                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl p-3 text-xs focus:border-orange-500 outline-none transition resize-none"
+                />
+              </div>
+
+              <div className="bg-amber-500/10 border border-amber-500/20 p-3 rounded-xl flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <p className="text-[11px] text-amber-300/90 leading-relaxed">
+                  Este registro entrará com status <strong>CONFIRMADO</strong> com identificação de <strong>origem manual</strong> e validação assinada por {currentUser.nome}.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-neutral-850">
+                <button
+                  type="button"
+                  onClick={() => setShowManualModal(false)}
+                  className="py-2.5 px-4 bg-neutral-800 hover:bg-neutral-700 text-white font-bold rounded-xl text-xs transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingManual}
+                  className="py-2.5 px-5 bg-gradient-to-r from-orange-500 to-amber-600 hover:brightness-110 text-white font-extrabold rounded-xl text-xs transition cursor-pointer shadow-lg shadow-orange-500/20 active:scale-95 flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isSubmittingManual ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Salvando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Confirmar Presença Manual</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

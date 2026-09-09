@@ -231,6 +231,8 @@ export interface CheckinRequest {
   tipoCheckin?: string;
   turmaId?: string;
   userId?: string;
+  origem?: string;
+  horario?: string;
 }
 
 export interface CheckinLocation {

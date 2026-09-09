@@ -38,6 +38,8 @@ import {
   Eye,
   MessageSquare,
   Trash2,
+  Plus,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface CompetitoresCheckinDashboardProps {
@@ -56,6 +58,7 @@ interface CompetitoresCheckinDashboardProps {
   onAprovarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => Promise<boolean> | boolean | void;
   onRejeitarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => Promise<boolean> | boolean | void;
   onExcluirJustificativa?: (id: string) => Promise<boolean> | boolean | void;
+  onAdicionarPresencaManual?: (alunoId: number, dataStr: string, turmaNome?: string, turmaId?: string, horario?: string) => void;
 }
 
 export default function CompetitoresCheckinDashboard({
@@ -74,11 +77,22 @@ export default function CompetitoresCheckinDashboard({
   onAprovarJustificativa,
   onRejeitarJustificativa,
   onExcluirJustificativa,
+  onAdicionarPresencaManual,
 }: CompetitoresCheckinDashboardProps) {
   // Current Dates
   const hojeStr = getSaoPauloDateInfo().dateStr;
   const anoMesStr = hojeStr.substring(0, 7);
   const anoStr = hojeStr.substring(0, 4);
+
+  // Manual Attendance Modal State (Admin)
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [manualAlunoId, setManualAlunoId] = useState<string>('');
+  const [manualData, setManualData] = useState<string>(hojeStr);
+  const [manualHorario, setManualHorario] = useState<string>('19:00');
+  const [manualTurmaId, setManualTurmaId] = useState<string>('');
+  const [manualTurmaNome, setManualTurmaNome] = useState<string>('');
+  const [manualBuscaAluno, setManualBuscaAluno] = useState<string>('');
+  const [isSubmittingManual, setIsSubmittingManual] = useState(false);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -256,6 +270,63 @@ export default function CompetitoresCheckinDashboard({
   // Unique list of belts for filter dropdown
   const faixasDisponiveis = Array.from(new Set(operationalAlunos.map((a) => a.faixa).filter(Boolean)));
 
+  const selectedStudentForManual = useMemo(() => {
+    if (!manualAlunoId) return null;
+    return alunos.find((a) => String(a.id) === String(manualAlunoId));
+  }, [manualAlunoId, alunos]);
+
+  const alunosDisponiveisParaManual = useMemo(() => {
+    return alunos
+      .filter((a) => {
+        if (!manualBuscaAluno.trim()) return true;
+        const q = manualBuscaAluno.toLowerCase();
+        return (
+          a.nome.toLowerCase().includes(q) ||
+          (a.cpf && a.cpf.replace(/\D/g, '').includes(q.replace(/\D/g, '')))
+        );
+      })
+      .sort((a, b) => a.nome.localeCompare(b.nome));
+  }, [alunos, manualBuscaAluno]);
+
+  const handleConfirmManualSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualAlunoId) {
+      alert('Por favor, selecione um aluno.');
+      return;
+    }
+    if (!manualData) {
+      alert('Por favor, informe a data da presença.');
+      return;
+    }
+    if (!onAdicionarPresencaManual) {
+      alert('Ação de presença manual não disponível.');
+      return;
+    }
+
+    setIsSubmittingManual(true);
+    try {
+      const student = alunos.find((a) => String(a.id) === String(manualAlunoId));
+      onAdicionarPresencaManual(
+        Number(manualAlunoId),
+        manualData,
+        manualTurmaNome || student?.turma || '',
+        manualTurmaId || student?.turmaId || '',
+        manualHorario || '19:00'
+      );
+      setShowManualModal(false);
+      setManualAlunoId('');
+      setManualTurmaNome('');
+      setManualTurmaId('');
+      setManualBuscaAluno('');
+      alert(`Presença manual de ${student?.nome || 'Aluno'} adicionada com sucesso para a data ${manualData}!`);
+    } catch (err) {
+      console.error('Erro ao adicionar presença manual:', err);
+      alert('Erro ao registrar presença manual.');
+    } finally {
+      setIsSubmittingManual(false);
+    }
+  };
+
   return (
     <div className="space-y-6 text-left animate-fade-in">
       {/* TOP TITLE BAR */}
@@ -353,6 +424,26 @@ export default function CompetitoresCheckinDashboard({
             )}
           </button>
         </div>
+
+        {/* ACTION BUTTON: Adicionar Presença Manual (Admin) */}
+        {isAdmin && onAdicionarPresencaManual && (
+          <button
+            type="button"
+            onClick={() => {
+              setManualAlunoId('');
+              setManualData(hojeStr);
+              setManualHorario('19:00');
+              setManualTurmaId('');
+              setManualTurmaNome('');
+              setManualBuscaAluno('');
+              setShowManualModal(true);
+            }}
+            className="py-2.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-lg active:scale-95 bg-gradient-to-r from-orange-500 to-amber-600 hover:brightness-110 text-white shadow-orange-500/20 w-full md:w-auto shrink-0"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Adicionar Presença Manual</span>
+          </button>
+        )}
       </div>
 
       {/* METRICS CARDS */}
@@ -639,16 +730,36 @@ export default function CompetitoresCheckinDashboard({
                 Gerenciamento de Solicitações Pendentes de Alunos
               </h3>
             </div>
-            {pendingCheckinsForVisibleStudents.length > 0 && (
-              <button
-                type="button"
-                onClick={onAprovarTodosCheckins}
-                className="bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-xs py-2 px-4 rounded-xl transition cursor-pointer flex items-center gap-2 shadow active:scale-95"
-              >
-                <CheckCheck className="w-4 h-4" />
-                <span>Aprovar Todos os Pendentes ({pendingCheckinsForVisibleStudents.length})</span>
-              </button>
-            )}
+            <div className="flex items-center gap-2 flex-wrap">
+              {isAdmin && onAdicionarPresencaManual && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualAlunoId('');
+                    setManualData(hojeStr);
+                    setManualHorario('19:00');
+                    setManualTurmaId('');
+                    setManualTurmaNome('');
+                    setManualBuscaAluno('');
+                    setShowManualModal(true);
+                  }}
+                  className="bg-neutral-800 hover:bg-neutral-700 text-amber-400 border border-amber-500/30 font-bold text-xs py-2 px-3 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-95"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Presença Manual</span>
+                </button>
+              )}
+              {pendingCheckinsForVisibleStudents.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onAprovarTodosCheckins}
+                  className="bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-xs py-2 px-4 rounded-xl transition cursor-pointer flex items-center gap-2 shadow active:scale-95"
+                >
+                  <CheckCheck className="w-4 h-4" />
+                  <span>Aprovar Todos os Pendentes ({pendingCheckinsForVisibleStudents.length})</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="space-y-3">
@@ -1625,6 +1736,167 @@ export default function CompetitoresCheckinDashboard({
                 Fechar
               </button>
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* MODAL: LANÇAR PRESENÇA MANUAL DE ALUNO (EXCLUSIVO ADMIN) */}
+      {showManualModal && createPortal(
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[1200] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-lg w-full border border-orange-500/40 shadow-2xl relative animate-scale-in text-left space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowManualModal(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <XCircle className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-orange-500 border-b border-neutral-850 pb-3">
+              <div className="p-3 bg-orange-500/10 border border-orange-500/20 rounded-2xl shrink-0">
+                <Plus className="w-6 h-6 text-orange-500" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-white">Adicionar Presença Manual</h3>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Lançamento retroativo para competidores e alunos • Exclusivo Administrador
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleConfirmManualSubmit} className="space-y-3.5">
+              {/* Busca e Seleção do Aluno */}
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                  Localizar Aluno (Nome ou CPF)
+                </label>
+                <div className="relative mb-2">
+                  <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-3" />
+                  <input
+                    type="text"
+                    placeholder="Filtrar por nome ou CPF..."
+                    value={manualBuscaAluno}
+                    onChange={(e) => setManualBuscaAluno(e.target.value)}
+                    className="w-full bg-[#1a1a1a] text-white pl-9 pr-3.5 py-2 rounded-xl border border-neutral-800 text-xs focus:border-orange-500 outline-none transition"
+                  />
+                </div>
+
+                <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                  Aluno Selecionado *
+                </label>
+                <select
+                  value={manualAlunoId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setManualAlunoId(id);
+                    const stu = alunos.find((a) => String(a.id) === String(id));
+                    if (stu) {
+                      if (stu.turmaId) setManualTurmaId(stu.turmaId);
+                      if (stu.turma) setManualTurmaNome(stu.turma);
+                    }
+                  }}
+                  required
+                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+                >
+                  <option value="">Selecione um aluno ({alunosDisponiveisParaManual.length} listados)...</option>
+                  {alunosDisponiveisParaManual.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.nome} ({a.faixa || 'Iniciante'}{a.turma ? ` - ${a.turma}` : ''})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Data e Horário */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                    Data da Presença *
+                  </label>
+                  <input
+                    type="date"
+                    value={manualData}
+                    onChange={(e) => setManualData(e.target.value)}
+                    required
+                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+                  />
+                  <span className="text-[10px] text-neutral-500 mt-1 block">
+                    Permite datas retroativas
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                    Horário do Treino
+                  </label>
+                  <input
+                    type="time"
+                    value={manualHorario}
+                    onChange={(e) => setManualHorario(e.target.value)}
+                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* Turma */}
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 uppercase tracking-wider mb-1.5">
+                  Turma
+                </label>
+                <select
+                  value={manualTurmaId}
+                  onChange={(e) => {
+                    const tid = e.target.value;
+                    setManualTurmaId(tid);
+                    const t = turmas.find((item) => String(item.id) === String(tid));
+                    setManualTurmaNome(t ? t.nome : '');
+                  }}
+                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+                >
+                  <option value="">Selecione uma turma...</option>
+                  {(turmas || []).map((t: any) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nome} {t.horario ? `(${t.horario})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="bg-amber-500/10 border border-amber-500/20 p-3 rounded-xl flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <p className="text-[11px] text-amber-300/90 leading-relaxed">
+                  A presença manual será imediatamente computada no total de presenças do aluno, adicionada ao seu calendário de frequência e gravada como confirmada no sistema.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-neutral-850">
+                <button
+                  type="button"
+                  onClick={() => setShowManualModal(false)}
+                  className="py-2.5 px-4 bg-neutral-800 hover:bg-neutral-700 text-white font-bold rounded-xl text-xs transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingManual}
+                  className="py-2.5 px-5 bg-gradient-to-r from-orange-500 to-amber-600 hover:brightness-110 text-white font-extrabold rounded-xl text-xs transition cursor-pointer shadow-lg shadow-orange-500/20 active:scale-95 flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isSubmittingManual ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>Gravando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Confirmar Presença Manual</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>,
         document.body

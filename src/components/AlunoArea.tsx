@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote } from '../types';
+import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote, AulaCancelada } from '../types';
+import { checkWeeklyClassCancellation } from '../utils/aulasCanceladasUtils';
 import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
@@ -94,6 +95,7 @@ interface AlunoAreaProps {
   liveStreams?: LiveStreamItem[];
   onUpdateLiveStreams?: (streams: LiveStreamItem[]) => void;
   turmas?: ClassUnit[];
+  aulasCanceladas?: AulaCancelada[];
   confrontoCampeonatos?: any[];
   onAddNotification?: (texto: string, para: string) => void;
   onAtualizarNotificacao?: (notif: Notification) => void;
@@ -146,6 +148,7 @@ export default function AlunoArea({
   liveStreams = [],
   onUpdateLiveStreams,
   turmas = [],
+  aulasCanceladas = [],
   confrontoCampeonatos = [],
   onAddNotification,
   onAtualizarNotificacao,
@@ -2438,28 +2441,42 @@ export default function AlunoArea({
 
                         const diaSemana = item.diaSemana || linkedTurma?.diaSemana || '';
                         const horario = item.horario || linkedTurma?.horario || '';
-                        const isCanceled = item.status === 'cancelado' || linkedTurma?.status === 'cancelado';
+                        const cancelInfo = checkWeeklyClassCancellation(
+                          {
+                            ...item,
+                            turmaId: (item as any).turmaId || item.id || linkedTurma?.id,
+                            diaSemana,
+                            horario,
+                            status: item.status || linkedTurma?.status,
+                          },
+                          aulasCanceladas
+                        );
+                        const isCanceled = cancelInfo.isCancelled;
                         const statusDisplay = isCanceled ? 'cancelado' : 'confirmado';
 
                         return (
                           <div
                             key={item.id}
-                            className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800/80 hover:border-neutral-700 flex flex-col justify-between gap-3 text-xs shadow-sm transition"
+                            className={`p-4 rounded-xl border flex flex-col justify-between gap-3 text-xs shadow-sm transition ${
+                              isCanceled
+                                ? 'bg-[#181414] border-red-900/40 hover:border-red-700/60'
+                                : 'bg-[#1a1a1a] border-neutral-800/80 hover:border-neutral-700'
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-2 border-b border-neutral-800/60 pb-2">
                               {/* 1. Nome da Aula / Turma */}
-                              <div className="font-extrabold text-white text-xs sm:text-sm tracking-tight uppercase leading-snug break-words">
+                              <div className={`font-extrabold text-xs sm:text-sm tracking-tight uppercase leading-snug break-words ${isCanceled ? 'line-through text-neutral-400' : 'text-white'}`}>
                                 {turmaNome}
                               </div>
 
                               <span
                                 className={`text-[9px] font-extrabold uppercase py-1 px-2.5 rounded-lg border tracking-wide select-none shrink-0 ${
-                                  statusDisplay === 'confirmado'
-                                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                                    : 'bg-red-500/15 text-red-400 border-red-500/30'
+                                  isCanceled
+                                    ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                                    : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                                 }`}
                               >
-                                {statusDisplay === 'confirmado' ? 'Confirmado' : 'Cancelado'}
+                                {isCanceled ? 'Cancelada' : 'Confirmado'}
                               </span>
                             </div>
 
@@ -2490,6 +2507,43 @@ export default function AlunoArea({
                                 <span className="shrink-0 text-sm">⏰</span>
                                 <span className="break-words">{horario}</span>
                               </div>
+
+                              {/* Alerta de Cancelamento se houver */}
+                              {isCanceled && (
+                                <div className="bg-red-500/10 border border-red-500/20 p-2.5 rounded-lg space-y-1 mt-1">
+                                  <div className="text-[10px] font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-400" />
+                                    <span>
+                                      {cancelInfo.isFullyCancelled
+                                        ? 'Aula cancelada nesta semana'
+                                        : `Cancelada em: ${cancelInfo.cancelledDays.map((cd) => cd.dayName).join(', ')}`}
+                                    </span>
+                                  </div>
+                                  {cancelInfo.cancelledDays.map((cd, idx) => (
+                                    <p key={idx} className="text-[10px] text-neutral-300">
+                                      <span className="font-semibold text-neutral-400">{cd.dayName}:</span> {cd.motivo}
+                                    </p>
+                                  ))}
+                                  {cancelInfo.cancelledDays.length === 0 && cancelInfo.primaryMotivo && (
+                                    <p className="text-[10px] text-neutral-300">
+                                      {cancelInfo.primaryMotivo}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Botão Ver no Calendário */}
+                            <div className="pt-2 border-t border-neutral-850 flex items-center justify-between">
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('calendario')}
+                                className="text-[11px] font-bold text-orange-400 hover:text-orange-300 flex items-center gap-1.5 transition cursor-pointer"
+                                title="Ver no calendário oficial"
+                              >
+                                <Calendar className="w-3.5 h-3.5" />
+                                <span>Ver no Calendário</span>
+                              </button>
                             </div>
                           </div>
                         );

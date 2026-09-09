@@ -49,6 +49,7 @@ import {
   cleanProfessorBaseName,
   getTurmaOperationalResponsible,
   formatUserCompetenciaDisplayName,
+  isProfessorOfTurma,
 } from '../utils/professorUtils';
 import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
 import { isExamExpired, getExamDateRange } from '../utils/examUtils';
@@ -867,8 +868,63 @@ export default function CalendarioCompletoPane({
 
   const todayStr = getSaoPauloDateInfo().dateStr;
 
+  // Permission checks: Admin can cancel/revert any class; Professors/Instructors only classes they are responsible for
+  const canManageClassCancellation = (ev: CalendarEventItem): boolean => {
+    if (isAdmin) return true;
+    if (!isProfessor) return false;
+    if (!ev) return false;
+
+    // Try finding turma in turmas list
+    const turma = (turmas || []).find(
+      (t) => String(t.id) === String(ev.turmaId) || (ev.turmaNome && t.nome.trim().toLowerCase() === ev.turmaNome.trim().toLowerCase())
+    );
+
+    if (turma) {
+      return isProfessorOfTurma(currentUser, turma, usuarios);
+    }
+
+    // Fallback if event contains direct teacher IDs or names
+    if (ev.professorId && (String(ev.professorId) === String(currentUser.id) || String(ev.professorId) === String(currentUser.uid))) {
+      return true;
+    }
+    if (ev.professorNome && currentUser.nome) {
+      const cleanEvProf = cleanProfessorBaseName(ev.professorNome).toLowerCase();
+      const cleanUser = cleanProfessorBaseName(currentUser.nome).toLowerCase();
+      if (cleanEvProf && cleanUser && (cleanEvProf.includes(cleanUser) || cleanUser.includes(cleanEvProf))) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  const canManageCancelRevert = (cancelInfo?: AulaCancelada): boolean => {
+    if (isAdmin) return true;
+    if (!isProfessor) return false;
+    if (!cancelInfo) return false;
+
+    const turma = (turmas || []).find(
+      (t) => String(t.id) === String(cancelInfo.turmaId) || (cancelInfo.turmaNome && t.nome.trim().toLowerCase() === cancelInfo.turmaNome.trim().toLowerCase())
+    );
+
+    if (turma) {
+      return isProfessorOfTurma(currentUser, turma, usuarios);
+    }
+
+    // If teacher themselves cancelled it
+    if (cancelInfo.canceladoPorId && (String(cancelInfo.canceladoPorId) === String(currentUser.id) || String(cancelInfo.canceladoPorId) === String(currentUser.uid))) {
+      return true;
+    }
+
+    return false;
+  };
+
   // Handlers for class cancellation
   const handleInitiateCancel = (ev: CalendarEventItem) => {
+    if (!canManageClassCancellation(ev)) {
+      alert('Acesso restrito: Você só possui permissão para cancelar aulas das turmas pelas quais é responsável.');
+      return;
+    }
     setCancellingEvent(ev);
     setCancelMotivo('Manutenção no Tatame');
     setCancelJustificativaCustom('');
@@ -876,6 +932,10 @@ export default function CalendarioCompletoPane({
 
   const handleConfirmCancel = async () => {
     if (!cancellingEvent) return;
+    if (!canManageClassCancellation(cancellingEvent)) {
+      alert('Acesso restrito: Você só possui permissão para cancelar aulas das turmas pelas quais é responsável.');
+      return;
+    }
     const finalMotivo = cancelJustificativaCustom.trim()
       ? `${cancelMotivo}: ${cancelJustificativaCustom.trim()}`
       : cancelMotivo;
@@ -918,11 +978,19 @@ export default function CalendarioCompletoPane({
   };
 
   const handleInitiateRevert = (cancelInfo: AulaCancelada) => {
+    if (!canManageCancelRevert(cancelInfo)) {
+      alert('Acesso restrito: Você só possui permissão para reverter o cancelamento de aulas das turmas pelas quais é responsável.');
+      return;
+    }
     setRevertingTarget(cancelInfo);
   };
 
   const handleConfirmRevert = async () => {
     if (!revertingTarget) return;
+    if (!canManageCancelRevert(revertingTarget)) {
+      alert('Acesso restrito: Você só possui permissão para reverter o cancelamento de aulas das turmas pelas quais é responsável.');
+      return;
+    }
     setIsSubmittingRevert(true);
     try {
       await revertAulaCanceladaCloudSQL(revertingTarget.id, currentUser.id, currentUser.nome);
@@ -1239,25 +1307,29 @@ export default function CalendarioCompletoPane({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {ev.tipo === 'aula_regular' && isStaff && (
+                      {ev.tipo === 'aula_regular' && (
                         ev.isCancelada ? (
-                          <button
-                            onClick={() => handleInitiateRevert(ev.cancelamentoInfo!)}
-                            className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-semibold flex items-center gap-1 transition-colors"
-                            title="Reverter Cancelamento"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">Restaurar</span>
-                          </button>
+                          canManageCancelRevert(ev.cancelamentoInfo) && (
+                            <button
+                              onClick={() => handleInitiateRevert(ev.cancelamentoInfo!)}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                              title="Reverter Cancelamento"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Restaurar</span>
+                            </button>
+                          )
                         ) : (
-                          <button
-                            onClick={() => handleInitiateCancel(ev)}
-                            className="px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 text-xs font-semibold flex items-center gap-1 transition-colors"
-                            title="Cancelar aula nesta data"
-                          >
-                            <Ban className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">Cancelar</span>
-                          </button>
+                          canManageClassCancellation(ev) && (
+                            <button
+                              onClick={() => handleInitiateCancel(ev)}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                              title="Cancelar aula nesta data"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Cancelar</span>
+                            </button>
+                          )
                         )
                       )}
 
@@ -1381,11 +1453,11 @@ export default function CalendarioCompletoPane({
                             </strong>
                           </p>
                         )}
-                        {isStaff && (
+                        {canManageCancelRevert(ev.cancelamentoInfo) && (
                           <div className="pt-2 flex justify-end">
                             <button
                               onClick={() => handleInitiateRevert(ev.cancelamentoInfo!)}
-                              className="px-3 py-1.5 bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 text-emerald-300 font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors"
+                              className="px-3 py-1.5 bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 text-emerald-300 font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               Reverter Cancelamento (Restaurar Aula)
@@ -1396,11 +1468,11 @@ export default function CalendarioCompletoPane({
                     )}
 
                     {/* Action button if not cancelled and regular class */}
-                    {!ev.isCancelada && ev.tipo === 'aula_regular' && isStaff && (
+                    {!ev.isCancelada && ev.tipo === 'aula_regular' && canManageClassCancellation(ev) && (
                       <div className="pt-1 flex justify-end border-t border-neutral-800/80">
                         <button
                           onClick={() => handleInitiateCancel(ev)}
-                          className="px-3 py-1.5 bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-400 font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors"
+                          className="px-3 py-1.5 bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-400 font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Ban className="w-3.5 h-3.5" />
                           Cancelar Aula nesta Data

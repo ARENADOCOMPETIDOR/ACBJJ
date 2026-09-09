@@ -2986,6 +2986,96 @@ export default function App() {
     }
   };
 
+  const handleAdicionarPresencaManual = (
+    alunoId: number,
+    dataStr: string,
+    turmaNome?: string,
+    turmaId?: string,
+    horario?: string
+  ) => {
+    const isUserAdmin =
+      usuarioLogado?.tipo === 'admin' ||
+      (usuarioLogado?.tipo as string) === 'administrador' ||
+      usuarioLogado?.email === 'admin@admin.com';
+
+    if (!isUserAdmin) {
+      alert('Acesso restrito: Apenas administradores podem registrar presença manual.');
+      return;
+    }
+
+    const targetStudent = alunos.find((a) => Number(a.id) === Number(alunoId));
+    if (!targetStudent) {
+      alert('Erro: Aluno não localizado no sistema.');
+      return;
+    }
+
+    const horaAtual = getSaoPauloDateInfo().timeStr.substring(0, 5);
+    const horaUsar = horario || horaAtual;
+    const checkinId = `chk-manual-${alunoId}-${dataStr}-${Date.now()}`;
+    const dataHoraStr = `${dataStr}T${horaUsar}:00`;
+
+    const confirmedCheckin: CheckinRequest = {
+      id: checkinId,
+      alunoId,
+      alunoNome: targetStudent.nome,
+      data: dataStr,
+      turma: turmaNome || targetStudent.turma || '',
+      turmaId: turmaId || targetStudent.turmaId || '',
+      status: 'confirmado',
+      dataHora: dataHoraStr,
+      tipoCheckin: 'aluno',
+      userId: targetStudent.userId || (targetStudent.usuarioId ? String(targetStudent.usuarioId) : undefined),
+      origem: 'manual',
+      horario: horaUsar,
+    };
+
+    // Adiciona ao estado de confirmados
+    setCheckinsConfirmados((prev) => [...prev.filter((c) => c.id !== checkinId), confirmedCheckin]);
+
+    // Limpa eventuais pendentes deste aluno nesta mesma data
+    setCheckinsPendentes((prev) =>
+      prev.filter((c) => !(Number(c.alunoId) === Number(alunoId) && c.data === dataStr))
+    );
+
+    let approvedStudent: Student | null = null;
+    setAlunos((prev) =>
+      prev.map((a) => {
+        if (Number(a.id) === Number(alunoId)) {
+          const updated = { ...a, checkins: Array.from(new Set([...(a.checkins || []), dataStr])) };
+          approvedStudent = updated;
+          return updated;
+        }
+        return a;
+      })
+    );
+
+    lastLocalUpdateRef.current['alunos'] = Date.now();
+
+    if (approvedStudent) {
+      fetch('/api/cloudsql/students/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(stripTurmaFields(approvedStudent)),
+      }).catch((err) => console.warn('Cloud SQL student checkin save notice:', err));
+    }
+
+    // Persistência direta em checkins
+    fetch('/api/cloudsql/checkins/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(confirmedCheckin),
+    }).catch((err) => console.error('Error persisting manual student checkin:', err));
+
+    // Sincronizar status da presença na tabela de presencas
+    fetch('/api/cloudsql/presencas/status', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ alunoId: String(alunoId), data: dataStr, status: 'confirmada', origem: 'manual' }),
+    }).catch((err) => console.warn('Cloud SQL presencas status update notice:', err));
+
+    alert(`Presença manual registrada com sucesso para ${targetStudent.nome} na data ${dataStr}!`);
+  };
+
   const handleRejeitarCheckinSingle = (alunoId: number, dataStr?: string) => {
     const matchIdx = checkinsPendentes.findIndex((c) => {
       if (dataStr) {
@@ -6556,6 +6646,7 @@ export default function App() {
             onRegistrarVisualizacaoPublicidade={handleRegistrarVisualizacaoPublicidade}
             onOpenPlacar={() => window.open('https://arenadocompetidor.ai.studio', '_blank', 'noopener,noreferrer')}
             turmas={turmas}
+            aulasCanceladas={aulasCanceladas}
             studentDocuments={studentDocuments}
             operationalTasks={operationalTasks}
             calendarEvents={customCalendarEvents}
@@ -6681,6 +6772,7 @@ export default function App() {
                 onAprovarJustificativa={handleAprovarJustificativa}
                 onRejeitarJustificativa={handleRejeitarJustificativa}
                 onExcluirJustificativa={handleExcluirJustificativa}
+                onAdicionarPresencaManual={handleAdicionarPresencaManual}
               />
             ) : checkinSubTab === 'professores' ? (
               <ProfessoresCheckinPane
@@ -8256,6 +8348,7 @@ export default function App() {
                  liveStreams={liveStreams}
                  onUpdateLiveStreams={handleUpdateLiveStreams}
                  turmas={turmas}
+                 aulasCanceladas={aulasCanceladas}
                  confrontoCampeonatos={confrontoCampeonatos}
                  onAddNotification={(texto, para) => {
                    const newNotif: Notification = {

@@ -17,9 +17,11 @@ import {
   RenewalRecord,
   RetentionRecord,
   SentExam,
+  AulaCancelada,
 } from '../types';
 import { Users, UserCheck, Clock, CheckCircle2, ChevronLeft, ChevronRight, Calendar, Bell, Gift, Image, Trash2, Plus, Shield, Phone, Palette, Settings, AlertTriangle, Check, Link2, Upload, Timer, Trophy, Info, Sparkles, BarChart2 } from 'lucide-react';
 import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
+import { checkWeeklyClassCancellation } from '../utils/aulasCanceladasUtils';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
 import { canUserViewTurma, isStrictAdmin, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
 import { getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
@@ -102,6 +104,7 @@ interface DashboardPaneProps {
   onRemoverSolicitacaoRecuperacao?: (recId: string) => void;
   onOpenPlacar?: () => void;
   turmas?: ClassUnit[];
+  aulasCanceladas?: AulaCancelada[];
   studentDocuments?: StudentDocumentItem[];
   operationalTasks?: OperationalTask[];
   calendarEvents?: CalendarEventItem[];
@@ -158,6 +161,7 @@ export default function DashboardPane({
   onRemoverSolicitacaoRecuperacao,
   onOpenPlacar,
   turmas = [],
+  aulasCanceladas = [],
   studentDocuments = [],
   operationalTasks = [],
   calendarEvents = [],
@@ -1205,28 +1209,33 @@ export default function DashboardPane({
                               .toUpperCase();
 
                         const turmaNome = (item.nomeTurma || (item as any).nome || 'Turma Geral').toUpperCase();
-                        const isCanceled = item.status === 'cancelado';
+                        const cancelInfo = checkWeeklyClassCancellation(item, aulasCanceladas);
+                        const isCanceled = cancelInfo.isCancelled;
                         const statusDisplay = isCanceled ? 'cancelado' : 'confirmado';
 
                         return (
                           <div
                             key={item.id}
-                            className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800/80 hover:border-neutral-700 flex flex-col justify-between gap-3 text-xs animate-fade-in transition shadow-sm"
+                            className={`p-4 rounded-xl border flex flex-col justify-between gap-3 text-xs animate-fade-in transition shadow-sm ${
+                              isCanceled
+                                ? 'bg-[#181414] border-red-900/40 hover:border-red-700/60'
+                                : 'bg-[#1a1a1a] border-neutral-800/80 hover:border-neutral-700'
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-2 border-b border-neutral-800/60 pb-2">
                               {/* 1. Nome da Aula / Turma */}
-                              <div className="font-extrabold text-white text-xs sm:text-sm tracking-tight uppercase leading-snug break-words">
+                              <div className={`font-extrabold text-xs sm:text-sm tracking-tight uppercase leading-snug break-words ${isCanceled ? 'line-through text-neutral-400' : 'text-white'}`}>
                                 {turmaNome}
                               </div>
 
                               <span
                                 className={`text-[9px] font-extrabold uppercase py-1 px-2.5 rounded-lg border tracking-wide select-none shrink-0 ${
-                                  statusDisplay === 'confirmado'
-                                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                                    : 'bg-red-500/15 text-red-400 border-red-500/30'
+                                  isCanceled
+                                    ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                                    : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                                 }`}
                               >
-                                {statusDisplay === 'confirmado' ? 'Confirmado' : 'Cancelado'}
+                                {isCanceled ? 'Cancelada' : 'Confirmado'}
                               </span>
                             </div>
 
@@ -1257,6 +1266,47 @@ export default function DashboardPane({
                                 <span className="shrink-0 text-sm">⏰</span>
                                 <span className="break-words">{item.horario}</span>
                               </div>
+
+                              {/* Alerta de Cancelamento se houver */}
+                              {isCanceled && (
+                                <div className="bg-red-500/10 border border-red-500/20 p-2.5 rounded-lg space-y-1 mt-1">
+                                  <div className="text-[10px] font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-400" />
+                                    <span>
+                                      {cancelInfo.isFullyCancelled
+                                        ? 'Aula cancelada nesta semana'
+                                        : `Cancelada em: ${cancelInfo.cancelledDays.map((cd) => cd.dayName).join(', ')}`}
+                                    </span>
+                                  </div>
+                                  {cancelInfo.cancelledDays.map((cd, idx) => (
+                                    <p key={idx} className="text-[10px] text-neutral-300">
+                                      <span className="font-semibold text-neutral-400">{cd.dayName}:</span> {cd.motivo}
+                                    </p>
+                                  ))}
+                                  {cancelInfo.cancelledDays.length === 0 && cancelInfo.primaryMotivo && (
+                                    <p className="text-[10px] text-neutral-300">
+                                      {cancelInfo.primaryMotivo}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Botão Ver no Calendário */}
+                            <div className="pt-2 border-t border-neutral-850 flex items-center justify-between">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (onNavigateToTab) {
+                                    onNavigateToTab('calendario');
+                                  }
+                                }}
+                                className="text-[11px] font-bold text-orange-400 hover:text-orange-300 flex items-center gap-1.5 transition cursor-pointer"
+                                title="Ver no calendário oficial"
+                              >
+                                <Calendar className="w-3.5 h-3.5" />
+                                <span>Ver no Calendário</span>
+                              </button>
                             </div>
                           </div>
                         );
