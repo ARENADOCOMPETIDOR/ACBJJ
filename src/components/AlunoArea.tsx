@@ -2451,32 +2451,32 @@ export default function AlunoArea({
                           },
                           aulasCanceladas
                         );
-                        const isCanceled = cancelInfo.isCancelled;
-                        const statusDisplay = isCanceled ? 'cancelado' : 'confirmado';
+                        const isTotalmenteCancelada = cancelInfo.isFullyCancelled || item.status === 'cancelado' || linkedTurma?.status === 'cancelado';
+                        const temCancelamento = cancelInfo.isCancelled;
 
                         return (
                           <div
                             key={item.id}
                             className={`p-4 rounded-xl border flex flex-col justify-between gap-3 text-xs shadow-sm transition ${
-                              isCanceled
+                              isTotalmenteCancelada
                                 ? 'bg-[#181414] border-red-900/40 hover:border-red-700/60'
                                 : 'bg-[#1a1a1a] border-neutral-800/80 hover:border-neutral-700'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2 border-b border-neutral-800/60 pb-2">
                               {/* 1. Nome da Aula / Turma */}
-                              <div className={`font-extrabold text-xs sm:text-sm tracking-tight uppercase leading-snug break-words ${isCanceled ? 'line-through text-neutral-400' : 'text-white'}`}>
+                              <div className={`font-extrabold text-xs sm:text-sm tracking-tight uppercase leading-snug break-words ${isTotalmenteCancelada ? 'line-through text-neutral-400' : 'text-white'}`}>
                                 {turmaNome}
                               </div>
 
                               <span
                                 className={`text-[9px] font-extrabold uppercase py-1 px-2.5 rounded-lg border tracking-wide select-none shrink-0 ${
-                                  isCanceled
+                                  isTotalmenteCancelada
                                     ? 'bg-red-500/15 text-red-400 border-red-500/30'
                                     : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                                 }`}
                               >
-                                {isCanceled ? 'Cancelada' : 'Confirmado'}
+                                {isTotalmenteCancelada ? 'Cancelada' : 'Confirmado'}
                               </span>
                             </div>
 
@@ -2509,7 +2509,7 @@ export default function AlunoArea({
                               </div>
 
                               {/* Alerta de Cancelamento se houver */}
-                              {isCanceled && (
+                              {temCancelamento && (
                                 <div className="bg-red-500/10 border border-red-500/20 p-2.5 rounded-lg space-y-1 mt-1">
                                   <div className="text-[10px] font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
                                     <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-400" />

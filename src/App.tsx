@@ -130,6 +130,7 @@ import {
   AulaCancelada
 } from './types';
 import {
+  isAulaCancelada,
   getAulasCanceladasStorage,
   setAulasCanceladasStorage,
   saveAulaCanceladaCloudSQL,
@@ -7890,64 +7891,110 @@ export default function App() {
     const currentDayName = spInfo.dayName;
     const classesToday = trainingSchedules.filter((s) => s.diaSemana && s.diaSemana.includes(currentDayName));
 
-    if (classesToday.length > 0) {
+    if (classesToday.length === 0) {
       return (
-        <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl space-y-1.5 text-left">
-          <div className="flex items-center gap-2.5 text-xs font-bold text-emerald-400">
-            <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0" />
-            <span>Hoje é dia de treino! Aulas confirmadas no cronograma:</span>
-          </div>
-          <div className="pl-6 space-y-0.5 text-[11px] text-neutral-400">
-            {classesToday.map((c, idx) => {
-              const linkedTurma = turmas?.find(
-                (t) =>
-                  String(t?.id).trim().toLowerCase() === String((c as any).turmaId || c.id).trim().toLowerCase() ||
-                  (t?.nome && c.nomeTurma && t.nome.trim().toLowerCase() === c.nomeTurma.trim().toLowerCase())
-              );
-
-              const rawInst =
-                c.instrutorNome ||
-                (c as any).instrutor ||
-                (c as any).instrutorResponsavelNome ||
-                linkedTurma?.instrutorNome ||
-                linkedTurma?.instrutorResponsavelNome ||
-                '';
-
-              const rawProf =
-                c.professorNome ||
-                (c as any).professor ||
-                (c as any).professorResponsavelNome ||
-                linkedTurma?.professorNome ||
-                linkedTurma?.professorResponsavelNome ||
-                '';
-
-              let docenteDisplay = '';
-              if (rawInst && rawInst.trim()) {
-                let cleanInst = rawInst.trim().toUpperCase().replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI');
-                if (!cleanInst.startsWith('INSTRUTOR')) {
-                  cleanInst = `INSTRUTOR ${cleanInst}`;
-                }
-                docenteDisplay = `Instrutor: ${cleanInst}`;
-              } else if (rawProf && rawProf.trim()) {
-                const profFormatted = sanitizeProfName(rawProf);
-                if (profFormatted) {
-                  docenteDisplay = `Docente Responsável: ${profFormatted}`;
-                }
-              }
-
-              return (
-                <div key={idx}>• {c.horario}{docenteDisplay ? ` - ${docenteDisplay}` : ''}</div>
-              );
-            })}
-          </div>
+        <div className="bg-neutral-900/60 border border-neutral-850 p-3.5 rounded-xl flex items-center gap-2.5 text-left">
+          <XCircle className="w-4 h-4 text-neutral-500 shrink-0" />
+          <span className="text-xs text-neutral-400 font-semibold">Hoje não há turmas ou treinos programados.</span>
         </div>
       );
     }
 
+    const classifiedClasses = classesToday.map((c) => {
+      const turmaId = (c as any).turmaId || c.id;
+      const turmaNome = c.nomeTurma || (c as any).nome;
+      const linkedTurma = turmas?.find(
+        (t) =>
+          String(t?.id).trim().toLowerCase() === String(turmaId).trim().toLowerCase() ||
+          (t?.nome && turmaNome && t.nome.trim().toLowerCase() === turmaNome.trim().toLowerCase())
+      );
+
+      const rawInst =
+        c.instrutorNome ||
+        (c as any).instrutor ||
+        (c as any).instrutorResponsavelNome ||
+        linkedTurma?.instrutorNome ||
+        linkedTurma?.instrutorResponsavelNome ||
+        '';
+
+      const rawProf =
+        c.professorNome ||
+        (c as any).professor ||
+        (c as any).professorResponsavelNome ||
+        linkedTurma?.professorNome ||
+        linkedTurma?.professorResponsavelNome ||
+        '';
+
+      let docenteDisplay = '';
+      if (rawInst && rawInst.trim()) {
+        let cleanInst = rawInst.trim().toUpperCase().replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI');
+        if (!cleanInst.startsWith('INSTRUTOR')) {
+          cleanInst = `INSTRUTOR ${cleanInst}`;
+        }
+        docenteDisplay = `Instrutor: ${cleanInst}`;
+      } else if (rawProf && rawProf.trim()) {
+        const profFormatted = sanitizeProfName(rawProf);
+        if (profFormatted) {
+          docenteDisplay = `Docente Responsável: ${profFormatted}`;
+        }
+      }
+
+      // Checa cancelamento pontual para a data de hoje ou cancelamento fixo da turma
+      const isPermanentlyCancelled = c.status === 'cancelado' || linkedTurma?.status === 'cancelado';
+      const cancelRecord =
+        (turmaId ? isAulaCancelada(turmaId, spInfo.dateStr, c.horario, aulasCanceladas) : null) ||
+        (linkedTurma?.id && linkedTurma.id !== turmaId ? isAulaCancelada(linkedTurma.id, spInfo.dateStr, c.horario, aulasCanceladas) : null) ||
+        (turmaNome ? isAulaCancelada(turmaNome, spInfo.dateStr, c.horario, aulasCanceladas) : null) ||
+        (linkedTurma?.nome && linkedTurma.nome !== turmaNome ? isAulaCancelada(linkedTurma.nome, spInfo.dateStr, c.horario, aulasCanceladas) : null);
+
+      const isCancelledToday = isPermanentlyCancelled || !!cancelRecord;
+      const motivo = cancelRecord?.motivo || (isPermanentlyCancelled ? 'Cancelamento fixo da turma' : '');
+
+      return {
+        c,
+        docenteDisplay,
+        isCancelledToday,
+        motivo,
+      };
+    });
+
+    const classesConfirmadas = classifiedClasses.filter((item) => !item.isCancelledToday);
+    const classesCanceladas = classifiedClasses.filter((item) => item.isCancelledToday);
+
     return (
-      <div className="bg-neutral-900/60 border border-neutral-850 p-3.5 rounded-xl flex items-center gap-2.5 text-left">
-        <XCircle className="w-4 h-4 text-neutral-500 shrink-0" />
-        <span className="text-xs text-neutral-400 font-semibold">Hoje não há turmas ou treinos programados.</span>
+      <div className="space-y-2.5">
+        {/* Caixa de Aulas Confirmadas Hoje */}
+        {classesConfirmadas.length > 0 && (
+          <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl space-y-1.5 text-left">
+            <div className="flex items-center gap-2.5 text-xs font-bold text-emerald-400">
+              <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0" />
+              <span>Hoje é dia de treino! Aulas confirmadas no cronograma:</span>
+            </div>
+            <div className="pl-6 space-y-0.5 text-[11px] text-neutral-400">
+              {classesConfirmadas.map((item, idx) => (
+                <div key={idx}>• {item.c.horario}{item.docenteDisplay ? ` - ${item.docenteDisplay}` : ''}</div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Caixa de Aulas Canceladas Hoje */}
+        {classesCanceladas.length > 0 && (
+          <div className="bg-red-500/10 border border-red-500/30 p-3.5 rounded-xl space-y-1.5 text-left">
+            <div className="flex items-center gap-2.5 text-xs font-bold text-red-400">
+              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              <span>Aulas canceladas hoje:</span>
+            </div>
+            <div className="pl-6 space-y-0.5 text-[11px] text-neutral-300">
+              {classesCanceladas.map((item, idx) => (
+                <div key={idx}>
+                  • {item.c.horario}{item.docenteDisplay ? ` - ${item.docenteDisplay}` : ''}
+                  {item.motivo ? <span className="text-red-300/90 font-medium"> — Motivo: {item.motivo}</span> : ''}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   };
