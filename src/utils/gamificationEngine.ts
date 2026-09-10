@@ -298,6 +298,19 @@ export const LEVELS_CONFIG: LevelDefinition[] = [
 ];
 
 /**
+ * Retorna a definição de nível para uma determinada pontuação de XP de progressão
+ */
+export function calculateStudentLevel(xp: number): LevelDefinition {
+  let currentLevel = LEVELS_CONFIG[0];
+  for (const lvl of LEVELS_CONFIG) {
+    if (xp >= lvl.minXP) {
+      currentLevel = lvl;
+    }
+  }
+  return currentLevel;
+}
+
+/**
  * Calculates current streak (days and active weeks) from a list of checkin ISO/date strings
  */
 export function calculateStudentStreaks(checkinDates: string[]): { dias: number; semanas: number; recorde: number } {
@@ -554,18 +567,8 @@ export function calculateGamificationProfile(
     });
   }
 
-  // Evaluation Grades XP (+100 XP for grade >= 7, +150 for 10)
-  if (student.notaAvaliacao != null && student.notaAvaliacao >= 7) {
-    const notaXp = student.notaAvaliacao >= 10 ? 150 : 100;
-    historicoXP.push({
-      id: `xp-eval-${student.id}`,
-      acao: 'Avaliação Técnica / Prova',
-      xp: notaXp,
-      data: spInfo.dateStr,
-      descricao: `Nota ${student.notaAvaliacao} homologada na avaliação`,
-      tipo: 'avaliacao',
-    });
-  }
+  // Regra Oficial: Avaliações técnicas/provas NÃO geram XP diretamente (0 XP)
+  // O reconhecimento de excelência ocorre estritamente via Conquistas / Ledger auditável se configurado.
 
   // Goals Evaluation
   const defaultGoals = generateDefaultGoals(student.id, student.nome);

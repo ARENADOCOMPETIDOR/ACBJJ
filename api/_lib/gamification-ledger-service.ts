@@ -131,20 +131,32 @@ export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient
       return {
         success: false,
         isNew: false,
+        duplicate: true,
         code: 'EVENTO_JA_PROCESSADO',
         message: `Evento já registrado no ledger (ID ${existing[0].id})`,
         entry: existing[0],
       };
     }
 
-    // 2. Inserir atomicamente o registro contábil
+    // 2. Inserir atomicamente o registro contábil com normalização estrita de sinal
+    let finalDeltaXp = Number(params.deltaXp);
+    if (params.natureza === 'CREDITO_PROGRESSAO') {
+      finalDeltaXp = Math.abs(finalDeltaXp);
+    } else if (params.natureza === 'ESTORNO_PROGRESSAO') {
+      finalDeltaXp = -Math.abs(finalDeltaXp);
+    } else if (params.natureza === 'DEBITO_RECOMPENSA') {
+      finalDeltaXp = -Math.abs(finalDeltaXp);
+    } else if (params.natureza === 'ESTORNO_RECOMPENSA') {
+      finalDeltaXp = Math.abs(finalDeltaXp);
+    }
+
     const [inserted] = await dbClient
       .insert(schema.xpLedger)
       .values({
         alunoId: String(params.alunoId),
         tipoEvento: params.tipoEvento,
         categoria: params.categoria,
-        deltaXp: Number(params.deltaXp),
+        deltaXp: finalDeltaXp,
         natureza: params.natureza,
         idempotencyKey: params.idempotencyKey,
         referenciaTipo: params.referenciaTipo || null,
@@ -162,6 +174,7 @@ export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient
     return {
       success: true,
       isNew: true,
+      duplicate: false,
       code: 'REGISTRADO',
       entry: inserted,
       message: 'Lançamento contábil de XP registrado com sucesso',
@@ -178,6 +191,7 @@ export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient
       return {
         success: false,
         isNew: false,
+        duplicate: true,
         code: 'EVENTO_JA_PROCESSADO',
         message: 'Evento já registrado no ledger por transação concorrente',
         entry: existing[0] || null,
@@ -316,8 +330,10 @@ export async function calculateAlunoBalances(alunoId: string, dbClient: any = db
       const delta = tx.deltaXp || 0;
       const nat = tx.natureza;
 
-      if (nat === 'CREDITO_PROGRESSAO' || nat === 'ESTORNO_PROGRESSAO') {
-        xpProgressaoValido += delta;
+      if (nat === 'CREDITO_PROGRESSAO') {
+        xpProgressaoValido += Math.abs(delta);
+      } else if (nat === 'ESTORNO_PROGRESSAO') {
+        xpProgressaoValido -= Math.abs(delta);
       } else if (nat === 'DEBITO_RECOMPENSA') {
         // Se este débito estiver associado a um resgate pendente,
         // ele já está contabilizado em xpReservado! NÃO somar em xpGasto para evitar dupla subtração.
@@ -1431,3 +1447,258 @@ export async function reconcileGamificationLedger(options?: {
     };
   }
 }
+
+/**
+ * Retorna o identificador ISO da semana (ex: "2026-W11") para controle de ciclo e streak.
+ */
+export function getIsoWeekKey(dateInput: Date | string = new Date()): string {
+  const d = typeof dateInput === 'string' ? new Date(dateInput.includes('T') ? dateInput : `${dateInput}T12:00:00Z`) : new Date(dateInput);
+  const target = new Date(d.valueOf());
+  const dayNr = (d.getUTCDay() + 6) % 7;
+  target.setUTCDate(target.getUTCDate() - dayNr + 3);
+  const firstThursday = target.valueOf();
+  target.setUTCMonth(0, 1);
+  if (target.getUTCDay() !== 4) {
+    target.setUTCMonth(0, 1 + ((4 - target.getUTCDay()) + 7) % 7);
+  }
+  const weekNumber = 1 + Math.ceil((firstThursday - target.valueOf()) / 604800000);
+  return `${target.getUTCFullYear()}-W${String(weekNumber).padStart(2, '0')}`;
+}
+
+/**
+ * Avalia a semana ativa do aluno e concede o bônus semanal de +25 XP
+ * se o aluno atingiu o requisito oficial de no mínimo 2 treinos confirmados válidos naquela semana.
+ * Idempotente via chave: streak:${alunoId}:${weekKey}
+ */
+export async function evaluateAndAwardWeeklyStreakBonus(
+  alunoId: string | number,
+  eventDate?: string | Date,
+  dbClient: any = db
+): Promise<{ awarded: boolean; weekKey: string; count: number; ledgerResult?: any }> {
+  const cleanAlunoId = String(alunoId).trim();
+  const weekKey = getIsoWeekKey(eventDate || new Date());
+  const idempotencyKey = `streak:${cleanAlunoId}:${weekKey}`;
+
+  // Verificar se o bônus já foi concedido para esta semana
+  const [existing] = await dbClient
+    .select()
+    .from(schema.xpLedger)
+    .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+    .limit(1);
+
+  if (existing) {
+    return { awarded: false, weekKey, count: 2, ledgerResult: existing };
+  }
+
+  // Contar treinos confirmados válidos nesta semana
+  const allCheckins = await dbClient
+    .select()
+    .from(schema.checkins)
+    .where(
+      and(
+        eq(schema.checkins.alunoId, cleanAlunoId),
+        sql`status IN ('confirmado', 'confirmada')`
+      )
+    );
+
+  const checkinsInWeek = allCheckins.filter((c: any) => {
+    const cDate = c.data || (c.dataHora ? String(c.dataHora).split('T')[0] : null);
+    if (!cDate) return false;
+    return getIsoWeekKey(cDate) === weekKey;
+  });
+
+  const count = checkinsInWeek.length;
+  if (count >= 2) {
+    const ledgerResult = await registerLedgerEntry({
+      alunoId: cleanAlunoId,
+      tipoEvento: 'STREAK_SEMANAL_BONUS',
+      categoria: 'frequencia',
+      deltaXp: 25,
+      natureza: 'CREDITO_PROGRESSAO',
+      idempotencyKey,
+      referenciaTipo: 'streak',
+      referenciaId: weekKey,
+      descricao: `Bônus de semana ativa concluída (+2 treinos em ${weekKey})`,
+    }, dbClient);
+
+    return { awarded: true, weekKey, count, ledgerResult };
+  }
+
+  return { awarded: false, weekKey, count };
+}
+
+/**
+ * Registra a graduação efetiva de faixa (+300 XP) no Ledger.
+ * Idempotente por chave única: graduacao:${alunoId}:${faixa} ou graduacao:${id}
+ */
+export async function registerGraduacaoLedger(
+  alunoId: string | number,
+  faixa: string,
+  options?: { id?: string; autorId?: string; autorNome?: string; data?: string },
+  dbClient: any = db
+) {
+  const cleanAlunoId = String(alunoId).trim();
+  const cleanFaixa = String(faixa || 'Faixa').trim();
+  const normalizedFaixa = cleanFaixa.toLowerCase().replace(/\s+/g, '-');
+  const idempotencyKey = options?.id ? `graduacao:${options.id}` : `graduacao:${cleanAlunoId}:${normalizedFaixa}`;
+
+  return registerLedgerEntry({
+    alunoId: cleanAlunoId,
+    tipoEvento: 'GRADUACAO_FAIXA',
+    categoria: 'graduacao',
+    deltaXp: 300,
+    natureza: 'CREDITO_PROGRESSAO',
+    idempotencyKey,
+    referenciaTipo: 'graduacao',
+    referenciaId: options?.id || cleanFaixa,
+    descricao: `Graduação oficial: ${cleanFaixa}`,
+    autorId: options?.autorId,
+    autorNome: options?.autorNome || 'Mestre/Professor',
+    metadata: { faixa: cleanFaixa, data: options?.data || new Date().toISOString() },
+  }, dbClient);
+}
+
+/**
+ * Registra a promoção de grau (+150 XP) no Ledger.
+ * Idempotente por chave única: promocao:${alunoId}:${faixa}-${graus} ou promocao:${id}
+ */
+export async function registerPromocaoLedger(
+  alunoId: string | number,
+  graus: number | string,
+  faixa?: string,
+  options?: { id?: string; autorId?: string; autorNome?: string },
+  dbClient: any = db
+) {
+  const cleanAlunoId = String(alunoId).trim();
+  const cleanFaixa = (faixa || '').trim().toLowerCase().replace(/\s+/g, '-');
+  const idempotencyKey = options?.id
+    ? `promocao:${options.id}`
+    : `promocao:${cleanAlunoId}:${cleanFaixa ? cleanFaixa + '-' : ''}grau-${graus}`;
+
+  return registerLedgerEntry({
+    alunoId: cleanAlunoId,
+    tipoEvento: 'PROMOCAO_GRAU',
+    categoria: 'graduacao',
+    deltaXp: 150,
+    natureza: 'CREDITO_PROGRESSAO',
+    idempotencyKey,
+    referenciaTipo: 'promocao',
+    referenciaId: options?.id || String(graus),
+    descricao: `Promoção: ${graus}º Grau${faixa ? ` na ${faixa}` : ''}`,
+    autorId: options?.autorId,
+    autorNome: options?.autorNome || 'Professor',
+    metadata: { graus, faixa },
+  }, dbClient);
+}
+
+/**
+ * Estorna uma graduação ou promoção desfeita/excluída no Ledger.
+ */
+export async function registerEstornoGraduacaoLedger(
+  alunoId: string | number,
+  refId: string,
+  deltaXp: number = 300,
+  motivo?: string,
+  options?: { autorId?: string; autorNome?: string },
+  dbClient: any = db
+) {
+  const cleanAlunoId = String(alunoId).trim();
+  const idempotencyKey = `graduacao:estorno:${cleanAlunoId}:${refId}`;
+
+  return registerLedgerReversal({
+    alunoId: cleanAlunoId,
+    tipoEventoEstorno: 'ESTORNO_GRADUACAO',
+    categoria: 'graduacao',
+    deltaXp: -Math.abs(deltaXp),
+    natureza: 'ESTORNO_PROGRESSAO',
+    idempotencyKey,
+    referenciaTipo: 'graduacao',
+    referenciaId: refId,
+    descricao: `Estorno de graduação/promoção (${refId})`,
+    motivo: motivo || 'Graduação/Promoção revertida pela administração',
+    autorId: options?.autorId,
+    autorNome: options?.autorNome || 'Admin',
+  }, dbClient);
+}
+
+/**
+ * Calcula o Ranking Oficial da academia ordenado estritamente por xpProgressaoValido do Ledger.
+ * Desempate:
+ * 1. xpProgressaoValido (DESC)
+ * 2. pontosCompeticao (DESC)
+ * 3. totalTreinos (DESC)
+ */
+export async function calculateOfficialRanking(dbClient: any = db) {
+  const students = await dbClient.select().from(schema.alunos);
+  const medalhas = await dbClient.select().from(schema.historicoMedalhas);
+  const checkins = await dbClient
+    .select()
+    .from(schema.checkins)
+    .where(sql`status IN ('confirmado', 'confirmada')`);
+
+  const medalhasByAluno = new Map<string, { ouro: number; prata: number; bronze: number; pontos: number }>();
+  for (const m of medalhas) {
+    if (m.status === 'revogada') continue;
+    const aid = String(m.alunoId);
+    const curr = medalhasByAluno.get(aid) || { ouro: 0, prata: 0, bronze: 0, pontos: 0 };
+    const t = String(m.tipo || '').toLowerCase();
+    if (t === 'ouro') {
+      curr.ouro++;
+      curr.pontos += m.pontosXP || 300;
+    } else if (t === 'prata') {
+      curr.prata++;
+      curr.pontos += m.pontosXP || 200;
+    } else {
+      curr.bronze++;
+      curr.pontos += m.pontosXP || 150;
+    }
+    medalhasByAluno.set(aid, curr);
+  }
+
+  const checkinsByAluno = new Map<string, number>();
+  for (const c of checkins) {
+    const aid = String(c.alunoId);
+    checkinsByAluno.set(aid, (checkinsByAluno.get(aid) || 0) + 1);
+  }
+
+  const rankedList = [];
+  for (const st of students) {
+    const aid = String(st.id);
+    const raw = (st.rawStudent as any) || {};
+    const balances = await calculateAlunoBalances(aid, dbClient);
+    const med = medalhasByAluno.get(aid) || { ouro: 0, prata: 0, bronze: 0, pontos: 0 };
+    const totalTreinos = checkinsByAluno.get(aid) || (Array.isArray(raw.checkins) ? raw.checkins.length : 0);
+
+    rankedList.push({
+      alunoId: aid,
+      nome: st.nome || raw.nome || `Aluno ${aid}`,
+      faixa: raw.faixa || 'Faixa Branca',
+      graus: raw.graus || 0,
+      fotoPerfil: raw.fotoPerfil || null,
+      xpProgressaoValido: balances.xpProgressaoValido,
+      xpDisponivel: balances.xpDisponivel,
+      pontosCompeticao: med.pontos,
+      medalhasOuro: med.ouro,
+      medalhasPrata: med.prata,
+      medalhasBronze: med.bronze,
+      totalTreinos,
+    });
+  }
+
+  // Ordenação oficial: 1) xpProgressaoValido, 2) pontosCompeticao, 3) totalTreinos
+  rankedList.sort((a, b) => {
+    if (b.xpProgressaoValido !== a.xpProgressaoValido) {
+      return b.xpProgressaoValido - a.xpProgressaoValido;
+    }
+    if (b.pontosCompeticao !== a.pontosCompeticao) {
+      return b.pontosCompeticao - a.pontosCompeticao;
+    }
+    return b.totalTreinos - a.totalTreinos;
+  });
+
+  return rankedList.map((item, index) => ({
+    posicao: index + 1,
+    ...item,
+  }));
+}
+

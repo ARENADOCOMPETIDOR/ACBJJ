@@ -5704,6 +5704,14 @@ export default function App() {
             headers: getAuthHeaders(),
             body: JSON.stringify(stripTurmaFields(updated)),
           }).catch((err) => console.error('Error saving student graduation in Cloud SQL:', err));
+
+          // Gamification Ledger: Creditar +300 XP pela graduação de faixa de forma idempotente
+          fetch('/api/cloudsql/gamificacao/graduacao', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ alunoId, faixa: faixaOutorgada }),
+          }).catch((err) => console.warn('[Gamification] Error recording graduation XP:', err));
+
           return updated;
         }
         return a;

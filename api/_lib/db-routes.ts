@@ -29,6 +29,11 @@ import {
   processRedemptionRequest,
   transitionRedemptionStatus,
   reconcileGamificationLedger,
+  evaluateAndAwardWeeklyStreakBonus,
+  registerGraduacaoLedger,
+  registerPromocaoLedger,
+  registerEstornoGraduacaoLedger,
+  calculateOfficialRanking,
 } from './gamification-ledger-service.js';
 
 const router = Router();
@@ -3717,7 +3722,13 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
                 descricao: `Presença confirmada no treino em ${dateStr}`,
                 autorId: (req as any).user?.uid,
                 autorNome: (req as any).user?.name,
-              }).catch((e) => console.warn('[Ledger Checkin Save Notice]:', e));
+              })
+                .then(() => {
+                  evaluateAndAwardWeeklyStreakBonus(cleanAlunoId, dateStr).catch((e) =>
+                    console.warn('[Weekly Streak Evaluation Notice]:', e)
+                  );
+                })
+                .catch((e) => console.warn('[Ledger Checkin Save Notice]:', e));
             }
           }
         }
@@ -3853,7 +3864,13 @@ router.post('/checkins/add', async (req: Request, res: Response) => {
               descricao: `Presença confirmada no treino em ${dateStr}`,
               autorId: (req as any).user?.uid,
               autorNome: (req as any).user?.name,
-            }).catch((e) => console.warn('[Ledger Checkin Add Notice]:', e));
+            })
+              .then(() => {
+                evaluateAndAwardWeeklyStreakBonus(cleanAlunoId, dateStr).catch((e) =>
+                  console.warn('[Weekly Streak Evaluation Notice]:', e)
+                );
+              })
+              .catch((e) => console.warn('[Ledger Checkin Add Notice]:', e));
           }
         }
       } catch (presErr) {
@@ -10856,7 +10873,7 @@ function resolveGoalCycle(goal: any, date: Date = new Date()): string {
 router.post('/gamificacao/goals/complete', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    const { goalId, id: bodyId, alunoId, goal } = req.body || {};
+    const { goalId, id: bodyId, alunoId, goal, ciclo: bodyCiclo } = req.body || {};
     const id = String(goalId || bodyId || req.params?.id || '');
     if (!id) {
       return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
@@ -10865,7 +10882,7 @@ router.post('/gamificacao/goals/complete', requireAdmin, async (req: AuthRequest
     let updatedGoal: any = null;
     const now = new Date().toISOString().split('T')[0];
     const targetAlunoId = String(alunoId || goal?.alunoId || '');
-    const ciclo = resolveGoalCycle(goal, new Date());
+    const ciclo = String(bodyCiclo || resolveGoalCycle(goal, new Date()));
     const recompensaXp = Number(goal?.recompensaXP || goal?.recompensaXp) || 100;
     let ledgerTransacaoId: number | null = null;
 
@@ -11527,6 +11544,150 @@ router.get('/gamificacao/medalhas/:alunoId', async (req: Request, res: Response)
     return res.status(500).json({
       success: false,
       error: 'Erro ao buscar medalhas',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4e. Graduação Efetiva de Faixa: Crédito de +300 XP no Ledger
+router.post('/gamificacao/graduacao', requireAdmin, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { alunoId, faixa, id, data } = req.body || {};
+    if (!alunoId || !faixa) {
+      return res.status(400).json({ success: false, error: 'alunoId e faixa são obrigatórios' });
+    }
+
+    const cleanAlunoId = String(alunoId);
+    let ledgerRes: any = null;
+    if (isDatabaseUrlConfigured) {
+      ledgerRes = await registerGraduacaoLedger(cleanAlunoId, faixa, {
+        id,
+        data,
+        autorId: (req as any).user?.uid,
+        autorNome: (req as any).user?.nome || (req as any).user?.name,
+      });
+    }
+
+    const balances = isDatabaseUrlConfigured ? await calculateAlunoBalances(cleanAlunoId) : null;
+    return res.json({
+      success: true,
+      alunoId: cleanAlunoId,
+      faixa,
+      balances,
+      ledger: ledgerRes,
+      message: 'Graduação de faixa registrada com crédito no Ledger (+300 XP)!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/graduacao:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao registrar graduação de faixa',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4f. Promoção de Grau: Crédito de +150 XP no Ledger
+router.post('/gamificacao/promocao', requireAdmin, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { alunoId, graus, faixa, id } = req.body || {};
+    if (!alunoId || graus === undefined || graus === null) {
+      return res.status(400).json({ success: false, error: 'alunoId e graus são obrigatórios' });
+    }
+
+    const cleanAlunoId = String(alunoId);
+    let ledgerRes: any = null;
+    if (isDatabaseUrlConfigured) {
+      ledgerRes = await registerPromocaoLedger(cleanAlunoId, graus, faixa, {
+        id,
+        autorId: (req as any).user?.uid,
+        autorNome: (req as any).user?.nome || (req as any).user?.name,
+      });
+    }
+
+    const balances = isDatabaseUrlConfigured ? await calculateAlunoBalances(cleanAlunoId) : null;
+    return res.json({
+      success: true,
+      alunoId: cleanAlunoId,
+      graus,
+      faixa,
+      balances,
+      ledger: ledgerRes,
+      message: 'Promoção de grau registrada com crédito no Ledger (+150 XP)!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/promocao:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao registrar promoção de grau',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4g. Estorno de Graduação / Promoção no Ledger
+router.post('/gamificacao/graduacao/revoke', requireAdmin, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { alunoId, refId, deltaXp, motivo } = req.body || {};
+    if (!alunoId || !refId) {
+      return res.status(400).json({ success: false, error: 'alunoId e refId são obrigatórios' });
+    }
+
+    const cleanAlunoId = String(alunoId);
+    let reversalRes: any = null;
+    if (isDatabaseUrlConfigured) {
+      reversalRes = await registerEstornoGraduacaoLedger(
+        cleanAlunoId,
+        refId,
+        Number(deltaXp) || 300,
+        motivo,
+        {
+          autorId: (req as any).user?.uid,
+          autorNome: (req as any).user?.nome || (req as any).user?.name,
+        }
+      );
+    }
+
+    const balances = isDatabaseUrlConfigured ? await calculateAlunoBalances(cleanAlunoId) : null;
+    return res.json({
+      success: true,
+      alunoId: cleanAlunoId,
+      refId,
+      balances,
+      ledger: reversalRes,
+      message: 'Graduação/Promoção estornada com sucesso no Ledger!',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/graduacao/revoke:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao estornar graduação/promoção',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4h. Ranking Oficial da Academia (Estritamente calculado pelo Ledger)
+router.get('/gamificacao/ranking', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    if (!isDatabaseUrlConfigured) {
+      return res.json({ success: true, ranking: [] });
+    }
+
+    const ranking = await calculateOfficialRanking();
+    return res.json({
+      success: true,
+      ranking,
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/ranking:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao calcular ranking oficial',
       details: err?.message || String(err),
     });
   }
