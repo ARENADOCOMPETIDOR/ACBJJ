@@ -10639,6 +10639,7 @@ router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
     let alunoData: any = null;
     let goalsData: any[] = [];
     let achievementsData: any[] = [];
+    let medalhasData: any[] = [];
     let checkinDates: string[] = [];
     let checkinsPendentesCount = 0;
 
@@ -10684,6 +10685,25 @@ router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
           inArray(schema.studentAchievements.alunoId, idsList)
         );
         achievementsData = achRows.map((a) => (a.rawAchievement as any) || a);
+
+        medalhasData = [];
+        const numericIds = idsList.map((id) => Number(id)).filter((n) => !isNaN(n) && n > 0);
+        if (numericIds.length > 0) {
+          try {
+            medalhasData = await db.select().from(schema.historicoMedalhas).where(
+              inArray(schema.historicoMedalhas.alunoId, numericIds)
+            ).orderBy(desc(schema.historicoMedalhas.dataConcessao));
+
+            if (alunoData) {
+              const ativas = medalhasData.filter((m) => m.status !== 'revogada');
+              alunoData.medalhasOuro = ativas.filter((m) => String(m.tipo).toLowerCase() === 'ouro').length;
+              alunoData.medalhasPrata = ativas.filter((m) => String(m.tipo).toLowerCase() === 'prata').length;
+              alunoData.medalhasBronze = ativas.filter((m) => String(m.tipo).toLowerCase() === 'bronze').length;
+            }
+          } catch (mErr) {
+            console.warn('[Gamification] Cloud SQL medals load notice:', mErr);
+          }
+        }
 
         const checkinRows = await db.select().from(schema.checkins).where(
           and(
@@ -10743,6 +10763,7 @@ router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
       aluno: alunoData,
       goals: goalsData,
       achievements: achievementsData,
+      medalhas: medalhasData,
       checkins: checkinDates,
       checkinsPendentesCount,
       balances,
@@ -10806,7 +10827,32 @@ router.post('/gamificacao/goals/save', requireAdmin, async (req: AuthRequest, re
   }
 });
 
-// 3. Completar Meta do Aluno (com suporte a Upsert de Metas Padrão e histórico de progresso)
+// Funções utilitárias para isolamento de ciclos de metas (semanal / mensal)
+function getGoalIsoWeekCycle(date: Date = new Date()): string {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  const weekStr = weekNo < 10 ? `0${weekNo}` : `${weekNo}`;
+  return `${d.getUTCFullYear()}-W${weekStr}`;
+}
+
+function getGoalMonthCycle(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function resolveGoalCycle(goal: any, date: Date = new Date()): string {
+  if (goal?.cicloPeriodo) return String(goal.cicloPeriodo);
+  const tipo = String(goal?.tipo || '').toLowerCase();
+  if (tipo === 'semanal') return getGoalIsoWeekCycle(date);
+  if (tipo === 'mensal') return getGoalMonthCycle(date);
+  return goal?.dataConclusao || date.toISOString().split('T')[0];
+}
+
+// 3. Completar Meta do Aluno (com registro no Ledger e isolamento de ciclo)
 router.post('/gamificacao/goals/complete', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
@@ -10818,6 +10864,10 @@ router.post('/gamificacao/goals/complete', requireAdmin, async (req: AuthRequest
 
     let updatedGoal: any = null;
     const now = new Date().toISOString().split('T')[0];
+    const targetAlunoId = String(alunoId || goal?.alunoId || '');
+    const ciclo = resolveGoalCycle(goal, new Date());
+    const recompensaXp = Number(goal?.recompensaXP || goal?.recompensaXp) || 100;
+    let ledgerTransacaoId: number | null = null;
 
     if (isDatabaseUrlConfigured) {
       try {
@@ -10828,43 +10878,65 @@ router.post('/gamificacao/goals/complete', requireAdmin, async (req: AuthRequest
           updatedGoal = {
             ...raw,
             id,
-            alunoId: String(alunoId || existing[0].alunoId || raw.alunoId),
+            alunoId: String(targetAlunoId || existing[0].alunoId || raw.alunoId),
             progressoAntesDaConclusao: prevProgress,
             progressoAtual: raw.metaAlvo || prevProgress,
             status: 'concluida',
             dataConclusao: now,
+            cicloConcluido: ciclo,
           };
-
-          await db.update(schema.studentGoals)
-            .set({ rawGoal: updatedGoal })
-            .where(eq(schema.studentGoals.id, id));
         } else {
-          // Inserção Upsert se for uma meta padrão do sistema que ainda não existia no banco
+          // Inserção Upsert se for meta padrão do sistema que ainda não existia no banco
           const fallbackGoal = goal || {};
           const prevProgress = fallbackGoal.progressoAtual !== undefined ? fallbackGoal.progressoAtual : 0;
           updatedGoal = {
             ...fallbackGoal,
             id,
-            alunoId: String(alunoId || fallbackGoal.alunoId || ''),
+            alunoId: targetAlunoId,
             progressoAntesDaConclusao: prevProgress,
             progressoAtual: fallbackGoal.metaAlvo || prevProgress,
             status: 'concluida',
             dataConclusao: now,
+            cicloConcluido: ciclo,
           };
-
-          await db.insert(schema.studentGoals)
-            .values({
-              id,
-              alunoId: String(alunoId || fallbackGoal.alunoId || ''),
-              rawGoal: updatedGoal,
-            })
-            .onConflictDoUpdate({
-              target: schema.studentGoals.id,
-              set: {
-                rawGoal: updatedGoal,
-              },
-            });
         }
+
+        // Registrar no Ledger de forma idempotente por ciclo
+        const idempotencyKey = `goal:${updatedGoal.alunoId}:${id}:${ciclo}`;
+        const ledgerRes = await registerLedgerEntry({
+          alunoId: updatedGoal.alunoId,
+          tipoEvento: 'META_CONCLUIDA',
+          categoria: 'meta',
+          deltaXp: recompensaXp,
+          natureza: 'CREDITO_PROGRESSAO',
+          idempotencyKey,
+          referenciaTipo: 'meta',
+          referenciaId: `${id}:${ciclo}`,
+          descricao: `Meta concluída: "${updatedGoal.titulo || id}" (${ciclo})`,
+          autorId: (req as any).user?.uid,
+          autorNome: (req as any).user?.nome || 'Admin',
+          metadata: { goalId: id, ciclo, tipo: updatedGoal.tipo },
+        });
+
+        if (ledgerRes?.entry?.id) {
+          ledgerTransacaoId = ledgerRes.entry.id;
+          updatedGoal.transacaoLedgerId = ledgerTransacaoId;
+        }
+
+        // Salvar ou atualizar no banco
+        await db.insert(schema.studentGoals)
+          .values({
+            id,
+            alunoId: updatedGoal.alunoId,
+            rawGoal: updatedGoal,
+          })
+          .onConflictDoUpdate({
+            target: schema.studentGoals.id,
+            set: {
+              alunoId: updatedGoal.alunoId,
+              rawGoal: updatedGoal,
+            },
+          });
       } catch (dbErr) {
         console.warn('[Gamification] Cloud SQL goals complete notice:', dbErr);
       }
@@ -10874,13 +10946,25 @@ router.post('/gamificacao/goals/complete', requireAdmin, async (req: AuthRequest
         id,
         status: 'concluida',
         dataConclusao: now,
+        cicloConcluido: ciclo,
       };
+    }
+
+    let balances: any = null;
+    if (isDatabaseUrlConfigured && updatedGoal?.alunoId) {
+      try {
+        balances = await calculateAlunoBalances(updatedGoal.alunoId);
+      } catch (balErr) {
+        console.warn('[Gamification] Failed to calculate balances after goal complete:', balErr);
+      }
     }
 
     return res.json({
       success: true,
       goalId: id,
       goal: updatedGoal,
+      ciclo,
+      balances,
       message: 'Meta concluída com sucesso!',
     });
   } catch (err: any) {
@@ -10893,72 +10977,78 @@ router.post('/gamificacao/goals/complete', requireAdmin, async (req: AuthRequest
   }
 });
 
-// 3a. Reverter / Revogar Conclusão de Meta (Restaura o estado anterior)
+// 3a. Reverter / Revogar Conclusão de Meta (com estorno contábil no Ledger)
 const handleRevokeGoalAction = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    const { goalId, id: bodyId, alunoId, goal } = req.body || {};
-    const id = String(goalId || bodyId || req.params?.id || '');
+    const { goalId, id: bodyId, alunoId, goal, motivo } = req.body || {};
+    const id = String(goalId || bodyId || (req.params as any)?.id || '');
     if (!id) {
       return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
     }
 
     let updatedGoal: any = null;
+    let targetAlunoId = String(alunoId || goal?.alunoId || '');
 
     if (isDatabaseUrlConfigured) {
       try {
         const existing = await db.select().from(schema.studentGoals).where(eq(schema.studentGoals.id, id)).limit(1);
-        if (existing.length > 0) {
-          const raw = (existing[0].rawGoal as any) || goal || {};
-          const metaAlvo = Number(raw.metaAlvo) || 1;
-          const restoredProgresso =
-            raw.progressoAntesDaConclusao !== undefined && raw.progressoAntesDaConclusao !== null
-              ? Number(raw.progressoAntesDaConclusao)
-              : Math.max(0, metaAlvo - 1);
+        const raw = existing.length > 0 ? ((existing[0].rawGoal as any) || goal || {}) : (goal || {});
+        targetAlunoId = String(targetAlunoId || existing[0]?.alunoId || raw.alunoId || '');
 
-          updatedGoal = {
-            ...raw,
+        const metaAlvo = Number(raw.metaAlvo) || 1;
+        const restoredProgresso =
+          raw.progressoAntesDaConclusao !== undefined && raw.progressoAntesDaConclusao !== null
+            ? Number(raw.progressoAntesDaConclusao)
+            : Math.max(0, metaAlvo - 1);
+
+        const ciclo = raw.cicloConcluido || resolveGoalCycle(raw, new Date());
+        const recompensaXp = Number(raw.recompensaXP || raw.recompensaXp) || 100;
+
+        // Registrar estorno no Ledger de forma idempotente
+        const reversalKey = `goal:estorno:${targetAlunoId}:${id}:${ciclo}`;
+        const reversalRes = await registerLedgerReversal({
+          alunoId: targetAlunoId,
+          tipoEventoEstorno: 'ESTORNO_META',
+          categoria: 'meta',
+          deltaXp: -Math.abs(recompensaXp),
+          natureza: 'ESTORNO_PROGRESSAO',
+          idempotencyKey: reversalKey,
+          referenciaTipo: 'meta',
+          referenciaId: `${id}:${ciclo}`,
+          transacaoOrigemId: raw.transacaoLedgerId || undefined,
+          descricao: `Estorno de conclusão de meta: "${raw.titulo || id}" (${ciclo})`,
+          autorId: (req as any).user?.uid,
+          autorNome: (req as any).user?.nome || 'Admin',
+          motivo: motivo || 'Revogação de meta pelo administrador',
+        });
+
+        updatedGoal = {
+          ...raw,
+          id,
+          alunoId: targetAlunoId,
+          status: 'em_andamento',
+          dataConclusao: null,
+          cicloConcluido: null,
+          progressoAtual: restoredProgresso,
+          ultimoEstornoLedgerId: (reversalRes as any)?.entry?.id,
+          revogadoEm: new Date().toISOString(),
+          revogadoPor: (req as any).user?.nome || 'Admin',
+          motivoRevogacao: motivo || 'Revogação manual',
+        };
+
+        await db.insert(schema.studentGoals)
+          .values({
             id,
-            alunoId: String(alunoId || existing[0].alunoId || raw.alunoId),
-            status: 'em_andamento',
-            dataConclusao: null,
-            progressoAtual: restoredProgresso,
-          };
-
-          await db.update(schema.studentGoals)
-            .set({ rawGoal: updatedGoal })
-            .where(eq(schema.studentGoals.id, id));
-        } else {
-          // Se for meta padrão que foi revertida
-          const fallbackGoal = goal || {};
-          const metaAlvo = Number(fallbackGoal.metaAlvo) || 1;
-          const restoredProgresso =
-            fallbackGoal.progressoAntesDaConclusao !== undefined && fallbackGoal.progressoAntesDaConclusao !== null
-              ? Number(fallbackGoal.progressoAntesDaConclusao)
-              : Math.max(0, metaAlvo - 1);
-
-          updatedGoal = {
-            ...fallbackGoal,
-            id,
-            alunoId: String(alunoId || fallbackGoal.alunoId || ''),
-            status: 'em_andamento',
-            dataConclusao: null,
-            progressoAtual: restoredProgresso,
-          };
-
-          await db.insert(schema.studentGoals)
-            .values({
-              id,
-              alunoId: String(alunoId || fallbackGoal.alunoId || ''),
+            alunoId: targetAlunoId,
+            rawGoal: updatedGoal,
+          })
+          .onConflictDoUpdate({
+            target: schema.studentGoals.id,
+            set: {
               rawGoal: updatedGoal,
-            })
-            .onConflictDoUpdate({
-              target: schema.studentGoals.id,
-              set: {
-                rawGoal: updatedGoal,
-              },
-            });
-        }
+            },
+          });
       } catch (dbErr) {
         console.warn('[Gamification] Cloud SQL goals revoke notice:', dbErr);
       }
@@ -10971,12 +11061,22 @@ const handleRevokeGoalAction = async (req: Request, res: Response) => {
       };
     }
 
+    let balances: any = null;
+    if (isDatabaseUrlConfigured && targetAlunoId) {
+      try {
+        balances = await calculateAlunoBalances(targetAlunoId);
+      } catch (balErr) {
+        console.warn('[Gamification] Failed to calculate balances after goal revoke:', balErr);
+      }
+    }
+
     return res.json({
       success: true,
       goalId: id,
       goal: updatedGoal,
       status: 'em_andamento',
-      message: 'Conclusão da meta revertida com sucesso!',
+      balances,
+      message: 'Conclusão da meta revertida e XP estornado no Ledger com sucesso!',
     });
   } catch (err: any) {
     console.error('[Gamification] Error in /gamificacao/goals/revoke:', err);
@@ -10996,7 +11096,7 @@ const handleDeleteGoalAction = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const { goalId, id: bodyId } = req.body || {};
-    const id = String(goalId || bodyId || req.params?.id || '');
+    const id = String(goalId || bodyId || (req.params as any)?.id || '');
     if (!id) {
       return res.status(400).json({ success: false, error: 'goalId é obrigatório' });
     }
@@ -11028,7 +11128,7 @@ const handleDeleteGoalAction = async (req: Request, res: Response) => {
 router.post('/gamificacao/goals/delete', requireAdmin, handleDeleteGoalAction);
 router.delete('/gamificacao/goals/:id', requireAdmin, handleDeleteGoalAction);
 
-// 4. Registrar Desbloqueio de Conquista
+// 4. Registrar Desbloqueio de Conquista (com crédito contábil imediato e idempotente)
 router.post('/gamificacao/achievements/unlock', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
@@ -11038,20 +11138,44 @@ router.post('/gamificacao/achievements/unlock', requireAdmin, async (req: AuthRe
     }
 
     const recId = `${achievement.alunoId}_${achievement.id}`;
+    const pontosXP = Number(achievement.pontosXP) || 100;
+    const targetAlunoId = String(achievement.alunoId);
+    let updatedAchievement: any = { ...achievement, status: 'desbloqueada', desbloqueado: true };
 
     if (isDatabaseUrlConfigured) {
       try {
+        // Registrar no Ledger de forma idempotente (chave única por aluno e conquista)
+        const idempotencyKey = `conquista:${targetAlunoId}:${achievement.id}`;
+        const ledgerRes = await registerLedgerEntry({
+          alunoId: targetAlunoId,
+          tipoEvento: 'CONQUISTA_DESBLOQUEADA',
+          categoria: 'conquista',
+          deltaXp: pontosXP,
+          natureza: 'CREDITO_PROGRESSAO',
+          idempotencyKey,
+          referenciaTipo: 'conquista',
+          referenciaId: String(achievement.id),
+          descricao: `Conquista desbloqueada: ${achievement.titulo || achievement.id}`,
+          autorId: (req as any).user?.uid,
+          autorNome: (req as any).user?.nome || 'Sistema',
+          metadata: { achievementId: achievement.id, titulo: achievement.titulo },
+        });
+
+        if (ledgerRes?.entry?.id) {
+          updatedAchievement.transacaoLedgerId = ledgerRes.entry.id;
+        }
+
         await db.insert(schema.studentAchievements)
           .values({
             id: recId,
-            alunoId: String(achievement.alunoId),
-            rawAchievement: achievement,
+            alunoId: targetAlunoId,
+            rawAchievement: updatedAchievement,
           })
           .onConflictDoUpdate({
             target: schema.studentAchievements.id,
             set: {
-              alunoId: String(achievement.alunoId),
-              rawAchievement: achievement,
+              alunoId: targetAlunoId,
+              rawAchievement: updatedAchievement,
             },
           });
       } catch (dbErr) {
@@ -11059,10 +11183,20 @@ router.post('/gamificacao/achievements/unlock', requireAdmin, async (req: AuthRe
       }
     }
 
+    let balances: any = null;
+    if (isDatabaseUrlConfigured && targetAlunoId) {
+      try {
+        balances = await calculateAlunoBalances(targetAlunoId);
+      } catch (balErr) {
+        console.warn('[Gamification] Failed to calculate balances after achievement unlock:', balErr);
+      }
+    }
+
     return res.json({
       success: true,
-      achievement,
-      message: 'Conquista desbloqueada registrada!',
+      achievement: updatedAchievement,
+      balances,
+      message: 'Conquista desbloqueada e creditada no Ledger!',
     });
   } catch (err: any) {
     console.error('[Gamification] Error in /gamificacao/achievements/unlock:', err);
@@ -11074,28 +11208,87 @@ router.post('/gamificacao/achievements/unlock', requireAdmin, async (req: AuthRe
   }
 });
 
-// 4a-2. Revogar / Remover Conquista
+// 4a-2. Revogar Conquista (com estorno contábil no Ledger e preservação de histórico — SEM DELETE FÍSICO)
 router.post('/gamificacao/achievements/revoke', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    const { id, alunoId } = req.body || {};
+    const { id, alunoId, motivo } = req.body || {};
     if (!id || !alunoId) {
       return res.status(400).json({ success: false, error: 'id e alunoId são obrigatórios' });
     }
 
-    const recId = `${alunoId}_${id}`;
+    const targetAlunoId = String(alunoId);
+    const recId = `${targetAlunoId}_${id}`;
+    let updatedAchievement: any = null;
 
     if (isDatabaseUrlConfigured) {
       try {
-        await db.delete(schema.studentAchievements).where(eq(schema.studentAchievements.id, recId));
+        const existing = await db.select().from(schema.studentAchievements).where(eq(schema.studentAchievements.id, recId)).limit(1);
+        const raw = existing.length > 0 ? ((existing[0].rawAchievement as any) || {}) : {};
+        const pontosXP = Number(raw.pontosXP) || 100;
+
+        // Gerar estorno no Ledger de forma idempotente
+        const reversalKey = `conquista:estorno:${targetAlunoId}:${id}`;
+        const reversalRes = await registerLedgerReversal({
+          alunoId: targetAlunoId,
+          tipoEventoEstorno: 'ESTORNO_CONQUISTA',
+          categoria: 'conquista',
+          deltaXp: -Math.abs(pontosXP),
+          natureza: 'ESTORNO_PROGRESSAO',
+          idempotencyKey: reversalKey,
+          referenciaTipo: 'conquista',
+          referenciaId: String(id),
+          transacaoOrigemId: raw.transacaoLedgerId || undefined,
+          descricao: `Estorno de conquista: ${raw.titulo || id}`,
+          autorId: (req as any).user?.uid,
+          autorNome: (req as any).user?.nome || 'Admin',
+          motivo: motivo || 'Revogação manual de conquista',
+        });
+
+        // PRESERVAR HISTÓRICO: Atualiza com status "revogada", NUNCA apagar o registro físico
+        updatedAchievement = {
+          ...raw,
+          id,
+          alunoId: targetAlunoId,
+          status: 'revogada',
+          desbloqueado: false,
+          revogadoEm: new Date().toISOString(),
+          revogadoPor: (req as any).user?.nome || 'Admin',
+          motivoRevogacao: motivo || 'Revogação manual',
+          ultimoEstornoLedgerId: (reversalRes as any)?.entry?.id,
+        };
+
+        await db.insert(schema.studentAchievements)
+          .values({
+            id: recId,
+            alunoId: targetAlunoId,
+            rawAchievement: updatedAchievement,
+          })
+          .onConflictDoUpdate({
+            target: schema.studentAchievements.id,
+            set: {
+              rawAchievement: updatedAchievement,
+            },
+          });
       } catch (dbErr) {
         console.warn('[Gamification] Cloud SQL achievement revoke notice:', dbErr);
       }
     }
 
+    let balances: any = null;
+    if (isDatabaseUrlConfigured && targetAlunoId) {
+      try {
+        balances = await calculateAlunoBalances(targetAlunoId);
+      } catch (balErr) {
+        console.warn('[Gamification] Failed to calculate balances after achievement revoke:', balErr);
+      }
+    }
+
     return res.json({
       success: true,
-      message: 'Conquista revogada com sucesso!',
+      achievement: updatedAchievement,
+      balances,
+      message: 'Conquista revogada e XP estornado no Ledger com sucesso!',
     });
   } catch (err: any) {
     console.error('[Gamification] Error in /gamificacao/achievements/revoke:', err);
@@ -11107,7 +11300,7 @@ router.post('/gamificacao/achievements/revoke', requireAdmin, async (req: AuthRe
   }
 });
 
-// 4b. Histórico de Medalhas: Adicionar
+// 4b. Histórico de Medalhas: Adicionar (com crédito Ledger imediato, idempotente e valores oficiais)
 router.post('/gamificacao/medalhas/add', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
@@ -11116,24 +11309,79 @@ router.post('/gamificacao/medalhas/add', requireAdmin, async (req: AuthRequest, 
       return res.status(400).json({ success: false, error: 'alunoId, tipo e evento são obrigatórios' });
     }
 
+    const tipoStr = String(tipo).toLowerCase().trim();
+    // Valores oficiais ACBJJ: Ouro = 300 XP, Prata = 200 XP, Bronze = 150 XP
+    const oficialXP = tipoStr === 'ouro' ? 300 : tipoStr === 'prata' ? 200 : 150;
+    const finalPontosXP = Number(pontosXP) || oficialXP;
+    const targetAlunoId = String(alunoId);
+    let insertedMedalha: any = null;
+    let transacaoLedgerId: number | null = null;
+
     if (isDatabaseUrlConfigured) {
       try {
-        await db.insert(schema.historicoMedalhas).values({
+        const medalhaValues: any = {
           alunoId: Number(alunoId),
-          tipo: String(tipo),
+          tipo: tipoStr,
           evento: String(evento),
-          pontosXP: Number(pontosXP) || (tipo === 'ouro' ? 300 : tipo === 'prata' ? 200 : 150),
-          concedidoPor: concedidoPor ? String(concedidoPor) : null,
+          pontosXP: finalPontosXP,
+          concedidoPor: concedidoPor ? String(concedidoPor) : ((req as any).user?.nome || null),
           dataConcessao: dataConcessao ? new Date(dataConcessao) : new Date(),
+          status: 'ativa',
+        };
+
+        const [inserted] = await db.insert(schema.historicoMedalhas).values(medalhaValues).returning();
+        insertedMedalha = inserted;
+
+        // Registrar no Ledger de forma idempotente vinculada ao ID do registro da medalha
+        const medalhaId = inserted.id;
+        const idempotencyKey = `medalha:${targetAlunoId}:${medalhaId}`;
+        const tipoEventoMedalha = tipoStr === 'ouro' ? 'MEDALHA_OURO' : tipoStr === 'prata' ? 'MEDALHA_PRATA' : 'MEDALHA_BRONZE';
+
+        const ledgerRes = await registerLedgerEntry({
+          alunoId: targetAlunoId,
+          tipoEvento: tipoEventoMedalha,
+          categoria: 'competicao',
+          deltaXp: finalPontosXP,
+          natureza: 'CREDITO_PROGRESSAO',
+          idempotencyKey,
+          referenciaTipo: 'historico_medalha',
+          referenciaId: String(medalhaId),
+          descricao: `Medalha de ${tipoStr.toUpperCase()} conquistada em "${evento}"`,
+          autorId: (req as any).user?.uid,
+          autorNome: (req as any).user?.nome || concedidoPor || 'Admin',
+          metadata: { medalhaId, tipo: tipoStr, evento },
         });
+
+        if (ledgerRes?.entry?.id) {
+          transacaoLedgerId = ledgerRes.entry.id;
+          try {
+            await db.update(schema.historicoMedalhas)
+              .set({ transacaoLedgerId })
+              .where(eq(schema.historicoMedalhas.id, medalhaId));
+            insertedMedalha.transacaoLedgerId = transacaoLedgerId;
+          } catch (upErr) {
+            // Tolerante caso coluna ainda não exista fisicamente
+          }
+        }
       } catch (dbErr) {
         console.warn('[Gamification] Cloud SQL medal insert notice:', dbErr);
       }
     }
 
+    let balances: any = null;
+    if (isDatabaseUrlConfigured && targetAlunoId) {
+      try {
+        balances = await calculateAlunoBalances(targetAlunoId);
+      } catch (balErr) {
+        console.warn('[Gamification] Failed to calculate balances after medal add:', balErr);
+      }
+    }
+
     return res.json({
       success: true,
-      message: 'Medalha registrada no histórico com sucesso!',
+      medalha: insertedMedalha,
+      balances,
+      message: 'Medalha registrada no histórico e creditada no Ledger com sucesso!',
     });
   } catch (err: any) {
     console.error('[Gamification] Error in /gamificacao/medalhas/add:', err);
@@ -11145,30 +11393,99 @@ router.post('/gamificacao/medalhas/add', requireAdmin, async (req: AuthRequest, 
   }
 });
 
-// 4c. Histórico de Medalhas: Excluir / Reverter
+// 4c. Histórico de Medalhas: Excluir / Reverter (com estorno contábil no Ledger e preservação de histórico — SEM DELETE FÍSICO)
 router.post('/gamificacao/medalhas/delete', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    const { id, alunoId } = req.body || {};
+    const { id, alunoId, motivo } = req.body || {};
     if (!id && !alunoId) {
       return res.status(400).json({ success: false, error: 'id da medalha ou alunoId é obrigatório' });
     }
 
+    let medalhaAlvo: any = null;
+    let targetAlunoId = String(alunoId || '');
+
     if (isDatabaseUrlConfigured) {
       try {
         if (id) {
-          await db.delete(schema.historicoMedalhas).where(eq(schema.historicoMedalhas.id, Number(id)));
+          const rows = await db.select().from(schema.historicoMedalhas).where(eq(schema.historicoMedalhas.id, Number(id))).limit(1);
+          if (rows.length > 0) medalhaAlvo = rows[0];
         } else if (alunoId) {
-          await db.delete(schema.historicoMedalhas).where(eq(schema.historicoMedalhas.alunoId, Number(alunoId)));
+          const rows = await db.select().from(schema.historicoMedalhas).where(eq(schema.historicoMedalhas.alunoId, Number(alunoId))).limit(1);
+          if (rows.length > 0) medalhaAlvo = rows[0];
+        }
+
+        if (medalhaAlvo) {
+          targetAlunoId = String(medalhaAlvo.alunoId);
+
+          // Se já estiver revogada, resposta idempotente sem duplicar estorno
+          if (medalhaAlvo.status === 'revogada') {
+            const balances = await calculateAlunoBalances(targetAlunoId);
+            return res.json({
+              success: true,
+              medalha: medalhaAlvo,
+              balances,
+              message: 'Medalha já se encontrava revogada.',
+            });
+          }
+
+          const pontosXP = Number(medalhaAlvo.pontosXP) || 150;
+          const idempotencyKey = `medalha:estorno:${targetAlunoId}:${medalhaAlvo.id}`;
+
+          // Registrar estorno no Ledger de forma idempotente
+          const reversalRes = await registerLedgerReversal({
+            alunoId: targetAlunoId,
+            tipoEventoEstorno: 'ESTORNO_MEDALHA',
+            categoria: 'competicao',
+            deltaXp: -Math.abs(pontosXP),
+            natureza: 'ESTORNO_PROGRESSAO',
+            idempotencyKey,
+            referenciaTipo: 'historico_medalha',
+            referenciaId: String(medalhaAlvo.id),
+            transacaoOrigemId: medalhaAlvo.transacaoLedgerId || undefined,
+            descricao: `Estorno da Medalha de ${String(medalhaAlvo.tipo).toUpperCase()} ("${medalhaAlvo.evento}")`,
+            autorId: (req as any).user?.uid,
+            autorNome: (req as any).user?.nome || 'Admin',
+            motivo: motivo || 'Revogação manual de medalha',
+          });
+
+          // PRESERVAR HISTÓRICO: marcar como revogada no banco sem delete físico
+          try {
+            await db.update(schema.historicoMedalhas)
+              .set({
+                status: 'revogada',
+                revogadoEm: new Date(),
+                revogadoPor: (req as any).user?.nome || 'Admin',
+                motivoRevogacao: motivo || 'Revogação manual',
+              })
+              .where(eq(schema.historicoMedalhas.id, medalhaAlvo.id));
+            medalhaAlvo.status = 'revogada';
+          } catch (upErr) {
+            // Fallback se colunas ainda não existirem no schema físico legado
+            await db.update(schema.historicoMedalhas)
+              .set({ evento: `${medalhaAlvo.evento} [REVOGADA]` })
+              .where(eq(schema.historicoMedalhas.id, medalhaAlvo.id));
+          }
         }
       } catch (dbErr) {
         console.warn('[Gamification] Cloud SQL medal delete notice:', dbErr);
       }
     }
 
+    let balances: any = null;
+    if (isDatabaseUrlConfigured && targetAlunoId) {
+      try {
+        balances = await calculateAlunoBalances(targetAlunoId);
+      } catch (balErr) {
+        console.warn('[Gamification] Failed to calculate balances after medal delete:', balErr);
+      }
+    }
+
     return res.json({
       success: true,
-      message: 'Medalha removida do histórico com sucesso!',
+      medalha: medalhaAlvo,
+      balances,
+      message: 'Medalha revogada e XP estornado no Ledger com sucesso!',
     });
   } catch (err: any) {
     console.error('[Gamification] Error in /gamificacao/medalhas/delete:', err);

@@ -693,6 +693,11 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `ALTER TABLE resgates_recompensas ADD COLUMN IF NOT EXISTS transacao_ledger_id INTEGER;`,
 
     `ALTER TABLE metas_alunos ADD COLUMN IF NOT EXISTS ciclo_periodo TEXT;`,
+    `ALTER TABLE historico_medalhas ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'ativa';`,
+    `ALTER TABLE historico_medalhas ADD COLUMN IF NOT EXISTS revogado_em TIMESTAMP;`,
+    `ALTER TABLE historico_medalhas ADD COLUMN IF NOT EXISTS revogado_por TEXT;`,
+    `ALTER TABLE historico_medalhas ADD COLUMN IF NOT EXISTS motivo_revogacao TEXT;`,
+    `ALTER TABLE historico_medalhas ADD COLUMN IF NOT EXISTS transacao_ledger_id INTEGER;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS professor_id TEXT;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_id TEXT;`,
     `ALTER TABLE turmas ADD COLUMN IF NOT EXISTS instrutor_nome TEXT;`,

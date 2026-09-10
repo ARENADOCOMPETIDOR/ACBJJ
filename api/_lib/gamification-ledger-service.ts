@@ -43,6 +43,7 @@ export type StatusResgate =
   | 'solicitado'
   | 'em_analise'
   | 'aprovado'
+  | 'recusado'
   | 'entregue'
   | 'cancelado'
   | 'estornado';
@@ -107,6 +108,7 @@ export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient
   if (!isDatabaseUrlConfigured) {
     return {
       success: true,
+      isNew: true,
       code: 'OFFLINE_MODE',
       message: 'Ledger operando em modo offline / fallback',
       entry: {
@@ -128,6 +130,7 @@ export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient
     if (existing.length > 0) {
       return {
         success: false,
+        isNew: false,
         code: 'EVENTO_JA_PROCESSADO',
         message: `Evento já registrado no ledger (ID ${existing[0].id})`,
         entry: existing[0],
@@ -158,6 +161,7 @@ export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient
 
     return {
       success: true,
+      isNew: true,
       code: 'REGISTRADO',
       entry: inserted,
       message: 'Lançamento contábil de XP registrado com sucesso',
@@ -173,6 +177,7 @@ export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient
 
       return {
         success: false,
+        isNew: false,
         code: 'EVENTO_JA_PROCESSADO',
         message: 'Evento já registrado no ledger por transação concorrente',
         entry: existing[0] || null,
@@ -205,6 +210,7 @@ export async function registerLedgerReversal(params: {
   if (!isDatabaseUrlConfigured) {
     return {
       success: true,
+      isNew: true,
       code: 'OFFLINE_MODE',
       message: 'Estorno operando em modo offline / fallback',
     };
@@ -220,6 +226,7 @@ export async function registerLedgerReversal(params: {
   if (existingReversal.length > 0) {
     return {
       success: false,
+      isNew: false,
       code: 'ESTORNO_JA_REALIZADO',
       message: 'Este estorno já foi realizado anteriormente no ledger',
       entry: existingReversal[0],
@@ -273,7 +280,29 @@ export async function calculateAlunoBalances(alunoId: string, dbClient: any = db
 
   try {
     const aidStr = String(alunoId).trim();
-    // 1. Buscar todas as transações do ledger para o aluno
+
+    // 1. Buscar todos os resgates do aluno para classificar reservas e débitos finalizados
+    const allResgates = await dbClient
+      .select()
+      .from(schema.resgatesRecompensas)
+      .where(eq(schema.resgatesRecompensas.alunoId, aidStr));
+
+    const resgateStatusMap = new Map<string, string>();
+    let xpReservado = 0;
+
+    for (const r of allResgates) {
+      const status = String(r.status || 'solicitado').toLowerCase();
+      resgateStatusMap.set(String(r.id), status);
+      const raw = (r.rawResgate as any) || {};
+      const deb = r.xpDebitado || raw.xpRequerido || 0;
+
+      // Resgates pendentes: computados estritamente como XP Reservado (NÃO como XP Gasto)
+      if (status === 'solicitado' || status === 'em_analise' || status === 'aprovado') {
+        xpReservado += Math.max(0, deb);
+      }
+    }
+
+    // 2. Buscar todas as transações do ledger para o aluno
     const transactions = await dbClient
       .select()
       .from(schema.xpLedger)
@@ -290,12 +319,34 @@ export async function calculateAlunoBalances(alunoId: string, dbClient: any = db
       if (nat === 'CREDITO_PROGRESSAO' || nat === 'ESTORNO_PROGRESSAO') {
         xpProgressaoValido += delta;
       } else if (nat === 'DEBITO_RECOMPENSA') {
-        xpGasto += Math.abs(delta);
+        // Se este débito estiver associado a um resgate pendente,
+        // ele já está contabilizado em xpReservado! NÃO somar em xpGasto para evitar dupla subtração.
+        const resgId = tx.referenciaTipo === 'resgate' && tx.referenciaId ? String(tx.referenciaId) : null;
+        const resgStatus = resgId ? resgateStatusMap.get(resgId) : null;
+
+        if (resgStatus === 'solicitado' || resgStatus === 'em_analise' || resgStatus === 'aprovado') {
+          // Pendente: faz parte do xpReservado, portanto gasto efetivo é 0
+        } else if (resgStatus === 'cancelado' || resgStatus === 'recusado') {
+          // Cancelado ou Recusado: nem reservado nem gasto
+        } else if (resgStatus === 'estornado') {
+          // Estornado: débito computado e neutralizado pelo ESTORNO_RECOMPENSA correspondente
+          xpGasto += Math.abs(delta);
+        } else {
+          // Entregue ou débito manual avulso: gasto efetivo consumido
+          xpGasto += Math.abs(delta);
+        }
       } else if (nat === 'ESTORNO_RECOMPENSA') {
-        xpGasto = Math.max(0, xpGasto - Math.abs(delta));
+        const resgId = tx.referenciaTipo === 'resgate' && tx.referenciaId ? String(tx.referenciaId) : null;
+        const resgStatus = resgId ? resgateStatusMap.get(resgId) : null;
+        if (resgStatus === 'cancelado' || resgStatus === 'recusado') {
+          // Cancelamento ou recusa de resgate pendente: como o débito original não somou em xpGasto,
+          // o estorno correspondente também não desconta de outros gastos legítimos
+        } else {
+          xpGasto = Math.max(0, xpGasto - Math.abs(delta));
+        }
       } else if (nat === 'AJUSTE_ADMINISTRATIVO') {
         // Por padrão, ajustes administrativos com delta positivo somam à progressão
-        // a menos que metadata explicite 'apenasSaldoDisponivel'
+        // a menos que metadata explicite 'afetaProgressao: false'
         const meta = (tx.metadata as any) || {};
         if (meta.afetaProgressao !== false) {
           xpProgressaoValido += delta;
@@ -304,29 +355,8 @@ export async function calculateAlunoBalances(alunoId: string, dbClient: any = db
     }
 
     xpProgressaoValido = Math.max(0, xpProgressaoValido);
-
-    // 2. Buscar resgates pendentes/reservados para calcular XP Reservado
-    const openResgates = await dbClient
-      .select()
-      .from(schema.resgatesRecompensas)
-      .where(
-        and(
-          eq(schema.resgatesRecompensas.alunoId, aidStr),
-          or(
-            eq(schema.resgatesRecompensas.status, 'solicitado'),
-            eq(schema.resgatesRecompensas.status, 'em_analise'),
-            eq(schema.resgatesRecompensas.status, 'aprovado')
-          )
-        )
-      );
-
-    let xpReservado = 0;
-    for (const r of openResgates) {
-      const raw = (r.rawResgate as any) || {};
-      const deb = r.xpDebitado || raw.xpRequerido || 0;
-      xpReservado += Math.max(0, deb);
-    }
-
+    xpGasto = Math.max(0, xpGasto);
+    xpReservado = Math.max(0, xpReservado);
     const xpDisponivel = Math.max(0, xpProgressaoValido - xpGasto - xpReservado);
 
     // 3. Determinar o nível correspondente com base no XP de Progressão Válido
@@ -416,6 +446,9 @@ export async function processRedemptionRequest(params: {
   autorId?: string;
   autorNome?: string;
   observacoes?: string;
+  idempotencyKey?: string;
+  recompensaTitulo?: string;
+  custoXp?: number;
 }): Promise<ProcessRedemptionResult> {
   if (!isDatabaseUrlConfigured) {
     return {
@@ -439,6 +472,42 @@ export async function processRedemptionRequest(params: {
   const altId = rawId.startsWith('rew-') ? rawId.replace(/^rew-/, 'rew_') : rawId.replace(/^rew_/, 'rew-');
   const aidStr = String(alunoId).trim();
 
+  // Verificação antecipada de idempotência caso a chave já tenha sido utilizada
+  if (params.idempotencyKey) {
+    try {
+      const existingTx = await db
+        .select()
+        .from(schema.xpLedger)
+        .where(eq(schema.xpLedger.idempotencyKey, params.idempotencyKey))
+        .limit(1);
+
+      if (existingTx.length > 0) {
+        const resgateId = existingTx[0].referenciaId;
+        if (resgateId) {
+          const existingResgate = await db
+            .select()
+            .from(schema.resgatesRecompensas)
+            .where(eq(schema.resgatesRecompensas.id, resgateId))
+            .limit(1);
+
+          if (existingResgate.length > 0) {
+            const balances = await calculateAlunoBalances(aidStr);
+            return {
+              success: true,
+              code: 'RESGATE_JA_PROCESSADO',
+              resgateId,
+              resgate: (existingResgate[0].rawResgate as any) || existingResgate[0],
+              balances,
+              message: 'Resgate já processado anteriormente (resposta idempotente)',
+            };
+          }
+        }
+      }
+    } catch (idemErr) {
+      console.warn('[GamificationLedger] Aviso ao verificar idempotência de resgate:', idemErr);
+    }
+  }
+
   try {
     return await db.transaction(async (tx) => {
       // 1. Lock do aluno para evitar concorrência/double-spending em resgates simultâneos
@@ -458,14 +527,33 @@ export async function processRedemptionRequest(params: {
         .limit(1)
         .for('update');
 
-      const reward = rewardRows[0];
+      let reward = rewardRows[0];
 
       if (!reward) {
-        return {
-          success: false,
-          code: 'RECOMPENSA_NAO_ENCONTRADA',
-          error: 'Recompensa não encontrada no catálogo oficial',
-        };
+        if (params.custoXp !== undefined) {
+          // Recompensa dinâmica ou para ambiente de testes
+          reward = {
+            id: rawId,
+            titulo: params.recompensaTitulo || rawId,
+            descricao: 'Recompensa dinâmica',
+            xpRequerido: Number(params.custoXp) || 0,
+            nivelRequerido: 1,
+            categoria: 'reconhecimento',
+            icone: '🎁',
+            ativo: true,
+            regraTipo: 'AND',
+            estoqueDisponivel: null,
+            estoqueReservado: 0,
+            estoqueTotal: null,
+            limiteEstoque: null,
+          } as any;
+        } else {
+          return {
+            success: false,
+            code: 'RECOMPENSA_NAO_ENCONTRADA',
+            error: 'Recompensa não encontrada no catálogo oficial',
+          };
+        }
       }
 
       if (reward.ativo === false) {
@@ -530,7 +618,7 @@ export async function processRedemptionRequest(params: {
 
       // 6. Gerar ID canônico e registrar o resgate
       const resgateId = `resg-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-      const idempotencyKey = `resg:debito:${resgateId}`;
+      const idempotencyKey = params.idempotencyKey || `resg:debito:${resgateId}`;
       const nowIso = new Date().toISOString();
 
       const rawResgate = {
@@ -629,13 +717,19 @@ export async function processRedemptionRequest(params: {
 /**
  * Transição de status do resgate de recompensa com segurança transacional e estorno contábil.
  */
-export async function transitionRedemptionStatus(params: {
-  resgateId: string;
-  novoStatus: StatusResgate;
-  autorId?: string;
-  autorNome?: string;
-  motivo?: string;
-}): Promise<TransitionRedemptionResult> {
+export async function transitionRedemptionStatus(
+  paramsOrId: string | {
+    resgateId: string;
+    novoStatus: StatusResgate;
+    autorId?: string;
+    autorNome?: string;
+    motivo?: string;
+  },
+  posNovoStatus?: StatusResgate,
+  posAutorId?: string,
+  posAutorNome?: string,
+  posMotivo?: string
+): Promise<TransitionRedemptionResult> {
   if (!isDatabaseUrlConfigured) {
     return {
       success: false,
@@ -643,6 +737,16 @@ export async function transitionRedemptionStatus(params: {
       error: 'Banco de dados não configurado',
     };
   }
+
+  const params = typeof paramsOrId === 'string'
+    ? {
+        resgateId: paramsOrId,
+        novoStatus: posNovoStatus as StatusResgate,
+        autorId: posAutorId,
+        autorNome: posAutorNome,
+        motivo: posMotivo,
+      }
+    : paramsOrId;
 
   const { resgateId, novoStatus, autorId, autorNome, motivo } = params;
 
@@ -665,12 +769,26 @@ export async function transitionRedemptionStatus(params: {
 
       const currentStatus = (existing.status || 'solicitado') as StatusResgate;
 
+      // Idempotência: se o resgate já se encontra no status desejado, retornar sucesso sem refazer efeitos
+      if (currentStatus === novoStatus) {
+        const currentBalances = await calculateAlunoBalances(existing.alunoId, tx);
+        return {
+          success: true,
+          code: 'STATUS_JA_DEFINIDO',
+          resgateId,
+          status: currentStatus,
+          balances: currentBalances,
+          message: `Resgate já se encontra com status "${novoStatus}"`,
+        };
+      }
+
       // Máquina de estados: validar transição
       const validTransitions: Record<StatusResgate, StatusResgate[]> = {
-        solicitado: ['em_analise', 'aprovado', 'entregue', 'cancelado', 'estornado'],
-        em_analise: ['aprovado', 'entregue', 'cancelado', 'estornado'],
-        aprovado: ['entregue', 'cancelado', 'estornado'],
+        solicitado: ['em_analise', 'aprovado', 'recusado', 'entregue', 'cancelado', 'estornado'],
+        em_analise: ['aprovado', 'recusado', 'entregue', 'cancelado', 'estornado'],
+        aprovado: ['entregue', 'recusado', 'cancelado', 'estornado'],
         entregue: ['estornado'],
+        recusado: [],
         cancelado: [],
         estornado: [],
       };
@@ -683,7 +801,8 @@ export async function transitionRedemptionStatus(params: {
         };
       }
 
-      const isCancelOrEstorno = novoStatus === 'cancelado' || novoStatus === 'estornado';
+      const isCancelOrEstorno =
+        novoStatus === 'cancelado' || novoStatus === 'recusado' || novoStatus === 'estornado';
       const raw = (existing.rawResgate as any) || {};
       const xpDebitado = existing.xpDebitado || raw.xpDebitado || 0;
       const nowIso = new Date().toISOString();

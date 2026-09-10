@@ -664,6 +664,11 @@ export const historicoMedalhas = pgTable('historico_medalhas', {
   pontosXP: integer('pontos_xp').notNull(), // 300 ouro / 200 prata / 150 bronze
   concedidoPor: text('concedido_por'),
   dataConcessao: timestamp('data_concessao').notNull().defaultNow(),
+  status: text('status').default('ativa'), // 'ativa' | 'revogada'
+  revogadoEm: timestamp('revogado_em'),
+  revogadoPor: text('revogado_por'),
+  motivoRevogacao: text('motivo_revogacao'),
+  transacaoLedgerId: integer('transacao_ledger_id'),
 });
 
 // 37. XP LEDGER (LIVRO-RAZÃO CONTÁBIL DE GAMIFICAÇÃO)
