@@ -519,26 +519,30 @@ export default function GamificacaoPane({
     );
 
     // Se houver saldos oficiais do XP Ledger para o atleta inspecionado, eles são a autoridade máxima e oficial
-    if (ledgerBalances && String(ledgerBalances.alunoId) === String(inspectedStudent.id)) {
+    if (ledgerBalances && String(ledgerBalances.alunoId) === String(inspectedStudent.id) && baseProfile) {
       const currentLevelObj = LEVELS_CONFIG.find((l) => l.nivel === ledgerBalances.nivel) || LEVELS_CONFIG[0];
-      const xpNivelAtual = Math.max(0, ledgerBalances.xpProgressaoValido - currentLevelObj.minXP);
-      const xpProximoNivel = currentLevelObj.maxXP < 999999 ? (currentLevelObj.maxXP - currentLevelObj.minXP + 1) : 1000;
+      const xpValido = Number(ledgerBalances.xpProgressaoValido) || 0;
+      const minXP = currentLevelObj?.minXP || 0;
+      const xpNivelAtual = Math.max(0, xpValido - minXP);
+      const xpProximoNivel = (currentLevelObj?.maxXP && currentLevelObj.maxXP < 999999)
+        ? (currentLevelObj.maxXP - minXP + 1)
+        : 1000;
       const progressoNivelPct = ledgerBalances.progressoNivelPct !== undefined
-        ? ledgerBalances.progressoNivelPct
+        ? Number(ledgerBalances.progressoNivelPct) || 0
         : Math.min(100, Math.round((xpNivelAtual / xpProximoNivel) * 100));
 
       return {
         ...baseProfile,
-        xpTotal: ledgerBalances.xpProgressaoValido,
-        xpDisponivel: ledgerBalances.xpDisponivel,
-        xpGasto: ledgerBalances.xpGasto,
-        xpReservado: ledgerBalances.xpReservado,
-        nivel: ledgerBalances.nivel,
-        nivelTitulo: ledgerBalances.tituloNivel || baseProfile.nivelTitulo,
-        nivelIcone: ledgerBalances.iconeNivel || baseProfile.nivelIcone,
+        xpTotal: xpValido,
+        xpDisponivel: Number(ledgerBalances.xpDisponivel ?? xpValido) || 0,
+        xpGasto: Number(ledgerBalances.xpGasto) || 0,
+        xpReservado: Number(ledgerBalances.xpReservado) || 0,
+        nivel: Number(ledgerBalances.nivel) || baseProfile.nivel || 1,
+        nivelTitulo: ledgerBalances.tituloNivel || baseProfile.nivelTitulo || 'Iniciante',
+        nivelIcone: ledgerBalances.iconeNivel || baseProfile.nivelIcone || '🥋',
         xpNivelAtual,
         xpProximoNivel,
-        progressoNivelPercent: progressoNivelPct,
+        progressoNivelPercent: isNaN(progressoNivelPct) ? 0 : progressoNivelPct,
       };
     }
 
@@ -567,7 +571,7 @@ export default function GamificacaoPane({
     const all = calculateMultiCriteriaRankings(alunos, rankingCriterio, rankingFaixaFilter, currentUser?.id);
     if (!rankingSearch.trim()) return all;
     const term = rankingSearch.toLowerCase().trim();
-    return all.filter((s) => s.nome.toLowerCase().includes(term) || s.faixa.toLowerCase().includes(term));
+    return all.filter((s) => (s.nome || '').toLowerCase().includes(term) || (s.faixa || '').toLowerCase().includes(term));
   }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, rankingSearch]);
 
   // Sorter helpers for Competition and Frequency
@@ -1502,7 +1506,7 @@ export default function GamificacaoPane({
                   <option value="todas">Todas as Turmas</option>
                   {turmasDisponiveis.map((t) => (
                     <option key={t} value={t}>
-                      {t.toLowerCase().startsWith('turma') ? t : `Turma: ${t}`}
+                      {String(t).toLowerCase().startsWith('turma') ? t : `Turma: ${t}`}
                     </option>
                   ))}
                 </select>
@@ -1906,7 +1910,7 @@ export default function GamificacaoPane({
                 {alunoLedgerEntries
                   .filter((entry) => {
                     if (timelineFilter === 'todas') return true;
-                    const ev = (entry.evento || '').toLowerCase();
+                    const ev = (entry.tipoEvento || entry.evento || '').toLowerCase();
                     const cat = (entry.categoria || '').toLowerCase();
                     if (timelineFilter === 'checkin') return ev.includes('checkin') || cat.includes('frequencia') || cat.includes('presenca');
                     if (timelineFilter === 'streak') return ev.includes('streak') || cat.includes('streak');
@@ -1919,7 +1923,9 @@ export default function GamificacaoPane({
                     return true;
                   })
                   .map((entry) => {
-                    const isCredit = entry.natureza === 'CREDITO' || entry.deltaXp > 0;
+                    const delta = Number(entry.deltaXp) || 0;
+                    const isCredit = (entry.natureza || '').includes('CREDITO') || delta > 0;
+                    const eventStr = (entry.tipoEvento || entry.evento || '').toLowerCase();
                     return (
                       <div
                         key={entry.id}
@@ -1933,19 +1939,19 @@ export default function GamificacaoPane({
                                 : 'bg-red-500/10 border-red-500/30 text-red-400'
                             }`}
                           >
-                            {entry.evento.includes('checkin') ? (
+                            {eventStr.includes('checkin') ? (
                               <CheckCircle className="w-4 h-4 text-emerald-400" />
-                            ) : entry.evento.includes('medalha') ? (
+                            ) : eventStr.includes('medalha') ? (
                               <Trophy className="w-4 h-4 text-yellow-400" />
-                            ) : entry.evento.includes('streak') ? (
+                            ) : eventStr.includes('streak') ? (
                               <Flame className="w-4 h-4 text-orange-400" />
-                            ) : entry.evento.includes('conquista') ? (
+                            ) : eventStr.includes('conquista') ? (
                               <Award className="w-4 h-4 text-purple-400" />
-                            ) : entry.evento.includes('meta') ? (
+                            ) : eventStr.includes('meta') ? (
                               <Target className="w-4 h-4 text-teal-400" />
-                            ) : entry.evento.includes('resgate') ? (
+                            ) : eventStr.includes('resgate') ? (
                               <Gift className="w-4 h-4 text-amber-400" />
-                            ) : entry.evento.includes('estorno') ? (
+                            ) : eventStr.includes('estorno') || eventStr.includes('reversao') ? (
                               <RotateCcw className="w-4 h-4 text-red-400" />
                             ) : (
                               <Zap className="w-4 h-4 text-orange-400" />
@@ -1953,12 +1959,16 @@ export default function GamificacaoPane({
                           </div>
                           <div>
                             <div className="flex items-center gap-2">
-                              <p className="text-xs font-bold text-white">{entry.evento}</p>
+                              <p className="text-xs font-bold text-white">
+                                {entry.descricao || entry.tipoEvento || entry.evento || 'Lançamento de XP'}
+                              </p>
                               <span className="text-[9px] px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-400 uppercase font-mono">
-                                {entry.categoria}
+                                {entry.categoria || 'Geral'}
                               </span>
                             </div>
-                            <p className="text-[11px] text-neutral-400 mt-0.5">{entry.motivo || 'Lançamento oficial auditado no Ledger'}</p>
+                            <p className="text-[11px] text-neutral-400 mt-0.5">
+                              {entry.motivo || entry.descricao || 'Lançamento oficial auditado no Ledger'}
+                            </p>
                           </div>
                         </div>
 
@@ -1968,16 +1978,24 @@ export default function GamificacaoPane({
                               isCredit ? 'text-emerald-400' : 'text-red-400'
                             }`}
                           >
-                            {isCredit ? `+${Math.abs(entry.deltaXp)}` : `-${Math.abs(entry.deltaXp)}`} XP
+                            {isCredit ? `+${Math.abs(delta)}` : `-${Math.abs(delta)}`} XP
                           </span>
                           <span className="text-[9px] text-neutral-500 block">
-                            {new Date(entry.createdAt).toLocaleDateString('pt-BR', {
-                              day: '2-digit',
-                              month: '2-digit',
-                              year: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                            {entry.createdAt ? (
+                              (() => {
+                                try {
+                                  return new Date(entry.createdAt).toLocaleDateString('pt-BR', {
+                                    day: '2-digit',
+                                    month: '2-digit',
+                                    year: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  });
+                                } catch {
+                                  return String(entry.createdAt);
+                                }
+                              })()
+                            ) : '—'}
                           </span>
                           {entry.saldoPosterior != null && (
                             <span className="text-[9px] text-neutral-400 font-mono block">
@@ -1991,7 +2009,7 @@ export default function GamificacaoPane({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {profile.historicoXP
+                {(profile?.historicoXP || [])
                   .filter((item) => {
                     if (timelineFilter === 'todas') return true;
                     if (timelineFilter === 'checkin') return item.tipo === 'checkin';
@@ -3416,8 +3434,19 @@ export default function GamificacaoPane({
                       return (
                         <tr key={entry.id} className="hover:bg-neutral-900/50 transition">
                           <td className="py-3 px-4 font-mono text-neutral-400">
-                            <div>{entry.data || entry.createdAt || '—'}</div>
-                            <span className="text-[9px] text-neutral-600 block">#{entry.id.slice(-8)}</span>
+                            <div>
+                              {entry.data ||
+                                (entry.createdAt
+                                  ? (() => {
+                                      try {
+                                        return new Date(entry.createdAt).toLocaleDateString('pt-BR');
+                                      } catch {
+                                        return String(entry.createdAt);
+                                      }
+                                    })()
+                                  : '—')}
+                            </div>
+                            <span className="text-[9px] text-neutral-600 block">#{String(entry.id).slice(-8)}</span>
                           </td>
 
                           <td className="py-3 px-4">

@@ -1581,6 +1581,7 @@ export interface LedgerAuditItem {
   id: number;
   alunoId: string;
   tipoEvento: string;
+  evento?: string;
   categoria: string;
   deltaXp: number;
   natureza: string;
@@ -1594,6 +1595,9 @@ export interface LedgerAuditItem {
   motivo?: string;
   metadata?: any;
   createdAt: string;
+  data?: string;
+  saldoPosterior?: number;
+  operador?: string;
 }
 
 export const CODIGO_HONRA_JIUJITSU_FRASES = [

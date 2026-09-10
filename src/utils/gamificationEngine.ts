@@ -474,9 +474,39 @@ export function calculateGamificationProfile(
   savedGoals: StudentGoalItem[] = [],
   savedAchievements: AchievementItem[] = []
 ): GamificationProfile {
+  if (!student) {
+    return {
+      alunoId: 0,
+      alunoNome: '',
+      xpTotal: 0,
+      nivel: 1,
+      nivelTitulo: LEVELS_CONFIG[0].titulo,
+      nivelIcone: LEVELS_CONFIG[0].icone,
+      xpNivelAtual: 0,
+      xpProximoNivel: 500,
+      progressoNivelPercent: 0,
+      streakDias: 0,
+      streakSemanas: 0,
+      streakRecorde: 0,
+      totalTreinos: 0,
+      treinosMesAtual: 0,
+      totalMedalhas: 0,
+      medalhasOuro: 0,
+      medalhasPrata: 0,
+      medalhasBronze: 0,
+      totalConquistasDesbloqueadas: 0,
+      totalConquistasDisponiveis: 0,
+      metasAtivas: 0,
+      metasConcluidas: 0,
+      historicoXP: [],
+      conquistas: [],
+      metas: [],
+    };
+  }
+
   const rawDates = Array.isArray(allStudentCheckins) && allStudentCheckins.length > 0
     ? allStudentCheckins
-    : Array.isArray(student.checkins)
+    : Array.isArray(student?.checkins)
     ? student.checkins
     : [];
 

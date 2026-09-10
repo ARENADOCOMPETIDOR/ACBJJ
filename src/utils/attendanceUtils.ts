@@ -20,6 +20,7 @@ export function getDatasTreinosValidasAluno(
   justificativasFaltas: JustificativaFalta[] = [],
   dataCorte?: string | null
 ): string[] {
+  if (!aluno) return [];
   const datasValidas = new Set<string>();
 
   (aluno.checkins || []).forEach((d) => {

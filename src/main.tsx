@@ -9,24 +9,23 @@ interface Props {
 
 interface State {
   hasError: boolean;
+  error?: Error | null;
+  errorInfo?: any;
 }
 
 class ErrorBoundary extends Component<Props, State> {
-  props: Props;
-  state: State;
-
   constructor(props: Props) {
     super(props);
-    this.props = props;
-    this.state = { hasError: false };
+    this.state = { hasError: false, error: null, errorInfo: null };
   }
 
-  static getDerivedStateFromError(): State {
-    return { hasError: true };
+  static getDerivedStateFromError(error: Error): State {
+    return { hasError: true, error };
   }
 
-  componentDidCatch(error: any) {
-    console.error('Uncaught error in Arena do Competidor:', error);
+  componentDidCatch(error: any, errorInfo: any) {
+    console.error('Uncaught error in Arena do Competidor:', error, errorInfo);
+    this.setState({ error, errorInfo });
   }
 
   render() {
@@ -50,6 +49,37 @@ class ErrorBoundary extends Component<Props, State> {
           <p style={{ fontSize: '14px', color: '#a3a3a3', marginBottom: '20px', maxWidth: '400px' }}>
             Ocorreu um erro inesperado ao carregar a interface. Por favor, clique abaixo para recarregar ou restaurar a aplicação.
           </p>
+
+          {this.state.error && (
+            <div style={{
+              backgroundColor: '#171717',
+              border: '1px solid #ef4444',
+              borderRadius: '8px',
+              padding: '12px 16px',
+              marginBottom: '20px',
+              maxWidth: '650px',
+              width: '100%',
+              textAlign: 'left',
+              overflowX: 'auto',
+            }}>
+              <p style={{ color: '#ef4444', fontWeight: 'bold', fontSize: '13px', margin: 0 }}>
+                {this.state.error?.name}: {this.state.error?.message}
+              </p>
+              {this.state.error?.stack && (
+                <pre style={{
+                  fontSize: '11px',
+                  color: '#d4d4d4',
+                  marginTop: '8px',
+                  whiteSpace: 'pre-wrap',
+                  maxHeight: '180px',
+                  overflowY: 'auto'
+                }}>
+                  {this.state.error.stack}
+                </pre>
+              )}
+            </div>
+          )}
+
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
             <button
               onClick={() => window.location.reload()}
