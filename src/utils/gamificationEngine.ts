@@ -759,17 +759,53 @@ export function calculateGamificationProfile(
 }
 
 /**
+ * Identifica se uma conta é de teste/demonstração para isolamento de dados operacionais
+ */
+export function isTestAccount(student: { id?: any; nome?: string; email?: string; isTeste?: boolean }): boolean {
+  if (!student) return false;
+  if (student.isTeste) return true;
+  const idStr = String(student.id || '');
+  if (idStr.startsWith('test-') || idStr.startsWith('teste-')) return true;
+  const nomeStr = String(student.nome || '').toLowerCase();
+  if (
+    nomeStr.includes('aluno teste') ||
+    nomeStr.includes('atleta a (alto xp') ||
+    nomeStr.includes('atleta b (mais xp') ||
+    nomeStr.includes('teste p3') ||
+    nomeStr.includes('teste p4')
+  ) {
+    return true;
+  }
+  const emailStr = String(student.email || '').toLowerCase();
+  if (
+    emailStr.includes('@teste.com') ||
+    emailStr.includes('@example.com') ||
+    emailStr.includes('test_') ||
+    emailStr.includes('_teste@')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Calculates Multi-Criteria Internal Academy Rankings
  */
 export function calculateMultiCriteriaRankings(
   alunos: Student[],
   criterio: TipoCriterioRanking = 'xp',
   faixaFilter: string = 'todas',
-  currentUserId?: number | string
+  currentUserId?: number | string,
+  options: { includeTestAccounts?: boolean } = {}
 ): RankingStudentItem[] {
-  // Filter active and eligible students
+  // Filter active and eligible students, isolating test accounts
   const activeAlunos = (alunos || []).filter(
-    (a) => a.ativo !== false && (a as any).aprovado !== false && (a as any).status !== 'pendente' && (a as any).status !== 'rejeitado'
+    (a) =>
+      a.ativo !== false &&
+      (a as any).aprovado !== false &&
+      (a as any).status !== 'pendente' &&
+      (a as any).status !== 'rejeitado' &&
+      (options.includeTestAccounts || !isTestAccount(a))
   );
 
   // Faixa Filter

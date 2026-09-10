@@ -61,6 +61,11 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// Health check endpoints for proxy and container orchestrators
+app.get(['/api/health', '/healthz'], (req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
 app.use('/api/cloudsql', dbRouter);
 app.use('/api/documents', dbRouter);
 

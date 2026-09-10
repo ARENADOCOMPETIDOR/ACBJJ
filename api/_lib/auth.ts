@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
-import { eq } from 'drizzle-orm';
+import { eq, or } from 'drizzle-orm';
 import {
   MASTER_ADMIN_USER_ID,
   MASTER_ADMIN_UID,
@@ -82,6 +82,31 @@ export const requireAuth = async (
         }
       } catch (dbErr) {
         console.warn('[requireAuth] Notice checking session token in DB:', dbErr);
+      }
+
+      if (!decodedToken && isDatabaseUrlConfigured) {
+        try {
+          const dbAlunos = await db.select().from(schema.alunos).where(
+            or(
+              eq(schema.alunos.id, tokenUid),
+              eq(schema.alunos.userId, tokenUid)
+            )
+          ).limit(1);
+          if (dbAlunos.length > 0) {
+            const alunoRow = dbAlunos[0];
+            decodedToken = {
+              uid: alunoRow.userId || String(alunoRow.id),
+              id: alunoRow.id,
+              alunoId: alunoRow.id,
+              email: alunoRow.email,
+              name: alunoRow.nome,
+              tipo: 'aluno',
+              isAdmin: false,
+            };
+          }
+        } catch (alunoErr) {
+          console.warn('[requireAuth] Notice checking aluno session token in DB:', alunoErr);
+        }
       }
 
       if (!decodedToken && (tokenUid === '1' || tokenUid === 'usr-admin' || tokenUid === 'admin' || !isDatabaseUrlConfigured)) {

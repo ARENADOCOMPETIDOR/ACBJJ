@@ -38,6 +38,48 @@ import {
 
 const router = Router();
 
+async function getAuthenticatedAlunoIds(user: any): Promise<Set<string>> {
+  const allowed = new Set<string>();
+  if (!user) return allowed;
+  if (user.uid) allowed.add(String(user.uid));
+  if (user.id) allowed.add(String(user.id));
+  if (user.alunoId) allowed.add(String(user.alunoId));
+
+  if (isDatabaseUrlConfigured) {
+    try {
+      const conditions = [];
+      if (user.uid) {
+        conditions.push(eq(schema.alunos.userId, String(user.uid)));
+        conditions.push(eq(schema.alunos.id, String(user.uid)));
+      }
+      if (user.id) {
+        conditions.push(eq(schema.alunos.id, String(user.id)));
+        conditions.push(eq(schema.alunos.userId, String(user.id)));
+      }
+      if (user.email) {
+        conditions.push(eq(schema.alunos.email, String(user.email).trim().toLowerCase()));
+      }
+
+      if (conditions.length > 0) {
+        const rows = await db.select().from(schema.alunos).where(or(...conditions)).limit(5);
+        for (const row of rows) {
+          if (row.id) allowed.add(String(row.id));
+          if (row.userId) allowed.add(String(row.userId));
+          const raw = (row.rawStudent as any) || {};
+          if (raw.id) allowed.add(String(raw.id));
+          if (raw.userId) allowed.add(String(raw.userId));
+          if (raw.usuarioId) allowed.add(String(raw.usuarioId));
+          if (raw.uid) allowed.add(String(raw.uid));
+        }
+      }
+    } catch (err) {
+      console.warn('[getAuthenticatedAlunoIds] Warning:', err);
+    }
+  }
+
+  return allowed;
+}
+
 
 // --- 0. DIAGNOSTIC & TEST CONNECTION ENDPOINT (WITHOUT SCHEMA MIDDLEWARE BLOCKING) ---
 router.get('/test-connection', async (req: Request, res: Response) => {
@@ -10645,12 +10687,26 @@ router.all(['/search', '/global-search'], async (req: Request, res: Response) =>
 // ==========================================
 
 // 1. Obter Perfil de Gamificação do Aluno
-router.get('/gamificacao/aluno/:id', async (req: Request, res: Response) => {
+router.get('/gamificacao/aluno/:id', requireAuth, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
+    const user = req.user;
     const alunoIdStr = String(req.params.id);
     if (!alunoIdStr) {
       return res.status(400).json({ success: false, error: 'ID do aluno é obrigatório' });
+    }
+
+    // Validação de Autorização e Identidade (Prompt 4.1):
+    // Se o usuário for aluno, só pode acessar seu próprio perfil completo
+    if (user?.tipo === 'aluno' && !isStrictAdmin(user)) {
+      const allowedIds = await getAuthenticatedAlunoIds(user);
+      if (!allowedIds.has(alunoIdStr)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Acesso negado: Você só pode visualizar seu próprio perfil de gamificação',
+          code: 'FORBIDDEN',
+        });
+      }
     }
 
     let alunoData: any = null;
@@ -11515,12 +11571,26 @@ router.post('/gamificacao/medalhas/delete', requireAdmin, async (req: AuthReques
 });
 
 // 4d. Histórico de Medalhas: Listar por Aluno
-router.get('/gamificacao/medalhas/:alunoId', async (req: Request, res: Response) => {
+router.get('/gamificacao/medalhas/:alunoId', requireAuth, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const { alunoId } = req.params;
     if (!alunoId) {
       return res.status(400).json({ success: false, error: 'alunoId é obrigatório' });
+    }
+
+    const user = req.user;
+    // Validação de Autorização (Prompt 4.1):
+    // Se o usuário for aluno e não admin, só pode acessar medalhas do seu próprio perfil
+    if (user?.tipo === 'aluno' && !isStrictAdmin(user)) {
+      const allowedIds = await getAuthenticatedAlunoIds(user);
+      if (!allowedIds.has(String(alunoId))) {
+        return res.status(403).json({
+          success: false,
+          error: 'Acesso negado: Você só pode consultar as medalhas do seu próprio perfil',
+          code: 'FORBIDDEN',
+        });
+      }
     }
 
     let medalhas: any[] = [];
@@ -11678,7 +11748,8 @@ router.get('/gamificacao/ranking', async (req: Request, res: Response) => {
       return res.json({ success: true, ranking: [] });
     }
 
-    const ranking = await calculateOfficialRanking();
+    const includeTest = req.query?.includeTest === 'true';
+    const ranking = await calculateOfficialRanking(db, { includeTestAccounts: includeTest });
     return res.json({
       success: true,
       ranking,
@@ -12556,6 +12627,27 @@ const handleResgatarRecompensa = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'recompensaId e alunoId são obrigatórios' });
     }
 
+    const user = (req as AuthRequest).user;
+    // Validação de Identidade e Autorização (Prompt 4.1):
+    // Se o usuário for aluno autenticado, não pode resgatar em nome de outro aluno
+    if (user?.tipo === 'aluno' && !isStrictAdmin(user)) {
+      const allowedIds = await getAuthenticatedAlunoIds(user);
+      if (!allowedIds.has(String(alunoId))) {
+        return res.status(403).json({
+          success: false,
+          error: 'Acesso negado: Você não tem permissão para solicitar resgate em nome de outro aluno',
+          code: 'FORBIDDEN',
+        });
+      }
+    } else if (user && user.tipo !== 'admin' && !isStrictAdmin(user)) {
+      // Perfis não-admin e não-aluno não podem criar resgates
+      return res.status(403).json({
+        success: false,
+        error: 'Acesso negado: Somente administradores ou o próprio aluno podem solicitar resgates',
+        code: 'FORBIDDEN',
+      });
+    }
+
     const requesterUid = (req as any).user?.uid;
     const requesterName = (req as any).user?.name;
     const result = await processRedemptionRequest({
@@ -12606,10 +12698,28 @@ const handleGetResgates = async (req: Request, res: Response) => {
       return res.status(200).json({ success: true, resgates: [] });
     }
 
-    const alunoId = req.query?.alunoId;
+    const user = (req as AuthRequest).user;
+    const queryAlunoId = req.query?.alunoId ? String(req.query.alunoId) : null;
+
+    let targetAlunoIds: string[] | null = queryAlunoId ? [queryAlunoId] : null;
+
+    // Validação de Autorização (Prompt 4.1):
+    // Se o usuário for aluno, estritamente seus próprios resgates
+    if (user?.tipo === 'aluno' && !isStrictAdmin(user)) {
+      const allowedIds = await getAuthenticatedAlunoIds(user);
+      if (queryAlunoId && !allowedIds.has(queryAlunoId)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Acesso negado: Você só pode consultar seus próprios resgates',
+          code: 'FORBIDDEN',
+        });
+      }
+      targetAlunoIds = Array.from(allowedIds);
+    }
+
     let query = db.select().from(schema.resgatesRecompensas);
-    const rows = alunoId
-      ? await db.select().from(schema.resgatesRecompensas).where(eq(schema.resgatesRecompensas.alunoId, String(alunoId)))
+    const rows = targetAlunoIds && targetAlunoIds.length > 0
+      ? await db.select().from(schema.resgatesRecompensas).where(inArray(schema.resgatesRecompensas.alunoId, targetAlunoIds))
       : await query;
 
     const resgates = rows.map((r: any) => {
@@ -12704,10 +12814,43 @@ const handleEstornoResgate = async (req: Request, res: Response) => {
 const handleGetAlunoLedger = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
+    const user = (req as AuthRequest).user;
     const alunoId = req.params?.alunoId || req.query?.alunoId;
     const tipoEvento = req.query?.tipoEvento ? String(req.query.tipoEvento) : null;
     const categoria = req.query?.categoria ? String(req.query.categoria) : null;
     const limit = Math.min(500, Number(req.query?.limit) || 200);
+
+    // Validação de Autorização (Prompt 4.1):
+    if (!alunoId) {
+      // Extrato geral de auditoria: SOMENTE ADMIN
+      if (!user || (!isStrictAdmin(user) && user.tipo !== 'admin')) {
+        return res.status(403).json({
+          success: false,
+          error: 'Acesso negado: Somente administradores podem acessar a auditoria geral do Ledger',
+          code: 'FORBIDDEN',
+        });
+      }
+    } else {
+      // Extrato de aluno específico:
+      // Se for aluno autenticado, só pode consultar seu próprio ID
+      if (user?.tipo === 'aluno' && !isStrictAdmin(user)) {
+        const allowedIds = await getAuthenticatedAlunoIds(user);
+        if (!allowedIds.has(String(alunoId))) {
+          return res.status(403).json({
+            success: false,
+            error: 'Acesso negado: Você só pode consultar seu próprio extrato no Ledger',
+            code: 'FORBIDDEN',
+          });
+        }
+      } else if (!user || (!isStrictAdmin(user) && user.tipo !== 'admin')) {
+        // Demais perfis não-admin (professor, instrutor, outros) NÃO têm permissão para acessar extrato do Ledger
+        return res.status(403).json({
+          success: false,
+          error: 'Acesso negado: Somente o próprio aluno ou administradores podem consultar este extrato',
+          code: 'FORBIDDEN',
+        });
+      }
+    }
 
     if (!isDatabaseUrlConfigured) {
       return res.status(200).json({ success: true, alunoId: alunoId || null, balances: null, entries: [] });
@@ -12820,10 +12963,10 @@ router.delete('/gamificacao/recompensas/:id', requireAdmin, handleDeleteRecompen
 router.post('/gamificacao/recompensas/:id/delete', requireAdmin, handleDeleteRecompensa);
 router.post('/gamificacao/recompensas/delete', requireAdmin, handleDeleteRecompensa);
 
-router.post('/gamificacao/recompensas/resgatar', handleResgatarRecompensa);
-router.post('/recompensas/resgatar', handleResgatarRecompensa);
-router.get('/gamificacao/resgates', handleGetResgates);
-router.get('/resgates-recompensas', handleGetResgates);
+router.post('/gamificacao/recompensas/resgatar', requireAuth, handleResgatarRecompensa);
+router.post('/recompensas/resgatar', requireAuth, handleResgatarRecompensa);
+router.get('/gamificacao/resgates', requireAuth, handleGetResgates);
+router.get('/resgates-recompensas', requireAuth, handleGetResgates);
 router.patch('/gamificacao/resgates/:id/status', requireAdmin, handleUpdateResgateStatus);
 router.post('/gamificacao/resgates/:id/status', requireAdmin, handleUpdateResgateStatus);
 router.post('/gamificacao/resgates/:id/estorno', requireAdmin, handleEstornoResgate);
@@ -12831,7 +12974,7 @@ router.post('/gamificacao/resgates/estorno', requireAdmin, handleEstornoResgate)
 
 // Ledger & Reconciliação Endpoints
 router.get('/gamificacao/ledger', requireAdmin, handleGetAlunoLedger);
-router.get('/gamificacao/ledger/:alunoId', handleGetAlunoLedger);
+router.get('/gamificacao/ledger/:alunoId', requireAuth, handleGetAlunoLedger);
 router.post('/gamificacao/ledger/ajuste', requireAdmin, handleManualLedgerAdjustment);
 router.get('/gamificacao/reconciliar/relatorio', requireAdmin, (req, res) => handleGamificationReconcile({ ...req, query: { ...req.query, dryRun: 'true' } } as any, res));
 router.post('/gamificacao/reconciliar', requireAdmin, handleGamificationReconcile);

@@ -1622,13 +1622,43 @@ export async function registerEstornoGraduacaoLedger(
 }
 
 /**
+ * Identifica se uma conta é de teste/demonstração para isolamento de dados operacionais
+ */
+export function isTestAccount(student: { id?: any; nome?: string; email?: string; isTeste?: boolean }): boolean {
+  if (!student) return false;
+  if (student.isTeste) return true;
+  const idStr = String(student.id || '');
+  if (idStr.startsWith('test-') || idStr.startsWith('teste-')) return true;
+  const nomeStr = String(student.nome || '').toLowerCase();
+  if (
+    nomeStr.includes('aluno teste') ||
+    nomeStr.includes('atleta a (alto xp') ||
+    nomeStr.includes('atleta b (mais xp') ||
+    nomeStr.includes('teste p3') ||
+    nomeStr.includes('teste p4')
+  ) {
+    return true;
+  }
+  const emailStr = String(student.email || '').toLowerCase();
+  if (
+    emailStr.includes('@teste.com') ||
+    emailStr.includes('@example.com') ||
+    emailStr.includes('test_') ||
+    emailStr.includes('_teste@')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Calcula o Ranking Oficial da academia ordenado estritamente por xpProgressaoValido do Ledger.
  * Desempate:
  * 1. xpProgressaoValido (DESC)
  * 2. pontosCompeticao (DESC)
  * 3. totalTreinos (DESC)
  */
-export async function calculateOfficialRanking(dbClient: any = db) {
+export async function calculateOfficialRanking(dbClient: any = db, options: { includeTestAccounts?: boolean } = {}) {
   const students = await dbClient.select().from(schema.alunos);
   const medalhas = await dbClient.select().from(schema.historicoMedalhas);
   const checkins = await dbClient
@@ -1663,6 +1693,9 @@ export async function calculateOfficialRanking(dbClient: any = db) {
 
   const rankedList = [];
   for (const st of students) {
+    if (!options.includeTestAccounts && isTestAccount(st)) {
+      continue;
+    }
     const aid = String(st.id);
     const raw = (st.rawStudent as any) || {};
     const balances = await calculateAlunoBalances(aid, dbClient);

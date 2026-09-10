@@ -70,11 +70,13 @@ import {
 import {
   calculateGamificationProfile,
   calculateMultiCriteriaRankings,
+  isTestAccount,
   ACHIEVEMENTS_CATALOG,
   LEVELS_CONFIG,
 } from '../utils/gamificationEngine';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { showConfirmation } from '../utils/feedbackManager';
+import { getAuthHeaders } from '../utils/authHeaders';
 
 export type { RewardItem };
 
@@ -193,17 +195,49 @@ export default function GamificacaoPane({
 }: GamificacaoPaneProps) {
   // Normalize initialTab for backward compatibility
   const normalizedInitialTab: GamificacaoSubTab = useMemo(() => {
+    if (initialTab === 'auditoria' && currentUser?.tipo !== 'admin') return 'visao_geral';
     if (initialTab === 'painel') return 'visao_geral';
     if (initialTab === 'rankingPresenca' || initialTab === 'frequencia') return 'ranking';
     if (initialTab === 'competicao') return 'ranking';
     return (initialTab as GamificacaoSubTab) || 'visao_geral';
-  }, [initialTab]);
+  }, [initialTab, currentUser?.tipo]);
 
   const [activeTab, setActiveTab] = useState<GamificacaoSubTab>(normalizedInitialTab);
 
-  // Selected student for Admin/Teacher inspect
+  // Autorização RBAC Estrita (Prompt 4.1):
+  // Apenas Administradores (currentUser.tipo === 'admin') podem executar mutações administrativas
+  const isAdmin = currentUser?.tipo === 'admin';
   const isTeacherOrAdmin = currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor';
   const isAlunoDirectMode = Boolean(targetStudent) || currentUser?.tipo === 'aluno';
+
+  // Helper de fetch autenticado para rotas protegidas (Prompt 4.1 RBAC & Ownership)
+  const authFetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    let headers: Record<string, string> = {};
+    if (init?.headers) {
+      if (init.headers instanceof Headers) {
+        init.headers.forEach((val, key) => {
+          headers[key] = val;
+        });
+      } else if (Array.isArray(init.headers)) {
+        init.headers.forEach(([k, v]) => {
+          headers[k] = v;
+        });
+      } else {
+        headers = { ...init.headers } as Record<string, string>;
+      }
+    }
+    const merged = getAuthHeaders(headers);
+    if (!merged['Authorization'] && currentUser) {
+      const token = (currentUser as any).token || (currentUser.uid ? `token-${currentUser.uid}` : (currentUser.id ? `token-${currentUser.id}` : ''));
+      if (token) {
+        merged['Authorization'] = `Bearer ${token}`;
+      }
+    }
+    return fetch(input, {
+      ...init,
+      headers: merged,
+    });
+  };
 
   // Find current student object - ONLY if the logged in user is actually a student
   const currentStudent = useMemo(() => {
@@ -259,9 +293,15 @@ export default function GamificacaoPane({
     return Array.from(set).sort();
   }, [turmas, alunos]);
 
+  const [showTestAccounts, setShowTestAccounts] = useState<boolean>(false);
+
   const filteredInspectorStudents = useMemo(() => {
-    if (turmaFilter === 'todas') return alunos;
-    return alunos.filter((a) => {
+    let list = alunos;
+    if (!showTestAccounts) {
+      list = list.filter((a) => a && !isTestAccount(a));
+    }
+    if (turmaFilter === 'todas') return list;
+    return list.filter((a) => {
       if (!a) return false;
       const cleanStudentTurma = (a.turma || '').trim();
       if (cleanStudentTurma.toLowerCase() === turmaFilter.toLowerCase()) return true;
@@ -273,7 +313,7 @@ export default function GamificacaoPane({
       }
       return false;
     });
-  }, [alunos, turmaFilter, turmas]);
+  }, [alunos, turmaFilter, turmas, showTestAccounts]);
 
   const [isStudentDropdownOpen, setIsStudentDropdownOpen] = useState<boolean>(false);
   const studentDropdownRef = useRef<HTMLDivElement>(null);
@@ -474,9 +514,12 @@ export default function GamificacaoPane({
   const fetchRewardsAndRedemptions = async () => {
     try {
       setIsLoadingRewards(true);
+      const resgatesUrl = (currentUser?.tipo === 'aluno' && currentStudent?.id)
+        ? `/api/cloudsql/gamificacao/resgates?alunoId=${currentStudent.id}`
+        : '/api/cloudsql/gamificacao/resgates';
       const [resRew, resResg] = await Promise.all([
-        fetch('/api/cloudsql/gamificacao/recompensas').then((r) => r.json()).catch(() => ({ success: false })),
-        fetch('/api/cloudsql/gamificacao/resgates').then((r) => r.json()).catch(() => ({ success: false })),
+        authFetch('/api/cloudsql/gamificacao/recompensas').then((r) => r.json()).catch(() => ({ success: false })),
+        authFetch(resgatesUrl).then((r) => r.json()).catch(() => ({ success: false })),
       ]);
 
       if (resRew?.success && Array.isArray(resRew.recompensas) && resRew.recompensas.length > 0) {
@@ -672,6 +715,10 @@ export default function GamificacaoPane({
 
   const handleCreateGoalSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem criar metas.');
+      return;
+    }
     if (!newGoalTitulo.trim() || !inspectedStudent) return;
 
     const newGoal: StudentGoalItem = {
@@ -689,14 +736,14 @@ export default function GamificacaoPane({
       status: 'em_andamento',
       recompensaXP: Number(newGoalXP) || 100,
       automatica: false,
-      criadoPor: isTeacherOrAdmin ? (currentUser?.tipo || 'professor') : 'aluno',
+      criadoPor: currentUser?.tipo || 'admin',
     };
 
     setCustomGoals((prev) => [newGoal, ...prev]);
     if (onSaveGoal) onSaveGoal(newGoal);
 
     // Call server to persist goal
-    fetch('/api/cloudsql/gamificacao/goals/save', {
+    authFetch('/api/cloudsql/gamificacao/goals/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newGoal),
@@ -708,6 +755,10 @@ export default function GamificacaoPane({
   };
 
   const handleCompleteGoalClick = async (goalId: string) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem concluir metas manualmente.');
+      return;
+    }
     if (!inspectedStudent) return;
     const currentGoal = profile?.metas?.find((g) => g.id === goalId) || customGoals.find((g) => g.id === goalId);
     const prevProgress = currentGoal?.progressoAtual !== undefined ? currentGoal.progressoAtual : 0;
@@ -741,7 +792,7 @@ export default function GamificacaoPane({
     if (onCompleteGoal) onCompleteGoal(goalId, inspectedStudent.id);
 
     try {
-      const res = await fetch('/api/cloudsql/gamificacao/goals/complete', {
+      const res = await authFetch('/api/cloudsql/gamificacao/goals/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ goalId, alunoId: inspectedStudent.id, goal: completedGoal }),
@@ -756,6 +807,10 @@ export default function GamificacaoPane({
   };
 
   const handleRevokeGoalClick = async (goalId: string) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem reverter conclusões de metas.');
+      return;
+    }
     if (!inspectedStudent) return;
     const currentGoal = profile?.metas?.find((g) => g.id === goalId) || customGoals.find((g) => g.id === goalId);
     const metaAlvo = Number(currentGoal?.metaAlvo) || 1;
@@ -791,7 +846,7 @@ export default function GamificacaoPane({
     });
 
     try {
-      const res = await fetch('/api/cloudsql/gamificacao/goals/revoke', {
+      const res = await authFetch('/api/cloudsql/gamificacao/goals/revoke', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ goalId, alunoId: inspectedStudent.id, goal: revokedGoal }),
@@ -806,6 +861,10 @@ export default function GamificacaoPane({
   };
 
   const handleDeleteGoalClick = async (goalId: string) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem excluir metas.');
+      return;
+    }
     if (!inspectedStudent) return;
     const confirmed = await showConfirmation({
       title: 'Excluir Meta Personalizada?',
@@ -818,7 +877,7 @@ export default function GamificacaoPane({
     if (!confirmed) return;
     setCustomGoals((prev) => prev.filter((g) => g.id !== goalId));
 
-    fetch('/api/cloudsql/gamificacao/goals/delete', {
+    authFetch('/api/cloudsql/gamificacao/goals/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
@@ -846,8 +905,8 @@ export default function GamificacaoPane({
     const loadStudentGamificationData = async () => {
       try {
         const [resAluno, resLedger] = await Promise.all([
-          fetch(`/api/cloudsql/gamificacao/aluno/${baseInspectedStudent.id}`),
-          fetch(`/api/cloudsql/gamificacao/ledger/${baseInspectedStudent.id}`),
+          authFetch(`/api/cloudsql/gamificacao/aluno/${baseInspectedStudent.id}`),
+          authFetch(`/api/cloudsql/gamificacao/ledger/${baseInspectedStudent.id}`),
         ]);
         const data = await resAluno.json();
         if (data?.success) {
@@ -886,6 +945,10 @@ export default function GamificacaoPane({
   }, [baseInspectedStudent?.id]);
 
   const handleGrantAchievement = async (ach: AchievementItem) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem conceder conquistas.');
+      return;
+    }
     if (!inspectedStudent) return;
     const grantedAch: AchievementItem = {
       ...ach,
@@ -901,7 +964,7 @@ export default function GamificacaoPane({
     });
 
     try {
-      await fetch('/api/cloudsql/gamificacao/achievements/unlock', {
+      await authFetch('/api/cloudsql/gamificacao/achievements/unlock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(grantedAch),
@@ -912,6 +975,10 @@ export default function GamificacaoPane({
   };
 
   const handleRevokeAchievement = async (ach: AchievementItem) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem revogar conquistas.');
+      return;
+    }
     if (!inspectedStudent) return;
     const lockedAch: AchievementItem = {
       ...ach,
@@ -927,7 +994,7 @@ export default function GamificacaoPane({
     });
 
     try {
-      await fetch('/api/cloudsql/gamificacao/achievements/revoke', {
+      await authFetch('/api/cloudsql/gamificacao/achievements/revoke', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: ach.id, alunoId: inspectedStudent.id }),
@@ -1016,6 +1083,10 @@ export default function GamificacaoPane({
 
   const handleSaveRewardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem criar ou editar recompensas.');
+      return;
+    }
     if (!formTitulo.trim() || !formDescricao.trim()) return;
 
     setIsSavingReward(true);
@@ -1049,7 +1120,7 @@ export default function GamificacaoPane({
     });
 
     try {
-      await fetch('/api/cloudsql/gamificacao/recompensas', {
+      await authFetch('/api/cloudsql/gamificacao/recompensas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(rewardPayload),
@@ -1064,11 +1135,15 @@ export default function GamificacaoPane({
   };
 
   const handleToggleRewardAtivo = async (rew: RewardItem) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem alterar o status de recompensas.');
+      return;
+    }
     const novoStatus = !rew.ativo;
     setRewardsList((prev) => prev.map((r) => (r.id === rew.id ? { ...r, ativo: novoStatus } : r)));
 
     try {
-      await fetch(`/api/cloudsql/gamificacao/recompensas/${rew.id}/toggle-ativo`, {
+      await authFetch(`/api/cloudsql/gamificacao/recompensas/${rew.id}/toggle-ativo`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: rew.id }),
@@ -1079,6 +1154,10 @@ export default function GamificacaoPane({
   };
 
   const handleMoveRewardOrder = async (index: number, direction: 'up' | 'down') => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem reordenar recompensas.');
+      return;
+    }
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
     if (targetIndex < 0 || targetIndex >= rewardsList.length) return;
 
@@ -1091,7 +1170,7 @@ export default function GamificacaoPane({
     setRewardsList(reordered);
 
     try {
-      await fetch('/api/cloudsql/gamificacao/recompensas/reorder', {
+      await authFetch('/api/cloudsql/gamificacao/recompensas/reorder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orderedIds: reordered.map((r) => r.id) }),
@@ -1102,17 +1181,25 @@ export default function GamificacaoPane({
   };
 
   const handleDeleteReward = (rew: RewardItem) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem excluir recompensas.');
+      return;
+    }
     setRewardToDelete(rew);
   };
 
   const handleConfirmDeleteReward = async () => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem excluir recompensas.');
+      return;
+    }
     if (!rewardToDelete) return;
     const rew = rewardToDelete;
     setIsDeletingReward(true);
     setRewardsList((prev) => prev.filter((r) => r.id !== rew.id));
 
     try {
-      await fetch(`/api/cloudsql/gamificacao/recompensas/${rew.id}`, {
+      await authFetch(`/api/cloudsql/gamificacao/recompensas/${rew.id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
       });
@@ -1166,7 +1253,7 @@ export default function GamificacaoPane({
     if (!confirmed) return;
 
     try {
-      const res = await fetch('/api/cloudsql/gamificacao/recompensas/resgatar', {
+      const res = await authFetch('/api/cloudsql/gamificacao/recompensas/resgatar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1205,12 +1292,16 @@ export default function GamificacaoPane({
     novoStatus: StatusResgate,
     observacoes?: string
   ) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem alterar o status de solicitações de resgate.');
+      return;
+    }
     setRedemptionsList((prev) =>
       prev.map((rg) => (rg.id === redemptionId ? { ...rg, status: novoStatus, observacoes: observacoes || rg.observacoes } : rg))
     );
 
     try {
-      const res = await fetch(`/api/cloudsql/gamificacao/resgates/${redemptionId}/status`, {
+      const res = await authFetch(`/api/cloudsql/gamificacao/resgates/${redemptionId}/status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1230,12 +1321,20 @@ export default function GamificacaoPane({
   };
 
   const handleOpenRejectModal = (redemptionId: string) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem recusar resgates.');
+      return;
+    }
     setRejectRedemptionId(redemptionId);
     setRejectMotivo('');
     setShowRejectModal(true);
   };
 
   const handleConfirmReject = async () => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem recusar resgates.');
+      return;
+    }
     if (!rejectRedemptionId) return;
     if (!rejectMotivo.trim() || rejectMotivo.trim().length < 3) {
       alert('Por favor, informe o motivo detalhado da recusa (mínimo 3 caracteres).');
@@ -1254,6 +1353,10 @@ export default function GamificacaoPane({
   };
 
   const handleEstornoResgate = async (redemptionId: string) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem estornar resgates.');
+      return;
+    }
     const targetRedemption = redemptionsList.find((r) => r.id === redemptionId);
     if (!targetRedemption) return;
     if (targetRedemption.status === 'estornado' || targetRedemption.status === 'cancelado') {
@@ -1276,7 +1379,7 @@ export default function GamificacaoPane({
     );
 
     try {
-      const res = await fetch('/api/cloudsql/gamificacao/resgates/estorno', {
+      const res = await authFetch('/api/cloudsql/gamificacao/resgates/estorno', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: redemptionId, motivo: 'Estorno administrativo solicitado via painel' }),
@@ -1293,13 +1396,13 @@ export default function GamificacaoPane({
 
   // Load Admin Ledger Audit Entries
   const loadAdminLedger = async () => {
-    if (currentUser?.tipo !== 'admin') return;
+    if (!isAdmin) return;
     setIsLoadingLedger(true);
     try {
       const url = adminLedgerFilterAluno && adminLedgerFilterAluno !== 'todos'
         ? `/api/cloudsql/gamificacao/ledger/${adminLedgerFilterAluno}`
         : '/api/cloudsql/gamificacao/ledger';
-      const res = await fetch(url);
+      const res = await authFetch(url);
       const data = await res.json();
       if (data?.success && Array.isArray(data.entries)) {
         setAdminLedgerEntries(data.entries);
@@ -1312,13 +1415,17 @@ export default function GamificacaoPane({
   };
 
   useEffect(() => {
-    if (activeTab === 'auditoria' && currentUser?.tipo === 'admin') {
+    if (activeTab === 'auditoria' && isAdmin) {
       loadAdminLedger();
     }
-  }, [activeTab, adminLedgerFilterAluno, currentUser?.tipo]);
+  }, [activeTab, adminLedgerFilterAluno, isAdmin]);
 
   // Open Manual XP Adjustment Modal (Admin only)
   const handleOpenManualAdjustmentModal = () => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem realizar ajustes manuais no ledger.');
+      return;
+    }
     setAdjAlunoId(inspectedStudent ? String(inspectedStudent.id) : (alunos[0] ? String(alunos[0].id) : ''));
     setAdjDeltaXp(50);
     setAdjNatureza('CREDITO');
@@ -1330,6 +1437,10 @@ export default function GamificacaoPane({
   // Submit Manual XP Adjustment (Admin only)
   const handleSubmitManualAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem registrar ajustes no Ledger.');
+      return;
+    }
     if (!adjAlunoId) {
       alert('Selecione o atleta que receberá o ajuste.');
       return;
@@ -1359,7 +1470,7 @@ export default function GamificacaoPane({
 
     setIsApplyingAdjustment(true);
     try {
-      const res = await fetch('/api/cloudsql/gamificacao/ledger/ajuste', {
+      const res = await authFetch('/api/cloudsql/gamificacao/ledger/ajuste', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1393,9 +1504,13 @@ export default function GamificacaoPane({
 
   // Run Ledger Reconciliation (Audit / Consistency check)
   const handleRunReconcile = async (dryRun: boolean = true) => {
+    if (!isAdmin) {
+      alert('Acesso negado: Somente administradores podem executar reconciliação.');
+      return;
+    }
     setIsRunningReconcile(true);
     try {
-      const res = await fetch('/api/cloudsql/gamificacao/reconciliar', {
+      const res = await authFetch('/api/cloudsql/gamificacao/reconciliar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dryRun }),
@@ -2167,8 +2282,8 @@ export default function GamificacaoPane({
                         />
                       </div>
 
-                      {/* Admin / Professor Controls for Individual Achievement */}
-                      {isTeacherOrAdmin && inspectedStudent && (
+                      {/* Admin Controls for Individual Achievement */}
+                      {isAdmin && inspectedStudent && (
                         <div className="pt-2 border-t border-neutral-850/60 flex items-center justify-end gap-2">
                           {ach.desbloqueado ? (
                             <button
@@ -2240,13 +2355,15 @@ export default function GamificacaoPane({
                 ))}
               </div>
 
-              <button
-                onClick={() => setShowNewGoalModal(true)}
-                className="py-2 px-3.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:brightness-110 text-black font-extrabold text-xs rounded-xl transition flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 cursor-pointer ml-auto"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Nova Meta</span>
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setShowNewGoalModal(true)}
+                  className="py-2 px-3.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:brightness-110 text-black font-extrabold text-xs rounded-xl transition flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 cursor-pointer ml-auto"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Nova Meta</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -2322,17 +2439,17 @@ export default function GamificacaoPane({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5 ml-auto">
-                        {!isDone ? (
-                          <button
-                            onClick={() => handleCompleteGoalClick(goal.id)}
-                            className="py-1.5 px-3 bg-neutral-850 hover:bg-neutral-800 text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
-                          >
-                            <CheckCircle className="w-3.5 h-3.5" />
-                            <span>Marcar como Concluída</span>
-                          </button>
-                        ) : (
-                          isTeacherOrAdmin && (
+                      {isAdmin && (
+                        <div className="flex items-center gap-1.5 ml-auto">
+                          {!isDone ? (
+                            <button
+                              onClick={() => handleCompleteGoalClick(goal.id)}
+                              className="py-1.5 px-3 bg-neutral-850 hover:bg-neutral-800 text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
+                            >
+                              <CheckCircle className="w-3.5 h-3.5" />
+                              <span>Marcar como Concluída</span>
+                            </button>
+                          ) : (
                             <button
                               onClick={() => handleRevokeGoalClick(goal.id)}
                               className="py-1 px-2.5 bg-neutral-850 hover:bg-neutral-800 text-yellow-400 hover:text-yellow-300 border border-yellow-500/30 rounded-xl text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
@@ -2341,10 +2458,8 @@ export default function GamificacaoPane({
                               <RotateCcw className="w-3 h-3" />
                               <span>Reverter Conclusão</span>
                             </button>
-                          )
-                        )}
+                          )}
 
-                        {isTeacherOrAdmin && (
                           <button
                             onClick={() => handleDeleteGoalClick(goal.id)}
                             className="py-1 px-2 bg-neutral-850 hover:bg-red-950/40 text-neutral-400 hover:text-red-400 border border-neutral-800 rounded-xl text-[10px] transition cursor-pointer"
@@ -2352,8 +2467,8 @@ export default function GamificacaoPane({
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
