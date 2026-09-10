@@ -12339,6 +12339,10 @@ const handleGetRecompensas = async (req: Request, res: Response) => {
         valorEstimado: r.valorEstimado || raw.valorEstimado,
         regrasResgate: r.regrasResgate || raw.regrasResgate,
         limiteEstoque: r.limiteEstoque !== null && r.limiteEstoque !== undefined ? r.limiteEstoque : raw.limiteEstoque,
+        estoqueTotal: r.estoqueTotal !== null && r.estoqueTotal !== undefined ? r.estoqueTotal : (raw.estoqueTotal !== undefined ? raw.estoqueTotal : (r.limiteEstoque !== null && r.limiteEstoque !== undefined ? r.limiteEstoque : raw.limiteEstoque)),
+        estoqueReservado: r.estoqueReservado !== null && r.estoqueReservado !== undefined ? r.estoqueReservado : (raw.estoqueReservado || 0),
+        estoqueDisponivel: r.estoqueDisponivel !== null && r.estoqueDisponivel !== undefined ? r.estoqueDisponivel : (raw.estoqueDisponivel !== undefined ? raw.estoqueDisponivel : (r.limiteEstoque !== null && r.limiteEstoque !== undefined ? r.limiteEstoque : raw.limiteEstoque)),
+        regraTipo: (r.regraTipo || raw.regraTipo || 'AND').toUpperCase() === 'OR' ? 'OR' : 'AND',
         ativo: r.ativo !== null && r.ativo !== undefined ? r.ativo : (raw.ativo !== undefined ? raw.ativo : true),
         ordem: r.ordem !== null && r.ordem !== undefined ? r.ordem : (raw.ordem || 0),
         criadoEm: r.createdAt ? new Date(r.createdAt).toISOString() : raw.criadoEm,
@@ -12363,6 +12367,13 @@ const handleSaveRecompensa = async (req: Request, res: Response) => {
     }
 
     const id = data.id || `rew-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+    const estoqueTotal = data.estoqueTotal !== undefined && data.estoqueTotal !== null && data.estoqueTotal !== ''
+      ? Number(data.estoqueTotal)
+      : (data.limiteEstoque !== undefined && data.limiteEstoque !== null && data.limiteEstoque !== '' ? Number(data.limiteEstoque) : null);
+    const regraTipo = String(data.regraTipo || 'AND').toUpperCase() === 'OR' ? 'OR' : 'AND';
+    const estoqueReservado = Number(data.estoqueReservado) || 0;
+    const estoqueDisponivel = estoqueTotal !== null ? Math.max(0, estoqueTotal - estoqueReservado) : null;
+
     const rewardPayload = {
       ...data,
       id,
@@ -12375,7 +12386,11 @@ const handleSaveRecompensa = async (req: Request, res: Response) => {
       badge: String(data.badge || ''),
       valorEstimado: data.valorEstimado ? String(data.valorEstimado).trim() : null,
       regrasResgate: data.regrasResgate ? String(data.regrasResgate).trim() : null,
-      limiteEstoque: data.limiteEstoque !== undefined && data.limiteEstoque !== null && data.limiteEstoque !== '' ? Number(data.limiteEstoque) : null,
+      limiteEstoque: estoqueTotal,
+      estoqueTotal: estoqueTotal,
+      estoqueReservado: estoqueReservado,
+      estoqueDisponivel: estoqueDisponivel,
+      regraTipo: regraTipo,
       ativo: data.ativo !== undefined ? Boolean(data.ativo) : true,
       ordem: data.ordem !== undefined && data.ordem !== null ? Number(data.ordem) : 0,
       atualizadoEm: new Date().toISOString(),
@@ -12394,6 +12409,10 @@ const handleSaveRecompensa = async (req: Request, res: Response) => {
         valorEstimado: rewardPayload.valorEstimado,
         regrasResgate: rewardPayload.regrasResgate,
         limiteEstoque: rewardPayload.limiteEstoque,
+        estoqueTotal: rewardPayload.estoqueTotal,
+        estoqueReservado: rewardPayload.estoqueReservado,
+        estoqueDisponivel: rewardPayload.estoqueDisponivel,
+        regraTipo: rewardPayload.regraTipo,
         ativo: rewardPayload.ativo,
         ordem: rewardPayload.ordem,
         rawReward: rewardPayload,
@@ -12411,6 +12430,10 @@ const handleSaveRecompensa = async (req: Request, res: Response) => {
           valorEstimado: rewardPayload.valorEstimado,
           regrasResgate: rewardPayload.regrasResgate,
           limiteEstoque: rewardPayload.limiteEstoque,
+          estoqueTotal: rewardPayload.estoqueTotal,
+          estoqueReservado: rewardPayload.estoqueReservado,
+          estoqueDisponivel: rewardPayload.estoqueDisponivel,
+          regraTipo: rewardPayload.regraTipo,
           ativo: rewardPayload.ativo,
           ordem: rewardPayload.ordem,
           rawReward: rewardPayload,
@@ -12603,7 +12626,10 @@ const handleGetResgates = async (req: Request, res: Response) => {
         dataAtendimento: r.dataAtendimento || raw.dataAtendimento,
         status: r.status || raw.status || 'solicitado',
         observacoes: r.observacoes || raw.observacoes,
+        motivo: r.motivo || raw.motivo || '',
         atendidoPor: r.atendidoPor || raw.atendidoPor,
+        xpDebitado: r.xpDebitado !== null && r.xpDebitado !== undefined ? r.xpDebitado : (raw.xpDebitado || 0),
+        transacaoLedgerId: r.transacaoLedgerId !== null && r.transacaoLedgerId !== undefined ? r.transacaoLedgerId : raw.transacaoLedgerId,
         createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : raw.createdAt,
         updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : raw.updatedAt,
       };
@@ -12621,7 +12647,7 @@ const handleUpdateResgateStatus = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const id = req.params.id || req.body?.id;
-    const { status, observacoes, atendidoPor } = req.body || {};
+    const { status, observacoes, motivo, atendidoPor } = req.body || {};
     if (!id || !status) {
       return res.status(400).json({ success: false, error: 'ID e status são obrigatórios' });
     }
@@ -12630,7 +12656,7 @@ const handleUpdateResgateStatus = async (req: Request, res: Response) => {
     const result = await transitionRedemptionStatus({
       resgateId: String(id),
       novoStatus: status,
-      motivo: observacoes,
+      motivo: motivo || observacoes,
       autorNome: atendidoPor || operatorUser?.name,
       autorId: operatorUser?.uid,
     });
@@ -12674,30 +12700,46 @@ const handleEstornoResgate = async (req: Request, res: Response) => {
   }
 };
 
-// 6n. Obter Extrato do Ledger de XP do Aluno
+// 6n. Obter Extrato do Ledger de XP do Aluno ou Geral (Auditoria)
 const handleGetAlunoLedger = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    const { alunoId } = req.params;
-    if (!alunoId) {
-      return res.status(400).json({ success: false, error: 'alunoId é obrigatório' });
-    }
+    const alunoId = req.params?.alunoId || req.query?.alunoId;
+    const tipoEvento = req.query?.tipoEvento ? String(req.query.tipoEvento) : null;
+    const categoria = req.query?.categoria ? String(req.query.categoria) : null;
+    const limit = Math.min(500, Number(req.query?.limit) || 200);
 
     if (!isDatabaseUrlConfigured) {
-      return res.status(200).json({ success: true, alunoId, balances: null, entries: [] });
+      return res.status(200).json({ success: true, alunoId: alunoId || null, balances: null, entries: [] });
     }
 
-    const balances = await calculateAlunoBalances(String(alunoId));
-    const entries = await db.select()
-      .from(schema.xpLedger)
-      .where(eq(schema.xpLedger.alunoId, String(alunoId)))
-      .orderBy(desc(schema.xpLedger.createdAt))
-      .limit(200);
+    if (alunoId) {
+      const balances = await calculateAlunoBalances(String(alunoId));
+      let query = db.select()
+        .from(schema.xpLedger)
+        .where(eq(schema.xpLedger.alunoId, String(alunoId)))
+        .orderBy(desc(schema.xpLedger.createdAt))
+        .limit(limit);
 
+      const entries = await query;
+      return res.status(200).json({
+        success: true,
+        alunoId: String(alunoId),
+        balances,
+        entries,
+      });
+    }
+
+    // Listagem Geral para Auditoria Administrativa
+    let query = db.select()
+      .from(schema.xpLedger)
+      .orderBy(desc(schema.xpLedger.createdAt))
+      .limit(limit);
+
+    const entries = await query;
     return res.status(200).json({
       success: true,
-      alunoId: String(alunoId),
-      balances,
+      alunoId: null,
       entries,
     });
   } catch (err: any) {
@@ -12788,6 +12830,7 @@ router.post('/gamificacao/resgates/:id/estorno', requireAdmin, handleEstornoResg
 router.post('/gamificacao/resgates/estorno', requireAdmin, handleEstornoResgate);
 
 // Ledger & Reconciliação Endpoints
+router.get('/gamificacao/ledger', requireAdmin, handleGetAlunoLedger);
 router.get('/gamificacao/ledger/:alunoId', handleGetAlunoLedger);
 router.post('/gamificacao/ledger/ajuste', requireAdmin, handleManualLedgerAdjustment);
 router.get('/gamificacao/reconciliar/relatorio', requireAdmin, (req, res) => handleGamificationReconcile({ ...req, query: { ...req.query, dryRun: 'true' } } as any, res));

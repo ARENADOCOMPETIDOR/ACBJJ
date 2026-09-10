@@ -13,6 +13,7 @@ import {
   HistoricoMedalha,
   ClassUnit,
   JustificativaFalta,
+  LedgerAuditItem,
 } from '../types';
 import { DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import { getTotalTreinosAluno } from '../utils/attendanceUtils';
@@ -63,6 +64,8 @@ import {
   Sliders,
   RotateCcw,
   Lock,
+  HelpCircle,
+  CheckCheck,
 } from 'lucide-react';
 import {
   calculateGamificationProfile,
@@ -82,7 +85,8 @@ export type GamificacaoSubTab =
   | 'recompensas'
   | 'competicao'
   | 'ranking'
-  | 'frequencia';
+  | 'frequencia'
+  | 'auditoria';
 
 interface GamificacaoPaneProps {
   currentUser?: User;
@@ -432,7 +436,39 @@ export default function GamificacaoPane({
   const [formValorEstimado, setFormValorEstimado] = useState<string>('');
   const [formRegrasResgate, setFormRegrasResgate] = useState<string>('');
   const [formLimiteEstoque, setFormLimiteEstoque] = useState<string>('');
+  const [formRegraTipo, setFormRegraTipo] = useState<'AND' | 'OR'>('AND');
   const [formAtivo, setFormAtivo] = useState<boolean>(true);
+
+  // Rejection Modal State
+  const [showRejectModal, setShowRejectModal] = useState<boolean>(false);
+  const [rejectRedemptionId, setRejectRedemptionId] = useState<string | null>(null);
+  const [rejectMotivo, setRejectMotivo] = useState<string>('');
+  const [isRejecting, setIsRejecting] = useState<boolean>(false);
+
+  // Goals Cycle Filter State
+  const [goalsCycleTab, setGoalsCycleTab] = useState<'atual' | 'historico' | 'todas'>('atual');
+  const [timelineFilter, setTimelineFilter] = useState<string>('todas');
+
+  // Ledger State (Student & Admin)
+  const [alunoLedgerEntries, setAlunoLedgerEntries] = useState<LedgerAuditItem[]>([]);
+  const [adminLedgerEntries, setAdminLedgerEntries] = useState<LedgerAuditItem[]>([]);
+  const [isLoadingLedger, setIsLoadingLedger] = useState<boolean>(false);
+  const [adminLedgerFilterAluno, setAdminLedgerFilterAluno] = useState<string>('todos');
+  const [adminLedgerFilterEvento, setAdminLedgerFilterEvento] = useState<string>('todos');
+
+  // Manual XP Adjustment Modal State (Admin only)
+  const [showManualAdjustmentModal, setShowManualAdjustmentModal] = useState<boolean>(false);
+  const [adjAlunoId, setAdjAlunoId] = useState<string>('');
+  const [adjDeltaXp, setAdjDeltaXp] = useState<number>(50);
+  const [adjNatureza, setAdjNatureza] = useState<'CREDITO' | 'DEBITO'>('CREDITO');
+  const [adjCategoria, setAdjCategoria] = useState<string>('bonificacao');
+  const [adjMotivo, setAdjMotivo] = useState<string>('');
+  const [isApplyingAdjustment, setIsApplyingAdjustment] = useState<boolean>(false);
+
+  // Ledger Reconciliation State (Admin only)
+  const [showReconcileReportModal, setShowReconcileReportModal] = useState<boolean>(false);
+  const [reconcileReport, setReconcileReport] = useState<any>(null);
+  const [isRunningReconcile, setIsRunningReconcile] = useState<boolean>(false);
 
   // Fetch Rewards and Redemptions on Mount / Update
   const fetchRewardsAndRedemptions = async () => {
@@ -802,10 +838,14 @@ export default function GamificacaoPane({
     setFetchedCheckinsPendentesCount(0);
     setFetchedStudentData(null);
     setLedgerBalances(null);
+    setAlunoLedgerEntries([]);
     const loadStudentGamificationData = async () => {
       try {
-        const res = await fetch(`/api/cloudsql/gamificacao/aluno/${baseInspectedStudent.id}`);
-        const data = await res.json();
+        const [resAluno, resLedger] = await Promise.all([
+          fetch(`/api/cloudsql/gamificacao/aluno/${baseInspectedStudent.id}`),
+          fetch(`/api/cloudsql/gamificacao/ledger/${baseInspectedStudent.id}`),
+        ]);
+        const data = await resAluno.json();
         if (data?.success) {
           if (data.balances && typeof data.balances === 'object') {
             setLedgerBalances(data.balances);
@@ -826,6 +866,12 @@ export default function GamificacaoPane({
           }
           if (data.aluno && typeof data.aluno === 'object') {
             setFetchedStudentData(data.aluno);
+          }
+        }
+        if (resLedger.ok) {
+          const ledgerData = await resLedger.json();
+          if (ledgerData?.success && Array.isArray(ledgerData.entries)) {
+            setAlunoLedgerEntries(ledgerData.entries);
           }
         }
       } catch (err) {
@@ -936,6 +982,7 @@ export default function GamificacaoPane({
     setFormValorEstimado('');
     setFormRegrasResgate('');
     setFormLimiteEstoque('');
+    setFormRegraTipo('AND');
     setFormAtivo(true);
     setShowRewardModal(true);
   };
@@ -951,7 +998,14 @@ export default function GamificacaoPane({
     setFormBadge(rew.badge || '');
     setFormValorEstimado(rew.valorEstimado || '');
     setFormRegrasResgate(rew.regrasResgate || '');
-    setFormLimiteEstoque(rew.limiteEstoque !== null && rew.limiteEstoque !== undefined ? String(rew.limiteEstoque) : '');
+    setFormLimiteEstoque(
+      rew.estoqueTotal !== null && rew.estoqueTotal !== undefined
+        ? String(rew.estoqueTotal)
+        : rew.limiteEstoque !== null && rew.limiteEstoque !== undefined
+        ? String(rew.limiteEstoque)
+        : ''
+    );
+    setFormRegraTipo(rew.regraTipo || 'AND');
     setFormAtivo(rew.ativo !== false);
     setShowRewardModal(true);
   };
@@ -962,6 +1016,8 @@ export default function GamificacaoPane({
 
     setIsSavingReward(true);
     const newId = editingReward ? editingReward.id : `rew-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+    const parsedEstoque = formLimiteEstoque.trim() ? Math.max(0, Number(formLimiteEstoque)) : null;
+
     const rewardPayload: RewardItem = {
       id: newId,
       titulo: formTitulo.trim(),
@@ -973,7 +1029,9 @@ export default function GamificacaoPane({
       badge: formBadge.trim() || undefined,
       valorEstimado: formValorEstimado.trim() || undefined,
       regrasResgate: formRegrasResgate.trim() || undefined,
-      limiteEstoque: formLimiteEstoque.trim() ? Number(formLimiteEstoque) : null,
+      limiteEstoque: parsedEstoque,
+      estoqueTotal: parsedEstoque,
+      regraTipo: formRegraTipo,
       ativo: formAtivo,
       ordem: editingReward?.ordem !== undefined ? editingReward.ordem : rewardsList.length + 1,
     };
@@ -981,7 +1039,7 @@ export default function GamificacaoPane({
     // Optimistic UI Update
     setRewardsList((prev) => {
       if (editingReward) {
-        return prev.map((r) => (r.id === editingReward.id ? rewardPayload : r));
+        return prev.map((r) => (r.id === editingReward.id ? { ...r, ...rewardPayload } : r));
       }
       return [...prev, rewardPayload];
     });
@@ -992,6 +1050,7 @@ export default function GamificacaoPane({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(rewardPayload),
       });
+      fetchRewardsAndRedemptions();
     } catch (err) {
       console.warn('[Gamification] Save reward notice:', err);
     } finally {
@@ -1070,10 +1129,37 @@ export default function GamificacaoPane({
       return;
     }
 
-    if (profile && profile.nivel < targetReward.nivelRequerido && profile.xpTotal < targetReward.xpRequerido) {
-      alert(`Nível ou XP insuficiente! Esta gratificação requer Nível ${targetReward.nivelRequerido} ou ${targetReward.xpRequerido} XP. O atleta ${targetStudentObj.nome} está no Nível ${profile.nivel} (${profile.xpTotal} XP).`);
+    const currentNivel = profile?.nivel || 1;
+    const currentXpDisp = profile?.xpDisponivel !== undefined ? profile.xpDisponivel : (profile?.xpTotal || 0);
+
+    const meetsLevel = currentNivel >= targetReward.nivelRequerido;
+    const meetsXP = currentXpDisp >= targetReward.xpRequerido;
+    const isOr = targetReward.regraTipo === 'OR';
+    const isEligible = isOr ? (meetsLevel || meetsXP) : (meetsLevel && meetsXP);
+
+    if (!isEligible) {
+      if (isOr) {
+        alert(`Requisitos não atendidos! Esta recompensa requer Nível ${targetReward.nivelRequerido} OU ${targetReward.xpRequerido} XP Disponíveis. O atleta possui Nível ${currentNivel} e ${currentXpDisp} XP Disponíveis.`);
+      } else {
+        alert(`Requisitos não atendidos! Esta recompensa requer Nível ${targetReward.nivelRequerido} E ${targetReward.xpRequerido} XP Disponíveis. O atleta possui Nível ${currentNivel} e ${currentXpDisp} XP Disponíveis.`);
+      }
       return;
     }
+
+    if (targetReward.estoqueDisponivel !== undefined && targetReward.estoqueDisponivel !== null && targetReward.estoqueDisponivel <= 0) {
+      alert(`Esta recompensa está com estoque esgotado no momento.`);
+      return;
+    }
+
+    const confirmed = await showConfirmation({
+      title: 'Confirmar Solicitação de Resgate?',
+      message: `Deseja solicitar o resgate de "${targetReward.titulo}" por ${targetReward.xpRequerido} XP Disponíveis? O valor ficará reservado até a aprovação e entrega oficial.`,
+      confirmLabel: 'Confirmar Resgate',
+      cancelLabel: 'Cancelar',
+      destructive: false,
+      category: 'CONFIRMAÇÃO',
+    });
+    if (!confirmed) return;
 
     try {
       const res = await fetch('/api/cloudsql/gamificacao/recompensas/resgatar', {
@@ -1099,6 +1185,7 @@ export default function GamificacaoPane({
       if (data?.balances) {
         setLedgerBalances(data.balances);
       }
+      fetchRewardsAndRedemptions();
 
       alert(
         `Reconhecimento "${targetReward.titulo}" solicitado com sucesso para o atleta ${targetStudentObj.nome}! A coordenação técnica e a secretaria foram notificadas para preparação da entrega.`
@@ -1132,40 +1219,200 @@ export default function GamificacaoPane({
       if (data?.balances) {
         setLedgerBalances(data.balances);
       }
+      fetchRewardsAndRedemptions();
     } catch (err) {
       console.warn('[Gamification] Update redemption status notice:', err);
     }
   };
 
+  const handleOpenRejectModal = (redemptionId: string) => {
+    setRejectRedemptionId(redemptionId);
+    setRejectMotivo('');
+    setShowRejectModal(true);
+  };
+
+  const handleConfirmReject = async () => {
+    if (!rejectRedemptionId) return;
+    if (!rejectMotivo.trim() || rejectMotivo.trim().length < 3) {
+      alert('Por favor, informe o motivo detalhado da recusa (mínimo 3 caracteres).');
+      return;
+    }
+
+    setIsRejecting(true);
+    try {
+      await handleUpdateRedemptionStatus(rejectRedemptionId, 'recusado', rejectMotivo.trim());
+      setShowRejectModal(false);
+      setRejectRedemptionId(null);
+      setRejectMotivo('');
+    } finally {
+      setIsRejecting(false);
+    }
+  };
+
   const handleEstornoResgate = async (redemptionId: string) => {
+    const targetRedemption = redemptionsList.find((r) => r.id === redemptionId);
+    if (!targetRedemption) return;
+    if (targetRedemption.status === 'estornado' || targetRedemption.status === 'cancelado') {
+      alert('Esta solicitação já se encontra estornada ou cancelada.');
+      return;
+    }
+
     const confirmed = await showConfirmation({
       title: 'Estornar Solicitação de Resgate?',
-      message: 'Deseja estornar/cancelar esta solicitação de resgate? O benefício voltará a ficar disponível para o atleta no catálogo.',
+      message: `Deseja estornar esta solicitação de resgate de "${targetRedemption.recompensaTitulo || 'Recompensa'}"? O XP será estornado no Ledger contábil e o item retornará ao estoque.`,
       confirmLabel: 'Confirmar Estorno',
       cancelLabel: 'Voltar',
       destructive: false,
       category: 'CONFIRMAÇÃO',
     });
     if (!confirmed) return;
+
     setRedemptionsList((prev) =>
-      prev.map((rg) => (rg.id === redemptionId ? { ...rg, status: 'cancelado', observacoes: (rg.observacoes ? `${rg.observacoes} - ` : '') + 'Cancelado/Estornado pela Administração' } : rg))
+      prev.map((rg) => (rg.id === redemptionId ? { ...rg, status: 'estornado', observacoes: (rg.observacoes ? `${rg.observacoes} - ` : '') + 'Estornado pela Administração' } : rg))
     );
 
     try {
       const res = await fetch('/api/cloudsql/gamificacao/resgates/estorno', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: redemptionId }),
+        body: JSON.stringify({ id: redemptionId, motivo: 'Estorno administrativo solicitado via painel' }),
       });
       const data = await res.json();
       if (data?.balances) {
         setLedgerBalances(data.balances);
       }
+      fetchRewardsAndRedemptions();
     } catch (err) {
       console.warn('[Gamification] Estorno redemption notice:', err);
     }
   };
 
+  // Load Admin Ledger Audit Entries
+  const loadAdminLedger = async () => {
+    if (currentUser?.tipo !== 'admin') return;
+    setIsLoadingLedger(true);
+    try {
+      const url = adminLedgerFilterAluno && adminLedgerFilterAluno !== 'todos'
+        ? `/api/cloudsql/gamificacao/ledger/${adminLedgerFilterAluno}`
+        : '/api/cloudsql/gamificacao/ledger';
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.entries)) {
+        setAdminLedgerEntries(data.entries);
+      }
+    } catch (err) {
+      console.warn('[Gamification] Admin ledger load error:', err);
+    } finally {
+      setIsLoadingLedger(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'auditoria' && currentUser?.tipo === 'admin') {
+      loadAdminLedger();
+    }
+  }, [activeTab, adminLedgerFilterAluno, currentUser?.tipo]);
+
+  // Open Manual XP Adjustment Modal (Admin only)
+  const handleOpenManualAdjustmentModal = () => {
+    setAdjAlunoId(inspectedStudent ? String(inspectedStudent.id) : (alunos[0] ? String(alunos[0].id) : ''));
+    setAdjDeltaXp(50);
+    setAdjNatureza('CREDITO');
+    setAdjCategoria('bonificacao');
+    setAdjMotivo('');
+    setShowManualAdjustmentModal(true);
+  };
+
+  // Submit Manual XP Adjustment (Admin only)
+  const handleSubmitManualAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adjAlunoId) {
+      alert('Selecione o atleta que receberá o ajuste.');
+      return;
+    }
+    if (!adjMotivo.trim() || adjMotivo.trim().length < 5) {
+      alert('O motivo é obrigatório e deve ter pelo menos 5 caracteres.');
+      return;
+    }
+    const val = Number(adjDeltaXp);
+    if (isNaN(val) || val <= 0) {
+      alert('O valor de XP deve ser um número positivo.');
+      return;
+    }
+
+    const finalDelta = adjNatureza === 'CREDITO' ? val : -val;
+    const targetStudentObj = alunos.find((a) => String(a.id) === String(adjAlunoId));
+
+    const confirmed = await showConfirmation({
+      title: 'Confirmar Ajuste Manual no Ledger?',
+      message: `Deseja registrar ${finalDelta > 0 ? '+' : ''}${finalDelta} XP para o atleta ${targetStudentObj?.nome || adjAlunoId}? Esta operação tem impacto contábil imediato no XP Ledger.`,
+      confirmLabel: 'Aplicar Ajuste Contábil',
+      cancelLabel: 'Cancelar',
+      destructive: finalDelta < 0,
+      category: 'CONFIRMAÇÃO',
+    });
+    if (!confirmed) return;
+
+    setIsApplyingAdjustment(true);
+    try {
+      const res = await fetch('/api/cloudsql/gamificacao/ledger/ajuste', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          alunoId: adjAlunoId,
+          deltaXp: finalDelta,
+          natureza: adjNatureza === 'CREDITO' ? 'CREDITO_PROGRESSAO' : 'ESTORNO_ADMINISTRATIVO',
+          motivo: adjMotivo.trim(),
+          categoria: adjCategoria,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        alert(data?.error || 'Erro ao registrar ajuste manual no Ledger.');
+        return;
+      }
+
+      if (inspectedStudent && String(inspectedStudent.id) === String(adjAlunoId) && data.balances) {
+        setLedgerBalances(data.balances);
+      }
+
+      alert(`Ajuste de ${finalDelta > 0 ? '+' : ''}${finalDelta} XP registrado com sucesso no Ledger!`);
+      setShowManualAdjustmentModal(false);
+      loadAdminLedger();
+    } catch (err) {
+      console.warn('[Gamification] Manual adjustment error:', err);
+      alert('Erro de conexão ao registrar ajuste manual.');
+    } finally {
+      setIsApplyingAdjustment(false);
+    }
+  };
+
+  // Run Ledger Reconciliation (Audit / Consistency check)
+  const handleRunReconcile = async (dryRun: boolean = true) => {
+    setIsRunningReconcile(true);
+    try {
+      const res = await fetch('/api/cloudsql/gamificacao/reconciliar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dryRun }),
+      });
+      const data = await res.json();
+      if (data?.success) {
+        setReconcileReport(data.report);
+        setShowReconcileReportModal(true);
+        if (!dryRun) {
+          loadAdminLedger();
+        }
+      } else {
+        alert(data?.error || 'Erro ao reconciliar ledger.');
+      }
+    } catch (err) {
+      console.warn('[Gamification] Reconcile error:', err);
+      alert('Erro de conexão ao reconciliar ledger.');
+    } finally {
+      setIsRunningReconcile(false);
+    }
+  };
 
   const navTabs: Array<{ id: GamificacaoSubTab; label: string; icon: any }> = [
     { id: 'visao_geral', label: 'Visão Geral', icon: TrendingUp },
@@ -1173,6 +1420,9 @@ export default function GamificacaoPane({
     { id: 'conquistas', label: 'Conquistas', icon: Award },
     { id: 'metas', label: 'Metas', icon: Target },
     { id: 'recompensas', label: 'Gratificações & Recompensas', icon: Gift },
+    ...(currentUser?.tipo === 'admin'
+      ? [{ id: 'auditoria' as GamificacaoSubTab, label: 'Auditoria & Ledger', icon: Shield }]
+      : []),
   ];
 
   return (
@@ -1395,13 +1645,13 @@ export default function GamificacaoPane({
                 </div>
               </div>
 
-              {/* Total XP Score Pill */}
-              <div className="bg-neutral-950/80 border border-neutral-800 p-4 rounded-2xl flex items-center gap-4 shrink-0 shadow-lg">
-                <div className="p-3 bg-orange-500/10 text-orange-400 rounded-xl border border-orange-500/30">
+              {/* Total Progression XP Card */}
+              <div className="bg-neutral-950/90 border border-orange-500/30 p-4 rounded-2xl flex items-center gap-4 shrink-0 shadow-lg">
+                <div className="p-3 bg-orange-500/15 text-orange-400 rounded-xl border border-orange-500/30">
                   <Zap className="w-6 h-6" />
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Pontuação Total de XP</span>
+                  <span className="text-[10px] uppercase font-black text-neutral-400 block tracking-wider">XP de Progressão</span>
                   <div className="flex items-baseline gap-1">
                     <span className="text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-yellow-400">
                       {profile.xpTotal.toLocaleString('pt-BR')}
@@ -1412,8 +1662,67 @@ export default function GamificacaoPane({
               </div>
             </div>
 
+            {/* Official 4-Pillar Ledger Balance Grid */}
+            <div className="relative z-10 grid grid-cols-2 md:grid-cols-4 gap-3 mt-6 pt-5 border-t border-neutral-800/80">
+              <div className="p-3.5 bg-[#121212] rounded-2xl border border-neutral-800/90">
+                <div className="flex items-center gap-2 mb-1">
+                  <Zap className="w-3.5 h-3.5 text-orange-400" />
+                  <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">XP Progressão</span>
+                </div>
+                <div className="text-lg sm:text-xl font-black text-white">
+                  {profile.xpTotal.toLocaleString('pt-BR')}
+                  <span className="text-[10px] text-orange-400 ml-1">XP</span>
+                </div>
+                <p className="text-[9px] text-neutral-500 mt-0.5">Determina nível e graduação</p>
+              </div>
+
+              <div className="p-3.5 bg-[#121212] rounded-2xl border border-emerald-500/30">
+                <div className="flex items-center gap-2 mb-1">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">XP Disponível</span>
+                </div>
+                <div className="text-lg sm:text-xl font-black text-emerald-300">
+                  {(profile.xpDisponivel ?? profile.xpTotal).toLocaleString('pt-BR')}
+                  <span className="text-[10px] text-emerald-400 ml-1">XP</span>
+                </div>
+                <p className="text-[9px] text-neutral-500 mt-0.5">Saldo livre para resgatar prêmios</p>
+              </div>
+
+              <div className="p-3.5 bg-[#121212] rounded-2xl border border-amber-500/30">
+                <div className="flex items-center gap-2 mb-1">
+                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-400">XP Reservado</span>
+                </div>
+                <div className="text-lg sm:text-xl font-black text-amber-300">
+                  {(profile.xpReservado ?? 0).toLocaleString('pt-BR')}
+                  <span className="text-[10px] text-amber-400 ml-1">XP</span>
+                </div>
+                <p className="text-[9px] text-neutral-500 mt-0.5">Em resgates pendentes de análise</p>
+              </div>
+
+              <div className="p-3.5 bg-[#121212] rounded-2xl border border-neutral-800/90">
+                <div className="flex items-center gap-2 mb-1">
+                  <Gift className="w-3.5 h-3.5 text-neutral-400" />
+                  <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">XP Gasto</span>
+                </div>
+                <div className="text-lg sm:text-xl font-black text-neutral-300">
+                  {(profile.xpGasto ?? 0).toLocaleString('pt-BR')}
+                  <span className="text-[10px] text-neutral-400 ml-1">XP</span>
+                </div>
+                <p className="text-[9px] text-neutral-500 mt-0.5">Histórico de resgates concluídos</p>
+              </div>
+            </div>
+
+            {/* Rule Explanatory Banner */}
+            <div className="relative z-10 mt-3 p-3 bg-neutral-900/60 rounded-xl border border-neutral-800 flex items-center gap-2.5 text-[11px] text-neutral-400">
+              <Info className="w-4 h-4 text-orange-400 shrink-0" />
+              <span>
+                <strong className="text-neutral-200">Regra Contábil Oficial:</strong> O XP de Progressão reflete toda a sua dedicação no tatame e <strong>nunca diminui com resgates</strong>. O nível esportivo do atleta é 100% preservado.
+              </span>
+            </div>
+
             {/* Level Progress Bar */}
-            <div className="mt-6 pt-5 border-t border-neutral-800/80 space-y-2">
+            <div className="mt-5 pt-4 border-t border-neutral-800/80 space-y-2">
               <div className="flex justify-between items-center text-xs font-bold">
                 <span className="text-neutral-300 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
@@ -1435,31 +1744,51 @@ export default function GamificacaoPane({
           {/* Quick Metrics Bento Grid */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {/* Streak / Chama */}
-            <div className="bg-[#161616] p-4 rounded-2xl border border-orange-500/30 bg-gradient-to-br from-orange-500/5 to-transparent relative overflow-hidden">
-              <div className="flex justify-between items-start mb-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-orange-400">Chama do Tatame</span>
-                <Flame className="w-5 h-5 text-orange-500 animate-bounce" />
+            <div className="bg-[#161616] p-4 rounded-2xl border border-orange-500/30 bg-gradient-to-br from-orange-500/5 to-transparent relative overflow-hidden flex flex-col justify-between">
+              <div>
+                <div className="flex justify-between items-start mb-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-orange-400">Chama do Tatame</span>
+                  <Flame className="w-5 h-5 text-orange-500 animate-bounce" />
+                </div>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-2xl sm:text-3xl font-black text-white">{profile.streakSemanas}</span>
+                  <span className="text-xs font-bold text-neutral-400">sem. ativas</span>
+                </div>
+                <div className="flex items-center gap-2 mt-1 text-[10px] text-neutral-400 font-medium">
+                  <span>Recorde: <strong>{profile.streakRecorde} sem.</strong></span>
+                  <span>•</span>
+                  <span>Dias: <strong>{profile.streakDias || 0}d</strong></span>
+                </div>
               </div>
-              <div className="flex items-baseline gap-1">
-                <span className="text-2xl sm:text-3xl font-black text-white">{profile.streakSemanas}</span>
-                <span className="text-xs font-bold text-neutral-400">sem. ativas</span>
+
+              <div className="mt-3 pt-2 border-t border-orange-500/20">
+                {profile.treinosMesAtual >= 2 ? (
+                  <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    <CheckCircle className="w-3 h-3" /> Semana Atual: Ativa ✓
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                    <Clock className="w-3 h-3" /> Semana Atual: {profile.treinosMesAtual}/2 treinos
+                  </span>
+                )}
               </div>
-              <p className="text-[10px] text-neutral-400 mt-1">Recorde: {profile.streakRecorde} semanas</p>
             </div>
 
             {/* Treinos / Presenças */}
-            <div className="bg-[#161616] p-4 rounded-2xl border border-neutral-800">
-              <div className="flex justify-between items-start mb-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">Presenças Totais</span>
-                <CheckCircle className="w-5 h-5 text-emerald-500" />
+            <div className="bg-[#161616] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+              <div>
+                <div className="flex justify-between items-start mb-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">Presenças Totais</span>
+                  <CheckCircle className="w-5 h-5 text-emerald-500" />
+                </div>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-2xl sm:text-3xl font-black text-white">{profile.totalTreinos}</span>
+                  <span className="text-xs font-bold text-neutral-400">confirmados</span>
+                </div>
+                <p className="text-[10px] text-neutral-400 mt-1">{profile.treinosMesAtual} no mês atual</p>
               </div>
-              <div className="flex items-baseline gap-1">
-                <span className="text-2xl sm:text-3xl font-black text-white">{profile.totalTreinos}</span>
-                <span className="text-xs font-bold text-neutral-400">confirmados</span>
-              </div>
-              <p className="text-[10px] text-neutral-400 mt-1">{profile.treinosMesAtual} no mês atual</p>
               {fetchedCheckinsPendentesCount > 0 && (
-                <div className="mt-2.5 pt-2 border-t border-amber-500/20 flex items-center justify-between text-[10px]">
+                <div className="mt-3 pt-2 border-t border-amber-500/20 flex items-center justify-between text-[10px]">
                   <span className="text-amber-400 font-bold flex items-center gap-1">
                     <Clock className="w-3 h-3 text-amber-400 animate-pulse" />
                     Pendente:
@@ -1472,22 +1801,24 @@ export default function GamificacaoPane({
             </div>
 
             {/* Medalhas & Pontos de Competição */}
-            <div className="bg-[#161616] p-4 rounded-2xl border border-neutral-800">
-              <div className="flex justify-between items-start mb-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-amber-400">Pódios & Competição</span>
-                <Trophy className="w-5 h-5 text-yellow-500" />
-              </div>
-              <div className="flex items-baseline gap-1">
-                <span className="text-2xl sm:text-3xl font-black text-white">{profile.totalMedalhas}</span>
-                <span className="text-xs font-bold text-neutral-400">pódios ({inspectedStudent?.pontosCompeticao || 0} pts)</span>
-              </div>
-              <div className="flex items-center gap-2 text-[10px] font-bold mt-1 text-neutral-400">
-                <span className="text-yellow-400">🥇 {profile.medalhasOuro}</span>
-                <span className="text-neutral-300">🥈 {profile.medalhasPrata}</span>
-                <span className="text-amber-600">🥉 {profile.medalhasBronze}</span>
+            <div className="bg-[#161616] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+              <div>
+                <div className="flex justify-between items-start mb-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-400">Pódios & Competição</span>
+                  <Trophy className="w-5 h-5 text-yellow-500" />
+                </div>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-2xl sm:text-3xl font-black text-white">{profile.totalMedalhas}</span>
+                  <span className="text-xs font-bold text-neutral-400">pódios ({inspectedStudent?.pontosCompeticao || 0} pts)</span>
+                </div>
+                <div className="flex items-center gap-2 text-[10px] font-bold mt-1 text-neutral-400">
+                  <span className="text-yellow-400">🥇 {profile.medalhasOuro}</span>
+                  <span className="text-neutral-300">🥈 {profile.medalhasPrata}</span>
+                  <span className="text-amber-600">🥉 {profile.medalhasBronze}</span>
+                </div>
               </div>
               {isTeacherOrAdmin && (
-                <div className="mt-2.5 pt-2 border-t border-neutral-800 flex items-center gap-2">
+                <div className="mt-3 pt-2 border-t border-neutral-800 flex items-center gap-2">
                   {onAdicionarMedalha && (
                     <button
                       type="button"
@@ -1511,60 +1842,192 @@ export default function GamificacaoPane({
             </div>
 
             {/* Conquistas & Metas */}
-            <div className="bg-[#161616] p-4 rounded-2xl border border-neutral-800">
-              <div className="flex justify-between items-start mb-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-purple-400">Conquistas</span>
-                <Award className="w-5 h-5 text-purple-400" />
+            <div className="bg-[#161616] p-4 rounded-2xl border border-neutral-800 flex flex-col justify-between">
+              <div>
+                <div className="flex justify-between items-start mb-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-purple-400">Conquistas & Metas</span>
+                  <Award className="w-5 h-5 text-purple-400" />
+                </div>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-2xl sm:text-3xl font-black text-white">
+                    {profile.totalConquistasDesbloqueadas}
+                  </span>
+                  <span className="text-xs font-bold text-neutral-400">/ {profile.totalConquistasDisponiveis}</span>
+                </div>
+                <p className="text-[10px] text-neutral-400 mt-1">{profile.metasConcluidas} metas concluídas</p>
               </div>
-              <div className="flex items-baseline gap-1">
-                <span className="text-2xl sm:text-3xl font-black text-white">
-                  {profile.totalConquistasDesbloqueadas}
-                </span>
-                <span className="text-xs font-bold text-neutral-400">/ {profile.totalConquistasDisponiveis}</span>
+              <div className="mt-3 pt-2 border-t border-neutral-800 text-[10px] text-neutral-500 font-medium">
+                Desbloqueie conquistas para bônus de XP
               </div>
-              <p className="text-[10px] text-neutral-400 mt-1">{profile.metasConcluidas} metas concluídas</p>
             </div>
           </div>
 
-          {/* XP Breakdown & History Section */}
+          {/* Official Ledger Extrato / History Timeline */}
           <div className="bg-[#141414] p-5 sm:p-6 rounded-3xl border border-neutral-800 space-y-4">
-            <div className="flex justify-between items-center pb-3 border-b border-neutral-850">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3 border-b border-neutral-850">
               <div className="flex items-center gap-2 text-orange-500">
                 <History className="w-5 h-5" />
-                <h4 className="text-sm font-black text-white uppercase tracking-wider">Histórico de Atividades & XP</h4>
+                <h4 className="text-sm font-black text-white uppercase tracking-wider">
+                  Extrato Contábil & Linha do Tempo de XP
+                </h4>
               </div>
-              <span className="text-xs font-semibold text-neutral-400">
-                {profile.historicoXP.length} registros computados
-              </span>
+
+              {/* Event Type Filter Chips */}
+              <div className="flex flex-wrap items-center gap-1">
+                {[
+                  { id: 'todas', label: 'Todas' },
+                  { id: 'checkin', label: 'Treinos' },
+                  { id: 'streak', label: 'Streaks' },
+                  { id: 'medalha', label: 'Medalhas' },
+                  { id: 'conquista', label: 'Conquistas' },
+                  { id: 'meta', label: 'Metas' },
+                  { id: 'resgate', label: 'Resgates' },
+                  { id: 'estorno', label: 'Estornos' },
+                  { id: 'ajuste', label: 'Ajustes' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setTimelineFilter(f.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                      timelineFilter === f.id
+                        ? 'bg-orange-500 text-black font-black shadow-sm'
+                        : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="space-y-2.5">
-              {profile.historicoXP.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between p-3 bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-850 rounded-xl transition"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-400 shrink-0">
-                      {item.tipo === 'checkin' && <CheckCircle className="w-4 h-4 text-emerald-400" />}
-                      {item.tipo === 'medalha' && <Trophy className="w-4 h-4 text-yellow-400" />}
-                      {item.tipo === 'streak' && <Flame className="w-4 h-4 text-orange-400" />}
-                      {item.tipo === 'avaliacao' && <Star className="w-4 h-4 text-blue-400" />}
-                      {item.tipo === 'meta' && <Target className="w-4 h-4 text-purple-400" />}
-                      {item.tipo === 'conquista' && <Award className="w-4 h-4 text-amber-400" />}
+            {/* Entries Display: Prioritize official Ledger Entries, fallback to profile.historicoXP */}
+            {alunoLedgerEntries && alunoLedgerEntries.length > 0 ? (
+              <div className="space-y-2.5">
+                {alunoLedgerEntries
+                  .filter((entry) => {
+                    if (timelineFilter === 'todas') return true;
+                    const ev = (entry.evento || '').toLowerCase();
+                    const cat = (entry.categoria || '').toLowerCase();
+                    if (timelineFilter === 'checkin') return ev.includes('checkin') || cat.includes('frequencia') || cat.includes('presenca');
+                    if (timelineFilter === 'streak') return ev.includes('streak') || cat.includes('streak');
+                    if (timelineFilter === 'medalha') return ev.includes('medalha') || cat.includes('competicao');
+                    if (timelineFilter === 'conquista') return ev.includes('conquista');
+                    if (timelineFilter === 'meta') return ev.includes('meta');
+                    if (timelineFilter === 'resgate') return ev.includes('resgate');
+                    if (timelineFilter === 'estorno') return ev.includes('estorno') || ev.includes('reversao');
+                    if (timelineFilter === 'ajuste') return ev.includes('ajuste') || cat.includes('ajuste');
+                    return true;
+                  })
+                  .map((entry) => {
+                    const isCredit = entry.natureza === 'CREDITO' || entry.deltaXp > 0;
+                    return (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between p-3 bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-850 rounded-xl transition"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                              isCredit
+                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                                : 'bg-red-500/10 border-red-500/30 text-red-400'
+                            }`}
+                          >
+                            {entry.evento.includes('checkin') ? (
+                              <CheckCircle className="w-4 h-4 text-emerald-400" />
+                            ) : entry.evento.includes('medalha') ? (
+                              <Trophy className="w-4 h-4 text-yellow-400" />
+                            ) : entry.evento.includes('streak') ? (
+                              <Flame className="w-4 h-4 text-orange-400" />
+                            ) : entry.evento.includes('conquista') ? (
+                              <Award className="w-4 h-4 text-purple-400" />
+                            ) : entry.evento.includes('meta') ? (
+                              <Target className="w-4 h-4 text-teal-400" />
+                            ) : entry.evento.includes('resgate') ? (
+                              <Gift className="w-4 h-4 text-amber-400" />
+                            ) : entry.evento.includes('estorno') ? (
+                              <RotateCcw className="w-4 h-4 text-red-400" />
+                            ) : (
+                              <Zap className="w-4 h-4 text-orange-400" />
+                            )}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <p className="text-xs font-bold text-white">{entry.evento}</p>
+                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-400 uppercase font-mono">
+                                {entry.categoria}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-neutral-400 mt-0.5">{entry.motivo || 'Lançamento oficial auditado no Ledger'}</p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <span
+                            className={`text-xs font-black block font-mono ${
+                              isCredit ? 'text-emerald-400' : 'text-red-400'
+                            }`}
+                          >
+                            {isCredit ? `+${Math.abs(entry.deltaXp)}` : `-${Math.abs(entry.deltaXp)}`} XP
+                          </span>
+                          <span className="text-[9px] text-neutral-500 block">
+                            {new Date(entry.createdAt).toLocaleDateString('pt-BR', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                          {entry.saldoPosterior != null && (
+                            <span className="text-[9px] text-neutral-400 font-mono block">
+                              Saldo: {entry.saldoPosterior} XP
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {profile.historicoXP
+                  .filter((item) => {
+                    if (timelineFilter === 'todas') return true;
+                    if (timelineFilter === 'checkin') return item.tipo === 'checkin';
+                    if (timelineFilter === 'streak') return item.tipo === 'streak';
+                    if (timelineFilter === 'medalha') return item.tipo === 'medalha';
+                    if (timelineFilter === 'conquista') return item.tipo === 'conquista';
+                    if (timelineFilter === 'meta') return item.tipo === 'meta';
+                    return item.tipo === timelineFilter;
+                  })
+                  .map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between p-3 bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-850 rounded-xl transition"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-400 shrink-0">
+                          {item.tipo === 'checkin' && <CheckCircle className="w-4 h-4 text-emerald-400" />}
+                          {item.tipo === 'medalha' && <Trophy className="w-4 h-4 text-yellow-400" />}
+                          {item.tipo === 'streak' && <Flame className="w-4 h-4 text-orange-400" />}
+                          {item.tipo === 'avaliacao' && <Star className="w-4 h-4 text-blue-400" />}
+                          {item.tipo === 'meta' && <Target className="w-4 h-4 text-purple-400" />}
+                          {item.tipo === 'conquista' && <Award className="w-4 h-4 text-amber-400" />}
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold text-white">{item.acao}</p>
+                          <p className="text-[11px] text-neutral-400">{item.descricao}</p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-xs font-black text-orange-400 font-mono">+{item.xp} XP</span>
+                        <span className="text-[9px] text-neutral-500 block">{item.data}</span>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-xs font-bold text-white">{item.acao}</p>
-                      <p className="text-[11px] text-neutral-400">{item.descricao}</p>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="text-xs font-black text-orange-400">+{item.xp} XP</span>
-                    <span className="text-[9px] text-neutral-500 block">{item.data}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1737,18 +2200,47 @@ export default function GamificacaoPane({
               </p>
             </div>
 
-            <button
-              onClick={() => setShowNewGoalModal(true)}
-              className="py-2.5 px-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:brightness-110 text-black font-extrabold text-xs rounded-xl transition flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Nova Meta</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              {/* Cycle Filter: Atual vs Histórico */}
+              <div className="flex items-center gap-1 bg-neutral-900 p-1 rounded-xl border border-neutral-800">
+                {[
+                  { id: 'atual', label: 'Ciclo Atual (Em Andamento)' },
+                  { id: 'historico', label: 'Histórico (Concluídas)' },
+                  { id: 'todas', label: 'Todas' },
+                ].map((c) => (
+                  <button
+                    key={c.id}
+                    onClick={() => setGoalsCycleTab(c.id as any)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      goalsCycleTab === c.id
+                        ? 'bg-emerald-500 text-black font-black shadow-sm'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                onClick={() => setShowNewGoalModal(true)}
+                className="py-2 px-3.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:brightness-110 text-black font-extrabold text-xs rounded-xl transition flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 cursor-pointer ml-auto"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nova Meta</span>
+              </button>
+            </div>
           </div>
 
           {/* Goals List Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {profile.metas.map((goal) => {
+            {profile.metas
+              .filter((goal) => {
+                if (goalsCycleTab === 'atual') return goal.status !== 'concluida';
+                if (goalsCycleTab === 'historico') return goal.status === 'concluida';
+                return true;
+              })
+              .map((goal) => {
               const isDone = goal.status === 'concluida';
               const percent = Math.min(100, Math.round((goal.progressoAtual / goal.metaAlvo) * 100));
 
@@ -2021,7 +2513,13 @@ export default function GamificacaoPane({
             return (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredRewards.map((rew, index) => {
-                  const isUnlocked = profile.nivel >= rew.nivelRequerido || profile.xpTotal >= rew.xpRequerido;
+                  const isOr = rew.regraTipo === 'OR';
+                  const meetsNivel = profile.nivel >= rew.nivelRequerido;
+                  const meetsXpTotal = profile.xpTotal >= rew.xpRequerido;
+                  const isUnlocked = isOr ? (meetsNivel || meetsXpTotal) : (meetsNivel && meetsXpTotal);
+                  const xpDisponivelAtual = profile.xpDisponivel !== undefined ? profile.xpDisponivel : profile.xpTotal;
+                  const hasSufficientAvailableXp = xpDisponivelAtual >= rew.xpRequerido;
+                  const isOutOfStock = rew.estoqueDisponivel !== undefined && rew.estoqueDisponivel !== null && rew.estoqueDisponivel <= 0;
                   const isResgatado = resgatesRealizados[rew.id];
                   const isInactive = rew.ativo === false;
 
@@ -2121,8 +2619,20 @@ export default function GamificacaoPane({
                                   : 'bg-neutral-800 text-neutral-400 border-neutral-700'
                               }`}
                             >
-                              {isUnlocked ? 'Desbloqueado' : `Requer LVL ${rew.nivelRequerido}`}
+                              {isUnlocked ? 'Desbloqueado' : `Requer LVL ${rew.nivelRequerido} ${isOr ? 'OU' : 'E'} ${rew.xpRequerido} XP`}
                             </span>
+
+                            {rew.estoqueTotal !== null && rew.estoqueTotal !== undefined && (
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wider border ${
+                                  isOutOfStock
+                                    ? 'bg-red-500/20 text-red-400 border-red-500/30'
+                                    : 'bg-neutral-900 text-neutral-300 border-neutral-750'
+                                }`}
+                              >
+                                {isOutOfStock ? 'Esgotado' : `Estoque: ${rew.estoqueDisponivel ?? rew.estoqueTotal}/${rew.estoqueTotal}`}
+                              </span>
+                            )}
 
                             {rew.badge && (
                               <span className="px-2 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/20">
@@ -2145,35 +2655,46 @@ export default function GamificacaoPane({
 
                       <div className="mt-4 pt-3 border-t border-neutral-850 space-y-3">
                         <div className="flex justify-between items-center text-xs">
-                          <span className="text-neutral-400">Meta necessária:</span>
+                          <span className="text-neutral-400">XP de Resgate:</span>
                           <span className="font-mono text-amber-400 font-bold">{rew.xpRequerido} XP</span>
                         </div>
 
                         {isUnlocked ? (
-                          <button
-                            onClick={() => handleResgatarRecompensa(rew.id)}
-                            disabled={isResgatado}
-                            className={`w-full py-2.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-md ${
-                              isResgatado
-                                ? 'bg-emerald-600/30 text-emerald-400 border border-emerald-500/40 cursor-default'
-                                : 'bg-gradient-to-r from-amber-500 to-yellow-600 hover:brightness-110 text-black'
-                            }`}
-                          >
-                            {isResgatado ? (
-                              <>
-                                <Check className="w-4 h-4" />
-                                <span>Solicitado / Resgatado</span>
-                              </>
-                            ) : (
-                              <>
-                                <Gift className="w-4 h-4" />
-                                <span>Solicitar Reconhecimento</span>
-                              </>
-                            )}
-                          </button>
+                          isResgatado ? (
+                            <button
+                              disabled
+                              className="w-full py-2.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 bg-emerald-600/30 text-emerald-400 border border-emerald-500/40 cursor-default shadow-md"
+                            >
+                              <Check className="w-4 h-4" />
+                              <span>Solicitado / Resgatado</span>
+                            </button>
+                          ) : isOutOfStock ? (
+                            <button
+                              disabled
+                              className="w-full py-2.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 bg-neutral-900 text-neutral-500 border border-neutral-800 cursor-not-allowed"
+                            >
+                              <span>Estoque Esgotado</span>
+                            </button>
+                          ) : !hasSufficientAvailableXp ? (
+                            <button
+                              disabled
+                              className="w-full py-2 px-3 rounded-xl font-bold text-[11px] flex items-center justify-center gap-1.5 bg-neutral-900 text-amber-500/80 border border-amber-500/30 cursor-not-allowed text-center"
+                              title={`Necessário ${rew.xpRequerido} XP Disponíveis. Você possui ${xpDisponivelAtual} XP Disponíveis.`}
+                            >
+                              <span>XP Disp. Insuficiente ({xpDisponivelAtual}/{rew.xpRequerido})</span>
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => handleResgatarRecompensa(rew.id)}
+                              className="w-full py-2.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-md bg-gradient-to-r from-amber-500 to-yellow-600 hover:brightness-110 text-black"
+                            >
+                              <Gift className="w-4 h-4" />
+                              <span>Solicitar Reconhecimento</span>
+                            </button>
+                          )
                         ) : (
                           <div className="w-full py-2 px-3 bg-neutral-900 text-neutral-500 text-[11px] font-bold rounded-xl text-center border border-neutral-800">
-                            Faltam {Math.max(0, rew.xpRequerido - profile.xpTotal)} XP
+                            Requer LVL {rew.nivelRequerido} {isOr ? 'OU' : 'E'} {rew.xpRequerido} XP (Faltam {Math.max(0, rew.xpRequerido - profile.xpTotal)} XP)
                           </div>
                         )}
                       </div>
@@ -2728,6 +3249,236 @@ export default function GamificacaoPane({
                       )}
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* ABA 6: AUDITORIA & LIVRO RAZÃO DE XP (XP LEDGER) - ADMIN ONLY             */}
+      {/* ========================================================================= */}
+      {activeTab === 'auditoria' && currentUser?.tipo === 'admin' && (
+        <div className="space-y-6">
+          {/* Header e Ações Administrativas */}
+          <div className="bg-[#141414] p-5 rounded-3xl border border-neutral-800 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+            <div className="flex items-center gap-3">
+              <div className="p-3 bg-gradient-to-br from-purple-600 to-indigo-700 rounded-2xl text-white font-black shadow-lg shadow-purple-600/20">
+                <Shield className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-black text-white uppercase tracking-wider">
+                    Livro Razão de XP (XP Ledger) & Auditoria
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                    Autoridade Contábil Oficial
+                  </span>
+                </div>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Extrato imutável de transações contábeis, créditos, débitos, reservas, estornos e idempotência
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto">
+              <button
+                type="button"
+                onClick={handleOpenManualAdjustmentModal}
+                className="py-2.5 px-3.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:brightness-110 text-white font-black text-xs uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 shadow-lg shadow-purple-600/20 cursor-pointer"
+              >
+                <Sliders className="w-4 h-4" />
+                <span>Ajuste Manual de XP</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isRunningReconcile}
+                onClick={() => handleRunReconcile(true)}
+                className="py-2.5 px-3.5 bg-neutral-850 hover:bg-neutral-800 text-purple-300 border border-purple-500/30 rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-md disabled:opacity-50"
+                title="Executar verificação de consistência e integridade do Ledger (Dry Run)"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRunningReconcile ? 'animate-spin' : ''}`} />
+                <span>Auditar Consistência</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isLoadingLedger}
+                onClick={loadAdminLedger}
+                className="p-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 rounded-xl border border-neutral-800 transition cursor-pointer"
+                title="Atualizar dados do Ledger"
+              >
+                <RefreshCw className={`w-4 h-4 ${isLoadingLedger ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {/* Filtros da Auditoria */}
+          <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1">
+              {/* Filtro por Aluno */}
+              <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+                <span className="text-[10px] font-bold text-neutral-400 uppercase">Atleta:</span>
+                <select
+                  value={adminLedgerFilterAluno}
+                  onChange={(e) => setAdminLedgerFilterAluno(e.target.value)}
+                  className="bg-neutral-900 text-white text-xs rounded-xl px-3 py-2 border border-neutral-800 outline-none focus:border-purple-500 w-full"
+                >
+                  <option value="todos">Todos os Atletas</option>
+                  {alunos.map((a) => (
+                    <option key={a.id} value={String(a.id)}>
+                      {a.nome} ({a.faixa})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Filtro por Evento */}
+              <div className="flex items-center gap-1.5 min-w-[160px]">
+                <span className="text-[10px] font-bold text-neutral-400 uppercase">Evento:</span>
+                <select
+                  value={adminLedgerFilterEvento}
+                  onChange={(e) => setAdminLedgerFilterEvento(e.target.value)}
+                  className="bg-neutral-900 text-white text-xs rounded-xl px-3 py-2 border border-neutral-800 outline-none focus:border-purple-500"
+                >
+                  <option value="todos">Todos os Eventos</option>
+                  <option value="checkin">Check-in</option>
+                  <option value="streak">Streak / Sequência</option>
+                  <option value="medalha">Medalha de Competição</option>
+                  <option value="conquista">Conquista</option>
+                  <option value="meta">Meta Concluída</option>
+                  <option value="resgate">Resgate de Gratificação</option>
+                  <option value="estorno">Estorno</option>
+                  <option value="ajuste">Ajuste Manual</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="text-xs text-neutral-400 font-mono">
+              Total de registros: <strong className="text-purple-300">{adminLedgerEntries.length}</strong>
+            </div>
+          </div>
+
+          {/* Tabela do Livro Razão */}
+          <div className="bg-[#141414] rounded-3xl border border-neutral-800 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="bg-[#181818] border-b border-neutral-800 text-neutral-400 uppercase text-[10px] tracking-wider font-bold">
+                    <th className="py-3 px-4">Data / ID</th>
+                    <th className="py-3 px-4">Atleta</th>
+                    <th className="py-3 px-4">Categoria / Evento</th>
+                    <th className="py-3 px-4">Natureza</th>
+                    <th className="py-3 px-4 text-center">Delta XP</th>
+                    <th className="py-3 px-4 text-center">Saldo Resultante</th>
+                    <th className="py-3 px-4">Motivo & Chave</th>
+                    <th className="py-3 px-4">Operador</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-850">
+                  {(() => {
+                    const filtered = adminLedgerEntries.filter((item) => {
+                      if (adminLedgerFilterEvento !== 'todos') {
+                        const cat = (item.categoria || '').toLowerCase();
+                        const nat = (item.natureza || '').toLowerCase();
+                        if (adminLedgerFilterEvento === 'checkin' && !cat.includes('checkin')) return false;
+                        if (adminLedgerFilterEvento === 'streak' && !cat.includes('streak')) return false;
+                        if (adminLedgerFilterEvento === 'medalha' && !cat.includes('medalha')) return false;
+                        if (adminLedgerFilterEvento === 'conquista' && !cat.includes('conquista')) return false;
+                        if (adminLedgerFilterEvento === 'meta' && !cat.includes('meta')) return false;
+                        if (adminLedgerFilterEvento === 'resgate' && !cat.includes('resgate') && !nat.includes('resgate')) return false;
+                        if (adminLedgerFilterEvento === 'estorno' && !cat.includes('estorno') && !nat.includes('estorno')) return false;
+                        if (adminLedgerFilterEvento === 'ajuste' && !cat.includes('ajuste') && !nat.includes('ajuste') && !nat.includes('manual')) return false;
+                      }
+                      return true;
+                    });
+
+                    if (filtered.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={8} className="py-12 text-center text-neutral-500">
+                            <Shield className="w-10 h-10 mx-auto text-neutral-700 mb-2" />
+                            <p className="font-bold text-sm text-neutral-400">Nenhum lançamento no Ledger encontrado</p>
+                            <p className="text-xs text-neutral-500 mt-0.5">
+                              Ajuste os filtros de atleta ou tipo de evento para visualizar o histórico.
+                            </p>
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    return filtered.map((entry) => {
+                      const isCredit = (entry.deltaXp ?? 0) >= 0;
+                      const studentObj = alunos.find((a) => String(a.id) === String(entry.alunoId));
+
+                      return (
+                        <tr key={entry.id} className="hover:bg-neutral-900/50 transition">
+                          <td className="py-3 px-4 font-mono text-neutral-400">
+                            <div>{entry.data || entry.createdAt || '—'}</div>
+                            <span className="text-[9px] text-neutral-600 block">#{entry.id.slice(-8)}</span>
+                          </td>
+
+                          <td className="py-3 px-4">
+                            <strong className="text-white block font-bold">{studentObj?.nome || `ID: ${entry.alunoId}`}</strong>
+                            {studentObj?.faixa && (
+                              <span className="text-[10px] text-neutral-400 uppercase font-semibold">{studentObj.faixa}</span>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-4">
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-neutral-800 text-neutral-300 border border-neutral-700">
+                              {entry.categoria || 'Geral'}
+                            </span>
+                          </td>
+
+                          <td className="py-3 px-4 font-mono text-[10px]">
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-bold uppercase tracking-wider border ${
+                                entry.natureza?.includes('CREDITO')
+                                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                  : entry.natureza?.includes('ESTORNO') || entry.natureza?.includes('CANCEL')
+                                  ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                                  : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                              }`}
+                            >
+                              {entry.natureza || 'CREDITO'}
+                            </span>
+                          </td>
+
+                          <td className="py-3 px-4 text-center font-mono font-black text-sm">
+                            <span className={isCredit ? 'text-emerald-400' : 'text-red-400'}>
+                              {isCredit ? `+${entry.deltaXp}` : entry.deltaXp} XP
+                            </span>
+                          </td>
+
+                          <td className="py-3 px-4 text-center font-mono text-xs text-neutral-300">
+                            {entry.saldoPosterior !== undefined ? (
+                              <span className="font-bold text-white">{entry.saldoPosterior} XP</span>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+
+                          <td className="py-3 px-4 max-w-[200px]">
+                            <p className="text-neutral-300 text-xs truncate" title={entry.motivo}>
+                              {entry.motivo || 'Lançamento automático'}
+                            </p>
+                            {entry.idempotencyKey && (
+                              <span className="text-[9px] font-mono text-neutral-600 block truncate" title={entry.idempotencyKey}>
+                                key: {entry.idempotencyKey}
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-4 text-neutral-400 text-xs truncate max-w-[120px]">
+                            {entry.operador || 'Sistema (Auto)'}
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
                 </tbody>
               </table>
             </div>
@@ -3310,6 +4061,37 @@ export default function GamificacaoPane({
                 </div>
               </div>
 
+              {/* Regra de Desbloqueio e Controle de Estoque */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#181818] p-3.5 rounded-2xl border border-neutral-800">
+                <div>
+                  <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                    Operador dos Requisitos (Regra)
+                  </label>
+                  <select
+                    value={formRegraTipo}
+                    onChange={(e) => setFormRegraTipo(e.target.value as 'AND' | 'OR')}
+                    className="w-full bg-[#202020] text-white border border-neutral-700 rounded-xl px-3 py-2 text-xs outline-none focus:border-amber-500 font-bold"
+                  >
+                    <option value="AND">E (Requer Nível E XP Mínimo)</option>
+                    <option value="OR">OU (Requer Nível OU XP Mínimo)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                    Limite de Estoque (opcional)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Ilimitado (em branco)"
+                    value={formLimiteEstoque}
+                    onChange={(e) => setFormLimiteEstoque(e.target.value)}
+                    className="w-full bg-[#202020] text-white border border-neutral-700 rounded-xl px-3 py-2 text-xs outline-none focus:border-amber-500 font-mono"
+                  />
+                </div>
+              </div>
+
               {/* Regras e Instruções */}
               <div>
                 <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
@@ -3529,6 +4311,16 @@ export default function GamificacaoPane({
                           </button>
                         )}
 
+                        {rg.status !== 'cancelado' && rg.status !== 'estornado' && rg.status !== 'entregue' && (
+                          <button
+                            onClick={() => handleOpenRejectModal(rg.id)}
+                            className="py-1.5 px-2.5 bg-neutral-900 hover:bg-red-950/40 text-neutral-400 hover:text-red-400 border border-neutral-800 rounded-xl text-xs transition cursor-pointer"
+                            title="Recusar solicitação informando o motivo detalhado"
+                          >
+                            Recusar
+                          </button>
+                        )}
+
                         {rg.status !== 'cancelado' && rg.status !== 'estornado' ? (
                           <button
                             onClick={() => handleEstornoResgate(rg.id)}
@@ -3609,6 +4401,287 @@ export default function GamificacaoPane({
           </div>,
           document.body
         )}
+
+      {/* MODAL: AJUSTE MANUAL DE XP (ADMIN ONLY) */}
+      {showManualAdjustmentModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative text-left">
+            <button
+              onClick={() => setShowManualAdjustmentModal(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-purple-400 mb-4 pb-3 border-b border-neutral-850">
+              <div className="p-2.5 bg-purple-600/20 rounded-2xl border border-purple-500/30">
+                <Sliders className="w-6 h-6 text-purple-400" />
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-white uppercase tracking-tight">
+                  Ajuste Manual de XP
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  Lançamento com auditoria no Livro Razão oficial (XP Ledger)
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitManualAdjustment} className="space-y-4">
+              <div>
+                <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                  Atleta Beneficiário *
+                </label>
+                <select
+                  value={adjAlunoId}
+                  onChange={(e) => setAdjAlunoId(e.target.value)}
+                  required
+                  className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-purple-500 font-bold"
+                >
+                  <option value="">Selecione um atleta...</option>
+                  {alunos.map((a) => (
+                    <option key={a.id} value={String(a.id)}>
+                      {a.nome} ({a.faixa})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                    Operação Contábil
+                  </label>
+                  <select
+                    value={adjNatureza}
+                    onChange={(e) => setAdjNatureza(e.target.value as 'CREDITO' | 'DEBITO')}
+                    className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3 py-2 text-xs outline-none focus:border-purple-500 font-bold"
+                  >
+                    <option value="CREDITO">Crédito (+XP)</option>
+                    <option value="DEBITO">Débito / Estorno (-XP)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                    Quantidade de XP *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={10}
+                    required
+                    value={adjDeltaXp}
+                    onChange={(e) => setAdjDeltaXp(Number(e.target.value))}
+                    className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3 py-2 text-xs outline-none focus:border-purple-500 font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                  Categoria do Ajuste
+                </label>
+                <select
+                  value={adjCategoria}
+                  onChange={(e) => setAdjCategoria(e.target.value)}
+                  className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-purple-500 font-bold"
+                >
+                  <option value="bonificacao">Bonificação por Mérito / Destaque</option>
+                  <option value="campeonato">Premiação Extra de Campeonato</option>
+                  <option value="correcao">Correção de Lançamento / Saldo</option>
+                  <option value="seminario">Participação em Seminário Técnico</option>
+                  <option value="outros">Outros Motivos Administrativos</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                  Justificativa / Motivo Obrigatório (Mínimo 5 caracteres) *
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  placeholder="Explique detalhadamente a razão deste ajuste para a auditoria contábil..."
+                  value={adjMotivo}
+                  onChange={(e) => setAdjMotivo(e.target.value)}
+                  className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-purple-500 resize-none transition"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-3 border-t border-neutral-900">
+                <button
+                  type="button"
+                  onClick={() => setShowManualAdjustmentModal(false)}
+                  className="flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-400 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isApplyingAdjustment}
+                  className="flex-1 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:brightness-110 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shadow-lg shadow-purple-600/30 disabled:opacity-50"
+                >
+                  {isApplyingAdjustment ? 'Gravando no Ledger...' : 'Gravar Ajuste'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: RELATÓRIO DE RECONCILIAÇÃO CONTÁBIL */}
+      {showReconcileReportModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-lg w-full border border-neutral-800 shadow-2xl relative text-left">
+            <button
+              onClick={() => setShowReconcileReportModal(false)}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-emerald-400 mb-4 pb-3 border-b border-neutral-850">
+              <div className="p-2.5 bg-emerald-500/20 rounded-2xl border border-emerald-500/30">
+                <Shield className="w-6 h-6 text-emerald-400" />
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-white uppercase tracking-tight">
+                  Relatório de Reconciliação Contábil
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  Resultado da auditoria de integridade do XP Ledger
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 my-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-[#181818] p-3.5 rounded-2xl border border-neutral-800">
+                  <span className="text-[10px] text-neutral-400 font-bold uppercase block">Status da Auditoria</span>
+                  <span className="text-sm font-black text-emerald-400">
+                    {reconcileReport?.divergencias === 0 ? '100% Consistente' : 'Verificado'}
+                  </span>
+                </div>
+
+                <div className="bg-[#181818] p-3.5 rounded-2xl border border-neutral-800">
+                  <span className="text-[10px] text-neutral-400 font-bold uppercase block">Atletas Auditados</span>
+                  <span className="text-sm font-black text-white">
+                    {reconcileReport?.totalAlunos || alunos.length}
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-[#181818] p-3.5 rounded-2xl border border-neutral-800 space-y-2">
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-neutral-400">Divergências Encontradas:</span>
+                  <span className={`font-black font-mono ${reconcileReport?.divergencias ? 'text-amber-400' : 'text-emerald-400'}`}>
+                    {reconcileReport?.divergencias || 0}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-neutral-400">Total de Entradas no Ledger:</span>
+                  <span className="font-mono text-purple-300 font-bold">
+                    {reconcileReport?.totalEntries || adminLedgerEntries.length}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-neutral-400">Modo de Execução:</span>
+                  <span className="text-neutral-300 font-bold">
+                    {reconcileReport?.dryRun ? 'Auditoria (Somente Leitura)' : 'Reconciliação Aplicada'}
+                  </span>
+                </div>
+              </div>
+
+              {reconcileReport?.detalhes && (
+                <div className="p-3 bg-[#181818] rounded-xl border border-neutral-800 text-xs text-neutral-300 max-h-32 overflow-y-auto">
+                  <p className="font-mono text-[11px] leading-relaxed">{JSON.stringify(reconcileReport.detalhes, null, 2)}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-3 border-t border-neutral-900">
+              <button
+                type="button"
+                onClick={() => setShowReconcileReportModal(false)}
+                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                Fechar Relatório
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: RECUSAR SOLICITAÇÃO DE RESGATE COM MOTIVO */}
+      {showRejectModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative text-left">
+            <button
+              onClick={() => {
+                setShowRejectModal(false);
+                setRejectRedemptionId(null);
+                setRejectMotivo('');
+              }}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-red-400 mb-4 pb-3 border-b border-neutral-850">
+              <div className="p-2.5 bg-red-950/80 rounded-2xl border border-red-500/40">
+                <AlertCircle className="w-6 h-6 text-red-400" />
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-white uppercase tracking-tight">
+                  Recusar Solicitação
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  O XP reservado será estornado ao atleta e o item retornará ao estoque
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-4 my-2">
+              <div>
+                <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                  Motivo da Recusa (obrigatório) *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  placeholder="Informe o motivo da recusa (ex: falta de estoque de tamanho, critérios não validados)..."
+                  value={rejectMotivo}
+                  onChange={(e) => setRejectMotivo(e.target.value)}
+                  className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-red-500 resize-none transition"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2 border-t border-neutral-900">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRejectModal(false);
+                    setRejectRedemptionId(null);
+                    setRejectMotivo('');
+                  }}
+                  className="flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-400 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  disabled={isRejecting || !rejectMotivo.trim()}
+                  onClick={handleConfirmReject}
+                  className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shadow-lg shadow-red-600/30 disabled:opacity-50"
+                >
+                  {isRejecting ? 'Recusando...' : 'Confirmar Recusa'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

@@ -1545,6 +1545,10 @@ export interface RewardItem {
   valorEstimado?: string;
   regrasResgate?: string;
   limiteEstoque?: number | null;
+  estoqueTotal?: number | null;
+  estoqueReservado?: number;
+  estoqueDisponivel?: number | null;
+  regraTipo?: 'AND' | 'OR';
   ativo?: boolean;
   ordem?: number;
   resgatesCount?: number;
@@ -1552,7 +1556,7 @@ export interface RewardItem {
   atualizadoEm?: string;
 }
 
-export type StatusResgate = 'solicitado' | 'em_analise' | 'aprovado' | 'entregue' | 'cancelado' | 'estornado';
+export type StatusResgate = 'solicitado' | 'em_analise' | 'aprovado' | 'entregue' | 'recusado' | 'cancelado' | 'estornado';
 
 export interface RewardRedemptionItem {
   id: string;
@@ -1565,9 +1569,31 @@ export interface RewardRedemptionItem {
   dataAtendimento?: string;
   status: StatusResgate;
   observacoes?: string;
+  motivo?: string;
   atendidoPor?: string;
+  xpDebitado?: number;
+  transacaoLedgerId?: number | null;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface LedgerAuditItem {
+  id: number;
+  alunoId: string;
+  tipoEvento: string;
+  categoria: string;
+  deltaXp: number;
+  natureza: string;
+  idempotencyKey?: string;
+  referenciaTipo?: string;
+  referenciaId?: string;
+  transacaoOrigemId?: number;
+  descricao?: string;
+  autorId?: string;
+  autorNome?: string;
+  motivo?: string;
+  metadata?: any;
+  createdAt: string;
 }
 
 export const CODIGO_HONRA_JIUJITSU_FRASES = [
