@@ -1001,8 +1001,22 @@ export default function GamificacaoPane({
         return [...without, serverAch];
       });
 
-      if (data.balances?.xpTotal !== undefined) {
-        setInspectedStudent((prev: any) => prev ? { ...prev, xpTotal: data.balances.xpTotal, nivel: data.balances.nivel } : prev);
+      if (data.balances) {
+        const novoXp = data.balances.xpProgressaoValido ?? data.balances.xpDisponivel ?? data.balances.xpTotal;
+        setFetchedStudentData((prev) => ({
+          ...(prev || {}),
+          xpTotal: novoXp,
+          nivel: data.balances.nivel ?? prev?.nivel ?? inspectedStudent?.nivel,
+        }));
+        setLedgerBalances(data.balances);
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('arena_gamification_updated', { detail: { alunoId: inspectedStudent.id } }));
+      }
+
+      if (currentUser?.tipo === 'admin') {
+        loadAdminLedger();
       }
 
       showSuccess(
@@ -1070,7 +1084,12 @@ export default function GamificacaoPane({
 
       if (data.balances) {
         const novoXp = data.balances.xpProgressaoValido ?? data.balances.xpDisponivel ?? data.balances.xpTotal;
-        setInspectedStudent((prev: any) => prev ? { ...prev, xpTotal: novoXp, nivel: data.balances.nivel ?? prev.nivel } : prev);
+        setFetchedStudentData((prev) => ({
+          ...(prev || {}),
+          xpTotal: novoXp,
+          nivel: data.balances.nivel ?? prev?.nivel ?? inspectedStudent?.nivel,
+        }));
+        setLedgerBalances(data.balances);
       }
 
       if (typeof window !== 'undefined') {
