@@ -746,7 +746,7 @@ export default function GamificacaoPane({
   const [medalType, setMedalType] = useState<'ouro' | 'prata' | 'bronze'>('ouro');
   const [medalEvento, setMedalEvento] = useState('');
 
-  const handleCreateGoalSubmit = (e: React.FormEvent) => {
+  const handleCreateGoalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
       alert('Acesso negado: Somente administradores podem criar metas.');
@@ -772,19 +772,29 @@ export default function GamificacaoPane({
       criadoPor: currentUser?.tipo || 'admin',
     };
 
-    setCustomGoals((prev) => [newGoal, ...prev]);
-    if (onSaveGoal) onSaveGoal(newGoal);
+    try {
+      const res = await authFetch('/api/cloudsql/gamificacao/goals/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newGoal),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        alert(`Erro ao salvar meta: ${data?.error || 'Falha no servidor'}`);
+        return;
+      }
 
-    // Call server to persist goal
-    authFetch('/api/cloudsql/gamificacao/goals/save', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newGoal),
-    }).catch((err) => console.warn('[Gamification] Goal save notice:', err));
+      const saved = data.goal || newGoal;
+      setCustomGoals((prev) => [saved, ...prev.filter((g) => g.id !== saved.id)]);
+      if (onSaveGoal) onSaveGoal(saved);
 
-    setShowNewGoalModal(false);
-    setNewGoalTitulo('');
-    setNewGoalDescricao('');
+      setShowNewGoalModal(false);
+      setNewGoalTitulo('');
+      setNewGoalDescricao('');
+    } catch (err: any) {
+      console.error('[Gamification] Goal save error:', err);
+      alert(`Erro de conexão ao salvar meta: ${err?.message || String(err)}`);
+    }
   };
 
   const handleCompleteGoalClick = async (goalId: string) => {
@@ -793,49 +803,29 @@ export default function GamificacaoPane({
       return;
     }
     if (!inspectedStudent) return;
-    const currentGoal = profile?.metas?.find((g) => g.id === goalId) || customGoals.find((g) => g.id === goalId);
-    const prevProgress = currentGoal?.progressoAtual !== undefined ? currentGoal.progressoAtual : 0;
-    const completedGoal: StudentGoalItem = {
-      ...(currentGoal || {
-        id: goalId,
-        alunoId: inspectedStudent.id,
-        titulo: 'Meta',
-        tipo: 'semanal',
-        metaAlvo: 1,
-        unidade: 'treinos',
-        recompensaXP: 100,
-        automatica: false,
-      }),
-      id: goalId,
-      alunoId: inspectedStudent.id,
-      progressoAntesDaConclusao: prevProgress,
-      progressoAtual: currentGoal?.metaAlvo || prevProgress,
-      status: 'concluida',
-      dataConclusao: new Date().toISOString().split('T')[0],
-    };
-
-    setCustomGoals((prev) => {
-      const exists = prev.some((g) => g.id === goalId);
-      if (exists) {
-        return prev.map((g) => (g.id === goalId ? { ...g, ...completedGoal } : g));
-      }
-      return [...prev, completedGoal];
-    });
-
-    if (onCompleteGoal) onCompleteGoal(goalId, inspectedStudent.id);
 
     try {
       const res = await authFetch('/api/cloudsql/gamificacao/goals/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ goalId, alunoId: inspectedStudent.id, goal: completedGoal }),
+        body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
       });
       const data = await res.json();
-      if (data?.success && data.goal) {
+      if (!res.ok || !data?.success) {
+        alert(`Erro ao concluir meta: ${data?.error || 'Falha no servidor'}`);
+        return;
+      }
+
+      if (data.balances) {
+        setLedgerBalances(data.balances);
+      }
+      if (data.goal) {
         setCustomGoals((prev) => prev.map((g) => (g.id === goalId ? { ...g, ...data.goal } : g)));
       }
-    } catch (err) {
-      console.warn('[Gamification] Goal complete notice:', err);
+      if (onCompleteGoal) onCompleteGoal(goalId, inspectedStudent.id);
+    } catch (err: any) {
+      console.error('[Gamification] Goal complete notice:', err);
+      alert(`Erro ao completar meta: ${err?.message || String(err)}`);
     }
   };
 
@@ -845,51 +835,28 @@ export default function GamificacaoPane({
       return;
     }
     if (!inspectedStudent) return;
-    const currentGoal = profile?.metas?.find((g) => g.id === goalId) || customGoals.find((g) => g.id === goalId);
-    const metaAlvo = Number(currentGoal?.metaAlvo) || 1;
-    const restoredProgresso =
-      currentGoal?.progressoAntesDaConclusao !== undefined && currentGoal.progressoAntesDaConclusao !== null
-        ? Number(currentGoal.progressoAntesDaConclusao)
-        : Math.max(0, metaAlvo - 1);
-
-    const revokedGoal: StudentGoalItem = {
-      ...(currentGoal || {
-        id: goalId,
-        alunoId: inspectedStudent.id,
-        titulo: 'Meta',
-        tipo: 'semanal',
-        metaAlvo: 1,
-        unidade: 'treinos',
-        recompensaXP: 100,
-        automatica: false,
-      }),
-      id: goalId,
-      alunoId: inspectedStudent.id,
-      status: 'em_andamento',
-      dataConclusao: undefined,
-      progressoAtual: restoredProgresso,
-    };
-
-    setCustomGoals((prev) => {
-      const exists = prev.some((g) => g.id === goalId);
-      if (exists) {
-        return prev.map((g) => (g.id === goalId ? { ...g, ...revokedGoal } : g));
-      }
-      return [...prev, revokedGoal];
-    });
 
     try {
       const res = await authFetch('/api/cloudsql/gamificacao/goals/revoke', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ goalId, alunoId: inspectedStudent.id, goal: revokedGoal }),
+        body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
       });
       const data = await res.json();
-      if (data?.success && data.goal) {
+      if (!res.ok || !data?.success) {
+        alert(`Erro ao reverter meta: ${data?.error || 'Falha no servidor'}`);
+        return;
+      }
+
+      if (data.balances) {
+        setLedgerBalances(data.balances);
+      }
+      if (data.goal) {
         setCustomGoals((prev) => prev.map((g) => (g.id === goalId ? { ...g, ...data.goal } : g)));
       }
-    } catch (err) {
-      console.warn('[Gamification] Goal revoke notice:', err);
+    } catch (err: any) {
+      console.error('[Gamification] Goal revoke notice:', err);
+      alert(`Erro ao reverter meta: ${err?.message || String(err)}`);
     }
   };
 
@@ -901,20 +868,30 @@ export default function GamificacaoPane({
     if (!inspectedStudent) return;
     const confirmed = await showConfirmation({
       title: 'Excluir Meta Personalizada?',
-      message: 'Deseja realmente excluir esta meta personalizada do atleta? O progresso registrado será removido.',
+      message: 'Deseja realmente excluir esta meta personalizada do atleta? Se a meta tiver histórico no Ledger, ela será arquivada preservando a rastreabilidade contábil.',
       confirmLabel: 'Excluir Meta',
       cancelLabel: 'Cancelar',
       destructive: true,
       category: 'CONFIRMAÇÃO',
     });
     if (!confirmed) return;
-    setCustomGoals((prev) => prev.filter((g) => g.id !== goalId));
 
-    authFetch('/api/cloudsql/gamificacao/goals/delete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
-    }).catch((err) => console.warn('[Gamification] Goal delete notice:', err));
+    try {
+      const res = await authFetch('/api/cloudsql/gamificacao/goals/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        alert(`Erro ao excluir meta: ${data?.error || 'Falha no servidor'}`);
+        return;
+      }
+      setCustomGoals((prev) => prev.filter((g) => g.id !== goalId));
+    } catch (err: any) {
+      console.error('[Gamification] Goal delete notice:', err);
+      alert(`Erro ao excluir meta: ${err?.message || String(err)}`);
+    }
   };
 
   // Fetch custom goals, achievements, confirmed checkins, pending checkins count, and live student stats whenever the inspected student changes

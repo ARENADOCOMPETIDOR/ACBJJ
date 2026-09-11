@@ -332,7 +332,11 @@ export async function calculateAlunoBalances(alunoId: string, dbClient: any = db
 
       if (nat === 'CREDITO_PROGRESSAO') {
         xpProgressaoValido += Math.abs(delta);
-      } else if (nat === 'ESTORNO_PROGRESSAO') {
+      } else if (
+        nat === 'ESTORNO_PROGRESSAO' ||
+        nat === ('ESTORNO' as any) ||
+        (typeof nat === 'string' && nat.startsWith('ESTORNO') && nat !== 'ESTORNO_RECOMPENSA')
+      ) {
         xpProgressaoValido -= Math.abs(delta);
       } else if (nat === 'DEBITO_RECOMPENSA') {
         // Se este débito estiver associado a um resgate pendente,
@@ -1307,14 +1311,13 @@ export async function reconcileGamificationLedger(options?: {
       }
     }
 
-    // 6. Coletar e reconciliar Metas Concluídas
+    // 6. Coletar e reconciliar Metas Concluídas (Fonte Oficial: metas_alunos)
     const goals = await db
       .select()
-      .from(schema.studentGoals);
+      .from(schema.metasAlunos);
 
     for (const g of goals) {
-      const raw = (g.rawGoal as any) || {};
-      const aid = String(g.alunoId || raw.alunoId || '').trim();
+      const aid = String(g.alunoId || '').trim();
       if (!aid) {
         report.classificacao.ambiguos++;
         continue;
@@ -1324,26 +1327,43 @@ export async function reconcileGamificationLedger(options?: {
       }
       report.analisados.metas++;
 
-      if (raw.status === 'concluida') {
+      if (g.status === 'concluida' && !g.arquivada) {
         const goalId = g.id;
-        const pontosXP = Number(raw.recompensaXp) || 100;
-        const idempotencyKey = `goal:${goalId}:${raw.dataConclusao || 'concluida'}`;
+        const pontosXP = Number(g.recompensaXp) || 100;
+        const ciclo = g.cicloPeriodo || 'geral';
+        const idempotencyKey = `goal:${aid}:${goalId}:${ciclo}`;
+        const legacyKey = `goal:${goalId}:${g.dataConclusao || 'concluida'}`;
 
-        const [existingLedger] = await db
+        const existingLedgerRows = await db
           .select()
           .from(schema.xpLedger)
-          .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+          .where(
+            or(
+              eq(schema.xpLedger.idempotencyKey, idempotencyKey),
+              eq(schema.xpLedger.idempotencyKey, legacyKey)
+            )
+          )
           .limit(1);
+
+        const existingLedger = existingLedgerRows[0];
 
         if (existingLedger) {
           report.classificacao.coerentes++;
+          // Garantir que a meta possui transacaoLedgerId vinculado
+          if (!g.transacaoLedgerId && existingLedger.id) {
+            if (!isDryRun) {
+              await db.update(schema.metasAlunos)
+                .set({ transacaoLedgerId: existingLedger.id })
+                .where(eq(schema.metasAlunos.id, g.id));
+            }
+          }
         } else {
           report.classificacao.inconsistentesCorrigiveis++;
           report.detalhesInconsistencias.push({
             tipo: 'meta',
             id: String(g.id),
             alunoId: aid,
-            motivo: `Meta concluída "${raw.titulo || goalId}" sem lançamento no ledger`,
+            motivo: `Meta concluída "${g.titulo || goalId}" (${ciclo}) sem lançamento no ledger`,
             deltaXp: pontosXP,
             idempotencyKey,
             acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
@@ -1351,7 +1371,7 @@ export async function reconcileGamificationLedger(options?: {
 
           if (!isDryRun) {
             try {
-              await registerLedgerEntry({
+              const res = await registerLedgerEntry({
                 alunoId: aid,
                 tipoEvento: 'META_CONCLUIDA',
                 categoria: 'meta',
@@ -1359,11 +1379,16 @@ export async function reconcileGamificationLedger(options?: {
                 natureza: 'CREDITO_PROGRESSAO',
                 idempotencyKey,
                 referenciaTipo: 'meta',
-                referenciaId: String(goalId),
-                descricao: `Meta concluída: ${raw.titulo || goalId}`,
+                referenciaId: `${goalId}:${ciclo}`,
+                descricao: `Meta concluída: ${g.titulo || goalId} (${ciclo})`,
                 autorId: options?.authorId,
                 autorNome: options?.authorNome || 'Sistema (Reconciliação)',
               });
+
+              await db.update(schema.metasAlunos)
+                .set({ transacaoLedgerId: res.entry.id })
+                .where(eq(schema.metasAlunos.id, g.id));
+
               report.acoesExecutadas.lancamentosInseridos++;
             } catch (insErr) {
               report.acoesExecutadas.falhas++;
