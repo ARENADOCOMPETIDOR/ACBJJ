@@ -1058,7 +1058,7 @@ export async function revokeAchievement(params: {
   const reversalRes = await registerLedgerReversal({
     alunoId: cleanAlunoId,
     tipoEventoEstorno: 'ESTORNO_CONQUISTA',
-    categoria: 'conquista',
+    categoria: (existingAch?.categoria || (legacyRaw as any)?.categoria || 'conquista') as any,
     deltaXp: -Math.abs(pontosXP),
     natureza: 'ESTORNO_PROGRESSAO',
     idempotencyKey: reversalKey,
@@ -1066,7 +1066,7 @@ export async function revokeAchievement(params: {
     referenciaId: cleanConquistaId,
     transacaoOrigemId,
     descricao: `Estorno de conquista: ${titulo}`,
-    autorId,
+    autorId: authorId,
     autorNome: authorNome || 'Administrador',
     motivo: motivo || 'Revogação manual por administrador',
   });
@@ -1076,6 +1076,14 @@ export async function revokeAchievement(params: {
 
   // PRESERVAR HISTÓRICO: Atualiza com status "revogada", NUNCA apagar o registro físico
   const updatedFields = {
+    categoria: existingAch?.categoria || (legacyRaw as any)?.categoria || 'frequencia',
+    pontosXp: pontosXP,
+    recompensaXp: pontosXP,
+    descricao: existingAch?.descricao || (legacyRaw as any)?.descricao || '',
+    icone: existingAch?.icone || (legacyRaw as any)?.icone || 'award',
+    raridade: existingAch?.raridade || (legacyRaw as any)?.raridade || 'comum',
+    badgeCor: existingAch?.badgeCor || (legacyRaw as any)?.badgeCor || 'blue',
+    progressoTotal: existingAch?.progressoTotal || (legacyRaw as any)?.progressoTotal || 1,
     desbloqueado: false,
     status: 'revogada',
     progressoAtual: 0,

@@ -11271,7 +11271,7 @@ router.post('/gamificacao/achievements/revoke', requireAdmin, async (req: AuthRe
     console.error('[Gamification] Error in /gamificacao/achievements/revoke:', err);
     return res.status(500).json({
       success: false,
-      error: 'Erro ao revogar conquista',
+      error: err?.message || 'Erro ao revogar conquista',
       details: err?.message || String(err),
     });
   }

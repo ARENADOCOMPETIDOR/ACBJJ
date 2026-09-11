@@ -1068,8 +1068,17 @@ export default function GamificacaoPane({
         return [...without, lockedAch];
       });
 
-      if (data.balances?.xpTotal !== undefined) {
-        setInspectedStudent((prev: any) => prev ? { ...prev, xpTotal: data.balances.xpTotal, nivel: data.balances.nivel } : prev);
+      if (data.balances) {
+        const novoXp = data.balances.xpProgressaoValido ?? data.balances.xpDisponivel ?? data.balances.xpTotal;
+        setInspectedStudent((prev: any) => prev ? { ...prev, xpTotal: novoXp, nivel: data.balances.nivel ?? prev.nivel } : prev);
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('arena_gamification_updated', { detail: { alunoId: inspectedStudent.id } }));
+      }
+
+      if (currentUser?.tipo === 'admin') {
+        loadAdminLedger();
       }
 
       const achNome = achievementToRevoke.titulo || 'Conquista';
