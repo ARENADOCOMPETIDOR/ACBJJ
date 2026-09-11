@@ -659,8 +659,12 @@ export default function GamificacaoPane({
           medalhasOuro: Number(r.medalhasOuro) || 0,
           medalhasPrata: Number(r.medalhasPrata) || 0,
           medalhasBronze: Number(r.medalhasBronze) || 0,
-          totalTreinos: Number(r.totalTreinos) || 0,
-          treinosMesAtual: Number(r.treinosMesAtual) || 0,
+          ...(r.totalTreinos !== undefined && r.totalTreinos !== null
+            ? { totalTreinos: Number(r.totalTreinos) || 0 }
+            : {}),
+          ...(r.treinosMesAtual !== undefined && r.treinosMesAtual !== null
+            ? { treinosMesAtual: Number(r.treinosMesAtual) || 0 }
+            : {}),
         };
       }
     }

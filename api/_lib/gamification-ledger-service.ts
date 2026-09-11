@@ -1747,6 +1747,34 @@ export function isTestAccount(student: { id?: any; nome?: string; email?: string
   return false;
 }
 
+function getSaoPauloCurrentMonthPrefix(): string {
+  try {
+    const spDateStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+    }).format(new Date());
+    if (spDateStr && /^\d{4}-\d{2}$/.test(spDateStr)) {
+      return spDateStr;
+    }
+  } catch {}
+  return new Date().toISOString().slice(0, 7);
+}
+
+function extractCheckinDateStr(c: any): string | null {
+  if (c.data && typeof c.data === 'string') {
+    return c.data.trim().split('T')[0];
+  }
+  if (c.dataHora && typeof c.dataHora === 'string') {
+    return c.dataHora.trim().split('T')[0];
+  }
+  const rawData = (c.rawCheckin as any)?.data || (c.rawCheckin as any)?.dataHora;
+  if (rawData && typeof rawData === 'string') {
+    return rawData.trim().split('T')[0];
+  }
+  return null;
+}
+
 /**
  * Calcula o Ranking Oficial da academia ordenado estritamente por xpProgressaoValido do Ledger.
  * Desempate:
@@ -1794,10 +1822,20 @@ export async function calculateOfficialRanking(
     medalhasByAluno.set(aid, curr);
   }
 
+  const currentMonthPrefix = getSaoPauloCurrentMonthPrefix();
   const checkinsByAluno = new Map<string, number>();
+  const checkinsMesAtualByAluno = new Map<string, number>();
+
   for (const c of checkins) {
-    const aid = String(c.alunoId);
+    const aid = String(c.alunoId || c.userId || '').trim();
+    if (!aid) continue;
+
     checkinsByAluno.set(aid, (checkinsByAluno.get(aid) || 0) + 1);
+
+    const cDate = extractCheckinDateStr(c);
+    if (cDate && cDate.startsWith(currentMonthPrefix)) {
+      checkinsMesAtualByAluno.set(aid, (checkinsMesAtualByAluno.get(aid) || 0) + 1);
+    }
   }
 
   const rankedList = [];
@@ -1809,7 +1847,15 @@ export async function calculateOfficialRanking(
     const raw = (st.rawStudent as any) || {};
     const balances = await calculateAlunoBalances(aid, dbClient);
     const med = medalhasByAluno.get(aid) || { ouro: 0, prata: 0, bronze: 0, pontos: 0 };
-    const totalTreinos = checkinsByAluno.get(aid) || (Array.isArray(raw.checkins) ? raw.checkins.length : 0);
+
+    const rawCheckins = Array.isArray(raw.checkins) ? raw.checkins : [];
+    const totalTreinos = checkinsByAluno.has(aid)
+      ? checkinsByAluno.get(aid)!
+      : rawCheckins.length;
+
+    const treinosMesAtual = checkinsMesAtualByAluno.has(aid)
+      ? checkinsMesAtualByAluno.get(aid)!
+      : rawCheckins.filter((d: any) => typeof d === 'string' && d.startsWith(currentMonthPrefix)).length;
 
     rankedList.push({
       alunoId: aid,
@@ -1829,6 +1875,7 @@ export async function calculateOfficialRanking(
       medalhasPrata: med.prata,
       medalhasBronze: med.bronze,
       totalTreinos,
+      treinosMesAtual,
     });
   }
 
