@@ -66,6 +66,7 @@ import {
   Lock,
   HelpCircle,
   CheckCheck,
+  Loader2,
 } from 'lucide-react';
 import {
   calculateGamificationProfile,
@@ -75,7 +76,7 @@ import {
   LEVELS_CONFIG,
 } from '../utils/gamificationEngine';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
-import { showConfirmation } from '../utils/feedbackManager';
+import { showConfirmation, showSuccess, showError, showWarning } from '../utils/feedbackManager';
 import { getAuthHeaders } from '../utils/authHeaders';
 
 export type { RewardItem };
@@ -431,6 +432,11 @@ export default function GamificacaoPane({
   const [customGoals, setCustomGoals] = useState<StudentGoalItem[]>([]);
   const [customAchievements, setCustomAchievements] = useState<AchievementItem[]>([]);
 
+  // Achievement Revoke Modal State
+  const [achievementToRevoke, setAchievementToRevoke] = useState<AchievementItem | null>(null);
+  const [revokeMotivo, setRevokeMotivo] = useState<string>('Revogação manual por administrador');
+  const [isRevokingAchievement, setIsRevokingAchievement] = useState<boolean>(false);
+
   // Dynamic Rewards & Redemptions State
   const [rewardsList, setRewardsList] = useState<RewardItem[]>(REWARDS_CATALOG);
   const [redemptionsList, setRedemptionsList] = useState<RewardRedemptionItem[]>([]);
@@ -749,7 +755,7 @@ export default function GamificacaoPane({
   const handleCreateGoalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem criar metas.');
+      showWarning('Acesso Negado', 'Somente administradores podem criar metas.');
       return;
     }
     if (!newGoalTitulo.trim() || !inspectedStudent) return;
@@ -780,7 +786,7 @@ export default function GamificacaoPane({
       });
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        alert(`Erro ao salvar meta: ${data?.error || 'Falha no servidor'}`);
+        showError('Erro ao Salvar Meta', data?.error || 'Falha no servidor ao salvar meta.');
         return;
       }
 
@@ -791,15 +797,16 @@ export default function GamificacaoPane({
       setShowNewGoalModal(false);
       setNewGoalTitulo('');
       setNewGoalDescricao('');
+      showSuccess('Meta Criada!', `A meta "${saved.titulo}" foi cadastrada com sucesso para o atleta.`);
     } catch (err: any) {
       console.error('[Gamification] Goal save error:', err);
-      alert(`Erro de conexão ao salvar meta: ${err?.message || String(err)}`);
+      showError('Erro de Conexão', err?.message || String(err));
     }
   };
 
   const handleCompleteGoalClick = async (goalId: string) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem concluir metas manualmente.');
+      showWarning('Acesso Negado', 'Somente administradores podem concluir metas manualmente.');
       return;
     }
     if (!inspectedStudent) return;
@@ -812,7 +819,7 @@ export default function GamificacaoPane({
       });
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        alert(`Erro ao concluir meta: ${data?.error || 'Falha no servidor'}`);
+        showError('Erro ao Concluir Meta', data?.error || 'Falha no servidor ao concluir meta.');
         return;
       }
 
@@ -823,15 +830,16 @@ export default function GamificacaoPane({
         setCustomGoals((prev) => prev.map((g) => (g.id === goalId ? { ...g, ...data.goal } : g)));
       }
       if (onCompleteGoal) onCompleteGoal(goalId, inspectedStudent.id);
+      showSuccess('Meta Concluída!', 'Meta marcada como concluída e XP creditado no saldo do atleta.');
     } catch (err: any) {
       console.error('[Gamification] Goal complete notice:', err);
-      alert(`Erro ao completar meta: ${err?.message || String(err)}`);
+      showError('Erro ao Concluir Meta', err?.message || String(err));
     }
   };
 
   const handleRevokeGoalClick = async (goalId: string) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem reverter conclusões de metas.');
+      showWarning('Acesso Negado', 'Somente administradores podem reverter conclusões de metas.');
       return;
     }
     if (!inspectedStudent) return;
@@ -844,7 +852,7 @@ export default function GamificacaoPane({
       });
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        alert(`Erro ao reverter meta: ${data?.error || 'Falha no servidor'}`);
+        showError('Erro ao Reverter Meta', data?.error || 'Falha no servidor ao reverter meta.');
         return;
       }
 
@@ -854,15 +862,16 @@ export default function GamificacaoPane({
       if (data.goal) {
         setCustomGoals((prev) => prev.map((g) => (g.id === goalId ? { ...g, ...data.goal } : g)));
       }
+      showSuccess('Conclusão Revertida!', 'A meta voltou ao status em andamento e o XP foi estornado.');
     } catch (err: any) {
       console.error('[Gamification] Goal revoke notice:', err);
-      alert(`Erro ao reverter meta: ${err?.message || String(err)}`);
+      showError('Erro ao Reverter Meta', err?.message || String(err));
     }
   };
 
   const handleDeleteGoalClick = async (goalId: string) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem excluir metas.');
+      showWarning('Acesso Negado', 'Somente administradores podem excluir metas.');
       return;
     }
     if (!inspectedStudent) return;
@@ -884,13 +893,14 @@ export default function GamificacaoPane({
       });
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        alert(`Erro ao excluir meta: ${data?.error || 'Falha no servidor'}`);
+        showError('Erro ao Excluir Meta', data?.error || 'Falha no servidor ao excluir meta.');
         return;
       }
       setCustomGoals((prev) => prev.filter((g) => g.id !== goalId));
+      showSuccess('Meta Removida', 'A meta personalizada foi removida com sucesso.');
     } catch (err: any) {
       console.error('[Gamification] Goal delete notice:', err);
-      alert(`Erro ao excluir meta: ${err?.message || String(err)}`);
+      showError('Erro ao Excluir Meta', err?.message || String(err));
     }
   };
 
@@ -956,7 +966,7 @@ export default function GamificacaoPane({
 
   const handleGrantAchievement = async (ach: AchievementItem) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem conceder conquistas.');
+      showWarning('Acesso Negado', 'Somente administradores podem conceder conquistas.');
       return;
     }
     if (!inspectedStudent) return;
@@ -994,30 +1004,48 @@ export default function GamificacaoPane({
       if (data.balances?.xpTotal !== undefined) {
         setInspectedStudent((prev: any) => prev ? { ...prev, xpTotal: data.balances.xpTotal, nivel: data.balances.nivel } : prev);
       }
+
+      showSuccess(
+        'Conquista Desbloqueada!',
+        `A conquista "${ach.titulo}" foi concedida para ${inspectedStudent.nome} (+${ach.pontosXP || 100} XP creditados no Ledger).`
+      );
     } catch (err: any) {
       console.error('[Gamification] Grant achievement error:', err);
-      alert(`Erro ao conceder conquista: ${err?.message || String(err)}`);
+      showError('Erro ao Conceder Conquista', err?.message || String(err));
     }
   };
 
-  const handleRevokeAchievement = async (ach: AchievementItem) => {
+  const handleOpenRevokeAchievementModal = (ach: AchievementItem) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem revogar conquistas.');
+      showWarning('Acesso Negado', 'Somente administradores podem revogar conquistas.');
       return;
     }
     if (!inspectedStudent) return;
+    setAchievementToRevoke(ach);
+    setRevokeMotivo('Revogação manual por administrador');
+  };
 
-    const motivo = window.prompt('Informe o motivo da revogação da conquista:', 'Revogação manual por administrador');
-    if (motivo === null) return; // Cancelado pelo usuário
+  const handleConfirmRevokeAchievement = async () => {
+    if (!isAdmin) {
+      showWarning('Acesso Negado', 'Somente administradores podem revogar conquistas.');
+      return;
+    }
+    if (!achievementToRevoke || !inspectedStudent) return;
+    const cleanMotivo = revokeMotivo.trim();
+    if (!cleanMotivo) {
+      showWarning('Motivo Obrigatório', 'Por favor, informe o motivo da revogação da conquista.');
+      return;
+    }
 
+    setIsRevokingAchievement(true);
     try {
       const res = await authFetch('/api/cloudsql/gamificacao/achievements/revoke', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: ach.id,
+          id: achievementToRevoke.id,
           alunoId: inspectedStudent.id,
-          motivo: motivo || 'Revogação manual por administrador',
+          motivo: cleanMotivo,
         }),
       });
 
@@ -1027,7 +1055,7 @@ export default function GamificacaoPane({
       }
 
       const lockedAch: AchievementItem = data.achievement || {
-        ...ach,
+        ...achievementToRevoke,
         alunoId: inspectedStudent.id,
         desbloqueado: false,
         status: 'revogada',
@@ -1036,16 +1064,27 @@ export default function GamificacaoPane({
       };
 
       setCustomAchievements((prev) => {
-        const without = prev.filter((a) => !(a.id === ach.id && String(a.alunoId) === String(inspectedStudent.id)));
+        const without = prev.filter((a) => !(a.id === achievementToRevoke.id && String(a.alunoId) === String(inspectedStudent.id)));
         return [...without, lockedAch];
       });
 
       if (data.balances?.xpTotal !== undefined) {
         setInspectedStudent((prev: any) => prev ? { ...prev, xpTotal: data.balances.xpTotal, nivel: data.balances.nivel } : prev);
       }
+
+      const achNome = achievementToRevoke.titulo || 'Conquista';
+      setAchievementToRevoke(null);
+      setRevokeMotivo('Revogação manual por administrador');
+
+      showSuccess(
+        'Conquista Revogada!',
+        `A conquista "${achNome}" foi revogada com sucesso. O lançamento de estorno de XP foi gravado no Ledger contábil.`
+      );
     } catch (err: any) {
       console.error('[Gamification] Revoke achievement error:', err);
-      alert(`Erro ao revogar conquista: ${err?.message || String(err)}`);
+      showError('Erro ao Revogar Conquista', err?.message || String(err));
+    } finally {
+      setIsRevokingAchievement(false);
     }
   };
 
@@ -1129,7 +1168,7 @@ export default function GamificacaoPane({
   const handleSaveRewardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem criar ou editar recompensas.');
+      showWarning('Acesso Negado', 'Somente administradores podem criar ou editar recompensas.');
       return;
     }
     if (!formTitulo.trim() || !formDescricao.trim()) return;
@@ -1171,6 +1210,7 @@ export default function GamificacaoPane({
         body: JSON.stringify(rewardPayload),
       });
       fetchRewardsAndRedemptions();
+      showSuccess('Recompensa Salva', `A recompensa "${rewardPayload.titulo}" foi salva com sucesso no catálogo.`);
     } catch (err) {
       console.warn('[Gamification] Save reward notice:', err);
     } finally {
@@ -1181,7 +1221,7 @@ export default function GamificacaoPane({
 
   const handleToggleRewardAtivo = async (rew: RewardItem) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem alterar o status de recompensas.');
+      showWarning('Acesso Negado', 'Somente administradores podem alterar o status de recompensas.');
       return;
     }
     const novoStatus = !rew.ativo;
@@ -1200,7 +1240,7 @@ export default function GamificacaoPane({
 
   const handleMoveRewardOrder = async (index: number, direction: 'up' | 'down') => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem reordenar recompensas.');
+      showWarning('Acesso Negado', 'Somente administradores podem reordenar recompensas.');
       return;
     }
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
@@ -1227,7 +1267,7 @@ export default function GamificacaoPane({
 
   const handleDeleteReward = (rew: RewardItem) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem excluir recompensas.');
+      showWarning('Acesso Negado', 'Somente administradores podem excluir recompensas.');
       return;
     }
     setRewardToDelete(rew);
@@ -1235,7 +1275,7 @@ export default function GamificacaoPane({
 
   const handleConfirmDeleteReward = async () => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem excluir recompensas.');
+      showWarning('Acesso Negado', 'Somente administradores podem excluir recompensas.');
       return;
     }
     if (!rewardToDelete) return;
@@ -1248,6 +1288,7 @@ export default function GamificacaoPane({
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
       });
+      showSuccess('Recompensa Excluída', 'A recompensa foi removida do catálogo.');
     } catch (err) {
       console.warn('[Gamification] Delete reward notice:', err);
     } finally {
@@ -1261,7 +1302,7 @@ export default function GamificacaoPane({
     if (!targetReward) return;
     const targetStudentObj = inspectedStudent || (currentStudent || null);
     if (!targetStudentObj) {
-      alert('Nenhum atleta selecionado para solicitação de resgate.');
+      showWarning('Nenhum Atleta Selecionado', 'Selecione um atleta para solicitar o resgate.');
       return;
     }
 
@@ -1275,15 +1316,21 @@ export default function GamificacaoPane({
 
     if (!isEligible) {
       if (isOr) {
-        alert(`Requisitos não atendidos! Esta recompensa requer Nível ${targetReward.nivelRequerido} OU ${targetReward.xpRequerido} XP Disponíveis. O atleta possui Nível ${currentNivel} e ${currentXpDisp} XP Disponíveis.`);
+        showWarning(
+          'Requisitos Não Atendidos',
+          `Esta recompensa requer Nível ${targetReward.nivelRequerido} OU ${targetReward.xpRequerido} XP Disponíveis. O atleta possui Nível ${currentNivel} e ${currentXpDisp} XP Disponíveis.`
+        );
       } else {
-        alert(`Requisitos não atendidos! Esta recompensa requer Nível ${targetReward.nivelRequerido} E ${targetReward.xpRequerido} XP Disponíveis. O atleta possui Nível ${currentNivel} e ${currentXpDisp} XP Disponíveis.`);
+        showWarning(
+          'Requisitos Não Atendidos',
+          `Esta recompensa requer Nível ${targetReward.nivelRequerido} E ${targetReward.xpRequerido} XP Disponíveis. O atleta possui Nível ${currentNivel} e ${currentXpDisp} XP Disponíveis.`
+        );
       }
       return;
     }
 
     if (targetReward.estoqueDisponivel !== undefined && targetReward.estoqueDisponivel !== null && targetReward.estoqueDisponivel <= 0) {
-      alert(`Esta recompensa está com estoque esgotado no momento.`);
+      showWarning('Estoque Esgotado', 'Esta recompensa está com estoque esgotado no momento.');
       return;
     }
 
@@ -1311,7 +1358,7 @@ export default function GamificacaoPane({
       const data = await res.json();
 
       if (!res.ok || !data?.success) {
-        alert(data?.error || 'Não foi possível processar o resgate. Verifique o saldo de XP e o estoque.');
+        showError('Erro no Resgate', data?.error || 'Não foi possível processar o resgate. Verifique o saldo de XP e o estoque.');
         return;
       }
 
@@ -1323,12 +1370,13 @@ export default function GamificacaoPane({
       }
       fetchRewardsAndRedemptions();
 
-      alert(
-        `Reconhecimento "${targetReward.titulo}" solicitado com sucesso para o atleta ${targetStudentObj.nome}! A coordenação técnica e a secretaria foram notificadas para preparação da entrega.`
+      showSuccess(
+        'Resgate Solicitado com Sucesso!',
+        `Reconhecimento "${targetReward.titulo}" solicitado para o atleta ${targetStudentObj.nome}. A equipe foi notificada para providenciar a entrega.`
       );
     } catch (err) {
       console.warn('[Gamification] Redemption notice:', err);
-      alert('Erro de conexão ao processar solicitação de resgate.');
+      showError('Erro de Conexão', 'Não foi possível se comunicar com o servidor ao processar o resgate.');
     }
   };
 
@@ -1338,7 +1386,7 @@ export default function GamificacaoPane({
     observacoes?: string
   ) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem alterar o status de solicitações de resgate.');
+      showWarning('Acesso Negado', 'Somente administradores podem alterar o status de solicitações de resgate.');
       return;
     }
     setRedemptionsList((prev) =>
@@ -1367,7 +1415,7 @@ export default function GamificacaoPane({
 
   const handleOpenRejectModal = (redemptionId: string) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem recusar resgates.');
+      showWarning('Acesso Negado', 'Somente administradores podem recusar resgates.');
       return;
     }
     setRejectRedemptionId(redemptionId);
@@ -1377,12 +1425,12 @@ export default function GamificacaoPane({
 
   const handleConfirmReject = async () => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem recusar resgates.');
+      showWarning('Acesso Negado', 'Somente administradores podem recusar resgates.');
       return;
     }
     if (!rejectRedemptionId) return;
     if (!rejectMotivo.trim() || rejectMotivo.trim().length < 3) {
-      alert('Por favor, informe o motivo detalhado da recusa (mínimo 3 caracteres).');
+      showWarning('Motivo Obrigatório', 'Por favor, informe o motivo detalhado da recusa (mínimo 3 caracteres).');
       return;
     }
 
@@ -1392,6 +1440,7 @@ export default function GamificacaoPane({
       setShowRejectModal(false);
       setRejectRedemptionId(null);
       setRejectMotivo('');
+      showSuccess('Resgate Recusado', 'A solicitação foi recusada e o saldo de XP foi restaurado para o atleta.');
     } finally {
       setIsRejecting(false);
     }
@@ -1399,13 +1448,13 @@ export default function GamificacaoPane({
 
   const handleEstornoResgate = async (redemptionId: string) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem estornar resgates.');
+      showWarning('Acesso Negado', 'Somente administradores podem estornar resgates.');
       return;
     }
     const targetRedemption = redemptionsList.find((r) => r.id === redemptionId);
     if (!targetRedemption) return;
     if (targetRedemption.status === 'estornado' || targetRedemption.status === 'cancelado') {
-      alert('Esta solicitação já se encontra estornada ou cancelada.');
+      showWarning('Status Incompatível', 'Esta solicitação já se encontra estornada ou cancelada.');
       return;
     }
 
@@ -1434,6 +1483,7 @@ export default function GamificacaoPane({
         setLedgerBalances(data.balances);
       }
       fetchRewardsAndRedemptions();
+      showSuccess('Estorno Concluído', 'O resgate foi estornado com sucesso no Ledger e o item voltou ao estoque.');
     } catch (err) {
       console.warn('[Gamification] Estorno redemption notice:', err);
     }
@@ -1468,7 +1518,7 @@ export default function GamificacaoPane({
   // Open Manual XP Adjustment Modal (Admin only)
   const handleOpenManualAdjustmentModal = () => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem realizar ajustes manuais no ledger.');
+      showWarning('Acesso Negado', 'Somente administradores podem realizar ajustes manuais no ledger.');
       return;
     }
     setAdjAlunoId(inspectedStudent ? String(inspectedStudent.id) : (alunos[0] ? String(alunos[0].id) : ''));
@@ -1483,20 +1533,20 @@ export default function GamificacaoPane({
   const handleSubmitManualAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem registrar ajustes no Ledger.');
+      showWarning('Acesso Negado', 'Somente administradores podem registrar ajustes no Ledger.');
       return;
     }
     if (!adjAlunoId) {
-      alert('Selecione o atleta que receberá o ajuste.');
+      showWarning('Campo Obrigatório', 'Selecione o atleta que receberá o ajuste.');
       return;
     }
     if (!adjMotivo.trim() || adjMotivo.trim().length < 5) {
-      alert('O motivo é obrigatório e deve ter pelo menos 5 caracteres.');
+      showWarning('Motivo Inválido', 'O motivo é obrigatório e deve ter pelo menos 5 caracteres.');
       return;
     }
     const val = Number(adjDeltaXp);
     if (isNaN(val) || val <= 0) {
-      alert('O valor de XP deve ser um número positivo.');
+      showWarning('Valor Inválido', 'O valor de XP deve ser um número positivo.');
       return;
     }
 
@@ -1528,7 +1578,7 @@ export default function GamificacaoPane({
       });
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        alert(data?.error || 'Erro ao registrar ajuste manual no Ledger.');
+        showError('Erro no Ajuste', data?.error || 'Erro ao registrar ajuste manual no Ledger.');
         return;
       }
 
@@ -1536,12 +1586,15 @@ export default function GamificacaoPane({
         setLedgerBalances(data.balances);
       }
 
-      alert(`Ajuste de ${finalDelta > 0 ? '+' : ''}${finalDelta} XP registrado com sucesso no Ledger!`);
+      showSuccess(
+        'Ajuste Registrado!',
+        `Ajuste de ${finalDelta > 0 ? '+' : ''}${finalDelta} XP registrado com sucesso no Ledger.`
+      );
       setShowManualAdjustmentModal(false);
       loadAdminLedger();
     } catch (err) {
       console.warn('[Gamification] Manual adjustment error:', err);
-      alert('Erro de conexão ao registrar ajuste manual.');
+      showError('Erro de Conexão', 'Falha ao registrar ajuste manual.');
     } finally {
       setIsApplyingAdjustment(false);
     }
@@ -1550,7 +1603,7 @@ export default function GamificacaoPane({
   // Run Ledger Reconciliation (Audit / Consistency check)
   const handleRunReconcile = async (dryRun: boolean = true) => {
     if (!isAdmin) {
-      alert('Acesso negado: Somente administradores podem executar reconciliação.');
+      showWarning('Acesso Negado', 'Somente administradores podem executar reconciliação.');
       return;
     }
     setIsRunningReconcile(true);
@@ -1568,11 +1621,11 @@ export default function GamificacaoPane({
           loadAdminLedger();
         }
       } else {
-        alert(data?.error || 'Erro ao reconciliar ledger.');
+        showError('Erro na Reconciliação', data?.error || 'Erro ao reconciliar ledger.');
       }
     } catch (err) {
       console.warn('[Gamification] Reconcile error:', err);
-      alert('Erro de conexão ao reconciliar ledger.');
+      showError('Erro de Conexão', 'Falha ao conectar com o serviço de reconciliação.');
     } finally {
       setIsRunningReconcile(false);
     }
@@ -2333,7 +2386,7 @@ export default function GamificacaoPane({
                           {ach.desbloqueado ? (
                             <button
                               type="button"
-                              onClick={() => handleRevokeAchievement(ach)}
+                              onClick={() => handleOpenRevokeAchievementModal(ach)}
                               className="py-1 px-2.5 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-400 border border-red-800/50 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
                               title="Revogar e bloquear esta conquista para o aluno"
                             >
@@ -3903,6 +3956,125 @@ export default function GamificacaoPane({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: REVOGAR CONQUISTA COM MOTIVO E ESTORNO NO LEDGER */}
+      {achievementToRevoke && inspectedStudent && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1150] flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative text-left">
+            <button
+              onClick={() => {
+                if (!isRevokingAchievement) {
+                  setAchievementToRevoke(null);
+                  setRevokeMotivo('Revogação manual por administrador');
+                }
+              }}
+              disabled={isRevokingAchievement}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer disabled:opacity-40"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-red-400 mb-4 pb-3 border-b border-neutral-850">
+              <div className="p-2.5 bg-red-950/80 rounded-2xl border border-red-500/30">
+                <AlertCircle className="w-6 h-6 text-red-400" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white uppercase tracking-tight">
+                  Revogar Conquista
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  Estorno de pontuação e registro contábil no Ledger
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3.5 text-xs text-neutral-300 bg-neutral-900/60 p-4 rounded-2xl border border-neutral-800/80 mb-4">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-neutral-800">
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Atleta</span>
+                  <span className="font-extrabold text-white text-sm">{inspectedStudent.nome}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Estorno Previsto</span>
+                  <span className="font-black text-red-400 text-sm">-{achievementToRevoke.pontosXP || 100} XP</span>
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[10px] uppercase font-bold text-neutral-400 block">Conquista Selecionada</span>
+                <div className="flex items-center gap-2.5 mt-1.5 p-2 bg-[#171717] rounded-xl border border-neutral-800">
+                  <span className="text-xl">🏆</span>
+                  <div className="min-w-0 flex-1">
+                    <span className="font-bold text-white text-xs block truncate">{achievementToRevoke.titulo}</span>
+                    <span className="text-[11px] text-neutral-400 block line-clamp-2">{achievementToRevoke.descricao}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 bg-red-950/30 border border-red-900/40 rounded-xl text-red-300 text-[11px] space-y-1">
+                <p className="font-bold flex items-center gap-1.5 text-red-400">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  Efeito Contábil no Ledger:
+                </p>
+                <ul className="list-disc list-inside space-y-0.5 text-neutral-300 pl-1">
+                  <li>O status da conquista será alterado para <strong>revogada</strong>.</li>
+                  <li>Será lançado um <strong>estorno contábil de -{achievementToRevoke.pontosXP || 100} XP</strong> no histórico do atleta.</li>
+                  <li>O histórico de auditoria permanecerá preservado de forma imutável.</li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 mb-5">
+              <label className="text-[10px] font-black uppercase tracking-wider text-neutral-300 block">
+                Motivo da Revogação *
+              </label>
+              <textarea
+                rows={2}
+                value={revokeMotivo}
+                onChange={(e) => setRevokeMotivo(e.target.value)}
+                disabled={isRevokingAchievement}
+                placeholder="Informe o motivo detalhado da revogação..."
+                className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-red-500 resize-none transition disabled:opacity-50"
+              />
+              <span className="text-[10px] text-neutral-500 block">
+                Este motivo ficará registrado permanentemente na auditoria do Ledger.
+              </span>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={isRevokingAchievement}
+                onClick={() => {
+                  setAchievementToRevoke(null);
+                  setRevokeMotivo('Revogação manual por administrador');
+                }}
+                className="flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-400 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-40"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isRevokingAchievement || !revokeMotivo.trim()}
+                onClick={handleConfirmRevokeAchievement}
+                className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl transition cursor-pointer shadow-lg shadow-red-600/30 flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isRevokingAchievement ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Estornando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Confirmar Revogação</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -19,7 +19,7 @@ import {
   SentExam,
   AulaCancelada,
 } from '../types';
-import { Users, UserCheck, Clock, CheckCircle2, ChevronLeft, ChevronRight, Calendar, Bell, Gift, Image, Trash2, Plus, Shield, Phone, Palette, Settings, AlertTriangle, Check, Link2, Upload, Timer, Trophy, Info, Sparkles, BarChart2 } from 'lucide-react';
+import { Users, UserCheck, Clock, CheckCircle2, ChevronLeft, ChevronRight, Calendar, Bell, Gift, Image, Trash2, Plus, Shield, Phone, Palette, Settings, AlertTriangle, Check, Link2, Upload, Timer, Trophy, Info, Sparkles, BarChart2, X } from 'lucide-react';
 import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import { checkWeeklyClassCancellation } from '../utils/aulasCanceladasUtils';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
@@ -419,6 +419,11 @@ export default function DashboardPane({
   const [userToReject, setUserToReject] = useState<{ id: number; nome: string } | null>(null);
   const [scheduleToDelete, setScheduleToDelete] = useState<string | null>(null);
   const [notifToDelete, setNotifToDelete] = useState<string | null>(null);
+  const [justificativaActionModal, setJustificativaActionModal] = useState<{
+    just: JustificativaFalta;
+    tipo: 'aprovar' | 'rejeitar';
+  } | null>(null);
+  const [justificativaObservacao, setJustificativaObservacao] = useState<string>('');
 
   // Helper function to normalize strings for comparison (case & accent insensitive)
   const normalizeStr = (str?: string) =>
@@ -1069,8 +1074,8 @@ export default function DashboardPane({
                             <div className="flex gap-2 justify-end mt-1">
                               <button
                                 onClick={() => {
-                                  const resp = prompt('Digite uma mensagem ou observação (opcional):') || undefined;
-                                  onAprovarJustificativa?.(just.id, resp);
+                                  setJustificativaActionModal({ just, tipo: 'aprovar' });
+                                  setJustificativaObservacao('');
                                 }}
                                 className="bg-amber-500 hover:bg-amber-600 text-neutral-950 font-black text-[11px] py-1.5 px-3 rounded-lg transition cursor-pointer"
                               >
@@ -1078,8 +1083,8 @@ export default function DashboardPane({
                               </button>
                               <button
                                 onClick={() => {
-                                  const resp = prompt('Digite o motivo da rejeição (opcional):') || undefined;
-                                  onRejeitarJustificativa?.(just.id, resp);
+                                  setJustificativaActionModal({ just, tipo: 'rejeitar' });
+                                  setJustificativaObservacao('');
                                 }}
                                 className="bg-red-600/20 hover:bg-red-600 text-neutral-300 hover:text-white border border-red-500/20 text-[11px] py-1.5 px-3 rounded-lg transition cursor-pointer"
                               >
@@ -1511,6 +1516,114 @@ export default function DashboardPane({
                 className="bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs py-2 px-4 rounded-xl shadow-lg shadow-red-600/15 transition cursor-pointer"
               >
                 Excluir
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* MODAL ELEGANTE: AÇÃO DE JUSTIFICATIVA DE FALTA (ABONAR OU REJEITAR) */}
+      {justificativaActionModal !== null && createPortal(
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[9999] flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative text-left">
+            <button
+              onClick={() => {
+                setJustificativaActionModal(null);
+                setJustificativaObservacao('');
+              }}
+              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 mb-4 pb-3 border-b border-neutral-850">
+              <div className={`p-2.5 rounded-2xl border ${
+                justificativaActionModal.tipo === 'aprovar'
+                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+                  : 'bg-red-950/80 border-red-500/30 text-red-400'
+              }`}>
+                {justificativaActionModal.tipo === 'aprovar' ? (
+                  <CheckCircle2 className="w-6 h-6" />
+                ) : (
+                  <AlertTriangle className="w-6 h-6" />
+                )}
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white uppercase tracking-tight">
+                  {justificativaActionModal.tipo === 'aprovar' ? 'Aceitar & Abonar Falta' : 'Rejeitar Justificativa'}
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  {justificativaActionModal.tipo === 'aprovar'
+                    ? 'A ausência será abonada na frequência do atleta'
+                    : 'A justificativa será marcada como recusada'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 text-xs text-neutral-300 bg-neutral-900/60 p-4 rounded-2xl border border-neutral-800/80 mb-4">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-neutral-800">
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Atleta</span>
+                  <span className="font-extrabold text-white text-sm">🥋 {justificativaActionModal.just.alunoNome}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Data da Falta</span>
+                  <span className="font-bold text-amber-400 text-xs">{justificativaActionModal.just.data}</span>
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[10px] uppercase font-bold text-neutral-400 block mb-1">Motivo Informado pelo Atleta</span>
+                <p className="italic text-neutral-300 bg-[#171717] p-2.5 rounded-xl border border-neutral-800">
+                  "{justificativaActionModal.just.motivo}"
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 mb-5">
+              <label className="text-[10px] font-black uppercase tracking-wider text-neutral-300 block">
+                {justificativaActionModal.tipo === 'aprovar' ? 'Observação ou Mensagem da Academia (opcional)' : 'Motivo da Rejeição (opcional)'}
+              </label>
+              <textarea
+                rows={2}
+                value={justificativaObservacao}
+                onChange={(e) => setJustificativaObservacao(e.target.value)}
+                placeholder={justificativaActionModal.tipo === 'aprovar' ? 'Digite uma mensagem de abono ou observação...' : 'Digite o motivo da recusa...'}
+                className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-amber-500 resize-none transition"
+              />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setJustificativaActionModal(null);
+                  setJustificativaObservacao('');
+                }}
+                className="flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-400 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const resp = justificativaObservacao.trim() || undefined;
+                  if (justificativaActionModal.tipo === 'aprovar') {
+                    onAprovarJustificativa?.(justificativaActionModal.just.id, resp);
+                  } else {
+                    onRejeitarJustificativa?.(justificativaActionModal.just.id, resp);
+                  }
+                  setJustificativaActionModal(null);
+                  setJustificativaObservacao('');
+                }}
+                className={`flex-1 py-2.5 font-black text-xs rounded-xl transition cursor-pointer shadow-lg flex items-center justify-center gap-1.5 ${
+                  justificativaActionModal.tipo === 'aprovar'
+                    ? 'bg-amber-500 hover:bg-amber-600 text-neutral-950 shadow-amber-500/20'
+                    : 'bg-red-600 hover:bg-red-700 text-white shadow-red-600/30'
+                }`}
+              >
+                {justificativaActionModal.tipo === 'aprovar' ? 'Confirmar & Abonar' : 'Confirmar Rejeição'}
               </button>
             </div>
           </div>
