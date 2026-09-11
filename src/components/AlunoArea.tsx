@@ -3513,6 +3513,8 @@ export default function AlunoArea({
                 targetStudent={currentStudent}
                 alunos={alunos}
                 turmas={turmas}
+                justificativasFaltas={justificativasFaltas}
+                checkinsConfirmados={checkinsConfirmados}
                 initialTab={(activeTab as any) === 'competicao' ? 'competicao' : (activeTab as any) === 'rankingPresenca' ? 'frequencia' : 'visao_geral'}
               />
               {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}

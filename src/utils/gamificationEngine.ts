@@ -476,6 +476,12 @@ export interface OfficialLedgerBalances {
   badgeCorNivel?: string;
   progressoNivelPct?: number;
   totalTransacoes?: number;
+  pontosCompeticao?: number;
+  medalhasOuro?: number;
+  medalhasPrata?: number;
+  medalhasBronze?: number;
+  totalTreinos?: number;
+  treinosMesAtual?: number;
 }
 
 /**
@@ -826,6 +832,7 @@ export function calculateMultiCriteriaRankings(
   options: {
     includeTestAccounts?: boolean;
     officialLedgerBalances?: Record<string, OfficialLedgerBalances>;
+    checkinsMap?: Record<string, string[]>;
   } = {}
 ): RankingStudentItem[] {
   // Filter active and eligible students, isolating test accounts
@@ -852,17 +859,25 @@ export function calculateMultiCriteriaRankings(
   const currentMonthPrefix = spInfo.dateStr.slice(0, 7);
 
   const studentItems: RankingStudentItem[] = filteredByFaixa.map((a) => {
-    const checkinDates = Array.isArray(a.checkins) ? a.checkins : [];
-    const totalTreinos = checkinDates.length;
-    const treinosMesAtual = checkinDates.filter((d) => d && d.startsWith(currentMonthPrefix)).length;
+    const official = options.officialLedgerBalances?.[String(a.id)];
 
-    const gold = Number(a.medalhasOuro) || 0;
-    const silver = Number(a.medalhasPrata) || 0;
-    const bronze = Number(a.medalhasBronze) || 0;
-    const pontosComp = Number(a.pontosCompeticao) || (gold * 300 + silver * 200 + bronze * 150);
+    // Prioriza Ledger Oficial (Fonte B) para contagem de medalhas e pontos de competição
+    const gold = official?.medalhasOuro != null ? Number(official.medalhasOuro) : (Number(a.medalhasOuro) || 0);
+    const silver = official?.medalhasPrata != null ? Number(official.medalhasPrata) : (Number(a.medalhasPrata) || 0);
+    const bronze = official?.medalhasBronze != null ? Number(official.medalhasBronze) : (Number(a.medalhasBronze) || 0);
+    const computedMedalPoints = gold * 300 + silver * 200 + bronze * 150;
+    const pontosComp = official?.pontosCompeticao != null ? Number(official.pontosCompeticao) : (Number(a.pontosCompeticao) || computedMedalPoints);
+
+    // Prioriza checkins reais fornecidos via checkinsMap ou registro do aluno
+    const checkinDates = options.checkinsMap?.[String(a.id)] || (Array.isArray(a.checkins) ? a.checkins : []);
+    const treinosMesAtual = official?.treinosMesAtual != null 
+      ? Number(official.treinosMesAtual) 
+      : checkinDates.filter((d) => d && d.startsWith(currentMonthPrefix)).length;
+    const totalTreinos = official?.totalTreinos != null 
+      ? Number(official.totalTreinos) 
+      : checkinDates.length;
 
     const streaks = calculateStudentStreaks(checkinDates);
-    const official = options.officialLedgerBalances?.[String(a.id)];
     const profile = calculateGamificationProfile(a, checkinDates, [], [], [], official);
 
     const isCurrent = Boolean(

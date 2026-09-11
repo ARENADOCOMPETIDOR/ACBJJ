@@ -5037,14 +5037,13 @@ export default function App() {
     }
   };
 
-  // Admin: Medal adding helper
-  const handleAdicionarMedalha = (alunoId: number, medalhaTipo: 'ouro' | 'prata' | 'bronze', evento: string) => {
+  // Admin: Medal adding helper - Prioriza Ledger Oficial (Fonte B) como fonte de verdade
+  const handleAdicionarMedalha = async (alunoId: number, medalhaTipo: 'ouro' | 'prata' | 'bronze', evento: string) => {
     let pontos = 150; // bronze default
     if (medalhaTipo === 'ouro') pontos = 300;
     else if (medalhaTipo === 'prata') pontos = 200;
 
-    const novaMedalha: HistoricoMedalha = {
-      id: Date.now(),
+    const payloadMedalha = {
       alunoId: Number(alunoId),
       tipo: medalhaTipo,
       evento: evento || 'Torneio Oficial ACBJJ',
@@ -5053,121 +5052,221 @@ export default function App() {
       dataConcessao: new Date().toISOString(),
     };
 
-    let updatedStudent: Student | null = null;
+    try {
+      // 1. Chamar o endpoint oficial de medalhas do Ledger PRIMEIRO com await
+      const res = await fetch('/api/cloudsql/gamificacao/medalhas/add', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payloadMedalha),
+      });
 
-    setAlunos((prev) =>
-      prev.map((a) => {
-        if (Number(a.id) === Number(alunoId)) {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || data?.details || 'Erro ao registrar medalha no Ledger');
+      }
+
+      // 2. Usar a medalha real retornada pelo banco com seu ID oficial gerado pelo banco
+      const medalhaCriada: HistoricoMedalha = data.medalha ? {
+        id: Number(data.medalha.id),
+        alunoId: Number(data.medalha.alunoId || alunoId),
+        tipo: data.medalha.tipo,
+        evento: data.medalha.evento,
+        pontosXP: Number(data.medalha.pontosXP) || pontos,
+        concedidoPor: data.medalha.concedidoPor || usuarioLogado?.nome || 'PROFESSOR YURI CRUZ',
+        dataConcessao: data.medalha.dataConcessao ? new Date(data.medalha.dataConcessao).toISOString() : new Date().toISOString(),
+      } : {
+        ...payloadMedalha,
+        id: Date.now(),
+      };
+
+      let updatedStudent: Student | null = null;
+
+      setAlunos((prev) =>
+        prev.map((a) => {
+          if (Number(a.id) === Number(alunoId)) {
+            const currentHistorico = Array.isArray(a.historicoMedalhas) ? a.historicoMedalhas : [];
+            const novoHistorico = [medalhaCriada, ...currentHistorico.filter(m => Number(m.id) !== Number(medalhaCriada.id))];
+
+            const goldCount = novoHistorico.filter(m => m.tipo === 'ouro').length;
+            const silverCount = novoHistorico.filter(m => m.tipo === 'prata').length;
+            const bronzeCount = novoHistorico.filter(m => m.tipo === 'bronze').length;
+            const computedPoints = goldCount * 300 + silverCount * 200 + bronzeCount * 150;
+
+            const updated: Student = {
+              ...a,
+              pontosCompeticao: computedPoints,
+              medalhasOuro: goldCount,
+              medalhasPrata: silverCount,
+              medalhasBronze: bronzeCount,
+              xpTotal: data.balances?.xpProgressaoValido ?? data.balances?.xpDisponivel ?? a.xpTotal,
+              nivel: data.balances?.nivel ?? a.nivel,
+              historicoMedalhas: novoHistorico,
+            };
+            updatedStudent = updated;
+            return updated;
+          }
+          return a;
+        })
+      );
+
+      lastLocalUpdateRef.current['alunos'] = Date.now();
+
+      // 3. Persistir snapshot compatível no aluno
+      if (updatedStudent) {
+        fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(stripTurmaFields(updatedStudent)),
+        }).catch((err) => console.warn('Cloud SQL student medal update save notice:', err));
+      }
+
+      // 4. Disparar sincronização global para todos os painéis e ranking
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('arena_gamification_updated', {
+          detail: { alunoId: Number(alunoId), balances: data.balances }
+        }));
+      }
+
+      const targetObj = updatedStudent || alunos.find((a) => Number(a.id) === Number(alunoId));
+      const studentName = targetObj?.nome || 'Atleta';
+      const medalIcon = medalhaTipo === 'ouro' ? '🥇' : medalhaTipo === 'prata' ? '🥈' : '🥉';
+
+      // 5. Broadcast achievement
+      setNotificacoes((prev) => [
+        {
+          id: Date.now().toString(),
+          texto: `🏆 CONQUISTA NA ARENA! O atleta ${studentName} conquistou a medalha de ${medalIcon} ${medalhaTipo.toUpperCase()} no evento "${evento}" somando +${pontos} pontos no ranking! Parabéns! 🥋🔥`,
+          data: new Date().toLocaleString('pt-BR'),
+          para: 'Enviar para todos',
+          de: usuarioLogado?.nome || 'PROFESSOR YURI CRUZ',
+        },
+        ...prev,
+      ]);
+
+      feedbackManager.success(
+        'Medalha Registrada!',
+        `A medalha de ${medalhaTipo.toUpperCase()} foi concedida a ${studentName} e lançada no Ledger com sucesso!`
+      );
+    } catch (err: any) {
+      console.error('[Gamification] Error adding medal:', err);
+      feedbackManager.error('Erro ao Adicionar Medalha', err?.message || 'Falha ao registrar medalha no servidor');
+    }
+  };
+
+  // Admin: Medal removing helper with cascade reversal - Prioriza Ledger Oficial (Fonte B)
+  const handleRemoverMedalha = async (historicoId: number, alunoId?: number) => {
+    try {
+      // 1. Chamar rota oficial do Ledger com await
+      const res = await fetch('/api/cloudsql/gamificacao/medalhas/delete', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ id: historicoId, alunoId, motivo: 'Revogação manual de medalha' }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || data?.details || 'Erro ao remover medalha no Ledger');
+      }
+
+      let updatedStudent: Student | null = null;
+
+      setAlunos((prev) =>
+        prev.map((a) => {
+          const matchesStudent =
+            alunoId !== undefined
+              ? Number(a.id) === Number(alunoId)
+              : Array.isArray(a.historicoMedalhas) && a.historicoMedalhas.some((m) => Number(m.id) === Number(historicoId));
+          if (!matchesStudent) return a;
+
           const currentHistorico = Array.isArray(a.historicoMedalhas) ? a.historicoMedalhas : [];
+          const novoHistorico = currentHistorico.filter((m) => Number(m.id) !== Number(historicoId));
+
+          const goldCount = novoHistorico.filter(m => m.tipo === 'ouro').length;
+          const silverCount = novoHistorico.filter(m => m.tipo === 'prata').length;
+          const bronzeCount = novoHistorico.filter(m => m.tipo === 'bronze').length;
+          const computedPoints = goldCount * 300 + silverCount * 200 + bronzeCount * 150;
+
           const updated: Student = {
             ...a,
-            pontosCompeticao: (a.pontosCompeticao || 0) + pontos,
-            medalhasOuro: medalhaTipo === 'ouro' ? (a.medalhasOuro || 0) + 1 : (a.medalhasOuro || 0),
-            medalhasPrata: medalhaTipo === 'prata' ? (a.medalhasPrata || 0) + 1 : (a.medalhasPrata || 0),
-            medalhasBronze: medalhaTipo === 'bronze' ? (a.medalhasBronze || 0) + 1 : (a.medalhasBronze || 0),
-            historicoMedalhas: [novaMedalha, ...currentHistorico],
+            pontosCompeticao: computedPoints,
+            medalhasOuro: goldCount,
+            medalhasPrata: silverCount,
+            medalhasBronze: bronzeCount,
+            xpTotal: data.balances?.xpProgressaoValido ?? data.balances?.xpDisponivel ?? a.xpTotal,
+            nivel: data.balances?.nivel ?? a.nivel,
+            historicoMedalhas: novoHistorico,
           };
           updatedStudent = updated;
           return updated;
-        }
-        return a;
-      })
-    );
+        })
+      );
 
-    lastLocalUpdateRef.current['alunos'] = Date.now();
+      lastLocalUpdateRef.current['alunos'] = Date.now();
 
-    if (updatedStudent) {
-      fetch('/api/cloudsql/students/save', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(stripTurmaFields(updatedStudent)),
-      }).catch((err) => console.warn('Cloud SQL student medal update save notice:', err));
+      if (updatedStudent) {
+        fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(stripTurmaFields(updatedStudent)),
+        }).catch((err) => console.warn('Cloud SQL student medal delete save notice:', err));
+      }
 
-      fetch('/api/cloudsql/gamificacao/medalhas/add', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(novaMedalha),
-      }).catch((err) => console.warn('[Gamification] Cloud SQL medal insert notice:', err));
-    }
+      // Disparar sincronização global
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('arena_gamification_updated', {
+          detail: { alunoId: alunoId || (updatedStudent as any)?.id, balances: data.balances }
+        }));
+      }
 
-    const targetObj = updatedStudent || alunos.find((a) => Number(a.id) === Number(alunoId));
-    const studentName = targetObj?.nome || 'Atleta';
-    const medalIcon = medalhaTipo === 'ouro' ? '🥇' : medalhaTipo === 'prata' ? '🥈' : '🥉';
-
-    // Broadcast achievement
-    setNotificacoes((prev) => [
-      {
-        id: Date.now().toString(),
-        texto: `🏆 CONQUISTA NA ARENA! O atleta ${studentName} conquistou a medalha de ${medalIcon} ${medalhaTipo.toUpperCase()} no evento "${evento}" somando +${pontos} pontos no ranking! Parabéns! 🥋🔥`,
-        data: new Date().toLocaleString('pt-BR'),
-        para: 'Enviar para todos',
-        de: usuarioLogado?.nome || 'PROFESSOR YURI CRUZ',
-      },
-      ...prev,
-    ]);
-  };
-
-  // Admin: Medal removing helper with cascade reversal
-  const handleRemoverMedalha = (historicoId: number, alunoId?: number) => {
-    let updatedStudent: Student | null = null;
-
-    setAlunos((prev) =>
-      prev.map((a) => {
-        const matchesStudent =
-          alunoId !== undefined
-            ? Number(a.id) === Number(alunoId)
-            : Array.isArray(a.historicoMedalhas) && a.historicoMedalhas.some((m) => Number(m.id) === Number(historicoId));
-        if (!matchesStudent) return a;
-
-        const currentHistorico = Array.isArray(a.historicoMedalhas) ? a.historicoMedalhas : [];
-        const targetMedal = currentHistorico.find((m) => Number(m.id) === Number(historicoId));
-        if (!targetMedal) return a;
-
-        const pontosToDeduct = targetMedal.pontosXP || (targetMedal.tipo === 'ouro' ? 300 : targetMedal.tipo === 'prata' ? 200 : 150);
-
-        const updated: Student = {
-          ...a,
-          pontosCompeticao: Math.max(0, (a.pontosCompeticao || 0) - pontosToDeduct),
-          medalhasOuro: targetMedal.tipo === 'ouro' ? Math.max(0, (a.medalhasOuro || 0) - 1) : (a.medalhasOuro || 0),
-          medalhasPrata: targetMedal.tipo === 'prata' ? Math.max(0, (a.medalhasPrata || 0) - 1) : (a.medalhasPrata || 0),
-          medalhasBronze: targetMedal.tipo === 'bronze' ? Math.max(0, (a.medalhasBronze || 0) - 1) : (a.medalhasBronze || 0),
-          historicoMedalhas: currentHistorico.filter((m) => Number(m.id) !== Number(historicoId)),
-        };
-        updatedStudent = updated;
-        return updated;
-      })
-    );
-
-    lastLocalUpdateRef.current['alunos'] = Date.now();
-
-    if (updatedStudent) {
-      fetch('/api/cloudsql/students/save', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(stripTurmaFields(updatedStudent)),
-      }).catch((err) => console.warn('Cloud SQL student medal delete save notice:', err));
-
-      fetch('/api/cloudsql/gamificacao/medalhas/delete', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ id: historicoId, alunoId: (updatedStudent as Student).id }),
-      }).catch((err) => console.warn('[Gamification] Cloud SQL medal delete notice:', err));
+      feedbackManager.success(
+        'Medalha Removida!',
+        'A medalha foi revogada com sucesso e o estorno de pontuação foi registrado no Ledger contábil.'
+      );
+    } catch (err: any) {
+      console.error('[Gamification] Error removing medal:', err);
+      feedbackManager.error('Erro ao Remover Medalha', err?.message || 'Falha ao excluir medalha no servidor');
     }
   };
 
-  // Admin: Direct adjustment for medal counts (e.g. legacy records or manual corrections)
-  const handleAjustarContadorMedalhas = (
+  // Admin: Direct adjustment for medal counts (com lançamento oficial no Ledger)
+  const handleAjustarContadorMedalhas = async (
     alunoId: number,
     deltaOuro: number,
     deltaPrata: number,
     deltaBronze: number,
     deltaPontos?: number
   ) => {
-    let updatedStudent: Student | null = null;
     const computedPointsDelta =
       deltaPontos !== undefined
         ? deltaPontos
         : deltaOuro * 300 + deltaPrata * 200 + deltaBronze * 150;
+
+    let ledgerBalances: any = null;
+
+    // Se houve variação de pontuação, registrar lançamento contábil no Ledger Oficial
+    if (computedPointsDelta !== 0) {
+      try {
+        const res = await fetch('/api/cloudsql/gamificacao/ledger/ajuste', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            alunoId: String(alunoId),
+            deltaXp: computedPointsDelta,
+            natureza: computedPointsDelta > 0 ? 'CREDITO_PROGRESSAO' : 'ESTORNO_ADMINISTRATIVO',
+            motivo: `Ajuste manual de medalhas (${deltaOuro > 0 ? `+${deltaOuro} ouro ` : deltaOuro < 0 ? `${deltaOuro} ouro ` : ''}${deltaPrata > 0 ? `+${deltaPrata} prata ` : deltaPrata < 0 ? `${deltaPrata} prata ` : ''}${deltaBronze > 0 ? `+${deltaBronze} bronze ` : deltaBronze < 0 ? `${deltaBronze} bronze ` : ''})`,
+            categoria: 'competicao',
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (data?.success && data.balances) {
+          ledgerBalances = data.balances;
+        }
+      } catch (err) {
+        console.warn('[Gamification] Ledger adjustment notice on medal adjust:', err);
+      }
+    }
+
+    let updatedStudent: Student | null = null;
 
     setAlunos((prev) =>
       prev.map((a) => {
@@ -5178,6 +5277,8 @@ export default function App() {
             medalhasPrata: Math.max(0, (a.medalhasPrata || 0) + deltaPrata),
             medalhasBronze: Math.max(0, (a.medalhasBronze || 0) + deltaBronze),
             pontosCompeticao: Math.max(0, (a.pontosCompeticao || 0) + computedPointsDelta),
+            xpTotal: ledgerBalances?.xpProgressaoValido ?? ledgerBalances?.xpDisponivel ?? a.xpTotal,
+            nivel: ledgerBalances?.nivel ?? a.nivel,
           };
           updatedStudent = updated;
           return updated;
@@ -5195,6 +5296,14 @@ export default function App() {
         body: JSON.stringify(stripTurmaFields(updatedStudent)),
       }).catch((err) => console.warn('Cloud SQL student medal adjust save notice:', err));
     }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('arena_gamification_updated', {
+        detail: { alunoId: Number(alunoId), balances: ledgerBalances }
+      }));
+    }
+
+    feedbackManager.success('Ajuste Concluído', 'Os contadores e o saldo contábil no Ledger foram atualizados com sucesso.');
   };
 
   // Admin: Saved evaluations saver
@@ -6823,11 +6932,11 @@ export default function App() {
         );
       }
       case 'rankings':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="ranking" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} checkinsConfirmados={checkinsConfirmados} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="ranking" />;
       case 'gamificacao':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} checkinsConfirmados={checkinsConfirmados} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} />;
       case 'rankingPresenca':
-        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="frequencia" />;
+        return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} checkinsConfirmados={checkinsConfirmados} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="frequencia" />;
       case 'avaliacoes':
       case 'provas':
         return (

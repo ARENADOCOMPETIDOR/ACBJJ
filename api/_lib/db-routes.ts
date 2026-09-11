@@ -10862,6 +10862,8 @@ router.get('/gamificacao/aluno/:id', requireAuth, async (req: AuthRequest, res: 
               alunoData.medalhasOuro = ativas.filter((m) => String(m.tipo).toLowerCase() === 'ouro').length;
               alunoData.medalhasPrata = ativas.filter((m) => String(m.tipo).toLowerCase() === 'prata').length;
               alunoData.medalhasBronze = ativas.filter((m) => String(m.tipo).toLowerCase() === 'bronze').length;
+              alunoData.historicoMedalhas = ativas;
+              alunoData.pontosCompeticao = alunoData.medalhasOuro * 300 + alunoData.medalhasPrata * 200 + alunoData.medalhasBronze * 150;
             }
           } catch (mErr) {
             console.warn('[Gamification] Cloud SQL medals load notice:', mErr);
@@ -11438,9 +11440,22 @@ router.post('/gamificacao/medalhas/delete', requireAdmin, async (req: AuthReques
         if (id) {
           const rows = await db.select().from(schema.historicoMedalhas).where(eq(schema.historicoMedalhas.id, Number(id))).limit(1);
           if (rows.length > 0) medalhaAlvo = rows[0];
-        } else if (alunoId) {
-          const rows = await db.select().from(schema.historicoMedalhas).where(eq(schema.historicoMedalhas.alunoId, Number(alunoId))).limit(1);
+        }
+        
+        // Fallback: se não encontrou pelo ID específico (ex: ID timestamp antigo) e temos alunoId
+        if (!medalhaAlvo && alunoId) {
+          const rows = await db.select().from(schema.historicoMedalhas)
+            .where(and(eq(schema.historicoMedalhas.alunoId, Number(alunoId)), ne(schema.historicoMedalhas.status, 'revogada')))
+            .orderBy(desc(schema.historicoMedalhas.id))
+            .limit(1);
           if (rows.length > 0) medalhaAlvo = rows[0];
+        }
+
+        if (!medalhaAlvo) {
+          return res.status(404).json({
+            success: false,
+            error: 'Registro de medalha não localizado para revogação',
+          });
         }
 
         if (medalhaAlvo) {

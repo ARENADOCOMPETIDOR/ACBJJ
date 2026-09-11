@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Student,
@@ -14,6 +14,7 @@ import {
   ClassUnit,
   JustificativaFalta,
   LedgerAuditItem,
+  CheckinRequest,
 } from '../types';
 import { DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import { getTotalTreinosAluno } from '../utils/attendanceUtils';
@@ -97,6 +98,7 @@ interface GamificacaoPaneProps {
   alunos: Student[];
   turmas?: ClassUnit[];
   justificativasFaltas?: JustificativaFalta[];
+  checkinsConfirmados?: CheckinRequest[];
   onSaveGoal?: (goal: StudentGoalItem) => void;
   onCompleteGoal?: (goalId: string, alunoId: number) => void;
   onAdicionarMedalha?: (alunoId: number, medalhaTipo: 'ouro' | 'prata' | 'bronze', evento: string) => void;
@@ -187,6 +189,7 @@ export default function GamificacaoPane({
   alunos,
   turmas = [],
   justificativasFaltas = [],
+  checkinsConfirmados = [],
   onSaveGoal,
   onCompleteGoal,
   onAdicionarMedalha,
@@ -617,20 +620,32 @@ export default function GamificacaoPane({
   const [rankingSearch, setRankingSearch] = useState<string>('');
   const [officialRanking, setOfficialRanking] = useState<any[] | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
+  // Busca do Ranking Oficial do Ledger (Fonte B)
+  const fetchOfficialRanking = useCallback(() => {
     authFetch('/api/cloudsql/gamificacao/ranking')
       .then((res) => res.json())
       .then((data) => {
-        if (isMounted && data?.success && Array.isArray(data.ranking)) {
+        if (data?.success && Array.isArray(data.ranking)) {
           setOfficialRanking(data.ranking);
         }
       })
-      .catch(() => {});
-    return () => {
-      isMounted = false;
-    };
+      .catch((err) => console.warn('[Gamification] Error fetching official ranking:', err));
   }, []);
+
+  useEffect(() => {
+    fetchOfficialRanking();
+  }, [fetchOfficialRanking]);
+
+  // Listener para atualização do ranking em tempo real na mesma sessão
+  useEffect(() => {
+    const handleGamificationUpdated = () => {
+      fetchOfficialRanking();
+    };
+    window.addEventListener('arena_gamification_updated', handleGamificationUpdated);
+    return () => {
+      window.removeEventListener('arena_gamification_updated', handleGamificationUpdated);
+    };
+  }, [fetchOfficialRanking]);
 
   const officialBalancesMap = useMemo(() => {
     const map: Record<string, any> = {};
@@ -641,20 +656,44 @@ export default function GamificacaoPane({
           xpProgressaoValido: Number(r.xpProgressaoValido) || 0,
           xpDisponivel: Number(r.xpDisponivel) || 0,
           pontosCompeticao: Number(r.pontosCompeticao) || 0,
+          medalhasOuro: Number(r.medalhasOuro) || 0,
+          medalhasPrata: Number(r.medalhasPrata) || 0,
+          medalhasBronze: Number(r.medalhasBronze) || 0,
+          totalTreinos: Number(r.totalTreinos) || 0,
+          treinosMesAtual: Number(r.treinosMesAtual) || 0,
         };
       }
     }
     return map;
   }, [officialRanking]);
 
+  // Mapa de presenças confirmadas reais de todos os alunos do sistema
+  const checkinsMap = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    if (Array.isArray(checkinsConfirmados) && checkinsConfirmados.length > 0) {
+      for (const c of checkinsConfirmados) {
+        if (!c || !c.data) continue;
+        if (c.status && c.status !== 'confirmado' && c.status !== 'confirmada' && c.status !== 'aprovado') continue;
+        const aid = String(c.alunoId || (c as any).userId || '');
+        if (!aid) continue;
+        if (!map[aid]) map[aid] = [];
+        if (!map[aid].includes(c.data)) {
+          map[aid].push(c.data);
+        }
+      }
+    }
+    return map;
+  }, [checkinsConfirmados]);
+
   const rankedStudents = useMemo(() => {
     const all = calculateMultiCriteriaRankings(alunos, rankingCriterio, rankingFaixaFilter, currentUser?.id, {
       officialLedgerBalances: officialBalancesMap,
+      checkinsMap,
     });
     if (!rankingSearch.trim()) return all;
     const term = rankingSearch.toLowerCase().trim();
     return all.filter((s) => (s.nome || '').toLowerCase().includes(term) || (s.faixa || '').toLowerCase().includes(term));
-  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, rankingSearch, officialBalancesMap]);
+  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, rankingSearch, officialBalancesMap, checkinsMap]);
 
   // Sorter helpers for Competition and Frequency
   const eligibleAlunos = useMemo(() => {
@@ -663,19 +702,42 @@ export default function GamificacaoPane({
     );
   }, [alunos]);
 
+  // Pontuação de competição oficial para ordenação e pódio
+  const getAlunoPontosComp = useCallback((a: Student) => {
+    const official = officialBalancesMap[String(a.id)];
+    if (official?.pontosCompeticao != null) return Number(official.pontosCompeticao);
+    const gold = Number(a.medalhasOuro) || 0;
+    const silver = Number(a.medalhasPrata) || 0;
+    const bronze = Number(a.medalhasBronze) || 0;
+    return Number(a.pontosCompeticao) || (gold * 300 + silver * 200 + bronze * 150);
+  }, [officialBalancesMap]);
+
   const sortedComp = useMemo(() => {
-    return [...eligibleAlunos].sort((a, b) => (b.pontosCompeticao || 0) - (a.pontosCompeticao || 0));
-  }, [eligibleAlunos]);
+    return [...eligibleAlunos].sort((a, b) => getAlunoPontosComp(b) - getAlunoPontosComp(a));
+  }, [eligibleAlunos, getAlunoPontosComp]);
 
   const top3Comp = sortedComp.slice(0, 3);
 
+  // Frequência real consolidada (Ledger Oficial ou Check-ins Confirmados + Faltas Justificadas)
+  const getAlunoTotalTreinos = useCallback((a: Student) => {
+    const official = officialBalancesMap[String(a.id)];
+    if (official?.totalTreinos != null && official.totalTreinos > 0) {
+      return Number(official.totalTreinos);
+    }
+    const realCheckins = checkinsMap[String(a.id)];
+    const alunoWithRealCheckins = realCheckins && realCheckins.length > 0
+      ? { ...a, checkins: Array.from(new Set([...(a.checkins || []), ...realCheckins])) }
+      : a;
+    return getTotalTreinosAluno(alunoWithRealCheckins, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+  }, [officialBalancesMap, checkinsMap, justificativasFaltas]);
+
   const sortedFreq = useMemo(() => {
     return [...eligibleAlunos].sort((a, b) => {
-      const aCount = getTotalTreinosAluno(a, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
-      const bCount = getTotalTreinosAluno(b, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+      const aCount = getAlunoTotalTreinos(a);
+      const bCount = getAlunoTotalTreinos(b);
       return bCount - aCount;
     });
-  }, [eligibleAlunos, justificativasFaltas]);
+  }, [eligibleAlunos, getAlunoTotalTreinos]);
 
   const top5Freq = sortedFreq.slice(0, 5);
 
@@ -684,8 +746,8 @@ export default function GamificacaoPane({
     if (index === 0) return 1;
     let rank = 1;
     for (let i = 1; i <= index; i++) {
-      const prevVal = list[i - 1]?.pontosCompeticao || 0;
-      const currVal = list[i]?.pontosCompeticao || 0;
+      const prevVal = getAlunoPontosComp(list[i - 1]);
+      const currVal = getAlunoPontosComp(list[i]);
       if (currVal < prevVal) {
         rank = i + 1;
       }
@@ -697,8 +759,8 @@ export default function GamificacaoPane({
     if (index === 0) return 1;
     let rank = 1;
     for (let i = 1; i <= index; i++) {
-      const prevVal = getTotalTreinosAluno(list[i - 1], justificativasFaltas, DATA_CORTE_DADOS_REAIS);
-      const currVal = getTotalTreinosAluno(list[i], justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+      const prevVal = getAlunoTotalTreinos(list[i - 1]);
+      const currVal = getAlunoTotalTreinos(list[i]);
       if (currVal < prevVal) {
         rank = i + 1;
       }
@@ -905,6 +967,54 @@ export default function GamificacaoPane({
   };
 
   // Fetch custom goals, achievements, confirmed checkins, pending checkins count, and live student stats whenever the inspected student changes
+  const loadStudentGamificationData = useCallback(async (targetId?: number | string) => {
+    const aid = targetId || baseInspectedStudent?.id;
+    if (!aid) return;
+    try {
+      const [resAluno, resLedger] = await Promise.all([
+        authFetch(`/api/cloudsql/gamificacao/aluno/${aid}`),
+        authFetch(`/api/cloudsql/gamificacao/ledger/${aid}`),
+      ]);
+      const data = await resAluno.json();
+      if (data?.success) {
+        if (data.balances && typeof data.balances === 'object') {
+          setLedgerBalances(data.balances);
+        }
+        if (Array.isArray(data.goals)) {
+          setCustomGoals(data.goals);
+        }
+        if (Array.isArray(data.achievements)) {
+          setCustomAchievements(data.achievements);
+        }
+        if (Array.isArray(data.checkins)) {
+          setFetchedCheckins(data.checkins);
+        }
+        if (typeof data.checkinsPendentesCount === 'number') {
+          setFetchedCheckinsPendentesCount(data.checkinsPendentesCount);
+        } else {
+          setFetchedCheckinsPendentesCount(0);
+        }
+        if (data.aluno && typeof data.aluno === 'object') {
+          const activeMedalhas = Array.isArray(data.medalhas) && data.medalhas.length > 0
+            ? data.medalhas.filter((m: any) => m.status !== 'revogada')
+            : (Array.isArray(data.aluno.historicoMedalhas) ? data.aluno.historicoMedalhas : []);
+          setFetchedStudentData({
+            ...data.aluno,
+            historicoMedalhas: activeMedalhas,
+          });
+        }
+      }
+      if (resLedger.ok) {
+        const ledgerData = await resLedger.json();
+        if (ledgerData?.success && Array.isArray(ledgerData.entries)) {
+          setAlunoLedgerEntries(ledgerData.entries);
+        }
+      }
+    } catch (err) {
+      console.warn('[Gamification] Student data load notice:', err);
+    }
+  }, [baseInspectedStudent?.id]);
+
   useEffect(() => {
     if (!baseInspectedStudent?.id) {
       setCustomGoals([]);
@@ -913,6 +1023,7 @@ export default function GamificacaoPane({
       setFetchedCheckinsPendentesCount(0);
       setFetchedStudentData(null);
       setLedgerBalances(null);
+      setAlunoLedgerEntries([]);
       return;
     }
     setCustomGoals([]);
@@ -922,47 +1033,22 @@ export default function GamificacaoPane({
     setFetchedStudentData(null);
     setLedgerBalances(null);
     setAlunoLedgerEntries([]);
-    const loadStudentGamificationData = async () => {
-      try {
-        const [resAluno, resLedger] = await Promise.all([
-          authFetch(`/api/cloudsql/gamificacao/aluno/${baseInspectedStudent.id}`),
-          authFetch(`/api/cloudsql/gamificacao/ledger/${baseInspectedStudent.id}`),
-        ]);
-        const data = await resAluno.json();
-        if (data?.success) {
-          if (data.balances && typeof data.balances === 'object') {
-            setLedgerBalances(data.balances);
-          }
-          if (Array.isArray(data.goals)) {
-            setCustomGoals(data.goals);
-          }
-          if (Array.isArray(data.achievements)) {
-            setCustomAchievements(data.achievements);
-          }
-          if (Array.isArray(data.checkins)) {
-            setFetchedCheckins(data.checkins);
-          }
-          if (typeof data.checkinsPendentesCount === 'number') {
-            setFetchedCheckinsPendentesCount(data.checkinsPendentesCount);
-          } else {
-            setFetchedCheckinsPendentesCount(0);
-          }
-          if (data.aluno && typeof data.aluno === 'object') {
-            setFetchedStudentData(data.aluno);
-          }
-        }
-        if (resLedger.ok) {
-          const ledgerData = await resLedger.json();
-          if (ledgerData?.success && Array.isArray(ledgerData.entries)) {
-            setAlunoLedgerEntries(ledgerData.entries);
-          }
-        }
-      } catch (err) {
-        console.warn('[Gamification] Student data load notice:', err);
+    loadStudentGamificationData(baseInspectedStudent.id);
+  }, [baseInspectedStudent?.id, loadStudentGamificationData]);
+
+  // Listener para sincronizar os dados do aluno inspecionado quando qualquer alteração contábil ocorrer
+  useEffect(() => {
+    const handleGamificationUpdated = (e: any) => {
+      const detailAlunoId = e?.detail?.alunoId;
+      if (baseInspectedStudent?.id && (!detailAlunoId || String(detailAlunoId) === String(baseInspectedStudent.id))) {
+        loadStudentGamificationData(baseInspectedStudent.id);
       }
     };
-    loadStudentGamificationData();
-  }, [baseInspectedStudent?.id]);
+    window.addEventListener('arena_gamification_updated', handleGamificationUpdated);
+    return () => {
+      window.removeEventListener('arena_gamification_updated', handleGamificationUpdated);
+    };
+  }, [baseInspectedStudent?.id, loadStudentGamificationData]);
 
   const handleGrantAchievement = async (ach: AchievementItem) => {
     if (!isAdmin) {
@@ -1125,7 +1211,7 @@ export default function GamificacaoPane({
     setShowAdjustMedalsModal(true);
   };
 
-  const handleSaveAdjustMedalsSubmit = (e: React.FormEvent) => {
+  const handleSaveAdjustMedalsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inspectedStudent) return;
     const currentOuro = inspectedStudent.medalhasOuro || 0;
@@ -1139,17 +1225,24 @@ export default function GamificacaoPane({
     const deltaPontos = Number(adjustPontos) - currentPontos;
 
     if (onAjustarMedalhas) {
-      onAjustarMedalhas(inspectedStudent.id, deltaOuro, deltaPrata, deltaBronze, deltaPontos);
+      const targetId = inspectedStudent.id;
+      setShowAdjustMedalsModal(false);
+      await onAjustarMedalhas(targetId, deltaOuro, deltaPrata, deltaBronze, deltaPontos);
+      loadStudentGamificationData(targetId);
+      return;
     }
     setShowAdjustMedalsModal(false);
   };
 
-  const handleAddMedalSubmit = (e: React.FormEvent) => {
+  const handleAddMedalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inspectedStudent || !onAdicionarMedalha) return;
-    onAdicionarMedalha(inspectedStudent.id, medalType, medalEvento || 'Torneio Interno ACBJJ');
+    const targetId = inspectedStudent.id;
+    const eventName = medalEvento || 'Torneio Interno ACBJJ';
     setShowAddMedalModal(false);
     setMedalEvento('');
+    await onAdicionarMedalha(targetId, medalType, eventName);
+    loadStudentGamificationData(targetId);
   };
 
   // Admin Reward Handlers
@@ -4163,11 +4256,14 @@ export default function GamificacaoPane({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (onRemoverMedalha && inspectedStudent) {
-                    onRemoverMedalha(medalToDelete.id, inspectedStudent.id);
-                  }
+                onClick={async () => {
+                  const targetMedal = medalToDelete;
+                  const targetStudent = inspectedStudent;
                   setMedalToDelete(null);
+                  if (onRemoverMedalha && targetStudent) {
+                    await onRemoverMedalha(targetMedal.id, targetStudent.id);
+                    loadStudentGamificationData(targetStudent.id);
+                  }
                 }}
                 className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl transition cursor-pointer shadow-lg shadow-red-600/30"
               >
