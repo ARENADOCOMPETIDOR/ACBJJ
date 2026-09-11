@@ -43,6 +43,12 @@ import {
   normalizeGoalCycle,
   ensureStudentGoalsForCurrentCycle,
 } from './metas-service.js';
+import {
+  evaluateStudentAchievementsProgress,
+  unlockAchievementManual,
+  revokeAchievement,
+  ensureStudentAchievementsList,
+} from './conquistas-service.js';
 
 const router = Router();
 
@@ -4020,6 +4026,11 @@ router.post('/checkins/status', async (req: Request, res: Response) => {
               authorId: (req as any).user?.uid,
               authorNome: (req as any).user?.name,
             }).catch((e) => console.warn('[Metas Evaluate on Checkin Reversal Notice]:', e));
+
+            evaluateStudentAchievementsProgress(cleanAlunoId, {
+              authorId: (req as any).user?.uid,
+              authorNome: (req as any).user?.name,
+            }).catch((e) => console.warn('[Achievements Evaluate on Checkin Reversal Notice]:', e));
           } else if (!wasConfirmed && isNowConfirmed) {
             registerLedgerEntry({
               alunoId: cleanAlunoId,
@@ -4039,6 +4050,11 @@ router.post('/checkins/status', async (req: Request, res: Response) => {
               authorId: (req as any).user?.uid,
               authorNome: (req as any).user?.name,
             }).catch((e) => console.warn('[Metas Evaluate on Checkin Confirm Notice]:', e));
+
+            evaluateStudentAchievementsProgress(cleanAlunoId, {
+              authorId: (req as any).user?.uid,
+              authorNome: (req as any).user?.name,
+            }).catch((e) => console.warn('[Achievements Evaluate on Checkin Confirm Notice]:', e));
           }
         }
       } catch (syncErr) {
@@ -4106,6 +4122,11 @@ router.delete('/checkins/:id', async (req: Request, res: Response) => {
             authorId: (req as any).user?.uid,
             authorNome: (req as any).user?.name,
           }).catch((e) => console.warn('[Metas Evaluate on Checkin Delete Notice]:', e));
+
+          evaluateStudentAchievementsProgress(String(chk.alunoId), {
+            authorId: (req as any).user?.uid,
+            authorNome: (req as any).user?.name,
+          }).catch((e) => console.warn('[Achievements Evaluate on Checkin Delete Notice]:', e));
         }
       }
     }
@@ -10800,10 +10821,33 @@ router.get('/gamificacao/aluno/:id', requireAuth, async (req: AuthRequest, res: 
           recompensaXP: g.recompensaXp,
         }));
 
-        const achRows = await db.select().from(schema.studentAchievements).where(
-          inArray(schema.studentAchievements.alunoId, idsList)
+        // Avaliar progresso determinístico das conquistas automáticas (idempotente)
+        try {
+          await evaluateStudentAchievementsProgress(alunoIdStr, {
+            authorId: (req as any).user?.uid,
+            authorNome: (req as any).user?.nome,
+          });
+        } catch (achEvErr) {
+          console.warn('[Gamification] Achievements progress eval notice:', achEvErr);
+        }
+
+        // Fonte oficial: conquistas_alunos (com espelhamento e fallback para studentAchievements)
+        const achRows = await db.select().from(schema.conquistasAlunos).where(
+          inArray(schema.conquistasAlunos.alunoId, idsList)
         );
-        achievementsData = achRows.map((a) => (a.rawAchievement as any) || a);
+        if (achRows.length === 0) {
+          const legacyAchs = await db.select().from(schema.studentAchievements).where(
+            inArray(schema.studentAchievements.alunoId, idsList)
+          );
+          achievementsData = legacyAchs.map((a) => (a.rawAchievement as any) || a);
+        } else {
+          achievementsData = achRows.map((a) => ({
+            ...(a.rawAchievement as any || {}),
+            ...a,
+            id: a.conquistaId,
+            pontosXP: a.pontosXp,
+          }));
+        }
 
         medalhasData = [];
         const numericIds = idsList.map((id) => Number(id)).filter((n) => !isNaN(n) && n > 0);
@@ -11156,7 +11200,7 @@ router.post('/gamificacao/goals/sync-progress', requireAdmin, async (req: AuthRe
   }
 });
 
-// 4. Registrar Desbloqueio de Conquista (com crédito contábil imediato e idempotente)
+// 4. Registrar Desbloqueio de Conquista (com crédito contábil imediato e idempotente via conquistas-service)
 router.post('/gamificacao/achievements/unlock', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
@@ -11165,66 +11209,25 @@ router.post('/gamificacao/achievements/unlock', requireAdmin, async (req: AuthRe
       return res.status(400).json({ success: false, error: 'id e alunoId são obrigatórios' });
     }
 
-    const recId = `${achievement.alunoId}_${achievement.id}`;
-    const pontosXP = Number(achievement.pontosXP) || 100;
     const targetAlunoId = String(achievement.alunoId);
-    let updatedAchievement: any = { ...achievement, status: 'desbloqueada', desbloqueado: true };
-
-    if (isDatabaseUrlConfigured) {
-      try {
-        // Registrar no Ledger de forma idempotente (chave única por aluno e conquista)
-        const idempotencyKey = `conquista:${targetAlunoId}:${achievement.id}`;
-        const ledgerRes = await registerLedgerEntry({
-          alunoId: targetAlunoId,
-          tipoEvento: 'CONQUISTA_DESBLOQUEADA',
-          categoria: 'conquista',
-          deltaXp: pontosXP,
-          natureza: 'CREDITO_PROGRESSAO',
-          idempotencyKey,
-          referenciaTipo: 'conquista',
-          referenciaId: String(achievement.id),
-          descricao: `Conquista desbloqueada: ${achievement.titulo || achievement.id}`,
-          autorId: (req as any).user?.uid,
-          autorNome: (req as any).user?.nome || 'Sistema',
-          metadata: { achievementId: achievement.id, titulo: achievement.titulo },
-        });
-
-        if (ledgerRes?.entry?.id) {
-          updatedAchievement.transacaoLedgerId = ledgerRes.entry.id;
-        }
-
-        await db.insert(schema.studentAchievements)
-          .values({
-            id: recId,
-            alunoId: targetAlunoId,
-            rawAchievement: updatedAchievement,
-          })
-          .onConflictDoUpdate({
-            target: schema.studentAchievements.id,
-            set: {
-              alunoId: targetAlunoId,
-              rawAchievement: updatedAchievement,
-            },
-          });
-      } catch (dbErr) {
-        console.warn('[Gamification] Cloud SQL achievement unlock notice:', dbErr);
-      }
-    }
-
-    let balances: any = null;
-    if (isDatabaseUrlConfigured && targetAlunoId) {
-      try {
-        balances = await calculateAlunoBalances(targetAlunoId);
-      } catch (balErr) {
-        console.warn('[Gamification] Failed to calculate balances after achievement unlock:', balErr);
-      }
-    }
+    const result = await unlockAchievementManual({
+      alunoId: targetAlunoId,
+      conquistaId: String(achievement.id),
+      authorId: (req as any).user?.uid,
+      authorNome: (req as any).user?.nome || (req as any).user?.name || 'Administrador',
+      autorTipo: (req as any).user?.tipo || 'admin',
+      motivo: req.body?.motivo || 'Concessão manual de conquista',
+      customPontosXP: Number(achievement.pontosXP) || undefined,
+    });
 
     return res.json({
       success: true,
-      achievement: updatedAchievement,
-      balances,
-      message: 'Conquista desbloqueada e creditada no Ledger!',
+      alreadyUnlocked: result.alreadyUnlocked,
+      achievement: result.achievement,
+      balances: result.balances,
+      message: result.alreadyUnlocked
+        ? 'Conquista já se encontrava desbloqueada.'
+        : 'Conquista desbloqueada e creditada no Ledger!',
     });
   } catch (err: any) {
     console.error('[Gamification] Error in /gamificacao/achievements/unlock:', err);
@@ -11236,7 +11239,7 @@ router.post('/gamificacao/achievements/unlock', requireAdmin, async (req: AuthRe
   }
 });
 
-// 4a-2. Revogar Conquista (com estorno contábil no Ledger e preservação de histórico — SEM DELETE FÍSICO)
+// 4a-2. Revogar Conquista (com estorno contábil no Ledger e preservação de histórico via conquistas-service)
 router.post('/gamificacao/achievements/revoke', requireAdmin, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
@@ -11246,83 +11249,70 @@ router.post('/gamificacao/achievements/revoke', requireAdmin, async (req: AuthRe
     }
 
     const targetAlunoId = String(alunoId);
-    const recId = `${targetAlunoId}_${id}`;
-    let updatedAchievement: any = null;
-
-    if (isDatabaseUrlConfigured) {
-      try {
-        const existing = await db.select().from(schema.studentAchievements).where(eq(schema.studentAchievements.id, recId)).limit(1);
-        const raw = existing.length > 0 ? ((existing[0].rawAchievement as any) || {}) : {};
-        const pontosXP = Number(raw.pontosXP) || 100;
-
-        // Gerar estorno no Ledger de forma idempotente
-        const reversalKey = `conquista:estorno:${targetAlunoId}:${id}`;
-        const reversalRes = await registerLedgerReversal({
-          alunoId: targetAlunoId,
-          tipoEventoEstorno: 'ESTORNO_CONQUISTA',
-          categoria: 'conquista',
-          deltaXp: -Math.abs(pontosXP),
-          natureza: 'ESTORNO_PROGRESSAO',
-          idempotencyKey: reversalKey,
-          referenciaTipo: 'conquista',
-          referenciaId: String(id),
-          transacaoOrigemId: raw.transacaoLedgerId || undefined,
-          descricao: `Estorno de conquista: ${raw.titulo || id}`,
-          autorId: (req as any).user?.uid,
-          autorNome: (req as any).user?.nome || 'Admin',
-          motivo: motivo || 'Revogação manual de conquista',
-        });
-
-        // PRESERVAR HISTÓRICO: Atualiza com status "revogada", NUNCA apagar o registro físico
-        updatedAchievement = {
-          ...raw,
-          id,
-          alunoId: targetAlunoId,
-          status: 'revogada',
-          desbloqueado: false,
-          revogadoEm: new Date().toISOString(),
-          revogadoPor: (req as any).user?.nome || 'Admin',
-          motivoRevogacao: motivo || 'Revogação manual',
-          ultimoEstornoLedgerId: (reversalRes as any)?.entry?.id,
-        };
-
-        await db.insert(schema.studentAchievements)
-          .values({
-            id: recId,
-            alunoId: targetAlunoId,
-            rawAchievement: updatedAchievement,
-          })
-          .onConflictDoUpdate({
-            target: schema.studentAchievements.id,
-            set: {
-              rawAchievement: updatedAchievement,
-            },
-          });
-      } catch (dbErr) {
-        console.warn('[Gamification] Cloud SQL achievement revoke notice:', dbErr);
-      }
-    }
-
-    let balances: any = null;
-    if (isDatabaseUrlConfigured && targetAlunoId) {
-      try {
-        balances = await calculateAlunoBalances(targetAlunoId);
-      } catch (balErr) {
-        console.warn('[Gamification] Failed to calculate balances after achievement revoke:', balErr);
-      }
-    }
+    const result = await revokeAchievement({
+      alunoId: targetAlunoId,
+      conquistaId: String(id),
+      authorId: (req as any).user?.uid,
+      authorNome: (req as any).user?.nome || (req as any).user?.name || 'Administrador',
+      autorTipo: (req as any).user?.tipo || 'admin',
+      motivo: motivo || 'Revogação manual por administrador',
+    });
 
     return res.json({
       success: true,
-      achievement: updatedAchievement,
-      balances,
-      message: 'Conquista revogada e XP estornado no Ledger com sucesso!',
+      alreadyRevoked: result.alreadyRevoked,
+      achievement: result.achievement,
+      balances: result.balances,
+      message: result.alreadyRevoked
+        ? 'Conquista já se encontrava revogada.'
+        : 'Conquista revogada e XP estornado no Ledger com sucesso!',
     });
   } catch (err: any) {
     console.error('[Gamification] Error in /gamificacao/achievements/revoke:', err);
     return res.status(500).json({
       success: false,
       error: 'Erro ao revogar conquista',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4a-3. Sincronizar progresso determinístico das conquistas automáticas (sob demanda)
+router.post('/gamificacao/achievements/sync-progress', requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { alunoId } = req.body || {};
+    if (alunoId) {
+      const evalResult = await evaluateStudentAchievementsProgress(String(alunoId), {
+        authorId: (req as any).user?.uid,
+        authorNome: (req as any).user?.nome,
+      });
+      const balances = await calculateAlunoBalances(String(alunoId));
+      return res.json({ success: true, result: evalResult, balances });
+    }
+
+    // Se nenhum aluno específico for passado e for admin, avalia todos os alunos
+    if ((req as any).user?.tipo !== 'admin') {
+      return res.status(403).json({ success: false, error: 'Requer privilégio de administrador para sync global' });
+    }
+
+    const alunosList = await db.select({ id: schema.alunos.id }).from(schema.alunos);
+    const overall: any[] = [];
+    for (const a of alunosList) {
+      if (a.id) {
+        const r = await evaluateStudentAchievementsProgress(a.id, {
+          authorId: (req as any).user?.uid,
+          authorNome: (req as any).user?.nome,
+        });
+        overall.push({ alunoId: a.id, ...r });
+      }
+    }
+    return res.json({ success: true, totalAlunos: alunosList.length, results: overall });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/achievements/sync-progress:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao sincronizar progresso de conquistas',
       details: err?.message || String(err),
     });
   }
@@ -11396,6 +11386,11 @@ router.post('/gamificacao/medalhas/add', requireAdmin, async (req: AuthRequest, 
           authorId: (req as any).user?.uid,
           authorNome: (req as any).user?.nome,
         }).catch((e) => console.warn('[Metas Evaluate on Medal Insert Notice]:', e));
+
+        evaluateStudentAchievementsProgress(targetAlunoId, {
+          authorId: (req as any).user?.uid,
+          authorNome: (req as any).user?.nome,
+        }).catch((e) => console.warn('[Achievements Evaluate on Medal Insert Notice]:', e));
       } catch (dbErr) {
         console.warn('[Gamification] Cloud SQL medal insert notice:', dbErr);
       }
@@ -11504,6 +11499,11 @@ router.post('/gamificacao/medalhas/delete', requireAdmin, async (req: AuthReques
             authorId: (req as any).user?.uid,
             authorNome: (req as any).user?.nome,
           }).catch((e) => console.warn('[Metas Evaluate on Medal Revoke Notice]:', e));
+
+          evaluateStudentAchievementsProgress(targetAlunoId, {
+            authorId: (req as any).user?.uid,
+            authorNome: (req as any).user?.nome,
+          }).catch((e) => console.warn('[Achievements Evaluate on Medal Revoke Notice]:', e));
         }
       } catch (dbErr) {
         console.warn('[Gamification] Cloud SQL medal delete notice:', dbErr);

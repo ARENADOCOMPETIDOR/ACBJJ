@@ -556,6 +556,14 @@ export async function evaluateStudentGoalsProgress(
         deltaXp: recompensaXp,
       });
 
+      // Disparar avaliação de conquistas (ex: 'meta_cumprida')
+      import('./conquistas-service.js').then((m) => {
+        m.evaluateStudentAchievementsProgress(alunoIdStr, {
+          authorId: options?.authorId,
+          authorNome: options?.authorNome,
+        }).catch((e) => console.warn('[Achievements trigger on goal auto-complete notice]:', e));
+      }).catch(() => {});
+
     // CASO B: Meta estava concluída, mas eventos foram cancelados e progresso caiu abaixo do alvo -> Estorno contábil!
     } else if (!atingiuAlvo && jaConcluida) {
       const reversalKey = `goal:estorno:${alunoIdStr}:${goal.id}:${ciclo}`;
@@ -810,6 +818,14 @@ export async function completeGoalManual(params: CompleteGoalParams): Promise<{
     });
 
   const finalGoal = { ...goal, ...updatedData };
+
+  // Disparar avaliação de conquistas (ex: 'meta_cumprida')
+  import('./conquistas-service.js').then((m) => {
+    m.evaluateStudentAchievementsProgress(alunoIdStr, {
+      authorId: params.authorId,
+      authorNome: params.authorNome,
+    }).catch((e) => console.warn('[Achievements trigger on manual goal complete notice]:', e));
+  }).catch(() => {});
 
   return {
     success: true,

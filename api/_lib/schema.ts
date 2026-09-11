@@ -632,6 +632,38 @@ export const metasAlunos = pgTable('metas_alunos', {
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 
+// 33b. CONQUISTAS DE ALUNOS & COMPETIDORES (TABELA OFICIAL CANÔNICA)
+export const conquistasAlunos = pgTable('conquistas_alunos', {
+  id: text('id').primaryKey(), // ex: "achiv_alunoId_conquistaId"
+  alunoId: text('aluno_id').notNull(),
+  alunoNome: text('aluno_nome'),
+  conquistaId: text('conquista_id').notNull(),
+  titulo: text('titulo').notNull(),
+  descricao: text('descricao'),
+  categoria: text('categoria').notNull().default('frequencia'),
+  icone: text('icone').default('award'),
+  raridade: text('raridade').default('comum'),
+  badgeCor: text('badge_cor').default('blue'),
+  progressoAtual: integer('progresso_atual').default(0),
+  progressoTotal: integer('progresso_total').default(1),
+  status: text('status').default('bloqueada'), // 'bloqueada' | 'em_andamento' | 'desbloqueada' | 'revogada'
+  desbloqueado: boolean('desbloqueado').default(false),
+  recompensaXp: integer('recompensa_xp').default(100),
+  pontosXp: integer('pontos_xp').default(100),
+  dataDesbloqueio: text('data_desbloqueio'),
+  origem: text('origem').default('automatica'), // 'automatica' | 'manual'
+  automatica: boolean('automatica').default(true),
+  transacaoLedgerId: integer('transacao_ledger_id'),
+  ultimoEstornoLedgerId: integer('ultimo_estorno_ledger_id'),
+  revogada: boolean('revogada').default(false),
+  revogadoEm: timestamp('revogado_em'),
+  revogadoPor: text('revogado_por'),
+  motivoRevogacao: text('motivo_revogacao'),
+  rawAchievement: jsonb('raw_achievement'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 // 34. AULAS CANCELADAS (CANCELAMENTO POR DATA ESPECÍFICA)
 export const aulasCanceladas = pgTable('aulas_canceladas', {
   id: text('id').primaryKey(),

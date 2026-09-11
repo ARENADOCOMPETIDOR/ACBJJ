@@ -1250,8 +1250,49 @@ export async function reconcileGamificationLedger(options?: {
       }
     }
 
-    // 5. Coletar e reconciliar Conquistas Desbloqueadas
-    const achievements = await db.select().from(schema.studentAchievements);
+    // 5. Coletar e reconciliar Conquistas Desbloqueadas (Fonte Oficial: conquistas_alunos)
+    let achievements = await db.select().from(schema.conquistasAlunos);
+    // Fallback para tabela legada se conquistas_alunos ainda não tiver registros
+    if (achievements.length === 0) {
+      try {
+        const legacyAchs = await db.select().from(schema.studentAchievements);
+        achievements = legacyAchs.map((leg) => {
+          const raw = (leg.rawAchievement as any) || {};
+          const achId = raw.id || leg.id.replace(`${leg.alunoId}_`, '');
+          return {
+            id: `achiv_${leg.alunoId}_${achId}`,
+            alunoId: leg.alunoId,
+            alunoNome: raw.alunoNome || null,
+            conquistaId: achId,
+            titulo: raw.titulo || achId,
+            descricao: raw.descricao || null,
+            categoria: raw.categoria || 'frequencia',
+            icone: raw.icone || 'award',
+            raridade: raw.raridade || 'comum',
+            badgeCor: raw.badgeCor || 'blue',
+            progressoAtual: Number(raw.progressoAtual) || 0,
+            progressoTotal: Number(raw.progressoTotal) || 1,
+            status: raw.status || (raw.desbloqueado ? 'desbloqueada' : 'bloqueada'),
+            desbloqueado: Boolean(raw.desbloqueado),
+            recompensaXp: Number(raw.pontosXP) || 100,
+            pontosXp: Number(raw.pontosXP) || 100,
+            dataDesbloqueio: raw.dataDesbloqueio || null,
+            origem: raw.origem || 'automatica',
+            automatica: raw.automatica !== false,
+            transacaoLedgerId: raw.transacaoLedgerId || null,
+            ultimoEstornoLedgerId: raw.ultimoEstornoLedgerId || null,
+            revogada: Boolean(raw.revogada || raw.status === 'revogada'),
+            motivoRevogacao: raw.motivoRevogacao || null,
+            rawAchievement: raw,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          } as any;
+        });
+      } catch (legErr) {
+        console.warn('[Reconcile] Aviso ao carregar conquistas legadas:', legErr);
+      }
+    }
+
     for (const ach of achievements) {
       const aid = String(ach.alunoId || '').trim();
       if (!aid) {
@@ -1261,48 +1302,78 @@ export async function reconcileGamificationLedger(options?: {
       if (targetAlunoId && aid !== targetAlunoId) {
         continue;
       }
+
+      // Só reconcilia créditos de conquistas desbloqueadas e não revogadas
+      if (!ach.desbloqueado || ach.revogada || ach.status === 'revogada') {
+        continue;
+      }
+
       report.analisados.conquistas++;
 
-      const raw = (ach.rawAchievement as any) || {};
-      const achKey = raw.id || ach.id;
-      const pontosXP = Number(raw.pontosXP) || 100;
-      const idempotencyKey = `achiv:${aid}:${achKey}`;
+      const achKey = ach.conquistaId || (ach.rawAchievement as any)?.id || ach.id;
+      const pontosXP = Number(ach.pontosXp || (ach.rawAchievement as any)?.pontosXP) || 100;
+      const canonicalKey = `conquista:${aid}:${achKey}`;
+      const legacyKey = `achiv:${aid}:${achKey}`;
 
-      const [existingLedger] = await db
+      // Verificar tanto a chave canônica quanto a chave legada
+      const existingLedgerRows = await db
         .select()
         .from(schema.xpLedger)
-        .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+        .where(
+          or(
+            eq(schema.xpLedger.idempotencyKey, canonicalKey),
+            eq(schema.xpLedger.idempotencyKey, legacyKey)
+          )
+        )
         .limit(1);
+
+      const existingLedger = existingLedgerRows[0];
 
       if (existingLedger) {
         report.classificacao.coerentes++;
+        // Assegurar que o ID da transação está gravado
+        if (!ach.transacaoLedgerId && !isDryRun) {
+          try {
+            await db
+              .update(schema.conquistasAlunos)
+              .set({ transacaoLedgerId: existingLedger.id })
+              .where(eq(schema.conquistasAlunos.id, ach.id));
+          } catch (_) {}
+        }
       } else {
         report.classificacao.inconsistentesCorrigiveis++;
         report.detalhesInconsistencias.push({
           tipo: 'conquista',
           id: String(ach.id),
           alunoId: aid,
-          motivo: `Conquista "${raw.titulo || achKey}" sem lançamento no ledger`,
+          motivo: `Conquista "${ach.titulo || achKey}" desbloqueada sem lançamento no ledger`,
           deltaXp: pontosXP,
-          idempotencyKey,
+          idempotencyKey: canonicalKey,
           acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
         });
 
         if (!isDryRun) {
           try {
-            await registerLedgerEntry({
+            const lRes = await registerLedgerEntry({
               alunoId: aid,
               tipoEvento: 'CONQUISTA_DESBLOQUEADA',
               categoria: 'conquista',
               deltaXp: pontosXP,
               natureza: 'CREDITO_PROGRESSAO',
-              idempotencyKey,
+              idempotencyKey: canonicalKey,
               referenciaTipo: 'conquista',
               referenciaId: String(achKey),
-              descricao: `Conquista desbloqueada: ${raw.titulo || achKey}`,
+              descricao: `Conquista desbloqueada: ${ach.titulo || achKey}`,
               autorId: options?.authorId,
               autorNome: options?.authorNome || 'Sistema (Reconciliação)',
             });
+
+            if (lRes?.entry) {
+              await db
+                .update(schema.conquistasAlunos)
+                .set({ transacaoLedgerId: lRes.entry.id })
+                .where(eq(schema.conquistasAlunos.id, ach.id));
+            }
             report.acoesExecutadas.lancamentosInseridos++;
           } catch (insErr) {
             report.acoesExecutadas.falhas++;

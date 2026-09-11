@@ -960,27 +960,43 @@ export default function GamificacaoPane({
       return;
     }
     if (!inspectedStudent) return;
-    const grantedAch: AchievementItem = {
-      ...ach,
-      alunoId: inspectedStudent.id,
-      desbloqueado: true,
-      progressoAtual: ach.progressoTotal,
-      dataDesbloqueio: new Date().toISOString(),
-    };
-
-    setCustomAchievements((prev) => {
-      const without = prev.filter((a) => !(a.id === ach.id && a.alunoId === inspectedStudent.id));
-      return [...without, grantedAch];
-    });
 
     try {
-      await authFetch('/api/cloudsql/gamificacao/achievements/unlock', {
+      const res = await authFetch('/api/cloudsql/gamificacao/achievements/unlock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(grantedAch),
+        body: JSON.stringify({
+          id: ach.id,
+          alunoId: inspectedStudent.id,
+          pontosXP: ach.pontosXP || 100,
+          titulo: ach.titulo,
+        }),
       });
-    } catch (err) {
-      console.warn('[Gamification] Grant achievement notice:', err);
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || data.details || 'Falha ao desbloquear conquista no servidor');
+      }
+
+      const serverAch = data.achievement || {
+        ...ach,
+        alunoId: inspectedStudent.id,
+        desbloqueado: true,
+        progressoAtual: ach.progressoTotal,
+        dataDesbloqueio: new Date().toISOString(),
+      };
+
+      setCustomAchievements((prev) => {
+        const without = prev.filter((a) => !(a.id === ach.id && String(a.alunoId) === String(inspectedStudent.id)));
+        return [...without, serverAch];
+      });
+
+      if (data.balances?.xpTotal !== undefined) {
+        setInspectedStudent((prev: any) => prev ? { ...prev, xpTotal: data.balances.xpTotal, nivel: data.balances.nivel } : prev);
+      }
+    } catch (err: any) {
+      console.error('[Gamification] Grant achievement error:', err);
+      alert(`Erro ao conceder conquista: ${err?.message || String(err)}`);
     }
   };
 
@@ -990,27 +1006,46 @@ export default function GamificacaoPane({
       return;
     }
     if (!inspectedStudent) return;
-    const lockedAch: AchievementItem = {
-      ...ach,
-      alunoId: inspectedStudent.id,
-      desbloqueado: false,
-      progressoAtual: 0,
-      dataDesbloqueio: undefined,
-    };
 
-    setCustomAchievements((prev) => {
-      const without = prev.filter((a) => !(a.id === ach.id && a.alunoId === inspectedStudent.id));
-      return [...without, lockedAch];
-    });
+    const motivo = window.prompt('Informe o motivo da revogação da conquista:', 'Revogação manual por administrador');
+    if (motivo === null) return; // Cancelado pelo usuário
 
     try {
-      await authFetch('/api/cloudsql/gamificacao/achievements/revoke', {
+      const res = await authFetch('/api/cloudsql/gamificacao/achievements/revoke', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: ach.id, alunoId: inspectedStudent.id }),
+        body: JSON.stringify({
+          id: ach.id,
+          alunoId: inspectedStudent.id,
+          motivo: motivo || 'Revogação manual por administrador',
+        }),
       });
-    } catch (err) {
-      console.warn('[Gamification] Revoke achievement notice:', err);
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || data.details || 'Falha ao revogar conquista no servidor');
+      }
+
+      const lockedAch: AchievementItem = data.achievement || {
+        ...ach,
+        alunoId: inspectedStudent.id,
+        desbloqueado: false,
+        status: 'revogada',
+        progressoAtual: 0,
+        dataDesbloqueio: undefined,
+      };
+
+      setCustomAchievements((prev) => {
+        const without = prev.filter((a) => !(a.id === ach.id && String(a.alunoId) === String(inspectedStudent.id)));
+        return [...without, lockedAch];
+      });
+
+      if (data.balances?.xpTotal !== undefined) {
+        setInspectedStudent((prev: any) => prev ? { ...prev, xpTotal: data.balances.xpTotal, nivel: data.balances.nivel } : prev);
+      }
+    } catch (err: any) {
+      console.error('[Gamification] Revoke achievement error:', err);
+      alert(`Erro ao revogar conquista: ${err?.message || String(err)}`);
     }
   };
 
