@@ -3624,13 +3624,25 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
       }
     }
 
+    const effectiveAlunoId = canonicalAlunoId || (ch.alunoId ? String(ch.alunoId) : null);
+
+    let previousCheckin: any = null;
+    if (id && isDatabaseUrlConfigured) {
+      try {
+        const existingRows = await db.select().from(schema.checkins).where(eq(schema.checkins.id, id)).limit(1);
+        if (existingRows.length > 0) {
+          previousCheckin = existingRows[0];
+        }
+      } catch (_) {}
+    }
+
     const rawObj = typeof ch === 'object' ? { ...ch, id, status: statusVal, tipoCheckin: tipoCheckinVal } : { val: ch, id, status: statusVal };
 
     const result = await db.insert(schema.checkins)
       .values({
         id,
         userId,
-        alunoId: ch.alunoId ? String(ch.alunoId) : null,
+        alunoId: effectiveAlunoId,
         turmaId: ch.turmaId ? String(ch.turmaId) : null,
         professorId: ch.professorId ? String(ch.professorId) : null,
         dataHora,
@@ -3643,7 +3655,7 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
         target: schema.checkins.id,
         set: {
           userId,
-          alunoId: ch.alunoId ? String(ch.alunoId) : null,
+          alunoId: effectiveAlunoId,
           turmaId: ch.turmaId ? String(ch.turmaId) : null,
           professorId: ch.professorId ? String(ch.professorId) : null,
           dataHora,
@@ -3715,8 +3727,8 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
                 },
               }
             });
-        } else if (ch.alunoId) {
-          const cleanAlunoId = String(ch.alunoId);
+        } else if (effectiveAlunoId) {
+          const cleanAlunoId = effectiveAlunoId;
           const presId = `pres-${cleanAlunoId}-${dateStr}`;
           const presencaStatus = (statusVal === 'confirmada' || statusVal === 'confirmado')
             ? 'confirmada'
@@ -3768,33 +3780,82 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
                 await db.update(schema.alunos).set({ rawStudent: updatedRaw }).where(eq(schema.alunos.id, cleanAlunoId));
               }
             }
-
-            // Gamification Ledger Hook (Idempotent by chk:id)
-            if (isDatabaseUrlConfigured) {
-              registerLedgerEntry({
-                alunoId: cleanAlunoId,
-                tipoEvento: 'CHECKIN_CONFIRMADO',
-                categoria: 'frequencia',
-                deltaXp: 50,
-                natureza: 'CREDITO_PROGRESSAO',
-                idempotencyKey: `chk:${id}`,
-                referenciaTipo: 'checkin',
-                referenciaId: id,
-                descricao: `Presença confirmada no treino em ${dateStr}`,
-                autorId: (req as any).user?.uid,
-                autorNome: (req as any).user?.name,
-              })
-                .then(() => {
-                  evaluateAndAwardWeeklyStreakBonus(cleanAlunoId, dateStr).catch((e) =>
-                    console.warn('[Weekly Streak Evaluation Notice]:', e)
-                  );
-                })
-                .catch((e) => console.warn('[Ledger Checkin Save Notice]:', e));
-            }
           }
         }
       } catch (presErr) {
         console.warn('Notice syncing checkin to presencas table in checkins/save:', presErr);
+      }
+
+      // Dedicated, decoupled Gamification Ledger Hook for Student Check-ins
+      const isProf = tipoCheckinVal === 'professor' || tipoCheckinVal === 'instrutor' || ch.cargo === 'professor' || ch.cargo === 'instrutor';
+      if (!isProf && effectiveAlunoId) {
+        try {
+          const dateStr = ch.data || (dataHora.includes('T') ? dataHora.split('T')[0] : dataHora.split(' ')[0]);
+          const isNowConfirmed = statusVal === 'confirmado' || statusVal === 'confirmada' || statusVal === 'CONFIRMADO';
+          const wasConfirmed = previousCheckin && (
+            previousCheckin.status === 'confirmado' ||
+            previousCheckin.status === 'confirmada' ||
+            previousCheckin.status === 'CONFIRMADO'
+          );
+
+          if (isNowConfirmed) {
+            registerLedgerEntry({
+              alunoId: effectiveAlunoId,
+              tipoEvento: 'CHECKIN_CONFIRMADO',
+              categoria: 'frequencia',
+              deltaXp: 50,
+              natureza: 'CREDITO_PROGRESSAO',
+              idempotencyKey: `chk:${id}`,
+              referenciaTipo: 'checkin',
+              referenciaId: id,
+              descricao: `Presença confirmada no treino em ${dateStr}`,
+              autorId: (req as any).user?.uid,
+              autorNome: (req as any).user?.name,
+            })
+              .then(() => {
+                evaluateAndAwardWeeklyStreakBonus(effectiveAlunoId, dateStr).catch((e) =>
+                  console.warn('[Weekly Streak Evaluation Notice]:', e)
+                );
+                evaluateStudentAchievementsProgress(effectiveAlunoId, {
+                  authorId: (req as any).user?.uid,
+                  authorNome: (req as any).user?.name,
+                }).catch((e) => console.warn('[Achievements Evaluate on Checkin Save Notice]:', e));
+                evaluateStudentGoalsProgress(effectiveAlunoId, {
+                  authorId: (req as any).user?.uid,
+                  authorNome: (req as any).user?.name,
+                }).catch((e) => console.warn('[Goals Evaluate on Checkin Save Notice]:', e));
+              })
+              .catch((e) => console.warn('[Ledger Checkin Save Notice]:', e));
+          } else if (wasConfirmed && !isNowConfirmed) {
+            registerLedgerReversal({
+              alunoId: effectiveAlunoId,
+              tipoEventoEstorno: 'ESTORNO_CHECKIN',
+              categoria: 'frequencia',
+              deltaXp: 50,
+              natureza: 'ESTORNO_PROGRESSAO',
+              idempotencyKey: `rev_chk:${id}:${Date.now()}`,
+              referenciaTipo: 'checkin',
+              referenciaId: String(id),
+              descricao: `Status do check-in alterado de confirmado para ${statusVal}`,
+              motivo: `Status do check-in alterado para ${statusVal}`,
+              autorId: (req as any).user?.uid,
+              autorNome: (req as any).user?.name,
+            })
+              .then(() => {
+                evaluateStudentAchievementsProgress(effectiveAlunoId, {
+                  authorId: (req as any).user?.uid,
+                  authorNome: (req as any).user?.name,
+                }).catch((e) => console.warn('[Achievements Evaluate on Checkin Save Reversal Notice]:', e));
+                evaluateStudentGoalsProgress(effectiveAlunoId, {
+                  authorId: (req as any).user?.uid,
+                  authorNome: (req as any).user?.name,
+                }).catch((e) => console.warn('[Goals Evaluate on Checkin Save Reversal Notice]:', e));
+              })
+              .catch((e) => console.warn('[Ledger Checkin Save Reversal Notice]:', e));
+          }
+        } catch (ledgerHookErr) {
+          console.warn('[Ledger Hook Error in checkins/save]:', ledgerHookErr);
+        }
       }
     }
 
@@ -3930,6 +3991,14 @@ router.post('/checkins/add', async (req: Request, res: Response) => {
                 evaluateAndAwardWeeklyStreakBonus(cleanAlunoId, dateStr).catch((e) =>
                   console.warn('[Weekly Streak Evaluation Notice]:', e)
                 );
+                evaluateStudentAchievementsProgress(cleanAlunoId, {
+                  authorId: (req as any).user?.uid,
+                  authorNome: (req as any).user?.name,
+                }).catch((e) => console.warn('[Achievements Evaluate on Checkin Add Notice]:', e));
+                evaluateStudentGoalsProgress(cleanAlunoId, {
+                  authorId: (req as any).user?.uid,
+                  authorNome: (req as any).user?.name,
+                }).catch((e) => console.warn('[Goals Evaluate on Checkin Add Notice]:', e));
               })
               .catch((e) => console.warn('[Ledger Checkin Add Notice]:', e));
           }

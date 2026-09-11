@@ -5143,13 +5143,13 @@ export default function App() {
         ...prev,
       ]);
 
-      feedbackManager.success(
+      feedbackManager.showSuccess(
         'Medalha Registrada!',
         `A medalha de ${medalhaTipo.toUpperCase()} foi concedida a ${studentName} e lançada no Ledger com sucesso!`
       );
     } catch (err: any) {
       console.error('[Gamification] Error adding medal:', err);
-      feedbackManager.error('Erro ao Adicionar Medalha', err?.message || 'Falha ao registrar medalha no servidor');
+      feedbackManager.showError('Erro ao Adicionar Medalha', err?.message || 'Falha ao registrar medalha no servidor');
     }
   };
 
@@ -5218,13 +5218,13 @@ export default function App() {
         }));
       }
 
-      feedbackManager.success(
+      feedbackManager.showSuccess(
         'Medalha Removida!',
         'A medalha foi revogada com sucesso e o estorno de pontuação foi registrado no Ledger contábil.'
       );
     } catch (err: any) {
       console.error('[Gamification] Error removing medal:', err);
-      feedbackManager.error('Erro ao Remover Medalha', err?.message || 'Falha ao excluir medalha no servidor');
+      feedbackManager.showError('Erro ao Remover Medalha', err?.message || 'Falha ao excluir medalha no servidor');
     }
   };
 
@@ -5303,7 +5303,7 @@ export default function App() {
       }));
     }
 
-    feedbackManager.success('Ajuste Concluído', 'Os contadores e o saldo contábil no Ledger foram atualizados com sucesso.');
+    feedbackManager.showSuccess('Ajuste Concluído', 'Os contadores e o saldo contábil no Ledger foram atualizados com sucesso.');
   };
 
   // Admin: Saved evaluations saver

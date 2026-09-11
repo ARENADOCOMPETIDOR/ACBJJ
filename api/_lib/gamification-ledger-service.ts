@@ -1,4 +1,4 @@
-import { eq, and, or, inArray, desc, sql } from 'drizzle-orm';
+import { eq, and, or, inArray, desc, sql, ilike } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 
@@ -1046,6 +1046,11 @@ export async function reconcileGamificationLedger(options?: {
 
     const checkinRows = await checkinQuery;
     for (const c of checkinRows) {
+      // Regra permanente: isolamento absoluto Aluno x Professor na tabela compartilhada de checkins
+      if (c.tipoCheckin === 'professor' || c.tipoCheckin === 'instrutor') {
+        continue;
+      }
+
       const aid = String(c.alunoId || c.userId || '').trim();
       if (!aid) {
         report.classificacao.ambiguos++;
@@ -1110,6 +1115,97 @@ export async function reconcileGamificationLedger(options?: {
             report.acoesExecutadas.lancamentosInseridos++;
           } catch (insErr) {
             report.acoesExecutadas.falhas++;
+          }
+        }
+      }
+    }
+
+    // 2.1 Reconciliar check-ins confirmados existentes nos cadastros de alunos (rawStudent.checkins)
+    for (const a of allAlunos) {
+      const aid = String(a.id).trim();
+      if (!aid) continue;
+      if (targetAlunoId && aid !== targetAlunoId) continue;
+
+      const raw = ((a.rawStudent as any) || {}) as any;
+      const checkinDates: string[] = Array.isArray(raw.checkins) ? raw.checkins : [];
+      if (checkinDates.length === 0) continue;
+
+      for (const dateStr of checkinDates) {
+        if (!dateStr || typeof dateStr !== 'string') continue;
+        const cleanDate = dateStr.includes('T') ? dateStr.split('T')[0] : dateStr.split(' ')[0];
+        const canonicalChkId = `chk-aluno-${aid}-${cleanDate}`;
+        const canonicalIdempotencyKey = `chk:${canonicalChkId}`;
+
+        // Checar se já existe lançamento no ledger para esse treino
+        const [existingLedger] = await db
+          .select()
+          .from(schema.xpLedger)
+          .where(
+            or(
+              eq(schema.xpLedger.idempotencyKey, canonicalIdempotencyKey),
+              and(
+                eq(schema.xpLedger.alunoId, aid),
+                eq(schema.xpLedger.tipoEvento, 'CHECKIN_CONFIRMADO'),
+                ilike(schema.xpLedger.descricao, `%${cleanDate}%`)
+              )
+            )
+          )
+          .limit(1);
+
+        if (existingLedger) {
+          report.classificacao.coerentes++;
+        } else {
+          report.analisados.checkins++;
+          report.classificacao.inconsistentesCorrigiveis++;
+          report.detalhesInconsistencias.push({
+            tipo: 'checkin',
+            id: canonicalChkId,
+            alunoId: aid,
+            motivo: `Check-in em ${cleanDate} no cadastro do aluno sem lançamento no ledger`,
+            deltaXp: 50,
+            idempotencyKey: canonicalIdempotencyKey,
+            acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
+          });
+
+          if (!isDryRun) {
+            try {
+              // Assegurar registro canônico na tabela checkins
+              await db
+                .insert(schema.checkins)
+                .values({
+                  id: canonicalChkId,
+                  alunoId: aid,
+                  userId: raw.usuarioId ? String(raw.usuarioId) : a.userId,
+                  dataHora: `${cleanDate}T12:00:00.000Z`,
+                  status: 'confirmado',
+                  tipoCheckin: 'aluno',
+                  rawCheckin: {
+                    id: canonicalChkId,
+                    alunoId: aid,
+                    data: cleanDate,
+                    status: 'confirmado',
+                    origem: 'reconciliacao_historica',
+                  },
+                })
+                .onConflictDoNothing();
+
+              await registerLedgerEntry({
+                alunoId: aid,
+                tipoEvento: 'CHECKIN_CONFIRMADO',
+                categoria: 'frequencia',
+                deltaXp: 50,
+                natureza: 'CREDITO_PROGRESSAO',
+                idempotencyKey: canonicalIdempotencyKey,
+                referenciaTipo: 'checkin',
+                referenciaId: canonicalChkId,
+                descricao: `Presença confirmada no treino em ${cleanDate} (histórico)`,
+                autorId: options?.authorId,
+                autorNome: options?.authorNome || 'Sistema (Reconciliação)',
+              });
+              report.acoesExecutadas.lancamentosInseridos++;
+            } catch (insErr) {
+              report.acoesExecutadas.falhas++;
+            }
           }
         }
       }
@@ -1192,6 +1288,12 @@ export async function reconcileGamificationLedger(options?: {
       if (targetAlunoId && aid !== targetAlunoId) {
         continue;
       }
+
+      // Medalhas revogadas não devem receber crédito no ledger
+      if (m.status === 'revogada' || m.revogadoEm !== null) {
+        continue;
+      }
+
       report.analisados.medalhas++;
 
       const tipoStr = String(m.tipo || 'ouro').toLowerCase();
@@ -1206,11 +1308,20 @@ export async function reconcileGamificationLedger(options?: {
           ? 'MEDALHA_PRATA'
           : 'MEDALHA_BRONZE';
 
-      const idempotencyKey = `med:${m.id}`;
+      const canonicalKey = `medalha:${aid}:${m.id}`;
+      const altKey = `med:${m.id}`;
+      const whereConditions = [
+        eq(schema.xpLedger.idempotencyKey, canonicalKey),
+        eq(schema.xpLedger.idempotencyKey, altKey),
+      ];
+      if (m.transacaoLedgerId) {
+        whereConditions.push(eq(schema.xpLedger.id, m.transacaoLedgerId));
+      }
+
       const [existingLedger] = await db
         .select()
         .from(schema.xpLedger)
-        .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+        .where(or(...whereConditions))
         .limit(1);
 
       if (existingLedger) {
@@ -1223,7 +1334,7 @@ export async function reconcileGamificationLedger(options?: {
           alunoId: aid,
           motivo: `Medalha de ${tipoStr} sem lançamento no ledger`,
           deltaXp,
-          idempotencyKey,
+          idempotencyKey: canonicalKey,
           acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
         });
 
@@ -1235,7 +1346,7 @@ export async function reconcileGamificationLedger(options?: {
               categoria: 'competicao',
               deltaXp,
               natureza: 'CREDITO_PROGRESSAO',
-              idempotencyKey,
+              idempotencyKey: canonicalKey,
               referenciaTipo: 'historico_medalha',
               referenciaId: String(m.id),
               descricao: `Medalha de ${tipoStr.toUpperCase()} conquistada em ${m.evento}`,
