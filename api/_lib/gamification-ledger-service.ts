@@ -1658,7 +1658,20 @@ export function isTestAccount(student: { id?: any; nome?: string; email?: string
  * 2. pontosCompeticao (DESC)
  * 3. totalTreinos (DESC)
  */
-export async function calculateOfficialRanking(dbClient: any = db, options: { includeTestAccounts?: boolean } = {}) {
+export async function calculateOfficialRanking(
+  clientOrOptions?: any,
+  maybeOptions?: { includeTestAccounts?: boolean }
+) {
+  let dbClient: any = db;
+  let options: { includeTestAccounts?: boolean } = {};
+
+  if (clientOrOptions && typeof clientOrOptions.select === 'function') {
+    dbClient = clientOrOptions;
+    options = maybeOptions || {};
+  } else if (clientOrOptions && typeof clientOrOptions === 'object') {
+    options = clientOrOptions;
+  }
+
   const students = await dbClient.select().from(schema.alunos);
   const medalhas = await dbClient.select().from(schema.historicoMedalhas);
   const checkins = await dbClient
@@ -1710,7 +1723,12 @@ export async function calculateOfficialRanking(dbClient: any = db, options: { in
       fotoPerfil: raw.fotoPerfil || null,
       xpProgressaoValido: balances.xpProgressaoValido,
       xpDisponivel: balances.xpDisponivel,
+      nivel: balances.nivel,
+      tituloNivel: balances.tituloNivel,
+      iconeNivel: balances.iconeNivel,
+      progressoNivelPct: balances.progressoNivelPct,
       pontosCompeticao: med.pontos,
+      totalMedalhas: med.ouro + med.prata + med.bronze,
       medalhasOuro: med.ouro,
       medalhasPrata: med.prata,
       medalhasBronze: med.bronze,

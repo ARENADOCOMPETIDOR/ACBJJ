@@ -2484,6 +2484,11 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
           await tx.delete(schema.teacherAiAnalyses).where(or(inArray(schema.teacherAiAnalyses.alunoId, entityIdList), inArray(schema.teacherAiAnalyses.professorId, entityIdList))).catch(() => {});
           await tx.delete(schema.mensalidadesAlunos).where(inArray(schema.mensalidadesAlunos.alunoId, entityIdList)).catch(() => {});
           await tx.delete(schema.resgatesRecompensas).where(inArray(schema.resgatesRecompensas.alunoId, entityIdList)).catch(() => {});
+          await tx.delete(schema.xpLedger).where(inArray(schema.xpLedger.alunoId, entityIdList)).catch(() => {});
+          const numericEntityIds = entityIdList.map(n => Number(n)).filter(n => !isNaN(n) && n > 0);
+          if (numericEntityIds.length > 0) {
+            await tx.delete(schema.historicoMedalhas).where(inArray(schema.historicoMedalhas.alunoId, numericEntityIds)).catch(() => {});
+          }
           await tx.delete(schema.metasAlunos).where(inArray(schema.metasAlunos.alunoId, entityIdList)).catch(() => {});
           await tx.delete(schema.provasEnviadas).where(inArray(schema.provasEnviadas.alunoId, entityIdList)).catch(() => {});
           await tx.delete(schema.certificados).where(inArray(schema.certificados.alunoId, entityIdList)).catch(() => {});

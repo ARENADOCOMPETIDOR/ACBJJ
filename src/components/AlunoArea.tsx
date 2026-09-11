@@ -10,7 +10,7 @@ import CertificadosPane from './CertificadosPane';
 import GamificacaoPane from './GamificacaoPane';
 import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
 import CalendarioCompletoPane from './CalendarioCompletoPane';
-import { calculateGamificationProfile } from '../utils/gamificationEngine';
+import { calculateGamificationProfile, OfficialLedgerBalances } from '../utils/gamificationEngine';
 import { getCarteirinhaConfig, getUserCarteirinhaData, getUserCredential, formatFaixaDisplay } from '../utils/carteirinhaUtils';
 import { getStudentClassesForToday, getSaoPauloDateInfo, parseScheduleDayIndices, validateStudentCheckinWindow } from '../utils/scheduleUtils';
 import { getCurrentUserPosition, validateLocationProximity, fetchActiveCheckinLocations } from '../utils/geoUtils';
@@ -1415,15 +1415,44 @@ export default function AlunoArea({
     ? provasEnviadas.filter((p) => p.alunoId === 'todos' || p.alunoId === currentStudent.id)
     : [];
 
-  // Gamification profile computed for student header summary and cards
+  // Official ledger balances from Cloud SQL (Source of Truth)
+  const [officialBalances, setOfficialBalances] = useState<OfficialLedgerBalances | null>(null);
+
+  useEffect(() => {
+    if (!currentStudent?.id) {
+      setOfficialBalances(null);
+      return;
+    }
+    let isMounted = true;
+    const token = (user as any)?.token || (user?.uid ? `token-${user.uid}` : (user?.id ? `token-${user.id}` : ''));
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    fetch(`/api/cloudsql/gamificacao/aluno/${currentStudent.id}`, { headers })
+      .then((res) => res.json())
+      .then((data) => {
+        if (isMounted && data?.success && data.balances) {
+          setOfficialBalances(data.balances);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [currentStudent?.id, user]);
+
+  // Gamification profile computed for student header summary and cards (Aligned with Official Ledger)
   const gamifProfile = React.useMemo(() => {
     if (!currentStudent) return null;
     return calculateGamificationProfile(
       currentStudent,
       Array.from(allUniqueConfirmedDates),
-      personalExams || []
+      personalExams || [],
+      [],
+      [],
+      officialBalances
     );
-  }, [currentStudent, allUniqueConfirmedDates, personalExams]);
+  }, [currentStudent, allUniqueConfirmedDates, personalExams, officialBalances]);
 
   // Filter personal certificates
   const personalCertificates = currentStudent

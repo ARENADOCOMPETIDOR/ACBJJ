@@ -609,13 +609,46 @@ export default function GamificacaoPane({
   }, [initialTab, normalizedInitialTab]);
   const [rankingFaixaFilter, setRankingFaixaFilter] = useState<string>('todas');
   const [rankingSearch, setRankingSearch] = useState<string>('');
+  const [officialRanking, setOfficialRanking] = useState<any[] | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    authFetch('/api/cloudsql/gamificacao/ranking')
+      .then((res) => res.json())
+      .then((data) => {
+        if (isMounted && data?.success && Array.isArray(data.ranking)) {
+          setOfficialRanking(data.ranking);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const officialBalancesMap = useMemo(() => {
+    const map: Record<string, any> = {};
+    if (officialRanking) {
+      for (const r of officialRanking) {
+        map[String(r.alunoId)] = {
+          alunoId: String(r.alunoId),
+          xpProgressaoValido: Number(r.xpProgressaoValido) || 0,
+          xpDisponivel: Number(r.xpDisponivel) || 0,
+          pontosCompeticao: Number(r.pontosCompeticao) || 0,
+        };
+      }
+    }
+    return map;
+  }, [officialRanking]);
 
   const rankedStudents = useMemo(() => {
-    const all = calculateMultiCriteriaRankings(alunos, rankingCriterio, rankingFaixaFilter, currentUser?.id);
+    const all = calculateMultiCriteriaRankings(alunos, rankingCriterio, rankingFaixaFilter, currentUser?.id, {
+      officialLedgerBalances: officialBalancesMap,
+    });
     if (!rankingSearch.trim()) return all;
     const term = rankingSearch.toLowerCase().trim();
     return all.filter((s) => (s.nome || '').toLowerCase().includes(term) || (s.faixa || '').toLowerCase().includes(term));
-  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, rankingSearch]);
+  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, rankingSearch, officialBalancesMap]);
 
   // Sorter helpers for Competition and Frequency
   const eligibleAlunos = useMemo(() => {

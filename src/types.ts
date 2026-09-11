@@ -1470,6 +1470,9 @@ export interface GamificationProfile {
   alunoId: number;
   alunoNome: string;
   xpTotal: number;
+  xpDisponivel?: number;
+  xpGasto?: number;
+  xpReservado?: number;
   nivel: number;
   nivelTitulo: string;
   nivelIcone?: string;

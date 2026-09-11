@@ -464,15 +464,30 @@ export function generateDefaultGoals(studentId: number, studentName: string): St
   ];
 }
 
+export interface OfficialLedgerBalances {
+  alunoId?: string;
+  xpProgressaoValido?: number;
+  xpDisponivel?: number;
+  xpGasto?: number;
+  xpReservado?: number;
+  nivel?: number;
+  tituloNivel?: string;
+  iconeNivel?: string;
+  badgeCorNivel?: string;
+  progressoNivelPct?: number;
+  totalTransacoes?: number;
+}
+
 /**
- * Calculates complete gamification profile for a student, including XP, Level, Streaks, Achievements, and Goals
+ * Calculates complete gamification profile for a student, prioritizing Official Ledger Balances from backend
  */
 export function calculateGamificationProfile(
   student: Student,
   allStudentCheckins?: string[],
   evaluations: any[] = [],
   savedGoals: StudentGoalItem[] = [],
-  savedAchievements: AchievementItem[] = []
+  savedAchievements: AchievementItem[] = [],
+  officialBalances?: OfficialLedgerBalances | null
 ): GamificationProfile {
   if (!student) {
     return {
@@ -640,10 +655,10 @@ export function calculateGamificationProfile(
     };
   });
 
+  // Metas só geram XP se forem metas salvas/concluídas persistidas, nunca por simulação do cliente
+  const explicitlySavedCompletedGoals = savedGoals.filter((g) => g.status === 'concluida');
   const completedGoalsCount = evaluatedGoals.filter((g) => g.status === 'concluida').length;
-  const completedGoalsXP = evaluatedGoals
-    .filter((g) => g.status === 'concluida')
-    .reduce((sum, g) => sum + (g.recompensaXP || 100), 0);
+  const completedGoalsXP = explicitlySavedCompletedGoals.reduce((sum, g) => sum + (g.recompensaXP || 100), 0);
 
   if (completedGoalsXP > 0) {
     historicoXP.push({
@@ -651,7 +666,7 @@ export function calculateGamificationProfile(
       acao: 'Metas Concluídas',
       xp: completedGoalsXP,
       data: spInfo.dateStr,
-      descricao: `${completedGoalsCount} meta(s) alcançada(s) com sucesso`,
+      descricao: `${explicitlySavedCompletedGoals.length} meta(s) alcançada(s) com sucesso`,
       tipo: 'meta',
     });
   }
@@ -698,10 +713,10 @@ export function calculateGamificationProfile(
     };
   });
 
+  // Conquistas só geram XP se forem conquistas salvas/desbloqueadas persistidas
+  const explicitlySavedUnlockedAchievements = savedAchievements.filter((a) => a.desbloqueado === true);
   const unlockedCount = processedAchievements.filter((a) => a.desbloqueado).length;
-  const unlockedAchievementsXP = processedAchievements
-    .filter((a) => a.desbloqueado)
-    .reduce((sum, a) => sum + (a.pontosXP || 0), 0);
+  const unlockedAchievementsXP = explicitlySavedUnlockedAchievements.reduce((sum, a) => sum + (a.pontosXP || 0), 0);
 
   if (unlockedAchievementsXP > 0) {
     historicoXP.push({
@@ -709,33 +724,45 @@ export function calculateGamificationProfile(
       acao: 'Mural de Conquistas',
       xp: unlockedAchievementsXP,
       data: spInfo.dateStr,
-      descricao: `${unlockedCount} conquista(s) desbloqueada(s)`,
+      descricao: `${explicitlySavedUnlockedAchievements.length} conquista(s) desbloqueada(s)`,
       tipo: 'conquista',
     });
   }
 
-  // Calculate Total XP
-  const xpTotal = historicoXP.reduce((sum, item) => sum + item.xp, 0);
+  // Calculate Total XP (Autoridade Máxima: Official Ledger Balances do backend)
+  const calculatedFallbackXP = historicoXP.reduce((sum, item) => sum + item.xp, 0);
+  const xpTotal = officialBalances?.xpProgressaoValido !== undefined
+    ? Math.max(0, Number(officialBalances.xpProgressaoValido) || 0)
+    : calculatedFallbackXP;
 
   // Determine Level
   let currentLevel = LEVELS_CONFIG[0];
-  for (const lvl of LEVELS_CONFIG) {
-    if (xpTotal >= lvl.minXP) {
-      currentLevel = lvl;
+  if (officialBalances?.nivel !== undefined) {
+    currentLevel = LEVELS_CONFIG.find((l) => l.nivel === officialBalances.nivel) || LEVELS_CONFIG[0];
+  } else {
+    for (const lvl of LEVELS_CONFIG) {
+      if (xpTotal >= lvl.minXP) {
+        currentLevel = lvl;
+      }
     }
   }
 
-  const xpNivelAtual = xpTotal - currentLevel.minXP;
+  const xpNivelAtual = Math.max(0, xpTotal - currentLevel.minXP);
   const xpProximoNivel = currentLevel.maxXP < 999999 ? (currentLevel.maxXP - currentLevel.minXP + 1) : 1000;
-  const progressoNivelPercent = Math.min(100, Math.round((xpNivelAtual / xpProximoNivel) * 100));
+  const progressoNivelPercent = officialBalances?.progressoNivelPct !== undefined
+    ? Number(officialBalances.progressoNivelPct) || 0
+    : Math.min(100, Math.round((xpNivelAtual / xpProximoNivel) * 100));
 
   return {
     alunoId: student.id,
     alunoNome: student.nome,
     xpTotal,
-    nivel: currentLevel.nivel,
-    nivelTitulo: currentLevel.titulo,
-    nivelIcone: currentLevel.icone,
+    xpDisponivel: officialBalances?.xpDisponivel !== undefined ? Number(officialBalances.xpDisponivel) || 0 : xpTotal,
+    xpGasto: officialBalances?.xpGasto !== undefined ? Number(officialBalances.xpGasto) || 0 : 0,
+    xpReservado: officialBalances?.xpReservado !== undefined ? Number(officialBalances.xpReservado) || 0 : 0,
+    nivel: officialBalances?.nivel ?? currentLevel.nivel,
+    nivelTitulo: officialBalances?.tituloNivel || currentLevel.titulo,
+    nivelIcone: officialBalances?.iconeNivel || currentLevel.icone,
     xpNivelAtual,
     xpProximoNivel,
     progressoNivelPercent,
@@ -796,7 +823,10 @@ export function calculateMultiCriteriaRankings(
   criterio: TipoCriterioRanking = 'xp',
   faixaFilter: string = 'todas',
   currentUserId?: number | string,
-  options: { includeTestAccounts?: boolean } = {}
+  options: {
+    includeTestAccounts?: boolean;
+    officialLedgerBalances?: Record<string, OfficialLedgerBalances>;
+  } = {}
 ): RankingStudentItem[] {
   // Filter active and eligible students, isolating test accounts
   const activeAlunos = (alunos || []).filter(
@@ -832,7 +862,8 @@ export function calculateMultiCriteriaRankings(
     const pontosComp = Number(a.pontosCompeticao) || (gold * 300 + silver * 200 + bronze * 150);
 
     const streaks = calculateStudentStreaks(checkinDates);
-    const profile = calculateGamificationProfile(a, checkinDates);
+    const official = options.officialLedgerBalances?.[String(a.id)];
+    const profile = calculateGamificationProfile(a, checkinDates, [], [], [], official);
 
     const isCurrent = Boolean(
       currentUserId != null &&
