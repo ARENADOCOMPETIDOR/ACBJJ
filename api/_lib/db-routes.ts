@@ -10928,11 +10928,15 @@ router.get('/gamificacao/aluno/:id', requireAuth, async (req: AuthRequest, res: 
 
             if (alunoData) {
               const ativas = medalhasData.filter((m) => m.status !== 'revogada');
-              alunoData.medalhasOuro = ativas.filter((m) => String(m.tipo).toLowerCase() === 'ouro').length;
-              alunoData.medalhasPrata = ativas.filter((m) => String(m.tipo).toLowerCase() === 'prata').length;
-              alunoData.medalhasBronze = ativas.filter((m) => String(m.tipo).toLowerCase() === 'bronze').length;
+              const ouroHist = ativas.filter((m) => String(m.tipo).toLowerCase() === 'ouro').length;
+              const prataHist = ativas.filter((m) => String(m.tipo).toLowerCase() === 'prata').length;
+              const bronzeHist = ativas.filter((m) => String(m.tipo).toLowerCase() === 'bronze').length;
+              alunoData.medalhasOuro = Math.max(Number(alunoData.medalhasOuro) || 0, ouroHist);
+              alunoData.medalhasPrata = Math.max(Number(alunoData.medalhasPrata) || 0, prataHist);
+              alunoData.medalhasBronze = Math.max(Number(alunoData.medalhasBronze) || 0, bronzeHist);
               alunoData.historicoMedalhas = ativas;
-              alunoData.pontosCompeticao = alunoData.medalhasOuro * 300 + alunoData.medalhasPrata * 200 + alunoData.medalhasBronze * 150;
+              const calcPontos = alunoData.medalhasOuro * 300 + alunoData.medalhasPrata * 200 + alunoData.medalhasBronze * 150;
+              alunoData.pontosCompeticao = Math.max(Number(alunoData.pontosCompeticao) || 0, calcPontos);
             }
           } catch (mErr) {
             console.warn('[Gamification] Cloud SQL medals load notice:', mErr);
@@ -10960,6 +10964,24 @@ router.get('/gamificacao/aluno/:id', requireAuth, async (req: AuthRequest, res: 
           if (d) {
             checkinDates.push(d);
           }
+        }
+
+        try {
+          const justRows = await db.select().from(schema.justificativasFaltas).where(
+            and(
+              inArray(schema.justificativasFaltas.alunoId, idsList),
+              sql`lower(status) = 'aprovada'`
+            )
+          );
+          for (const j of justRows) {
+            const rawJ = (j.rawJustificativa as any) || {};
+            const jd = j.dataFalta || rawJ.data || rawJ.dataFalta || '';
+            if (jd) {
+              checkinDates.push(jd);
+            }
+          }
+        } catch (jErr) {
+          console.warn('[Gamification] Cloud SQL justificativas read notice:', jErr);
         }
 
         checkinDates = Array.from(new Set(checkinDates.filter(Boolean)));

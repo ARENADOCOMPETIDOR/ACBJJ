@@ -1912,12 +1912,41 @@ export async function calculateOfficialRanking(
   const checkins = await dbClient
     .select()
     .from(schema.checkins)
-    .where(sql`status IN ('confirmado', 'confirmada')`);
+    .where(sql`lower(status) IN ('confirmado', 'confirmada', 'aprovado')`);
+
+  let justificativasAprovadas: any[] = [];
+  try {
+    justificativasAprovadas = await dbClient
+      .select()
+      .from(schema.justificativasFaltas)
+      .where(sql`lower(status) = 'aprovada'`);
+  } catch (jErr) {
+    console.warn('[Gamification] Justificativas load notice in leaderboard:', jErr);
+  }
+
+  // Mapeamento de todos os identificadores possíveis do aluno -> canonical alunoId
+  const idToCanonicalMap = new Map<string, string>();
+  for (const st of students) {
+    const aid = String(st.id).trim();
+    if (!aid) continue;
+    idToCanonicalMap.set(aid, aid);
+    if (st.userId) {
+      idToCanonicalMap.set(String(st.userId).trim(), aid);
+    }
+    const raw = (st.rawStudent as any) || {};
+    if (raw.usuarioId) {
+      idToCanonicalMap.set(String(raw.usuarioId).trim(), aid);
+    }
+    if (raw.uid) {
+      idToCanonicalMap.set(String(raw.uid).trim(), aid);
+    }
+  }
 
   const medalhasByAluno = new Map<string, { ouro: number; prata: number; bronze: number; pontos: number }>();
   for (const m of medalhas) {
     if (m.status === 'revogada') continue;
-    const aid = String(m.alunoId);
+    const rawId = String(m.alunoId).trim();
+    const aid = idToCanonicalMap.get(rawId) || rawId;
     const curr = medalhasByAluno.get(aid) || { ouro: 0, prata: 0, bronze: 0, pontos: 0 };
     const t = String(m.tipo || '').toLowerCase();
     if (t === 'ouro') {
@@ -1934,18 +1963,33 @@ export async function calculateOfficialRanking(
   }
 
   const currentMonthPrefix = getSaoPauloCurrentMonthPrefix();
-  const checkinsByAluno = new Map<string, number>();
-  const checkinsMesAtualByAluno = new Map<string, number>();
+  // Armazena conjunto de datas válidas de treino por aluno (checkins + justificativas aprovadas)
+  const datasTreinosByAluno = new Map<string, Set<string>>();
 
   for (const c of checkins) {
-    const aid = String(c.alunoId || c.userId || '').trim();
-    if (!aid) continue;
-
-    checkinsByAluno.set(aid, (checkinsByAluno.get(aid) || 0) + 1);
-
+    const rawId = String(c.alunoId || c.userId || '').trim();
+    if (!rawId) continue;
+    const aid = idToCanonicalMap.get(rawId) || rawId;
     const cDate = extractCheckinDateStr(c);
-    if (cDate && cDate.startsWith(currentMonthPrefix)) {
-      checkinsMesAtualByAluno.set(aid, (checkinsMesAtualByAluno.get(aid) || 0) + 1);
+    if (cDate) {
+      if (!datasTreinosByAluno.has(aid)) {
+        datasTreinosByAluno.set(aid, new Set());
+      }
+      datasTreinosByAluno.get(aid)!.add(cDate);
+    }
+  }
+
+  for (const j of justificativasAprovadas) {
+    const rawId = String(j.alunoId || (j.rawJustificativa as any)?.userId || '').trim();
+    if (!rawId) continue;
+    const aid = idToCanonicalMap.get(rawId) || rawId;
+    const rawJ = (j.rawJustificativa as any) || {};
+    const jDate = j.dataFalta || rawJ.data || rawJ.dataFalta || '';
+    if (jDate && typeof jDate === 'string') {
+      if (!datasTreinosByAluno.has(aid)) {
+        datasTreinosByAluno.set(aid, new Set());
+      }
+      datasTreinosByAluno.get(aid)!.add(jDate);
     }
   }
 
@@ -1959,14 +2003,24 @@ export async function calculateOfficialRanking(
     const balances = await calculateAlunoBalances(aid, dbClient);
     const med = medalhasByAluno.get(aid) || { ouro: 0, prata: 0, bronze: 0, pontos: 0 };
 
-    const rawCheckins = Array.isArray(raw.checkins) ? raw.checkins : [];
-    const totalTreinos = checkinsByAluno.has(aid)
-      ? checkinsByAluno.get(aid)!
-      : rawCheckins.length;
+    // Consolidar medalhas e pontuação sem sobrepor dados existentes do aluno
+    const gold = Math.max(med.ouro, Number(raw.medalhasOuro) || 0);
+    const silver = Math.max(med.prata, Number(raw.medalhasPrata) || 0);
+    const bronze = Math.max(med.bronze, Number(raw.medalhasBronze) || 0);
+    const computedMedalPoints = gold * 300 + silver * 200 + bronze * 150;
+    const pontosCompeticao = Math.max(med.pontos, Number(raw.pontosCompeticao) || 0, computedMedalPoints);
 
-    const treinosMesAtual = checkinsMesAtualByAluno.has(aid)
-      ? checkinsMesAtualByAluno.get(aid)!
-      : rawCheckins.filter((d: any) => typeof d === 'string' && d.startsWith(currentMonthPrefix)).length;
+    // Consolidar datas de treino (tabela checkins + faltas aprovadas + perfil)
+    const datasSet = datasTreinosByAluno.get(aid) || new Set<string>();
+    const rawCheckins = Array.isArray(raw.checkins) ? raw.checkins : [];
+    for (const d of rawCheckins) {
+      if (typeof d === 'string' && d.trim()) {
+        datasSet.add(d.trim());
+      }
+    }
+
+    const totalTreinos = datasSet.size;
+    const treinosMesAtual = Array.from(datasSet).filter((d) => d.startsWith(currentMonthPrefix)).length;
 
     rankedList.push({
       alunoId: aid,
@@ -1980,11 +2034,11 @@ export async function calculateOfficialRanking(
       tituloNivel: balances.tituloNivel,
       iconeNivel: balances.iconeNivel,
       progressoNivelPct: balances.progressoNivelPct,
-      pontosCompeticao: med.pontos,
-      totalMedalhas: med.ouro + med.prata + med.bronze,
-      medalhasOuro: med.ouro,
-      medalhasPrata: med.prata,
-      medalhasBronze: med.bronze,
+      pontosCompeticao,
+      totalMedalhas: gold + silver + bronze,
+      medalhasOuro: gold,
+      medalhasPrata: silver,
+      medalhasBronze: bronze,
       totalTreinos,
       treinosMesAtual,
     });

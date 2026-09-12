@@ -1,5 +1,6 @@
-import { Student, AchievementItem, StudentGoalItem, GamificationProfile, XPHistoryItem, RankingStudentItem, TipoCriterioRanking } from '../types';
+import { Student, AchievementItem, StudentGoalItem, GamificationProfile, XPHistoryItem, RankingStudentItem, TipoCriterioRanking, JustificativaFalta } from '../types';
 import { getSaoPauloDateInfo } from './scheduleUtils';
+import { getDatasTreinosValidasAluno } from './attendanceUtils';
 
 // Definition of standard system achievement catalog
 export interface AchievementDefinition {
@@ -833,6 +834,7 @@ export function calculateMultiCriteriaRankings(
     includeTestAccounts?: boolean;
     officialLedgerBalances?: Record<string, OfficialLedgerBalances>;
     checkinsMap?: Record<string, string[]>;
+    justificativasFaltas?: JustificativaFalta[];
   } = {}
 ): RankingStudentItem[] {
   // Filter active and eligible students, isolating test accounts
@@ -861,24 +863,44 @@ export function calculateMultiCriteriaRankings(
   const studentItems: RankingStudentItem[] = filteredByFaixa.map((a) => {
     const official = options.officialLedgerBalances?.[String(a.id)];
 
-    // Prioriza Ledger Oficial (Fonte B) para contagem de medalhas e pontos de competição
-    const gold = official?.medalhasOuro != null ? Number(official.medalhasOuro) : (Number(a.medalhasOuro) || 0);
-    const silver = official?.medalhasPrata != null ? Number(official.medalhasPrata) : (Number(a.medalhasPrata) || 0);
-    const bronze = official?.medalhasBronze != null ? Number(official.medalhasBronze) : (Number(a.medalhasBronze) || 0);
+    // 1. Competição & Medalhas: Consolidar sem nunca sobrescrever pontuação ou medalhas reais existentes
+    const officialGold = official?.medalhasOuro != null ? Number(official.medalhasOuro) : 0;
+    const studentGold = Number(a.medalhasOuro) || 0;
+    const gold = Math.max(officialGold, studentGold);
+
+    const officialSilver = official?.medalhasPrata != null ? Number(official.medalhasPrata) : 0;
+    const studentSilver = Number(a.medalhasPrata) || 0;
+    const silver = Math.max(officialSilver, studentSilver);
+
+    const officialBronze = official?.medalhasBronze != null ? Number(official.medalhasBronze) : 0;
+    const studentBronze = Number(a.medalhasBronze) || 0;
+    const bronze = Math.max(officialBronze, studentBronze);
+
     const computedMedalPoints = gold * 300 + silver * 200 + bronze * 150;
-    const pontosComp = official?.pontosCompeticao != null ? Number(official.pontosCompeticao) : (Number(a.pontosCompeticao) || computedMedalPoints);
+    const officialPontos = official?.pontosCompeticao != null ? Number(official.pontosCompeticao) : 0;
+    const studentPontos = Number(a.pontosCompeticao) || 0;
+    const pontosComp = Math.max(officialPontos, studentPontos, computedMedalPoints);
 
-    // Prioriza checkins reais fornecidos via checkinsMap ou registro do aluno
-    const checkinDates = options.checkinsMap?.[String(a.id)] || (Array.isArray(a.checkins) ? a.checkins : []);
-    const treinosMesAtual = official?.treinosMesAtual != null 
-      ? Number(official.treinosMesAtual) 
-      : checkinDates.filter((d) => d && d.startsWith(currentMonthPrefix)).length;
-    const totalTreinos = official?.totalTreinos != null 
-      ? Number(official.totalTreinos) 
-      : checkinDates.length;
+    // 2. Frequência Real (Geral e Mês Atual): consolidar check-ins confirmados + perfil do aluno + faltas justificadas aprovadas
+    const externalCheckins = options.checkinsMap?.[String(a.id)] || [];
+    const internalCheckins = Array.isArray(a.checkins) ? a.checkins : [];
+    const mergedCheckins = Array.from(new Set([...internalCheckins, ...externalCheckins]));
 
-    const streaks = calculateStudentStreaks(checkinDates);
-    const profile = calculateGamificationProfile(a, checkinDates, [], [], [], official);
+    const datasValidas = getDatasTreinosValidasAluno(
+      { ...a, checkins: mergedCheckins },
+      options.justificativasFaltas || []
+    );
+
+    const treinosMesCalculados = datasValidas.filter((d) => d && d.startsWith(currentMonthPrefix)).length;
+    const officialMes = official?.treinosMesAtual != null ? Number(official.treinosMesAtual) : 0;
+    const treinosMesAtual = Math.max(officialMes, treinosMesCalculados);
+
+    const totalTreinosCalculados = datasValidas.length;
+    const officialTotal = official?.totalTreinos != null ? Number(official.totalTreinos) : 0;
+    const totalTreinos = Math.max(officialTotal, totalTreinosCalculados);
+
+    const streaks = calculateStudentStreaks(datasValidas);
+    const profile = calculateGamificationProfile(a, datasValidas, [], [], [], official);
 
     const isCurrent = Boolean(
       currentUserId != null &&

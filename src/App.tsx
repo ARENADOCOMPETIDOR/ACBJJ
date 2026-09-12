@@ -5290,11 +5290,15 @@ export default function App() {
     lastLocalUpdateRef.current['alunos'] = Date.now();
 
     if (updatedStudent) {
-      fetch('/api/cloudsql/students/save', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(stripTurmaFields(updatedStudent)),
-      }).catch((err) => console.warn('Cloud SQL student medal adjust save notice:', err));
+      try {
+        await fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(stripTurmaFields(updatedStudent)),
+        });
+      } catch (err) {
+        console.warn('Cloud SQL student medal adjust save notice:', err);
+      }
     }
 
     if (typeof window !== 'undefined') {

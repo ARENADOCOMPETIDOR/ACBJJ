@@ -319,6 +319,17 @@ export default function GamificacaoPane({
     });
   }, [alunos, turmaFilter, turmas, showTestAccounts]);
 
+  const searchedInspectorStudents = useMemo(() => {
+    if (!studentSearchTerm.trim()) return filteredInspectorStudents;
+    const term = studentSearchTerm.toLowerCase().trim();
+    return filteredInspectorStudents.filter((a) => {
+      if (!a) return false;
+      const nome = (a.nome || '').toLowerCase();
+      const faixa = (a.faixa || '').toLowerCase();
+      return nome.includes(term) || faixa.includes(term);
+    });
+  }, [filteredInspectorStudents, studentSearchTerm]);
+
   const [isStudentDropdownOpen, setIsStudentDropdownOpen] = useState<boolean>(false);
   const studentDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -677,7 +688,8 @@ export default function GamificacaoPane({
     if (Array.isArray(checkinsConfirmados) && checkinsConfirmados.length > 0) {
       for (const c of checkinsConfirmados) {
         if (!c || !c.data) continue;
-        if (c.status && c.status !== 'confirmado' && c.status !== 'confirmada' && c.status !== 'aprovado') continue;
+        const st = String(c.status || '').toLowerCase();
+        if (st && st !== 'confirmado' && st !== 'confirmada' && st !== 'aprovado') continue;
         const aid = String(c.alunoId || (c as any).userId || '');
         if (!aid) continue;
         if (!map[aid]) map[aid] = [];
@@ -693,11 +705,12 @@ export default function GamificacaoPane({
     const all = calculateMultiCriteriaRankings(alunos, rankingCriterio, rankingFaixaFilter, currentUser?.id, {
       officialLedgerBalances: officialBalancesMap,
       checkinsMap,
+      justificativasFaltas,
     });
     if (!rankingSearch.trim()) return all;
     const term = rankingSearch.toLowerCase().trim();
     return all.filter((s) => (s.nome || '').toLowerCase().includes(term) || (s.faixa || '').toLowerCase().includes(term));
-  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, rankingSearch, officialBalancesMap, checkinsMap]);
+  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, rankingSearch, officialBalancesMap, checkinsMap, justificativasFaltas]);
 
   // Sorter helpers for Competition and Frequency
   const eligibleAlunos = useMemo(() => {
@@ -709,11 +722,11 @@ export default function GamificacaoPane({
   // Pontuação de competição oficial para ordenação e pódio
   const getAlunoPontosComp = useCallback((a: Student) => {
     const official = officialBalancesMap[String(a.id)];
-    if (official?.pontosCompeticao != null) return Number(official.pontosCompeticao);
-    const gold = Number(a.medalhasOuro) || 0;
-    const silver = Number(a.medalhasPrata) || 0;
-    const bronze = Number(a.medalhasBronze) || 0;
-    return Number(a.pontosCompeticao) || (gold * 300 + silver * 200 + bronze * 150);
+    const gold = Math.max(Number(official?.medalhasOuro) || 0, Number(a.medalhasOuro) || 0);
+    const silver = Math.max(Number(official?.medalhasPrata) || 0, Number(a.medalhasPrata) || 0);
+    const bronze = Math.max(Number(official?.medalhasBronze) || 0, Number(a.medalhasBronze) || 0);
+    const medalPoints = gold * 300 + silver * 200 + bronze * 150;
+    return Math.max(Number(official?.pontosCompeticao) || 0, Number(a.pontosCompeticao) || 0, medalPoints);
   }, [officialBalancesMap]);
 
   const sortedComp = useMemo(() => {
@@ -724,15 +737,14 @@ export default function GamificacaoPane({
 
   // Frequência real consolidada (Ledger Oficial ou Check-ins Confirmados + Faltas Justificadas)
   const getAlunoTotalTreinos = useCallback((a: Student) => {
+    const realCheckins = checkinsMap[String(a.id)] || [];
+    const alunoCheckins = Array.isArray(a.checkins) ? a.checkins : [];
+    const mergedCheckins = Array.from(new Set([...alunoCheckins, ...realCheckins]));
+    const alunoWithRealCheckins = { ...a, checkins: mergedCheckins };
+    const calculatedTotal = getTotalTreinosAluno(alunoWithRealCheckins, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
     const official = officialBalancesMap[String(a.id)];
-    if (official?.totalTreinos != null && official.totalTreinos > 0) {
-      return Number(official.totalTreinos);
-    }
-    const realCheckins = checkinsMap[String(a.id)];
-    const alunoWithRealCheckins = realCheckins && realCheckins.length > 0
-      ? { ...a, checkins: Array.from(new Set([...(a.checkins || []), ...realCheckins])) }
-      : a;
-    return getTotalTreinosAluno(alunoWithRealCheckins, justificativasFaltas, DATA_CORTE_DADOS_REAIS);
+    const officialTotal = official?.totalTreinos != null ? Number(official.totalTreinos) : 0;
+    return Math.max(officialTotal, calculatedTotal);
   }, [officialBalancesMap, checkinsMap, justificativasFaltas]);
 
   const sortedFreq = useMemo(() => {
@@ -1891,13 +1903,14 @@ export default function GamificacaoPane({
                   </div>
 
                   <div className="max-h-60 overflow-y-auto divide-y divide-neutral-800/60 custom-scrollbar">
-                    {filteredInspectorStudents.length === 0 ? (
+                    {searchedInspectorStudents.length === 0 ? (
                       <div className="p-3 text-center text-xs text-neutral-500 font-medium">
                         Nenhum atleta encontrado para "{studentSearchTerm}".
                       </div>
                     ) : (
-                      filteredInspectorStudents.map((a) => {
+                      searchedInspectorStudents.map((a) => {
                         const isSelected = inspectedStudent?.id === a.id;
+                        const pts = getAlunoPontosComp(a);
                         return (
                           <button
                             key={a.id}
@@ -1916,7 +1929,7 @@ export default function GamificacaoPane({
                             <div className="flex items-center gap-1.5 shrink-0">
                               <span className="text-[10px] text-neutral-400">{a.faixa || 'Faixa Branca'}</span>
                               <span className="text-[10px] font-extrabold bg-neutral-800 text-neutral-300 px-1.5 py-0.5 rounded">
-                                {a.pontosCompeticao || 0} pts
+                                {pts} pts
                               </span>
                             </div>
                           </button>
@@ -3388,7 +3401,7 @@ export default function GamificacaoPane({
                         {aluno.nome} {aluno.id === inspectedStudent?.id && <span className="text-[10px] text-orange-400 block">(Você)</span>}
                       </strong>
                       <span className="text-[9px] text-neutral-400 font-bold uppercase block mt-1">{aluno.faixa}</span>
-                      <p className="text-orange-500 text-sm font-black mt-3">{getTotalTreinosAluno(aluno, justificativasFaltas, DATA_CORTE_DADOS_REAIS)} treinos</p>
+                      <p className="text-orange-500 text-sm font-black mt-3">{getAlunoTotalTreinos(aluno)} treinos</p>
                     </div>
                   ))}
                 </div>
