@@ -2003,12 +2003,11 @@ export async function calculateOfficialRanking(
     const balances = await calculateAlunoBalances(aid, dbClient);
     const med = medalhasByAluno.get(aid) || { ouro: 0, prata: 0, bronze: 0, pontos: 0 };
 
-    // Consolidar medalhas e pontuação sem sobrepor dados existentes do aluno
-    const gold = Math.max(med.ouro, Number(raw.medalhasOuro) || 0);
-    const silver = Math.max(med.prata, Number(raw.medalhasPrata) || 0);
-    const bronze = Math.max(med.bronze, Number(raw.medalhasBronze) || 0);
-    const computedMedalPoints = gold * 300 + silver * 200 + bronze * 150;
-    const pontosCompeticao = Math.max(med.pontos, Number(raw.pontosCompeticao) || 0, computedMedalPoints);
+    // Fonte B (historico_medalhas) é a única fonte de verdade para competição & medalhas
+    const gold = med.ouro;
+    const silver = med.prata;
+    const bronze = med.bronze;
+    const pontosCompeticao = med.pontos;
 
     // Consolidar datas de treino (tabela checkins + faltas aprovadas + perfil)
     const datasSet = datasTreinosByAluno.get(aid) || new Set<string>();

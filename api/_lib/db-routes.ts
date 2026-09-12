@@ -10931,12 +10931,12 @@ router.get('/gamificacao/aluno/:id', requireAuth, async (req: AuthRequest, res: 
               const ouroHist = ativas.filter((m) => String(m.tipo).toLowerCase() === 'ouro').length;
               const prataHist = ativas.filter((m) => String(m.tipo).toLowerCase() === 'prata').length;
               const bronzeHist = ativas.filter((m) => String(m.tipo).toLowerCase() === 'bronze').length;
-              alunoData.medalhasOuro = Math.max(Number(alunoData.medalhasOuro) || 0, ouroHist);
-              alunoData.medalhasPrata = Math.max(Number(alunoData.medalhasPrata) || 0, prataHist);
-              alunoData.medalhasBronze = Math.max(Number(alunoData.medalhasBronze) || 0, bronzeHist);
+              // Fonte B (historico_medalhas) é a única fonte de verdade
+              alunoData.medalhasOuro = ouroHist;
+              alunoData.medalhasPrata = prataHist;
+              alunoData.medalhasBronze = bronzeHist;
               alunoData.historicoMedalhas = ativas;
-              const calcPontos = alunoData.medalhasOuro * 300 + alunoData.medalhasPrata * 200 + alunoData.medalhasBronze * 150;
-              alunoData.pontosCompeticao = Math.max(Number(alunoData.pontosCompeticao) || 0, calcPontos);
+              alunoData.pontosCompeticao = ouroHist * 300 + prataHist * 200 + bronzeHist * 150;
             }
           } catch (mErr) {
             console.warn('[Gamification] Cloud SQL medals load notice:', mErr);
@@ -11636,6 +11636,178 @@ router.post('/gamificacao/medalhas/delete', requireAdmin, async (req: AuthReques
     return res.status(500).json({
       success: false,
       error: 'Erro ao remover medalha do histórico',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 4c-bis. Histórico de Medalhas: Ajustar Contadores (Escreve estritamente na Fonte B historico_medalhas sem poluir o Ledger de XP)
+router.post('/gamificacao/medalhas/ajustar-contadores', requireAdmin, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const { alunoId, deltaOuro, deltaPrata, deltaBronze, deltaPontos, motivo } = req.body;
+    if (!alunoId) {
+      return res.status(400).json({ success: false, error: 'alunoId é obrigatório' });
+    }
+
+    const targetAlunoId = Number(alunoId);
+    if (isNaN(targetAlunoId) || targetAlunoId <= 0) {
+      return res.status(400).json({ success: false, error: 'alunoId inválido' });
+    }
+
+    const dOuro = Number(deltaOuro) || 0;
+    const dPrata = Number(deltaPrata) || 0;
+    const dBronze = Number(deltaBronze) || 0;
+    const adminNome = (req as any).user?.nome || 'Administrador';
+    const authorUid = (req as any).user?.uid || null;
+    const motivoStr = motivo || 'Ajuste manual de contadores';
+
+    if (isDatabaseUrlConfigured) {
+      // 1. Processar delta de medalhas em schema.historicoMedalhas (Fonte B)
+      const medalConfigs = [
+        { tipo: 'ouro', delta: dOuro, pontosXP: 300 },
+        { tipo: 'prata', delta: dPrata, pontosXP: 200 },
+        { tipo: 'bronze', delta: dBronze, pontosXP: 150 },
+      ];
+
+      for (const mc of medalConfigs) {
+        if (mc.delta > 0) {
+          // Inserir novos registros na Fonte B
+          for (let i = 0; i < mc.delta; i++) {
+            await db.insert(schema.historicoMedalhas).values({
+              alunoId: targetAlunoId,
+              tipo: mc.tipo,
+              evento: motivoStr,
+              pontosXP: mc.pontosXP,
+              concedidoPor: adminNome,
+              dataConcessao: new Date(),
+              status: 'ativa',
+            });
+          }
+        } else if (mc.delta < 0) {
+          // Revogar registros ativos daquele tipo na Fonte B
+          const activeRows = await db
+            .select()
+            .from(schema.historicoMedalhas)
+            .where(
+              and(
+                eq(schema.historicoMedalhas.alunoId, targetAlunoId),
+                eq(schema.historicoMedalhas.tipo, mc.tipo),
+                ne(schema.historicoMedalhas.status, 'revogada')
+              )
+            )
+            .orderBy(desc(schema.historicoMedalhas.id))
+            .limit(Math.abs(mc.delta));
+
+          for (const row of activeRows) {
+            await db
+              .update(schema.historicoMedalhas)
+              .set({
+                status: 'revogada',
+                revogadoEm: new Date(),
+                revogadoPor: adminNome,
+                motivoRevogacao: motivoStr,
+              })
+              .where(eq(schema.historicoMedalhas.id, row.id));
+          }
+        }
+      }
+
+      // 2. Se houver ajuste de pontos avulso (sem corresponder a medalhas inteiras)
+      const medalPointsDelta = dOuro * 300 + dPrata * 200 + dBronze * 150;
+      const isolatedPointsDelta = deltaPontos !== undefined ? (Number(deltaPontos) - medalPointsDelta) : 0;
+      if (isolatedPointsDelta !== 0) {
+        // Registrar delta isolado de pontuação de competição sem afetar a progressão de XP
+        try {
+          await registerLedgerEntry({
+            alunoId: targetAlunoId,
+            tipoEvento: 'AJUSTE_PONTOS_COMPETICAO' as any,
+            categoria: 'competicao',
+            deltaXp: isolatedPointsDelta,
+            natureza: 'AJUSTE_ADMINISTRATIVO',
+            descricao: `Ajuste avulso de pontos de competição (${isolatedPointsDelta > 0 ? `+${isolatedPointsDelta}` : isolatedPointsDelta} pts)`,
+            autorId: authorUid,
+            autorNome: adminNome,
+            motivo: motivoStr,
+            metadata: {
+              afetaProgressao: false,
+              apenasCompeticao: true,
+              isolatedPointsDelta,
+            },
+          });
+        } catch (lErr) {
+          console.warn('[Gamification] Ledger isolated points notice:', lErr);
+        }
+      }
+
+      // 3. Recalcular e sobrescrever o cache em schema.alunos (Fonte A) a partir da Fonte B (historico_medalhas)
+      const ativas = await db
+        .select()
+        .from(schema.historicoMedalhas)
+        .where(
+          and(
+            eq(schema.historicoMedalhas.alunoId, targetAlunoId),
+            ne(schema.historicoMedalhas.status, 'revogada')
+          )
+        )
+        .orderBy(desc(schema.historicoMedalhas.dataConcessao));
+
+      const goldCount = ativas.filter((m) => String(m.tipo).toLowerCase() === 'ouro').length;
+      const silverCount = ativas.filter((m) => String(m.tipo).toLowerCase() === 'prata').length;
+      const bronzeCount = ativas.filter((m) => String(m.tipo).toLowerCase() === 'bronze').length;
+      const computedMedalPoints = goldCount * 300 + silverCount * 200 + bronzeCount * 150;
+
+      const [studentRow] = await db
+        .select()
+        .from(schema.alunos)
+        .where(eq(schema.alunos.id, targetAlunoId))
+        .limit(1);
+
+      if (studentRow) {
+        const rawStudent = (studentRow.rawStudent as any) || {};
+        rawStudent.medalhasOuro = goldCount;
+        rawStudent.medalhasPrata = silverCount;
+        rawStudent.medalhasBronze = bronzeCount;
+        rawStudent.pontosCompeticao = computedMedalPoints;
+        rawStudent.historicoMedalhas = ativas;
+
+        await db
+          .update(schema.alunos)
+          .set({
+            rawStudent,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.alunos.id, targetAlunoId));
+      }
+
+      return res.json({
+        success: true,
+        counts: {
+          ouro: goldCount,
+          prata: silverCount,
+          bronze: bronzeCount,
+          pontos: computedMedalPoints,
+        },
+        medalhas: ativas,
+        message: 'Contadores ajustados diretamente na Fonte B e cache recalculado com sucesso!',
+      });
+    }
+
+    return res.json({
+      success: true,
+      counts: {
+        ouro: Math.max(0, dOuro),
+        prata: Math.max(0, dPrata),
+        bronze: Math.max(0, dBronze),
+        pontos: Math.max(0, dOuro * 300 + dPrata * 200 + dBronze * 150),
+      },
+      message: 'Ajuste simulado com sucesso',
+    });
+  } catch (err: any) {
+    console.error('[Gamification] Error in /gamificacao/medalhas/ajustar-contadores:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao ajustar contadores de medalhas',
       details: err?.message || String(err),
     });
   }

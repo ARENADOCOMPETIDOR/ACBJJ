@@ -719,14 +719,16 @@ export default function GamificacaoPane({
     );
   }, [alunos]);
 
-  // Pontuação de competição oficial para ordenação e pódio
+  // Pontuação de competição oficial para ordenação e pódio (Fonte B como única fonte de verdade)
   const getAlunoPontosComp = useCallback((a: Student) => {
     const official = officialBalancesMap[String(a.id)];
-    const gold = Math.max(Number(official?.medalhasOuro) || 0, Number(a.medalhasOuro) || 0);
-    const silver = Math.max(Number(official?.medalhasPrata) || 0, Number(a.medalhasPrata) || 0);
-    const bronze = Math.max(Number(official?.medalhasBronze) || 0, Number(a.medalhasBronze) || 0);
-    const medalPoints = gold * 300 + silver * 200 + bronze * 150;
-    return Math.max(Number(official?.pontosCompeticao) || 0, Number(a.pontosCompeticao) || 0, medalPoints);
+    if (official?.pontosCompeticao != null) {
+      return Number(official.pontosCompeticao);
+    }
+    const gold = Number(a.medalhasOuro) || 0;
+    const silver = Number(a.medalhasPrata) || 0;
+    const bronze = Number(a.medalhasBronze) || 0;
+    return Number(a.pontosCompeticao) ?? (gold * 300 + silver * 200 + bronze * 150);
   }, [officialBalancesMap]);
 
   const sortedComp = useMemo(() => {
@@ -1220,10 +1222,14 @@ export default function GamificacaoPane({
 
   const handleOpenAdjustMedals = () => {
     if (!inspectedStudent) return;
-    setAdjustOuro(inspectedStudent.medalhasOuro || 0);
-    setAdjustPrata(inspectedStudent.medalhasPrata || 0);
-    setAdjustBronze(inspectedStudent.medalhasBronze || 0);
-    setAdjustPontos(inspectedStudent.pontosCompeticao || 0);
+    const g = inspectedStudent.medalhasOuro || 0;
+    const s = inspectedStudent.medalhasPrata || 0;
+    const b = inspectedStudent.medalhasBronze || 0;
+    const p = inspectedStudent.pontosCompeticao ?? (g * 300 + s * 200 + b * 150);
+    setAdjustOuro(g);
+    setAdjustPrata(s);
+    setAdjustBronze(b);
+    setAdjustPontos(p);
     setShowAdjustMedalsModal(true);
   };
 
@@ -4325,7 +4331,11 @@ export default function GamificacaoPane({
                     min="0"
                     max="999"
                     value={adjustOuro}
-                    onChange={(e) => setAdjustOuro(Math.max(0, parseInt(e.target.value) || 0))}
+                    onChange={(e) => {
+                      const val = Math.max(0, parseInt(e.target.value) || 0);
+                      setAdjustOuro(val);
+                      setAdjustPontos(val * 300 + adjustPrata * 200 + adjustBronze * 150);
+                    }}
                     className="w-20 bg-[#1c1c1c] text-white font-bold text-center border border-neutral-700 rounded-lg px-2 py-1.5 text-sm outline-none focus:border-yellow-500"
                   />
                 </div>
@@ -4335,7 +4345,7 @@ export default function GamificacaoPane({
                     <span className="text-xl">🥈</span>
                     <div>
                       <span className="text-xs font-bold text-neutral-300 block">Medalhas de Prata</span>
-                      <span className="text-[10px] text-neutral-400">+200 XP por medalha</span>
+                      <span className="text-[10px] text-neutral-400">+200 pts por medalha</span>
                     </div>
                   </div>
                   <input
@@ -4343,7 +4353,11 @@ export default function GamificacaoPane({
                     min="0"
                     max="999"
                     value={adjustPrata}
-                    onChange={(e) => setAdjustPrata(Math.max(0, parseInt(e.target.value) || 0))}
+                    onChange={(e) => {
+                      const val = Math.max(0, parseInt(e.target.value) || 0);
+                      setAdjustPrata(val);
+                      setAdjustPontos(adjustOuro * 300 + val * 200 + adjustBronze * 150);
+                    }}
                     className="w-20 bg-[#1c1c1c] text-white font-bold text-center border border-neutral-700 rounded-lg px-2 py-1.5 text-sm outline-none focus:border-neutral-400"
                   />
                 </div>
@@ -4353,7 +4367,7 @@ export default function GamificacaoPane({
                     <span className="text-xl">🥉</span>
                     <div>
                       <span className="text-xs font-bold text-amber-600 block">Medalhas de Bronze</span>
-                      <span className="text-[10px] text-neutral-400">+150 XP por medalha</span>
+                      <span className="text-[10px] text-neutral-400">+150 pts por medalha</span>
                     </div>
                   </div>
                   <input
@@ -4361,8 +4375,30 @@ export default function GamificacaoPane({
                     min="0"
                     max="999"
                     value={adjustBronze}
-                    onChange={(e) => setAdjustBronze(Math.max(0, parseInt(e.target.value) || 0))}
+                    onChange={(e) => {
+                      const val = Math.max(0, parseInt(e.target.value) || 0);
+                      setAdjustBronze(val);
+                      setAdjustPontos(adjustOuro * 300 + adjustPrata * 200 + val * 150);
+                    }}
                     className="w-20 bg-[#1c1c1c] text-white font-bold text-center border border-neutral-700 rounded-lg px-2 py-1.5 text-sm outline-none focus:border-amber-600"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-neutral-800/80">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl">🏆</span>
+                    <div>
+                      <span className="text-xs font-bold text-orange-400 block">Pontos de Competição</span>
+                      <span className="text-[10px] text-neutral-400">Total calculado para o ranking oficial</span>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="99999"
+                    value={adjustPontos}
+                    onChange={(e) => setAdjustPontos(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="w-24 bg-[#1c1c1c] text-white font-bold text-center border border-neutral-700 rounded-lg px-2 py-1.5 text-sm outline-none focus:border-orange-500"
                   />
                 </div>
               </div>
@@ -4370,10 +4406,10 @@ export default function GamificacaoPane({
               <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-300/90 text-[11px]">
                 <p className="flex items-center gap-1 font-bold">
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  Recálculo Automático:
+                  Histórico Oficial:
                 </p>
                 <p className="text-neutral-400 mt-0.5">
-                  Ao salvar, os pontos de competição e o XP total do atleta serão recalculados instantaneamente com base nos novos valores.
+                  Ao salvar, os pontos de competição e medalhas serão registrados no histórico oficial (Fonte B). O nível e o XP de progressão do atleta não são alterados.
                 </p>
               </div>
             </div>

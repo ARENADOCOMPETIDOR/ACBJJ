@@ -5228,7 +5228,7 @@ export default function App() {
     }
   };
 
-  // Admin: Direct adjustment for medal counts (com lançamento oficial no Ledger)
+  // Admin: Direct adjustment for medal counts (grava estritamente na Fonte B historico_medalhas sem alterar XP/nível)
   const handleAjustarContadorMedalhas = async (
     alunoId: number,
     deltaOuro: number,
@@ -5236,78 +5236,74 @@ export default function App() {
     deltaBronze: number,
     deltaPontos?: number
   ) => {
-    const computedPointsDelta =
-      deltaPontos !== undefined
-        ? deltaPontos
-        : deltaOuro * 300 + deltaPrata * 200 + deltaBronze * 150;
+    try {
+      // 1. Chamar rota dedicada do backend que escreve na Fonte B (historico_medalhas)
+      // NUNCA lança no Ledger de XP com CREDITO_PROGRESSAO ou ESTORNO que afete progressão/nível
+      const res = await fetch('/api/cloudsql/gamificacao/medalhas/ajustar-contadores', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          alunoId: Number(alunoId),
+          deltaOuro,
+          deltaPrata,
+          deltaBronze,
+          deltaPontos,
+          motivo: 'Ajuste manual de contadores',
+        }),
+      });
 
-    let ledgerBalances: any = null;
-
-    // Se houve variação de pontuação, registrar lançamento contábil no Ledger Oficial
-    if (computedPointsDelta !== 0) {
-      try {
-        const res = await fetch('/api/cloudsql/gamificacao/ledger/ajuste', {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify({
-            alunoId: String(alunoId),
-            deltaXp: computedPointsDelta,
-            natureza: computedPointsDelta > 0 ? 'CREDITO_PROGRESSAO' : 'ESTORNO_ADMINISTRATIVO',
-            motivo: `Ajuste manual de medalhas (${deltaOuro > 0 ? `+${deltaOuro} ouro ` : deltaOuro < 0 ? `${deltaOuro} ouro ` : ''}${deltaPrata > 0 ? `+${deltaPrata} prata ` : deltaPrata < 0 ? `${deltaPrata} prata ` : ''}${deltaBronze > 0 ? `+${deltaBronze} bronze ` : deltaBronze < 0 ? `${deltaBronze} bronze ` : ''})`,
-            categoria: 'competicao',
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (data?.success && data.balances) {
-          ledgerBalances = data.balances;
-        }
-      } catch (err) {
-        console.warn('[Gamification] Ledger adjustment notice on medal adjust:', err);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || data?.details || 'Erro ao ajustar contadores no servidor');
       }
-    }
 
-    let updatedStudent: Student | null = null;
+      // 2. Extrair contadores calculados estritamente a partir de historico_medalhas
+      const currentStudent = alunos.find((a) => Number(a.id) === Number(alunoId));
+      const counts = data.counts || {};
+      const newGold = counts.ouro != null ? counts.ouro : Math.max(0, (currentStudent?.medalhasOuro || 0) + deltaOuro);
+      const newSilver = counts.prata != null ? counts.prata : Math.max(0, (currentStudent?.medalhasPrata || 0) + deltaPrata);
+      const newBronze = counts.bronze != null ? counts.bronze : Math.max(0, (currentStudent?.medalhasBronze || 0) + deltaBronze);
+      const newPontos = counts.pontos != null ? counts.pontos : (newGold * 300 + newSilver * 200 + newBronze * 150);
 
-    setAlunos((prev) =>
-      prev.map((a) => {
-        if (Number(a.id) === Number(alunoId)) {
-          const updated: Student = {
-            ...a,
-            medalhasOuro: Math.max(0, (a.medalhasOuro || 0) + deltaOuro),
-            medalhasPrata: Math.max(0, (a.medalhasPrata || 0) + deltaPrata),
-            medalhasBronze: Math.max(0, (a.medalhasBronze || 0) + deltaBronze),
-            pontosCompeticao: Math.max(0, (a.pontosCompeticao || 0) + computedPointsDelta),
-            xpTotal: ledgerBalances?.xpProgressaoValido ?? ledgerBalances?.xpDisponivel ?? a.xpTotal,
-            nivel: ledgerBalances?.nivel ?? a.nivel,
-          };
-          updatedStudent = updated;
-          return updated;
-        }
-        return a;
-      })
-    );
+      let updatedStudent: Student | null = null;
 
-    lastLocalUpdateRef.current['alunos'] = Date.now();
+      // 3. Atualizar estado local dos alunos com os novos contadores (XP e nível permanecem intocados)
+      setAlunos((prev) =>
+        prev.map((a) => {
+          if (Number(a.id) === Number(alunoId)) {
+            const updated: Student = {
+              ...a,
+              medalhasOuro: newGold,
+              medalhasPrata: newSilver,
+              medalhasBronze: newBronze,
+              pontosCompeticao: newPontos,
+              historicoMedalhas: data.medalhas || a.historicoMedalhas,
+              // NUNCA alterar xpTotal ou nivel aqui!
+            };
+            updatedStudent = updated;
+            return updated;
+          }
+          return a;
+        })
+      );
 
-    if (updatedStudent) {
-      try {
-        await fetch('/api/cloudsql/students/save', {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify(stripTurmaFields(updatedStudent)),
-        });
-      } catch (err) {
-        console.warn('Cloud SQL student medal adjust save notice:', err);
+      lastLocalUpdateRef.current['alunos'] = Date.now();
+
+      // 4. Disparar evento de sincronização global
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('arena_gamification_updated', {
+          detail: { alunoId: Number(alunoId) }
+        }));
       }
-    }
 
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('arena_gamification_updated', {
-        detail: { alunoId: Number(alunoId), balances: ledgerBalances }
-      }));
+      feedbackManager.showSuccess(
+        'Contadores Atualizados!',
+        'Os contadores de medalhas e pontos de competição foram atualizados no histórico oficial.'
+      );
+    } catch (err: any) {
+      console.error('[Gamification] Error adjusting medal counters:', err);
+      feedbackManager.showError('Erro ao Ajustar Contadores', err?.message || 'Falha ao processar ajuste de medalhas no servidor');
     }
-
-    feedbackManager.showSuccess('Ajuste Concluído', 'Os contadores e o saldo contábil no Ledger foram atualizados com sucesso.');
   };
 
   // Admin: Saved evaluations saver

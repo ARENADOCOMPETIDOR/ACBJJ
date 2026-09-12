@@ -863,23 +863,12 @@ export function calculateMultiCriteriaRankings(
   const studentItems: RankingStudentItem[] = filteredByFaixa.map((a) => {
     const official = options.officialLedgerBalances?.[String(a.id)];
 
-    // 1. Competição & Medalhas: Consolidar sem nunca sobrescrever pontuação ou medalhas reais existentes
-    const officialGold = official?.medalhasOuro != null ? Number(official.medalhasOuro) : 0;
-    const studentGold = Number(a.medalhasOuro) || 0;
-    const gold = Math.max(officialGold, studentGold);
-
-    const officialSilver = official?.medalhasPrata != null ? Number(official.medalhasPrata) : 0;
-    const studentSilver = Number(a.medalhasPrata) || 0;
-    const silver = Math.max(officialSilver, studentSilver);
-
-    const officialBronze = official?.medalhasBronze != null ? Number(official.medalhasBronze) : 0;
-    const studentBronze = Number(a.medalhasBronze) || 0;
-    const bronze = Math.max(officialBronze, studentBronze);
-
+    // 1. Competição & Medalhas: Fonte B (Ledger Oficial / Histórico de Medalhas) como única fonte de verdade
+    const gold = official?.medalhasOuro != null ? Number(official.medalhasOuro) : (Number(a.medalhasOuro) || 0);
+    const silver = official?.medalhasPrata != null ? Number(official.medalhasPrata) : (Number(a.medalhasPrata) || 0);
+    const bronze = official?.medalhasBronze != null ? Number(official.medalhasBronze) : (Number(a.medalhasBronze) || 0);
     const computedMedalPoints = gold * 300 + silver * 200 + bronze * 150;
-    const officialPontos = official?.pontosCompeticao != null ? Number(official.pontosCompeticao) : 0;
-    const studentPontos = Number(a.pontosCompeticao) || 0;
-    const pontosComp = Math.max(officialPontos, studentPontos, computedMedalPoints);
+    const pontosComp = official?.pontosCompeticao != null ? Number(official.pontosCompeticao) : (Number(a.pontosCompeticao) ?? computedMedalPoints);
 
     // 2. Frequência Real (Geral e Mês Atual): consolidar check-ins confirmados + perfil do aluno + faltas justificadas aprovadas
     const externalCheckins = options.checkinsMap?.[String(a.id)] || [];
