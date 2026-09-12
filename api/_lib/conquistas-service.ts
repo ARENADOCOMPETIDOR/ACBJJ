@@ -1,6 +1,6 @@
 import { db } from './db.js';
 import * as schema from './schema.js';
-import { eq, and, or, inArray, desc, sql } from 'drizzle-orm';
+import { eq, and, or, inArray, desc, sql, isNull } from 'drizzle-orm';
 import {
   registerLedgerEntry,
   registerLedgerReversal,
@@ -581,39 +581,89 @@ export async function evaluateStudentAchievementsProgress(
   // 2. Garantir catálogo de conquistas
   const currentAchievements = await ensureStudentAchievementsList(alunoIdStr, alunoNome);
 
-  // 3. Carregar check-ins aprovados do aluno
+  // 3. Resolver identificadores canônicos e alternativos do aluno
+  const candidateIds = new Set<string>([alunoIdStr]);
+  if (alunoRow?.id) candidateIds.add(String(alunoRow.id).trim());
+  if (alunoRow?.userId) candidateIds.add(String(alunoRow.userId).trim());
+  const rawStudent = ((alunoRow?.rawStudent as any) || {}) as any;
+  if (rawStudent.usuarioId) candidateIds.add(String(rawStudent.usuarioId).trim());
+  if (rawStudent.userId) candidateIds.add(String(rawStudent.userId).trim());
+  if (rawStudent.uid) candidateIds.add(String(rawStudent.uid).trim());
+  const idsList = Array.from(candidateIds);
+
+  // Carregar check-ins aprovados do aluno
   const checkinRows = await db
     .select()
     .from(schema.checkins)
     .where(
       and(
-        eq(schema.checkins.alunoId, alunoIdStr),
-        eq(schema.checkins.status, 'confirmado'),
-        eq(schema.checkins.tipoCheckin, 'aluno')
+        inArray(schema.checkins.alunoId, idsList),
+        sql`status IN ('confirmado', 'confirmada')`,
+        or(eq(schema.checkins.tipoCheckin, 'aluno'), isNull(schema.checkins.tipoCheckin))
       )
     );
 
-  const uniqueDates = Array.from(
-    new Set(
-      checkinRows
-        .map((c) => (c.data ? (c.data.includes('T') ? c.data.split('T')[0] : c.data.split(' ')[0]) : null))
-        .filter((d): d is string => Boolean(d))
-    )
-  ).sort();
+  const checkinDates: string[] = [];
+  for (const c of checkinRows) {
+    const rawC = (c.rawCheckin as any) || {};
+    const d = c.dataHora || rawC.dataHora || rawC.data || (c as any).data || '';
+    if (d) {
+      const cleanDate = (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+        checkinDates.push(cleanDate);
+      }
+    }
+  }
 
+  if (Array.isArray(rawStudent.checkins)) {
+    for (const cd of rawStudent.checkins) {
+      if (typeof cd === 'string') {
+        const cleanDate = (cd.includes('T') ? cd.split('T')[0] : cd.split(' ')[0]).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+          checkinDates.push(cleanDate);
+        }
+      }
+    }
+  }
+
+  // Carregar faltas justificadas aprovadas
+  const justRows = await db
+    .select()
+    .from(schema.justificativasFaltas)
+    .where(
+      and(
+        inArray(schema.justificativasFaltas.alunoId, idsList),
+        sql`LOWER(status) = 'aprovada'`
+      )
+    );
+
+  const justDates: string[] = [];
+  for (const j of justRows) {
+    const rawJ = (j.rawJustificativa as any) || {};
+    const d = j.dataFalta || rawJ.dataFalta || rawJ.data || '';
+    if (d) {
+      const cleanDate = (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+        justDates.push(cleanDate);
+      }
+    }
+  }
+
+  // União deduplicada de presenças reais e faltas abonadas
+  const uniqueDates = Array.from(new Set([...checkinDates, ...justDates])).sort();
   const totalTreinos = uniqueDates.length;
   const streaks = calculateStreaksFromDates(uniqueDates);
 
-  // 4. Carregar medalhas ativas
+  // 4. Carregar medalhas ativas (considerando todos os IDs numéricos candidatos)
+  const numericIds = idsList.map(Number).filter((n) => !isNaN(n) && n > 0);
   let medalhasAtivas: any[] = [];
-  const numericId = Number(alunoIdStr);
-  if (!isNaN(numericId) && numericId > 0) {
+  if (numericIds.length > 0) {
     medalhasAtivas = await db
       .select()
       .from(schema.historicoMedalhas)
       .where(
         and(
-          eq(schema.historicoMedalhas.alunoId, numericId),
+          inArray(schema.historicoMedalhas.alunoId, numericIds),
           sql`status IS NULL OR status != 'revogada'`
         )
       );
@@ -630,7 +680,7 @@ export async function evaluateStudentAchievementsProgress(
     .from(schema.metasAlunos)
     .where(
       and(
-        eq(schema.metasAlunos.alunoId, alunoIdStr),
+        inArray(schema.metasAlunos.alunoId, idsList),
         eq(schema.metasAlunos.status, 'concluida'),
         eq(schema.metasAlunos.arquivada, false)
       )

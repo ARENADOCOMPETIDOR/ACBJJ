@@ -1751,17 +1751,27 @@ export default function GamificacaoPane({
     }
     setIsRunningReconcile(true);
     try {
-      const res = await authFetch('/api/cloudsql/gamificacao/reconciliar', {
+      let res = await authFetch('/api/cloudsql/gamificacao/ledger/reconciliar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dryRun }),
       });
+      if (!res.ok && res.status === 404) {
+        res = await authFetch('/api/cloudsql/gamificacao/reconciliar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dryRun }),
+        });
+      }
       const data = await res.json();
       if (data?.success) {
         setReconcileReport(data.report);
         setShowReconcileReportModal(true);
         if (!dryRun) {
           loadAdminLedger();
+          // Atualizar ranking e dados dos alunos
+          fetchOfficialBalances();
+          showSuccess('Reconciliação Concluída', `${data.report?.acoesExecutadas?.lancamentosInseridos || 0} lançamentos inseridos com sucesso.`);
         }
       } else {
         showError('Erro na Reconciliação', data?.error || 'Erro ao reconciliar ledger.');
@@ -1834,7 +1844,7 @@ export default function GamificacaoPane({
       </div>
 
       {/* Admin / Professor Student Inspector */}
-      {isTeacherOrAdmin && !isAlunoDirectMode && alunos.length > 0 && (
+      {isTeacherOrAdmin && !isAlunoDirectMode && alunos.length > 0 && activeTab !== 'ranking' && activeTab !== 'competicao' && (
         <div className="bg-neutral-900/80 p-4 rounded-2xl border border-neutral-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs shadow-lg">
           <div className="flex items-center gap-2.5 text-neutral-200">
             <div className="p-2 bg-orange-500/10 rounded-xl border border-orange-500/20 text-orange-400">
@@ -3680,6 +3690,17 @@ export default function GamificacaoPane({
 
               <button
                 type="button"
+                disabled={isRunningReconcile}
+                onClick={() => handleRunReconcile(false)}
+                className="py-2.5 px-3.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-md disabled:opacity-50"
+                title="Executar reconciliação do Ledger e gravar lançamentos faltantes (Check-ins, Justificativas, Medalhas, Streaks)"
+              >
+                <Shield className={`w-3.5 h-3.5 ${isRunningReconcile ? 'animate-spin' : ''}`} />
+                <span>Reconciliar Ledger</span>
+              </button>
+
+              <button
+                type="button"
                 disabled={isLoadingLedger}
                 onClick={loadAdminLedger}
                 className="p-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 rounded-xl border border-neutral-800 transition cursor-pointer"
@@ -5097,52 +5118,93 @@ export default function GamificacaoPane({
               <div className="grid grid-cols-2 gap-3">
                 <div className="bg-[#181818] p-3.5 rounded-2xl border border-neutral-800">
                   <span className="text-[10px] text-neutral-400 font-bold uppercase block">Status da Auditoria</span>
-                  <span className="text-sm font-black text-emerald-400">
-                    {reconcileReport?.divergencias === 0 ? '100% Consistente' : 'Verificado'}
+                  <span className={`text-sm font-black ${reconcileReport?.classificacao?.inconsistentesCorrigiveis ? 'text-amber-400' : 'text-emerald-400'}`}>
+                    {reconcileReport?.classificacao?.inconsistentesCorrigiveis
+                      ? `${reconcileReport.classificacao.inconsistentesCorrigiveis} Divergências`
+                      : '100% Consistente'}
                   </span>
                 </div>
 
                 <div className="bg-[#181818] p-3.5 rounded-2xl border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400 font-bold uppercase block">Atletas Auditados</span>
+                  <span className="text-[10px] text-neutral-400 font-bold uppercase block">Modo</span>
                   <span className="text-sm font-black text-white">
-                    {reconcileReport?.totalAlunos || alunos.length}
+                    {reconcileReport?.dryRun ? 'Auditoria (Dry Run)' : 'Execução Aplicada'}
                   </span>
                 </div>
               </div>
+
+              {/* Contadores Analisados */}
+              {reconcileReport?.analisados && (
+                <div className="bg-[#181818] p-3.5 rounded-2xl border border-neutral-800 space-y-1.5 text-xs">
+                  <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Fontes Analisadas</span>
+                  <div className="grid grid-cols-2 gap-2 text-neutral-300">
+                    <div>Check-ins: <span className="font-mono font-bold text-white">{reconcileReport.analisados.checkins || 0}</span></div>
+                    <div>Justificativas: <span className="font-mono font-bold text-white">{reconcileReport.analisados.justificativas || 0}</span></div>
+                    <div>Medalhas: <span className="font-mono font-bold text-white">{reconcileReport.analisados.medalhas || 0}</span></div>
+                    <div>Streaks Seman.: <span className="font-mono font-bold text-white">{reconcileReport.analisados.streaks || 0}</span></div>
+                  </div>
+                </div>
+              )}
 
               <div className="bg-[#181818] p-3.5 rounded-2xl border border-neutral-800 space-y-2">
                 <div className="flex justify-between items-center text-xs">
-                  <span className="text-neutral-400">Divergências Encontradas:</span>
-                  <span className={`font-black font-mono ${reconcileReport?.divergencias ? 'text-amber-400' : 'text-emerald-400'}`}>
-                    {reconcileReport?.divergencias || 0}
+                  <span className="text-neutral-400">Lançamentos Coerentes:</span>
+                  <span className="font-mono text-emerald-400 font-bold">
+                    {reconcileReport?.classificacao?.coerentes || 0}
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-xs">
-                  <span className="text-neutral-400">Total de Entradas no Ledger:</span>
-                  <span className="font-mono text-purple-300 font-bold">
-                    {reconcileReport?.totalEntries || adminLedgerEntries.length}
+                  <span className="text-neutral-400">Inconsistências Corrigíveis:</span>
+                  <span className={`font-mono font-bold ${reconcileReport?.classificacao?.inconsistentesCorrigiveis ? 'text-amber-400' : 'text-neutral-400'}`}>
+                    {reconcileReport?.classificacao?.inconsistentesCorrigiveis || 0}
                   </span>
                 </div>
-                <div className="flex justify-between items-center text-xs">
-                  <span className="text-neutral-400">Modo de Execução:</span>
-                  <span className="text-neutral-300 font-bold">
-                    {reconcileReport?.dryRun ? 'Auditoria (Somente Leitura)' : 'Reconciliação Aplicada'}
-                  </span>
-                </div>
+                {!reconcileReport?.dryRun && (
+                  <div className="flex justify-between items-center text-xs border-t border-neutral-800 pt-2">
+                    <span className="text-neutral-400">Lançamentos Inseridos:</span>
+                    <span className="font-mono text-purple-400 font-bold">
+                      +{reconcileReport?.acoesExecutadas?.lancamentosInseridos || 0}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              {reconcileReport?.detalhes && (
-                <div className="p-3 bg-[#181818] rounded-xl border border-neutral-800 text-xs text-neutral-300 max-h-32 overflow-y-auto">
-                  <p className="font-mono text-[11px] leading-relaxed">{JSON.stringify(reconcileReport.detalhes, null, 2)}</p>
+              {reconcileReport?.detalhesInconsistencias && reconcileReport.detalhesInconsistencias.length > 0 && (
+                <div className="p-3 bg-[#181818] rounded-xl border border-neutral-800 text-xs text-neutral-300 max-h-36 overflow-y-auto space-y-1">
+                  <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider block mb-1">
+                    Itens Identificados ({reconcileReport.detalhesInconsistencias.length})
+                  </span>
+                  {reconcileReport.detalhesInconsistencias.slice(0, 15).map((item: any, idx: number) => (
+                    <div key={idx} className="text-[11px] font-mono text-neutral-300 flex justify-between border-b border-neutral-850 pb-1">
+                      <span>[{item.tipo}] Aluno {item.alunoId}: {item.motivo}</span>
+                      <span className="text-emerald-400 font-bold">+{item.deltaXp} XP</span>
+                    </div>
+                  ))}
+                  {reconcileReport.detalhesInconsistencias.length > 15 && (
+                    <p className="text-[10px] text-neutral-500 italic text-center pt-1">
+                      ...e mais {reconcileReport.detalhesInconsistencias.length - 15} itens
+                    </p>
+                  )}
                 </div>
               )}
             </div>
 
             <div className="flex gap-2 pt-3 border-t border-neutral-900">
+              {reconcileReport?.dryRun && (reconcileReport?.classificacao?.inconsistentesCorrigiveis || 0) > 0 && (
+                <button
+                  type="button"
+                  disabled={isRunningReconcile}
+                  onClick={() => handleRunReconcile(false)}
+                  className="flex-1 py-2.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-lg disabled:opacity-50 flex items-center justify-center gap-1.5"
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>Executar Correção Agora</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowReconcileReportModal(false)}
-                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Fechar Relatório
               </button>

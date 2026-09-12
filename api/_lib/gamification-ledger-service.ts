@@ -994,6 +994,7 @@ export async function reconcileGamificationLedger(options?: {
       checkins: 0,
       justificativas: 0,
       medalhas: 0,
+      streaks: 0,
       conquistas: 0,
       metas: 0,
       resgates: 0,
@@ -1027,9 +1028,33 @@ export async function reconcileGamificationLedger(options?: {
   }
 
   try {
-    // 1. Carregar mapeamento de alunos para validação forte de identidade
+    // 1. Carregar mapeamento de alunos para validação forte de identidade e resolução canônica
     const allAlunos = await db.select().from(schema.alunos);
     const validAlunoIds = new Set(allAlunos.map((a) => String(a.id).trim()));
+    const altToCanonicalMap = new Map<string, string>();
+    for (const a of allAlunos) {
+      const canonicalId = String(a.id).trim();
+      if (a.userId && !validAlunoIds.has(String(a.userId).trim())) {
+        altToCanonicalMap.set(String(a.userId).trim(), canonicalId);
+      }
+      const raw = ((a.rawStudent as any) || {}) as any;
+      if (raw.usuarioId && !validAlunoIds.has(String(raw.usuarioId).trim())) {
+        altToCanonicalMap.set(String(raw.usuarioId).trim(), canonicalId);
+      }
+      if (raw.userId && !validAlunoIds.has(String(raw.userId).trim())) {
+        altToCanonicalMap.set(String(raw.userId).trim(), canonicalId);
+      }
+      if (raw.uid && !validAlunoIds.has(String(raw.uid).trim())) {
+        altToCanonicalMap.set(String(raw.uid).trim(), canonicalId);
+      }
+    }
+
+    const resolveCanonicalAlunoId = (rawId: string | number | null | undefined): string => {
+      const s = String(rawId || '').trim();
+      if (!s) return '';
+      if (validAlunoIds.has(s)) return s;
+      return altToCanonicalMap.get(s) || s;
+    };
 
     // 2. Coletar e reconciliar Checkins confirmados (+50 XP)
     let checkinQuery = db
@@ -1051,7 +1076,12 @@ export async function reconcileGamificationLedger(options?: {
         continue;
       }
 
-      const aid = String(c.alunoId || c.userId || '').trim();
+      const rawAid = String(c.alunoId || '').trim();
+      const rawUid = String(c.userId || '').trim();
+      const aid = validAlunoIds.has(rawAid)
+        ? rawAid
+        : (resolveCanonicalAlunoId(rawAid) || resolveCanonicalAlunoId(rawUid) || rawAid || rawUid);
+
       if (!aid) {
         report.classificacao.ambiguos++;
         continue;
@@ -1080,7 +1110,16 @@ export async function reconcileGamificationLedger(options?: {
       const [existingLedger] = await db
         .select()
         .from(schema.xpLedger)
-        .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+        .where(
+          or(
+            eq(schema.xpLedger.idempotencyKey, idempotencyKey),
+            and(
+              eq(schema.xpLedger.alunoId, aid),
+              eq(schema.xpLedger.tipoEvento, 'CHECKIN_CONFIRMADO'),
+              eq(schema.xpLedger.referenciaId, String(c.id))
+            )
+          )
+        )
         .limit(1);
 
       if (existingLedger) {
@@ -1223,7 +1262,8 @@ export async function reconcileGamificationLedger(options?: {
       );
 
     for (const j of justificativas) {
-      const aid = String(j.alunoId || '').trim();
+      const rawAid = String(j.alunoId || '').trim();
+      const aid = validAlunoIds.has(rawAid) ? rawAid : (resolveCanonicalAlunoId(rawAid) || rawAid);
       if (!aid) {
         report.classificacao.ambiguos++;
         continue;
@@ -1237,7 +1277,16 @@ export async function reconcileGamificationLedger(options?: {
       const [existingLedger] = await db
         .select()
         .from(schema.xpLedger)
-        .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+        .where(
+          or(
+            eq(schema.xpLedger.idempotencyKey, idempotencyKey),
+            and(
+              eq(schema.xpLedger.alunoId, aid),
+              eq(schema.xpLedger.tipoEvento, 'FALTA_JUSTIFICADA_APROVADA'),
+              eq(schema.xpLedger.referenciaId, String(j.id))
+            )
+          )
+        )
         .limit(1);
 
       if (existingLedger) {
@@ -1280,7 +1329,8 @@ export async function reconcileGamificationLedger(options?: {
     // 4. Coletar e reconciliar Medalhas Históricas (+300 / +200 / +150 XP)
     const medalhas = await db.select().from(schema.historicoMedalhas);
     for (const m of medalhas) {
-      const aid = String(m.alunoId || '').trim();
+      const rawAid = String(m.alunoId || '').trim();
+      const aid = validAlunoIds.has(rawAid) ? rawAid : (resolveCanonicalAlunoId(rawAid) || rawAid);
       if (!aid) {
         report.classificacao.ambiguos++;
         continue;
@@ -1361,6 +1411,133 @@ export async function reconcileGamificationLedger(options?: {
       }
     }
 
+    // 4.5 Coletar e reconciliar Semanas Ativas de Treino (Streak Semanal: >= 2 treinos válidos na semana -> +25 XP)
+    // União deduplicada de check-ins confirmados e faltas justificadas aprovadas
+    for (const a of allAlunos) {
+      const aid = String(a.id).trim();
+      if (!aid) continue;
+      if (targetAlunoId && aid !== targetAlunoId) continue;
+
+      const candidateIds = new Set<string>([aid]);
+      if (a.userId) candidateIds.add(String(a.userId).trim());
+      const raw = ((a.rawStudent as any) || {}) as any;
+      if (raw.usuarioId) candidateIds.add(String(raw.usuarioId).trim());
+      if (raw.userId) candidateIds.add(String(raw.userId).trim());
+      if (raw.uid) candidateIds.add(String(raw.uid).trim());
+      const idsList = Array.from(candidateIds);
+
+      // Check-ins confirmados
+      const sCheckins = checkinRows.filter((c: any) => {
+        const cAid = String(c.alunoId || '').trim();
+        const cUid = String(c.userId || '').trim();
+        if (cAid && validAlunoIds.has(cAid)) {
+          return cAid === aid;
+        }
+        const mappedId = resolveCanonicalAlunoId(cAid) || resolveCanonicalAlunoId(cUid);
+        return mappedId === aid;
+      });
+
+      // Justificativas aprovadas
+      const sJusts = justificativas.filter((j: any) => {
+        const jAid = String(j.alunoId || '').trim();
+        if (jAid && validAlunoIds.has(jAid)) {
+          return jAid === aid;
+        }
+        return resolveCanonicalAlunoId(jAid) === aid;
+      });
+
+      // Extrair datas únicas
+      const uniqueDates = new Set<string>();
+      for (const c of sCheckins) {
+        const rawC = (c.rawCheckin as any) || {};
+        const d = c.dataHora || rawC.dataHora || rawC.data || (c as any).data || '';
+        if (d) {
+          const cleanDate = (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim();
+          if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) uniqueDates.add(cleanDate);
+        }
+      }
+      for (const j of sJusts) {
+        const rawJ = (j.rawJustificativa as any) || {};
+        const d = j.dataFalta || rawJ.dataFalta || rawJ.data || '';
+        if (d) {
+          const cleanDate = (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim();
+          if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) uniqueDates.add(cleanDate);
+        }
+      }
+      if (Array.isArray(raw.checkins)) {
+        for (const cd of raw.checkins) {
+          if (typeof cd === 'string') {
+            const cleanDate = (cd.includes('T') ? cd.split('T')[0] : cd.split(' ')[0]).trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) uniqueDates.add(cleanDate);
+          }
+        }
+      }
+
+      // Agrupar por semana ISO
+      const weeksMap: Record<string, number> = {};
+      for (const d of uniqueDates) {
+        const w = getIsoWeekKey(d);
+        weeksMap[w] = (weeksMap[w] || 0) + 1;
+      }
+
+      for (const [weekKey, count] of Object.entries(weeksMap)) {
+        if (count >= 2) {
+          report.analisados.streaks++;
+          const idempotencyKey = `streak:${aid}:${weekKey}`;
+          const [existingLedger] = await db
+            .select()
+            .from(schema.xpLedger)
+            .where(
+              or(
+                eq(schema.xpLedger.idempotencyKey, idempotencyKey),
+                and(
+                  eq(schema.xpLedger.alunoId, aid),
+                  eq(schema.xpLedger.tipoEvento, 'STREAK_SEMANAL_BONUS'),
+                  eq(schema.xpLedger.referenciaId, weekKey)
+                )
+              )
+            )
+            .limit(1);
+
+          if (existingLedger) {
+            report.classificacao.coerentes++;
+          } else {
+            report.classificacao.inconsistentesCorrigiveis++;
+            report.detalhesInconsistencias.push({
+              tipo: 'streak',
+              id: weekKey,
+              alunoId: aid,
+              motivo: `Semana ativa ${weekKey} com ${count} treinos sem bônus no ledger`,
+              deltaXp: 25,
+              idempotencyKey,
+              acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
+            });
+
+            if (!isDryRun) {
+              try {
+                await registerLedgerEntry({
+                  alunoId: aid,
+                  tipoEvento: 'STREAK_SEMANAL_BONUS',
+                  categoria: 'frequencia',
+                  deltaXp: 25,
+                  natureza: 'CREDITO_PROGRESSAO',
+                  idempotencyKey,
+                  referenciaTipo: 'streak',
+                  referenciaId: weekKey,
+                  descricao: `Bônus de semana ativa concluída (+${count} treinos em ${weekKey})`,
+                  autorId: options?.authorId,
+                  autorNome: options?.authorNome || 'Sistema (Reconciliação)',
+                });
+                report.acoesExecutadas.lancamentosInseridos++;
+              } catch (insErr) {
+                report.acoesExecutadas.falhas++;
+              }
+            }
+          }
+        }
+      }
+    }
+
     // 5. Coletar e reconciliar Conquistas Desbloqueadas (Fonte Oficial: conquistas_alunos)
     let achievements = await db.select().from(schema.conquistasAlunos);
     // Fallback para tabela legada se conquistas_alunos ainda não tiver registros
@@ -1405,7 +1582,8 @@ export async function reconcileGamificationLedger(options?: {
     }
 
     for (const ach of achievements) {
-      const aid = String(ach.alunoId || '').trim();
+      const rawAid = String(ach.alunoId || '').trim();
+      const aid = validAlunoIds.has(rawAid) ? rawAid : (resolveCanonicalAlunoId(rawAid) || rawAid);
       if (!aid) {
         report.classificacao.ambiguos++;
         continue;
@@ -1675,6 +1853,7 @@ export function getIsoWeekKey(dateInput: Date | string = new Date()): string {
 /**
  * Avalia a semana ativa do aluno e concede o bônus semanal de +25 XP
  * se o aluno atingiu o requisito oficial de no mínimo 2 treinos confirmados válidos naquela semana.
+ * Considera a união deduplicada de check-ins confirmados e faltas justificadas aprovadas.
  * Idempotente via chave: streak:${alunoId}:${weekKey}
  */
 export async function evaluateAndAwardWeeklyStreakBonus(
@@ -1684,40 +1863,107 @@ export async function evaluateAndAwardWeeklyStreakBonus(
 ): Promise<{ awarded: boolean; weekKey: string; count: number; ledgerResult?: any }> {
   const cleanAlunoId = String(alunoId).trim();
   const weekKey = getIsoWeekKey(eventDate || new Date());
-  const idempotencyKey = `streak:${cleanAlunoId}:${weekKey}`;
+
+  // Resolver aluno e IDs alternativos
+  const [alunoRow] = await dbClient
+    .select()
+    .from(schema.alunos)
+    .where(or(eq(schema.alunos.id, cleanAlunoId), eq(schema.alunos.userId, cleanAlunoId)))
+    .limit(1);
+
+  const canonicalAlunoId = alunoRow?.id ? String(alunoRow.id).trim() : cleanAlunoId;
+  const idempotencyKey = `streak:${canonicalAlunoId}:${weekKey}`;
 
   // Verificar se o bônus já foi concedido para esta semana
   const [existing] = await dbClient
     .select()
     .from(schema.xpLedger)
-    .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+    .where(
+      or(
+        eq(schema.xpLedger.idempotencyKey, idempotencyKey),
+        eq(schema.xpLedger.idempotencyKey, `streak:${cleanAlunoId}:${weekKey}`),
+        and(
+          eq(schema.xpLedger.alunoId, canonicalAlunoId),
+          eq(schema.xpLedger.tipoEvento, 'STREAK_SEMANAL_BONUS'),
+          eq(schema.xpLedger.referenciaId, weekKey)
+        )
+      )
+    )
     .limit(1);
 
   if (existing) {
     return { awarded: false, weekKey, count: 2, ledgerResult: existing };
   }
 
-  // Contar treinos confirmados válidos nesta semana
+  const candidateIds = new Set<string>([cleanAlunoId, canonicalAlunoId]);
+  if (alunoRow?.userId) candidateIds.add(String(alunoRow.userId).trim());
+  const rawStudent = (alunoRow?.rawStudent as any) || {};
+  if (rawStudent.usuarioId) candidateIds.add(String(rawStudent.usuarioId).trim());
+  if (rawStudent.userId) candidateIds.add(String(rawStudent.userId).trim());
+  if (rawStudent.uid) candidateIds.add(String(rawStudent.uid).trim());
+  const idsList = Array.from(candidateIds);
+
+  // Contar treinos confirmados válidos nesta semana (checkins + faltas justificadas aprovadas)
   const allCheckins = await dbClient
     .select()
     .from(schema.checkins)
     .where(
       and(
-        eq(schema.checkins.alunoId, cleanAlunoId),
-        sql`status IN ('confirmado', 'confirmada')`
+        inArray(schema.checkins.alunoId, idsList),
+        sql`status IN ('confirmado', 'confirmada')`,
+        or(eq(schema.checkins.tipoCheckin, 'aluno'), isNull(schema.checkins.tipoCheckin))
       )
     );
 
-  const checkinsInWeek = allCheckins.filter((c: any) => {
-    const cDate = c.data || (c.dataHora ? String(c.dataHora).split('T')[0] : null);
-    if (!cDate) return false;
-    return getIsoWeekKey(cDate) === weekKey;
-  });
+  const allJusts = await dbClient
+    .select()
+    .from(schema.justificativasFaltas)
+    .where(
+      and(
+        inArray(schema.justificativasFaltas.alunoId, idsList),
+        sql`LOWER(status) = 'aprovada'`
+      )
+    );
 
-  const count = checkinsInWeek.length;
+  const uniqueDatesInWeek = new Set<string>();
+
+  for (const c of allCheckins) {
+    const rawC = (c.rawCheckin as any) || {};
+    const d = c.dataHora || rawC.dataHora || rawC.data || (c as any).data || '';
+    if (d) {
+      const cleanDate = (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) && getIsoWeekKey(cleanDate) === weekKey) {
+        uniqueDatesInWeek.add(cleanDate);
+      }
+    }
+  }
+
+  for (const j of allJusts) {
+    const rawJ = (j.rawJustificativa as any) || {};
+    const d = j.dataFalta || rawJ.dataFalta || rawJ.data || '';
+    if (d) {
+      const cleanDate = (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) && getIsoWeekKey(cleanDate) === weekKey) {
+        uniqueDatesInWeek.add(cleanDate);
+      }
+    }
+  }
+
+  if (Array.isArray(rawStudent.checkins)) {
+    for (const cd of rawStudent.checkins) {
+      if (typeof cd === 'string') {
+        const cleanDate = (cd.includes('T') ? cd.split('T')[0] : cd.split(' ')[0]).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) && getIsoWeekKey(cleanDate) === weekKey) {
+          uniqueDatesInWeek.add(cleanDate);
+        }
+      }
+    }
+  }
+
+  const count = uniqueDatesInWeek.size;
   if (count >= 2) {
     const ledgerResult = await registerLedgerEntry({
-      alunoId: cleanAlunoId,
+      alunoId: canonicalAlunoId,
       tipoEvento: 'STREAK_SEMANAL_BONUS',
       categoria: 'frequencia',
       deltaXp: 25,
@@ -1725,7 +1971,7 @@ export async function evaluateAndAwardWeeklyStreakBonus(
       idempotencyKey,
       referenciaTipo: 'streak',
       referenciaId: weekKey,
-      descricao: `Bônus de semana ativa concluída (+2 treinos em ${weekKey})`,
+      descricao: `Bônus de semana ativa concluída (+${count} treinos em ${weekKey})`,
     }, dbClient);
 
     return { awarded: true, weekKey, count, ledgerResult };
@@ -1924,29 +2170,36 @@ export async function calculateOfficialRanking(
     console.warn('[Gamification] Justificativas load notice in leaderboard:', jErr);
   }
 
-  // Mapeamento de todos os identificadores possíveis do aluno -> canonical alunoId
-  const idToCanonicalMap = new Map<string, string>();
+  // Mapeamento de identificadores de alunos para ID canônico sem colisão
+  const validAlunoIds = new Set(students.map((st) => String(st.id).trim()));
+  const altToCanonicalMap = new Map<string, string>();
   for (const st of students) {
     const aid = String(st.id).trim();
     if (!aid) continue;
-    idToCanonicalMap.set(aid, aid);
-    if (st.userId) {
-      idToCanonicalMap.set(String(st.userId).trim(), aid);
+    if (st.userId && !validAlunoIds.has(String(st.userId).trim())) {
+      altToCanonicalMap.set(String(st.userId).trim(), aid);
     }
     const raw = (st.rawStudent as any) || {};
-    if (raw.usuarioId) {
-      idToCanonicalMap.set(String(raw.usuarioId).trim(), aid);
+    if (raw.usuarioId && !validAlunoIds.has(String(raw.usuarioId).trim())) {
+      altToCanonicalMap.set(String(raw.usuarioId).trim(), aid);
     }
-    if (raw.uid) {
-      idToCanonicalMap.set(String(raw.uid).trim(), aid);
+    if (raw.uid && !validAlunoIds.has(String(raw.uid).trim())) {
+      altToCanonicalMap.set(String(raw.uid).trim(), aid);
     }
   }
+
+  const resolveCanonicalId = (rawId: string | number | null | undefined): string => {
+    const s = String(rawId || '').trim();
+    if (!s) return '';
+    if (validAlunoIds.has(s)) return s;
+    return altToCanonicalMap.get(s) || s;
+  };
 
   const medalhasByAluno = new Map<string, { ouro: number; prata: number; bronze: number; pontos: number }>();
   for (const m of medalhas) {
     if (m.status === 'revogada') continue;
     const rawId = String(m.alunoId).trim();
-    const aid = idToCanonicalMap.get(rawId) || rawId;
+    const aid = resolveCanonicalId(rawId);
     const curr = medalhasByAluno.get(aid) || { ouro: 0, prata: 0, bronze: 0, pontos: 0 };
     const t = String(m.tipo || '').toLowerCase();
     if (t === 'ouro') {
@@ -1967,9 +2220,10 @@ export async function calculateOfficialRanking(
   const datasTreinosByAluno = new Map<string, Set<string>>();
 
   for (const c of checkins) {
-    const rawId = String(c.alunoId || c.userId || '').trim();
-    if (!rawId) continue;
-    const aid = idToCanonicalMap.get(rawId) || rawId;
+    const rawAid = String(c.alunoId || '').trim();
+    const rawUid = String(c.userId || '').trim();
+    const aid = validAlunoIds.has(rawAid) ? rawAid : (resolveCanonicalId(rawAid) || resolveCanonicalId(rawUid) || rawAid || rawUid);
+    if (!aid) continue;
     const cDate = extractCheckinDateStr(c);
     if (cDate) {
       if (!datasTreinosByAluno.has(aid)) {
@@ -1982,7 +2236,7 @@ export async function calculateOfficialRanking(
   for (const j of justificativasAprovadas) {
     const rawId = String(j.alunoId || (j.rawJustificativa as any)?.userId || '').trim();
     if (!rawId) continue;
-    const aid = idToCanonicalMap.get(rawId) || rawId;
+    const aid = resolveCanonicalId(rawId);
     const rawJ = (j.rawJustificativa as any) || {};
     const jDate = j.dataFalta || rawJ.data || rawJ.dataFalta || '';
     if (jDate && typeof jDate === 'string') {

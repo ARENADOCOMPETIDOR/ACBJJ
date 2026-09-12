@@ -4391,7 +4391,18 @@ router.post('/justificativas/save', requireAuth, async (req: AuthRequest, res: R
         descricao: `Presença homologada por falta justificada aprovada em ${dataFalta || 'data registrada'}`,
         autorId: requester?.uid,
         autorNome: requester?.name,
-      }).catch((e) => console.warn('[Ledger Justificativa Approve Notice]:', e));
+      })
+        .then(() => {
+          // Bônus semanal de frequência (+25 XP se atingir >= 2 treinos na semana)
+          evaluateAndAwardWeeklyStreakBonus(String(alunoId), dataFalta || new Date())
+            .catch((e) => console.warn('[Streak Bonus Justificativa Notice]:', e));
+          // Reavaliar conquistas de frequência/streaks
+          evaluateStudentAchievementsProgress(String(alunoId), {
+            authorId: requester?.uid,
+            authorNome: requester?.name,
+          }).catch((e) => console.warn('[Achievements Justificativa Notice]:', e));
+        })
+        .catch((e) => console.warn('[Ledger Justificativa Approve Notice]:', e));
     }
 
     res.json({ success: true, justificativa: result[0] });
@@ -13183,7 +13194,32 @@ const handleGamificationReconcile = async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const dryRun = req.query?.dryRun === 'true' || req.body?.dryRun === true;
-    const report = await reconcileGamificationLedger({ dryRun });
+    const alunoId = req.query?.alunoId ? String(req.query.alunoId) : (req.body?.alunoId ? String(req.body.alunoId) : undefined);
+    const requester = (req as any).user;
+    const result = await reconcileGamificationLedger({
+      dryRun,
+      alunoId,
+      authorId: requester?.uid,
+      authorNome: requester?.name || 'Administrador',
+    });
+    const report = (result as any).report || result;
+
+    // Se a reconciliação foi executada (!dryRun), reavaliar o progresso das conquistas
+    // para sincronizar conquistas de frequência e streaks desbloqueados
+    if (!dryRun) {
+      try {
+        const alunosToSync = alunoId ? [{ id: alunoId }] : await db.select({ id: schema.alunos.id }).from(schema.alunos);
+        for (const al of alunosToSync) {
+          await evaluateStudentAchievementsProgress(String(al.id), {
+            authorId: requester?.uid,
+            authorNome: requester?.name || 'Sistema (Reconciliação)',
+          }).catch((err) => console.warn(`[Reconcile Sync Progress] Aluno ${al.id}:`, err));
+        }
+      } catch (syncErr) {
+        console.warn('[Reconcile Sync Progress Warning]:', syncErr);
+      }
+    }
+
     return res.status(200).json({ success: true, dryRun, report });
   } catch (err: any) {
     console.error('[Gamificacao Reconcile] Error:', err);
@@ -13219,6 +13255,8 @@ router.post('/gamificacao/resgates/estorno', requireAdmin, handleEstornoResgate)
 router.get('/gamificacao/ledger', requireAdmin, handleGetAlunoLedger);
 router.get('/gamificacao/ledger/:alunoId', requireAuth, handleGetAlunoLedger);
 router.post('/gamificacao/ledger/ajuste', requireAdmin, handleManualLedgerAdjustment);
+router.get('/gamificacao/ledger/reconciliar', requireAdmin, handleGamificationReconcile);
+router.post('/gamificacao/ledger/reconciliar', requireAdmin, handleGamificationReconcile);
 router.get('/gamificacao/reconciliar/relatorio', requireAdmin, (req, res) => handleGamificationReconcile({ ...req, query: { ...req.query, dryRun: 'true' } } as any, res));
 router.post('/gamificacao/reconciliar', requireAdmin, handleGamificationReconcile);
 
