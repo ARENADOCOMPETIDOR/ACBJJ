@@ -29,7 +29,7 @@ import {
   getCleanDisplayEmail,
   formatUserDisplayEmail,
 } from '../utils/cpfUtils';
-import { isAlunoOperacional } from '../utils/operationalEligibility';
+import { isAlunoOperacional, findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 import { formatFaixaDisplay, getFaixaBadgeColor } from '../utils/carteirinhaUtils';
 
@@ -167,13 +167,7 @@ export default function AlunosPane({
     setEditUserContatoEmergenciaNome(user.contatoEmergenciaNome || '');
     setEditUserContatoEmergenciaTelefone(user.contatoEmergenciaTelefone || '');
 
-    const matchedStudent = alunos.find((a) => {
-      if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
-      if (Number(a.id) === Number(user.id)) return true;
-      if (user.cpf && a.cpf && (isProvisionalCpf(user.cpf) ? a.cpf.toUpperCase() === user.cpf.toUpperCase() : a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, ''))) return true;
-      if (user.email && !isSyntheticEmail(user.email) && a.email && !isSyntheticEmail(a.email) && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
-      return false;
-    });
+    const matchedStudent = findCanonicalStudentForUser(user, alunos);
 
     if (matchedStudent) {
       const studentRawEmail = matchedStudent.email || '';

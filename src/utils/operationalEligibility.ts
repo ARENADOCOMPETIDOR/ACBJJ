@@ -137,11 +137,13 @@ export function areIdsEqual(idA?: any, idB?: any): boolean {
 /**
  * 2. FUNÇÃO CENTRAL DE IDENTIDADE
  * Localiza o User correspondente a uma entidade derivada (Student, Professor, User, etc.).
- * Ordem estrita de resolução de identidade (tolerante a string/número nos IDs):
- *   1) entity.id correspondendo a user.id ou user.uid
- *   2) entity.usuarioId ou entity.userId correspondendo a user.id ou user.uid
- *   3) CPF limpo (11 dígitos, ignorando CPFs genéricos/nulos)
+ * Ordem estrita de resolução de identidade (anti-colisão entre tabelas):
+ *   1) CPF limpo válido (11 dígitos, autoridade civil)
+ *   2) entity.usuarioId correspondendo a user.id ou user.uid (FK explícita)
+ *   3) entity.userId correspondendo a user.uid ou user.id (FK explícita)
  *   4) E-mail limpo (não genérico @arena.com)
+ *   5) entity.id correspondendo a user.uid (se for UID alfanumérico)
+ *   6) entity.id correspondendo a user.id (SOMENTE se não houver conflito de CPF ou outro usuarioId)
  *
  * REGRA ABSOLUTA: NÃO faz correspondência frouxa por nome! Nome NÃO é chave de identidade.
  */
@@ -156,20 +158,7 @@ export function findCanonicalUser(entity?: any, usuarios?: User[]): User | null 
   const entCpf = cleanCpfDigits(entity.cpf || entity.loginCpf);
   const entEmail = entity.email ? String(entity.email).trim().toLowerCase() : '';
 
-  // 1. Busca prioritária por ID numérico ou UID direto
-  const matchById = usuarios.find((u) => {
-    if (!u) return false;
-    // Se o próprio entity for um User
-    if (entId !== null && (areIdsEqual(u.id, entId) || String(u.uid) === String(entId))) return true;
-    // Se for Student/Professor com usuarioId
-    if (entUsuarioId !== null && (areIdsEqual(u.id, entUsuarioId) || String(u.uid) === String(entUsuarioId))) return true;
-    // Se for Student/Professor com userId
-    if (entUserId !== null && (areIdsEqual(u.id, entUserId) || String(u.uid) === String(entUserId))) return true;
-    return false;
-  });
-  if (matchById) return matchById;
-
-  // 2. Busca por CPF normalizado (apenas 11 dígitos, ignorando '00000000000')
+  // 1. Prioridade Máxima: CPF normalizado válido (11 dígitos, ignorando '00000000000')
   if (entCpf && entCpf.length === 11 && entCpf !== '00000000000') {
     const matchByCpf = usuarios.find((u) => {
       if (!u || !u.cpf) return false;
@@ -178,13 +167,136 @@ export function findCanonicalUser(entity?: any, usuarios?: User[]): User | null 
     if (matchByCpf) return matchByCpf;
   }
 
-  // 3. Busca por E-mail normalizado (apenas e-mails válidos não genéricos @arena.com)
+  // 2. Chave estrangeira explícita de usuário (usuarioId)
+  if (entUsuarioId !== null) {
+    const matchByUsuarioId = usuarios.find((u) => {
+      if (!u) return false;
+      return areIdsEqual(u.id, entUsuarioId) || String(u.uid) === String(entUsuarioId);
+    });
+    if (matchByUsuarioId) return matchByUsuarioId;
+  }
+
+  // 3. Chave estrangeira explícita de usuário (userId / UID)
+  if (entUserId !== null) {
+    const matchByUserId = usuarios.find((u) => {
+      if (!u) return false;
+      return String(u.uid) === String(entUserId) || areIdsEqual(u.id, entUserId);
+    });
+    if (matchByUserId) return matchByUserId;
+  }
+
+  // 4. Busca por E-mail normalizado (apenas e-mails válidos não genéricos @arena.com)
   if (entEmail && entEmail.includes('@') && !entEmail.endsWith('@arena.com')) {
     const matchByEmail = usuarios.find((u) => {
       if (!u || !u.email) return false;
       return String(u.email).trim().toLowerCase() === entEmail;
     });
     if (matchByEmail) return matchByEmail;
+  }
+
+  // 5. Se entity.id for explicitamente um UID alfanumérico no formato "usr-..."
+  if (entId !== null && typeof entId === 'string' && entId.startsWith('usr-')) {
+    const matchByUid = usuarios.find((u) => u && String(u.uid) === entId);
+    if (matchByUid) return matchByUid;
+  }
+
+  // 6. Fallback por entity.id === user.id com proteção estrita contra colisão de CPF
+  if (entId !== null) {
+    const matchById = usuarios.find((u) => {
+      if (!u) return false;
+      const idMatch = areIdsEqual(u.id, entId) || String(u.uid) === String(entId);
+      if (!idMatch) return false;
+
+      // Proteção anti-colisão: Se ambos têm CPF e são diferentes, NÃO são a mesma pessoa!
+      const uCpf = cleanCpfDigits(u.cpf);
+      if (entCpf && uCpf && entCpf.length === 11 && uCpf.length === 11 && entCpf !== uCpf) {
+        return false;
+      }
+      // Se entity já tem usuarioId apontando para outro usuário, rejeitar
+      if (entUsuarioId !== null && !areIdsEqual(entUsuarioId, u.id)) {
+        return false;
+      }
+      return true;
+    });
+    if (matchById) return matchById;
+  }
+
+  return null;
+}
+
+/**
+ * Localiza a ficha canônica de Student correspondente a um User.
+ * Segue a mesma ordem estrita anti-colisão de IDs entre tabelas:
+ * 1) CPF limpo de 11 dígitos
+ * 2) student.usuarioId === user.id (FK explícita)
+ * 3) student.userId === user.uid (FK explícita)
+ * 4) Email limpo e não genérico
+ * 5) student.id === user.uid (se for UID 'usr-')
+ * 6) student.id === user.id SOMENTE se não houver conflito de CPF
+ */
+export function findCanonicalStudentForUser(user?: User | null, alunos?: Student[]): Student | null {
+  if (!user || !Array.isArray(alunos) || alunos.length === 0) {
+    return null;
+  }
+
+  const uId = user.id !== undefined && user.id !== null ? user.id : null;
+  const uUid = user.uid ? String(user.uid) : '';
+  const uCpf = cleanCpfDigits(user.cpf);
+  const uEmail = user.email ? String(user.email).trim().toLowerCase() : '';
+
+  // 1. CPF normalizado válido (11 dígitos)
+  if (uCpf && uCpf.length === 11 && uCpf !== '00000000000') {
+    const matchByCpf = alunos.find((a) => {
+      if (!a || !a.cpf) return false;
+      return cleanCpfDigits(a.cpf) === uCpf;
+    });
+    if (matchByCpf) return matchByCpf;
+  }
+
+  // 2. Chave estrangeira explícita (usuarioId)
+  if (uId !== null) {
+    const matchByUsuarioId = alunos.find((a) => {
+      if (!a || a.usuarioId === undefined || a.usuarioId === null) return false;
+      return areIdsEqual(a.usuarioId, uId);
+    });
+    if (matchByUsuarioId) return matchByUsuarioId;
+  }
+
+  // 3. Chave estrangeira por UID (userId)
+  if (uUid) {
+    const matchByUserId = alunos.find((a) => {
+      if (!a || !a.userId) return false;
+      return String(a.userId) === uUid;
+    });
+    if (matchByUserId) return matchByUserId;
+  }
+
+  // 4. E-mail normalizado
+  if (uEmail && uEmail.includes('@') && !uEmail.endsWith('@arena.com')) {
+    const matchByEmail = alunos.find((a) => {
+      if (!a || !a.email) return false;
+      return String(a.email).trim().toLowerCase() === uEmail;
+    });
+    if (matchByEmail) return matchByEmail;
+  }
+
+  // 5. aluno.id === user.uid (se aluno tem id como UID)
+  if (uUid) {
+    const matchByIdUid = alunos.find((a) => a && String(a.id) === uUid);
+    if (matchByIdUid) return matchByIdUid;
+  }
+
+  // 6. aluno.id === user.id (fallback seguro com guarda de não-conflito de CPF)
+  if (uId !== null) {
+    const matchById = alunos.find((a) => {
+      if (!a) return false;
+      if (!areIdsEqual(a.id, uId)) return false;
+      if (a.usuarioId !== undefined && a.usuarioId !== null && !areIdsEqual(a.usuarioId, uId)) return false;
+      const aCpf = cleanCpfDigits(a.cpf);
+      if (uCpf && aCpf && uCpf.length === 11 && aCpf.length === 11 && uCpf !== aCpf) return false;
+      return true;
+    });
+    if (matchById) return matchById;
   }
 
   return null;

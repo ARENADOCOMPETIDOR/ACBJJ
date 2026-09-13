@@ -180,18 +180,33 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     if (alunosRows && alunosRows.length > 0) {
       state.alunos = alunosRows.map((r: any) => {
         const raw = (r.rawStudent && typeof r.rawStudent === 'object') ? r.rawStudent : {};
+        const sCpf = (r.cpf || raw.cpf || '').replace(/\D/g, '');
+        const sUserId = r.userId || raw.userId;
+        const sEmail = (r.email || raw.email || '').trim().toLowerCase();
+
+        // Encontrar usuário correspondente com precisão estrita (CPF, UID, Email ou usuarioId explícito)
+        const matchedUser = (state.usuarios || []).find((u: any) => {
+          if (raw.usuarioId != null && Number(raw.usuarioId) === Number(u.id)) return true;
+          if (sCpf && sCpf.length === 11 && u.cpf && String(u.cpf).replace(/\D/g, '') === sCpf) return true;
+          if (sUserId && u.uid && String(u.uid) === String(sUserId)) return true;
+          if (sEmail && !sEmail.endsWith('@arena.com') && u.email && String(u.email).trim().toLowerCase() === sEmail) return true;
+          return false;
+        });
+
+        const canonicalUsuarioId = matchedUser ? Number(matchedUser.id) : (raw.usuarioId != null ? Number(raw.usuarioId) : null);
+
         return {
           ...raw,
           id: r.id,
-          userId: r.userId || raw.userId,
-          usuarioId: raw.usuarioId || (r.userId && !isNaN(Number(r.userId)) ? Number(r.userId) : (!isNaN(Number(r.id)) ? Number(r.id) : null)),
-          nome: r.nome || raw.nome || 'Aluno Arena',
-          cpf: r.cpf || raw.cpf || null,
-          email: r.email || raw.email || null,
-          telefone: r.telefone || raw.telefone || null,
+          userId: sUserId || (matchedUser ? matchedUser.uid : undefined),
+          usuarioId: canonicalUsuarioId,
+          nome: r.nome || raw.nome || (matchedUser ? matchedUser.nome : 'Aluno Arena'),
+          cpf: r.cpf || raw.cpf || (matchedUser ? matchedUser.cpf : null),
+          email: r.email || raw.email || (matchedUser ? matchedUser.email : null),
+          telefone: r.telefone || raw.telefone || (matchedUser ? matchedUser.whatsapp : null),
           faixa: r.faixa || raw.faixa || 'Branca',
-          graus: r.graus || raw.graus || 0,
-          status: r.status || raw.status || 'ativo',
+          graus: r.graus !== undefined ? r.graus : (raw.graus !== undefined ? raw.graus : 0),
+          status: r.status || raw.status || (matchedUser && matchedUser.status ? matchedUser.status : 'ativo'),
           professorResponsavelNome: r.professorResponsavel || raw.professorResponsavelNome || '',
           checkins: Array.isArray(raw.checkins) ? Array.from(new Set(raw.checkins.filter((c: any) => typeof c === 'string' && c.trim()))) : [],
           turmaIds: Array.isArray(raw.turmaIds) ? raw.turmaIds : [],
@@ -218,10 +233,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           // --- 1. Usuário é ALUNO: Garantir ficha operacional em state.alunos ---
           let matchedStudentIndex = state.alunos.findIndex((a: any) => {
             if (uId !== null && a.usuarioId != null && Number(a.usuarioId) === uId) return true;
-            if (uId !== null && (Number(a.id) === uId || String(a.id) === String(uId))) return true;
-            if (uUid && a.userId && String(a.userId) === uUid) return true;
-            if (uUid && String(a.id) === uUid) return true;
             if (uCpfClean && uCpfClean.length === 11 && a.cpf && String(a.cpf).replace(/\D/g, '') === uCpfClean) return true;
+            if (uUid && a.userId && String(a.userId) === uUid) return true;
             if (uEmailClean && !uEmailClean.endsWith('@arena.com') && a.email && String(a.email).trim().toLowerCase() === uEmailClean) return true;
             return false;
           });
@@ -347,7 +360,6 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           // Se houver ficha em state.alunos para este usuário, marcar como histórico (NÃO operacional)
           state.alunos.forEach((a: any) => {
             const isMatch = (uId !== null && a.usuarioId != null && Number(a.usuarioId) === uId) ||
-              (uId !== null && (Number(a.id) === uId || String(a.id) === String(uId))) ||
               (uUid && a.userId && String(a.userId) === uUid) ||
               (uCpfClean && uCpfClean.length === 11 && a.cpf && String(a.cpf).replace(/\D/g, '') === uCpfClean);
             if (isMatch) {

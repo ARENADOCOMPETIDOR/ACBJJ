@@ -13,29 +13,41 @@ async function audit() {
 
   for (const a of alunos) {
     const aid = String(a.id);
-    const uid = a.user_id ? String(a.user_id) : null;
-    const rawUid = a.raw_student?.usuarioId ? String(a.raw_student.usuarioId) : null;
-    const allIds = new Set([aid]);
-    if (uid) allIds.add(uid);
-    if (rawUid) allIds.add(rawUid);
+    const validUserIds = new Set<string>();
+    if (a.user_id) validUserIds.add(String(a.user_id));
+    if (a.raw_student?.usuarioId) validUserIds.add(String(a.raw_student.usuarioId));
+    if (a.raw_student?.userId) validUserIds.add(String(a.raw_student.userId));
+    if (a.raw_student?.uid) validUserIds.add(String(a.raw_student.uid));
 
-    const sCheckins = checkins.filter(c => allIds.has(String(c.aluno_id)) || (c.user_id && allIds.has(String(c.user_id))));
-    const sJusts = justs.filter(j => allIds.has(String(j.aluno_id)));
-    const sMedals = medals.filter(m => allIds.has(String(m.aluno_id)));
+    // Checkins deste aluno: aluno_id bate com alunos.id OU user_id bate com users.id deste aluno
+    const sCheckins = checkins.filter(c => 
+      String(c.aluno_id) === aid || 
+      (c.user_id && validUserIds.has(String(c.user_id)))
+    );
+    const sJusts = justs.filter(j => 
+      String(j.aluno_id) === aid || 
+      (j.user_id && validUserIds.has(String(j.user_id)))
+    );
+    const sMedals = medals.filter(m => String(m.aluno_id) === aid);
     
     // Ledger entries for this student
-    const sLedger = ledger.filter(l => allIds.has(String(l.aluno_id)));
+    const sLedger = ledger.filter(l => String(l.aluno_id) === aid || validUserIds.has(String(l.aluno_id)));
     const chkEntries = sLedger.filter(l => l.tipo_evento === 'CHECKIN_CONFIRMADO' || l.referencia_tipo === 'checkin');
     const justEntries = sLedger.filter(l => l.tipo_evento === 'FALTA_JUSTIFICADA_APROVADA' || l.referencia_tipo === 'justificativa');
-    const medalEntries = sLedger.filter(l => l.tipo_evento?.startsWith('MEDALHA_') || l.referencia_tipo === 'medalha' || l.referencia_tipo === 'historico_medalha');
-    const streakEntries = sLedger.filter(l => l.tipo_evento === 'STREAK_SEMANAL_BONUS' || l.referencia_tipo === 'streak');
-    const achEntries = sLedger.filter(l => l.tipo_evento === 'CONQUISTA_DESBLOQUEADA' || l.referencia_tipo === 'conquista');
+    
+    // Para medalhas: contar créditos líquidos (concessões ativas menos estornos)
+    const medalCreditEntries = sLedger.filter(l => l.tipo_evento?.startsWith('MEDALHA_') || (l.referencia_tipo === 'medalha' && Number(l.delta_xp) > 0));
+    const medalReversalEntries = sLedger.filter(l => l.tipo_evento === 'ESTORNO_MEDALHA' || (l.referencia_tipo === 'medalha' && Number(l.delta_xp) < 0));
+    const netMedalEntriesCount = Math.max(0, medalCreditEntries.length - medalReversalEntries.length);
 
-    const totalXp = sLedger.filter(l => Number(l.delta_xp) > 0).reduce((acc, l) => acc + Number(l.delta_xp), 0);
+    const streakEntries = sLedger.filter(l => l.tipo_evento === 'STREAK_SEMANAL_BONUS' || l.referencia_tipo === 'streak');
+    const achEntries = sLedger.filter(l => (l.tipo_evento === 'CONQUISTA_DESBLOQUEADA' || l.referencia_tipo === 'conquista') && Number(l.delta_xp) > 0);
+
+    const totalXp = sLedger.reduce((acc, l) => acc + Number(l.delta_xp), 0);
 
     const chkDiff = sCheckins.length - chkEntries.length;
     const justDiff = sJusts.length - justEntries.length;
-    const medalDiff = sMedals.length - medalEntries.length;
+    const medalDiff = sMedals.length - netMedalEntriesCount;
 
     if (chkDiff !== 0 || justDiff !== 0 || medalDiff !== 0) {
       discrepancies++;
@@ -45,7 +57,7 @@ async function audit() {
       `Aluno ID ${aid.padEnd(4)} | ${a.nome.slice(0, 24).padEnd(25)} | ` +
       `Chk: ${sCheckins.length} (Ledger: ${chkEntries.length}) [diff: ${chkDiff}] | ` +
       `Just: ${sJusts.length} (Ledger: ${justEntries.length}) [diff: ${justDiff}] | ` +
-      `Med: ${sMedals.length} (Ledger: ${medalEntries.length}) [diff: ${medalDiff}] | ` +
+      `Med: ${sMedals.length} (Ledger: ${netMedalEntriesCount}) [diff: ${medalDiff}] | ` +
       `Streak: ${streakEntries.length} | Ach: ${achEntries.length} | XP: ${totalXp}`
     );
   }

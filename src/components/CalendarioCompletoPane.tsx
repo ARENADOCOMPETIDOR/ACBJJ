@@ -43,7 +43,7 @@ import {
   AulaCancelada
 } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
-import { getStudentAssignedTurmas, isAlunoOperacional, cleanCpfDigits, normalizeText } from '../utils/operationalEligibility';
+import { getStudentAssignedTurmas, isAlunoOperacional, cleanCpfDigits, normalizeText, findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import {
   formatProfessorDisplayName,
   cleanProfessorBaseName,
@@ -185,16 +185,7 @@ export default function CalendarioCompletoPane({
   // Student resolution & assigned turmas
   const matchingStudent = useMemo(() => {
     if (!isAluno) return null;
-    return (
-      alunos.find((a) => {
-        if (a.usuarioId != null && currentUser.id != null && (String(a.usuarioId) === String(currentUser.id) || Number(a.usuarioId) === Number(currentUser.id))) return true;
-        if (a.id != null && currentUser.id != null && (String(a.id) === String(currentUser.id) || Number(a.id) === Number(currentUser.id))) return true;
-        const aCpf = cleanCpfDigits(a.cpf);
-        const uCpf = cleanCpfDigits(currentUser.cpf);
-        if (aCpf && uCpf && aCpf.length === 11 && aCpf === uCpf) return true;
-        return false;
-      }) || null
-    );
+    return findCanonicalStudentForUser(currentUser, alunos);
   }, [isAluno, alunos, currentUser]);
 
   const studentAssignedTurmas = useMemo(() => {

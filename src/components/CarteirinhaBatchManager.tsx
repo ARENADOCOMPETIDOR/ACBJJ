@@ -26,6 +26,7 @@ import {
   openCarteirinhaInNewTab,
   printCarteirinhaInNewTab,
 } from '../utils/carteirinhaPrintDocument';
+import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 
 export function parseUserRegistrationDate(user: User): Date | null {
   const raw = user.dataCadastro || (user as any).createdAt;
@@ -243,13 +244,7 @@ export default function CarteirinhaBatchManager({
   const handleVerCarteirinhaIndividual = async (user: User) => {
     try {
       const cardData = getUserCarteirinhaData(user.id, user);
-      const matchedStudent = alunos.find((a) => {
-        if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
-        if (Number(a.id) === Number(user.id)) return true;
-        if (user.cpf && a.cpf && a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) return true;
-        if (user.email && a.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
-        return false;
-      });
+      const matchedStudent = findCanonicalStudentForUser(user, alunos);
       await openCarteirinhaInNewTab({
         user,
         student: matchedStudent || null,
@@ -266,13 +261,7 @@ export default function CarteirinhaBatchManager({
   const handlePrintIndividual = async (user: User) => {
     try {
       const cardData = getUserCarteirinhaData(user.id, user);
-      const matchedStudent = alunos.find((a) => {
-        if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
-        if (Number(a.id) === Number(user.id)) return true;
-        if (user.cpf && a.cpf && a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) return true;
-        if (user.email && a.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
-        return false;
-      });
+      const matchedStudent = findCanonicalStudentForUser(user, alunos);
       await printCarteirinhaInNewTab({
         user,
         student: matchedStudent || null,

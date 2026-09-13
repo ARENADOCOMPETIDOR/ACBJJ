@@ -18,6 +18,7 @@ import {
   getTurmasDoProfessor,
 } from '../utils/professorUtils';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
+import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 
 interface ProfessoresPaneProps {
   currentUser: User;
@@ -93,13 +94,7 @@ export default function ProfessoresPane({
     setEditUserTipo(user.tipo || 'professor');
     setEditUserTratamento(getProfessorTratamento(user));
 
-    const matchedStudent = alunos.find((a) => {
-      if (a.usuarioId != null && Number(a.usuarioId) === Number(user.id)) return true;
-      if (Number(a.id) === Number(user.id)) return true;
-      if (user.cpf && a.cpf && (isProvisionalCpf(user.cpf) ? a.cpf.toUpperCase() === user.cpf.toUpperCase() : a.cpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, ''))) return true;
-      if (user.email && !isSyntheticEmail(user.email) && a.email && !isSyntheticEmail(a.email) && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
-      return false;
-    });
+    const matchedStudent = findCanonicalStudentForUser(user, alunos);
 
     setEditUserNaoPossuiWhatsapp(Boolean(user.naoPossuiWhatsapp || matchedStudent?.naoPossuiWhatsapp || (!user.whatsapp && !matchedStudent?.whatsapp)));
 

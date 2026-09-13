@@ -3,6 +3,7 @@ import { CertificateItem, Student, User, OfficialContract, ContractAcceptanceRec
 import { Award, FileText, Download, Plus, Trash2, ShieldAlert, Eye, X, Upload, FileCheck, Edit3, History, ShieldCheck, Printer, CheckCircle2, Layers, Lock, AlertCircle, PlusCircle, Save, Send, Image as ImageIcon } from 'lucide-react';
 import ContractLogoModal from './ContractLogoModal';
 import { ContractLogoHeader } from './ContractLogoHeader';
+import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 
 interface CertificadosPaneProps {
   user: User;
@@ -59,14 +60,7 @@ export default function CertificadosPane({
 
     // REGRA 11: Identidade exclusivamente por ID.
     // Localizar ficha de aluno vinculada ao usuário por ID, CPF ou e-mail
-    const userCpfClean = user.cpf ? user.cpf.replace(/\D/g, '') : '';
-    const linkedAluno = alunos.find((a) => {
-      if (a.usuarioId != null && user.id != null && (String(a.usuarioId) === String(user.id) || Number(a.usuarioId) === Number(user.id))) return true;
-      if (a.id != null && user.id != null && (String(a.id) === String(user.id) || Number(a.id) === Number(user.id))) return true;
-      if (userCpfClean && a.cpf && a.cpf.replace(/\D/g, '') === userCpfClean) return true;
-      if (a.email && user.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
-      return false;
-    });
+    const linkedAluno = findCanonicalStudentForUser(user, alunos);
 
     const targetIds = new Set<string>();
     if (user.id != null) targetIds.add(String(user.id));

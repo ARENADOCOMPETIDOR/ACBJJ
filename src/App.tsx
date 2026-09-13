@@ -119,6 +119,7 @@ import {
 import {
   isAlunoOperacional,
   findCanonicalUser,
+  findCanonicalStudentForUser,
   resolveCurrentUserRole,
   isProfessorOperacional,
   isInstrutorOperacional,
@@ -2449,14 +2450,7 @@ export default function App() {
           const uCpfClean = u.cpf ? String(u.cpf).replace(/\D/g, '') : '';
           const uEmailClean = u.email ? String(u.email).trim().toLowerCase() : '';
 
-          const studentExists = nextAlunos.some((a) => {
-            if (uId !== null && a.usuarioId != null && Number(a.usuarioId) === uId) return true;
-            if (uId !== null && (Number(a.id) === uId || String(a.id) === String(uId))) return true;
-            if (uUid && a.userId && String(a.userId) === uUid) return true;
-            if (uCpfClean && uCpfClean.length === 11 && a.cpf && String(a.cpf).replace(/\D/g, '') === uCpfClean) return true;
-            if (uEmailClean && !uEmailClean.endsWith('@arena.com') && a.email && String(a.email).trim().toLowerCase() === uEmailClean) return true;
-            return false;
-          });
+          const studentExists = Boolean(findCanonicalStudentForUser(u, nextAlunos));
 
           if (!studentExists) {
             modified = true;
@@ -3678,17 +3672,7 @@ export default function App() {
   // Aluno: Checkin request
   const handleSolicitarCheckin = () => {
     if (!usuarioLogado) return;
-    const userCpfClean = usuarioLogado.cpf ? usuarioLogado.cpf.replace(/\D/g, '') : '';
-    const currentStudent = alunos.find((a) => {
-      if (a.usuarioId != null && usuarioLogado.id != null && (String(a.usuarioId) === String(usuarioLogado.id) || Number(a.usuarioId) === Number(usuarioLogado.id))) return true;
-      if (a.id != null && usuarioLogado.id != null && (String(a.id) === String(usuarioLogado.id) || Number(a.id) === Number(usuarioLogado.id))) return true;
-      if (userCpfClean && a.cpf) {
-        const aCpfClean = a.cpf.replace(/\D/g, '');
-        if (aCpfClean && aCpfClean.length >= 6 && aCpfClean === userCpfClean) return true;
-      }
-      if (a.email && usuarioLogado.email && a.email.trim().toLowerCase() === usuarioLogado.email.trim().toLowerCase()) return true;
-      return false;
-    });
+    const currentStudent = findCanonicalStudentForUser(usuarioLogado, alunos);
 
     if (!currentStudent) {
       alert('Cadastro de aluno não localizado para a conta autenticada.');

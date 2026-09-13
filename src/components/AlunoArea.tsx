@@ -29,7 +29,7 @@ import {
   isNotificationReadByUser,
   markNotificationAsReadRemotely,
 } from '../utils/notificationUtils';
-import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText, getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE } from '../utils/operationalEligibility';
+import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText, getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE, findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { formatProfessorDisplayName, getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
 import { isExamExpired, getExamDateRange, applyExpiredExamZeroGrades } from '../utils/examUtils';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
@@ -214,17 +214,7 @@ export default function AlunoArea({
   };
 
   // Active student matching the logged in user with robust fallback
-  const userCpfClean = user.cpf ? user.cpf.replace(/\D/g, '') : '';
-  const foundStudent = alunos.find((a) => {
-    if (a.usuarioId != null && user.id != null && (String(a.usuarioId) === String(user.id) || Number(a.usuarioId) === Number(user.id))) return true;
-    if (a.id != null && user.id != null && (String(a.id) === String(user.id) || Number(a.id) === Number(user.id))) return true;
-    if (userCpfClean && a.cpf) {
-      const aCpfClean = a.cpf.replace(/\D/g, '');
-      if (aCpfClean && aCpfClean.length >= 6 && aCpfClean === userCpfClean) return true;
-    }
-    if (a.email && user.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase()) return true;
-    return false;
-  });
+  const foundStudent = findCanonicalStudentForUser(user, alunos);
   const currentStudent: Student = foundStudent
     ? {
         ...foundStudent,

@@ -17,6 +17,7 @@ import {
   CheckinRequest,
 } from '../types';
 import { DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
+import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { getTotalTreinosAluno } from '../utils/attendanceUtils';
 import {
   Trophy,
@@ -247,16 +248,7 @@ export default function GamificacaoPane({
   const currentStudent = useMemo(() => {
     if (targetStudent) return targetStudent;
     if (!currentUser || currentUser.tipo !== 'aluno') return null;
-    const cleanUserCpf = currentUser.cpf ? currentUser.cpf.replace(/\D/g, '') : '';
-    return (
-      alunos.find((a) => {
-        if (a.usuarioId != null && currentUser.id != null && (String(a.usuarioId) === String(currentUser.id) || Number(a.usuarioId) === Number(currentUser.id))) return true;
-        if (a.id != null && currentUser.id != null && (String(a.id) === String(currentUser.id) || Number(a.id) === Number(currentUser.id))) return true;
-        if (cleanUserCpf && a.cpf && a.cpf.replace(/\D/g, '') === cleanUserCpf) return true;
-        if (a.email && currentUser.email && a.email.toLowerCase() === currentUser.email.toLowerCase()) return true;
-        return false;
-      }) || null
-    );
+    return findCanonicalStudentForUser(currentUser, alunos);
   }, [targetStudent, currentUser, alunos]);
 
   // For Admin/Teacher inspector, persist the selected athlete id without resetting on re-render
