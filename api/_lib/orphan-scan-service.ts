@@ -8,6 +8,14 @@ import {
   AnomalySeverity,
   DiscoveredTableInfo,
 } from './audit-catalog.js';
+import {
+  MASTER_ADMIN_USER_ID,
+  MASTER_ADMIN_UID,
+  MASTER_ADMIN_NAME,
+  isCanonicalMasterAdminUser,
+  isEmbeddedMasterAdminProfessorReference,
+  isMasterAdminReservedCpf,
+} from './master-admin-guard.js';
 
 export type ExtendedIssueType =
   | 'ORPHAN_NO_PARENT'
@@ -72,6 +80,17 @@ export interface TableCategoryStats {
   backup: number;
 }
 
+export interface RecognizedSpecialCase {
+  type: 'MASTER_ADMIN_EMBEDDED_PROFESSOR' | 'MASTER_ADMIN_RESERVED_CPF' | string;
+  identity: string;
+  userId: number;
+  uid: string;
+  tableName: string;
+  recordIdentifier?: string;
+  reason: string;
+  details?: string;
+}
+
 export interface OrphanScanReport {
   scanId: string;
   timestamp: string;
@@ -88,6 +107,7 @@ export interface OrphanScanReport {
     status: 'CLEAN' | 'WARNING' | 'CRITICAL';
   };
   tables: Record<string, TableScanSummary>;
+  recognizedSpecialCases?: RecognizedSpecialCase[];
   recommendations: string[];
 }
 
@@ -389,22 +409,40 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
     if (c.id != null) validCampeonatoIds.add(String(c.id).trim());
   });
 
+  const recognizedSpecialCases: RecognizedSpecialCase[] = [];
+
   const isUserValid = (ref?: string | number | null): boolean => {
     if (ref == null) return false;
-    const str = String(ref).trim();
+    let str = String(ref).trim();
     if (!str) return false;
     if (validUserUids.has(str)) return true;
     const num = Number(str);
     if (!isNaN(num) && validUserDbIds.has(num)) return true;
+    if (str.startsWith('user-')) {
+      const sub = str.slice(5);
+      if (validUserUids.has(sub)) return true;
+      const subNum = Number(sub);
+      if (!isNaN(subNum) && validUserDbIds.has(subNum)) return true;
+    }
     return false;
   };
 
   const isAlunoValid = (ref?: string | number | null): boolean => {
     if (ref == null) return false;
-    const str = String(ref).trim();
+    let str = String(ref).trim();
     if (!str) return false;
     if (validAlunoIds.has(str)) return true;
     if (validAlunoUserIds.has(str)) return true;
+    if (str.startsWith('student-')) {
+      const sub = str.slice(8);
+      if (validAlunoIds.has(sub)) return true;
+      if (validAlunoUserIds.has(sub)) return true;
+    }
+    if (str.startsWith('aluno-')) {
+      const sub = str.slice(6);
+      if (validAlunoIds.has(sub)) return true;
+      if (validAlunoUserIds.has(sub)) return true;
+    }
     return false;
   };
 
@@ -415,13 +453,19 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
     return isAlunoValid(str) || isUserValid(str);
   };
 
-  const isProfessorValid = (ref?: string | number | null): boolean => {
+  const isProfessorValidNormal = (ref?: string | number | null): boolean => {
     if (ref == null) return false;
     const str = String(ref).trim();
     if (!str) return false;
     if (validProfIds.has(str)) return true;
     if (validProfUserIds.has(str)) return true;
     if (validUserUids.has(str)) return true;
+    return false;
+  };
+
+  const isProfessorValid = (ref?: string | number | null): boolean => {
+    if (isProfessorValidNormal(ref)) return true;
+    if (isEmbeddedMasterAdminProfessorReference(ref, usersRows)) return true;
     return false;
   };
 
@@ -474,7 +518,13 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
     if (u.cpf) {
       const clean = String(u.cpf).replace(/\D/g, '');
       if (clean.length === 11) {
-        userCpfCounts.set(clean, (userCpfCounts.get(clean) || 0) + 1);
+        // Exceção exclusiva do Master Admin: não contar '00000000000' em contagem de duplicidade comum
+        const isMaster = isCanonicalMasterAdminUser(u);
+        if (isMaster && clean === '00000000000') {
+          // CPF reservado sistêmico da conta administradora
+        } else {
+          userCpfCounts.set(clean, (userCpfCounts.get(clean) || 0) + 1);
+        }
       }
     }
   });
@@ -483,28 +533,44 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
     const raw = (u.rawUser as any) || {};
     const effectiveCpf = u.cpf || raw.cpf;
     const effectiveName = u.name || raw.nome || raw.name;
+    const isMaster = isCanonicalMasterAdminUser(u);
+    const cleanCpf = effectiveCpf ? String(effectiveCpf).replace(/\D/g, '') : '';
+    const isMasterReservedCpf = isMaster && cleanCpf === '00000000000';
 
-    const cpfCheck = checkCpfStatus(effectiveCpf);
-    if (cpfCheck.isCorrupted) {
-      addIssue('users', {
-        id: `users-${u.id}-cpf`,
+    if (isMasterReservedCpf) {
+      recognizedSpecialCases.push({
+        type: 'MASTER_ADMIN_RESERVED_CPF',
+        identity: MASTER_ADMIN_NAME,
+        userId: MASTER_ADMIN_USER_ID,
+        uid: MASTER_ADMIN_UID,
         tableName: 'users',
-        identifier: u.uid || String(u.id),
-        name: effectiveName,
-        email: u.email,
-        cpf: effectiveCpf,
-        issueType: 'CORRUPTED_CPF',
-        severity: 'HIGH',
-        details: `Usuário #${u.id} (${effectiveName}): ${cpfCheck.reason}`,
-        humanSummary: `O cadastro do usuário #${u.id} possui um CPF com formato inválido ou corrompido ("${effectiveCpf}"). Isso impede a validação de identidade e acesso ao sistema.`,
-        probableCause: 'Cadastro efetuado sem máscara de validação de CPF ou digitação incorreta.',
-        probableImpact: 'Bloqueio de login, falha na emissão de carteirinha e erro em checagens de unicidade.',
-        correctionGuidance: 'Solicitar saneamento do CPF do usuário no módulo de administração ou via tela de perfil.',
-        rawSnapshot: { id: u.id, uid: u.uid, name: effectiveName, cpf: effectiveCpf },
+        recordIdentifier: String(u.id),
+        reason: 'Identificador reservado sistêmico da conta administradora Master Admin',
+        details: `Usuário #${u.id} (${MASTER_ADMIN_NAME}): CPF reservado sistêmico 00000000000 reconhecido como válido para a conta administradora geral.`,
       });
+    } else {
+      const cpfCheck = checkCpfStatus(effectiveCpf);
+      if (cpfCheck.isCorrupted) {
+        addIssue('users', {
+          id: `users-${u.id}-cpf`,
+          tableName: 'users',
+          identifier: u.uid || String(u.id),
+          name: effectiveName,
+          email: u.email,
+          cpf: effectiveCpf,
+          issueType: 'CORRUPTED_CPF',
+          severity: 'HIGH',
+          details: `Usuário #${u.id} (${effectiveName}): ${cpfCheck.reason}`,
+          humanSummary: `O cadastro do usuário #${u.id} possui um CPF com formato inválido ou corrompido ("${effectiveCpf}"). Isso impede a validação de identidade e acesso ao sistema.`,
+          probableCause: 'Cadastro efetuado sem máscara de validação de CPF ou digitação incorreta.',
+          probableImpact: 'Bloqueio de login, falha na emissão de carteirinha e erro em checagens de unicidade.',
+          correctionGuidance: 'Solicitar saneamento do CPF do usuário no módulo de administração ou via tela de perfil.',
+          rawSnapshot: { id: u.id, uid: u.uid, name: effectiveName, cpf: effectiveCpf },
+        });
+      }
     }
 
-    if (effectiveCpf) {
+    if (effectiveCpf && !isMasterReservedCpf) {
       const clean = String(effectiveCpf).replace(/\D/g, '');
       if (clean.length === 11 && (userCpfCounts.get(clean) || 0) > 1) {
         addIssue('users', {
@@ -703,7 +769,19 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
   // --- SCAN 4: TURMAS ---
   for (const t of turmasRows) {
     if (t.professorId && t.professorId.trim() !== '') {
-      if (!isProfessorValid(t.professorId)) {
+      const isMasterProf = isEmbeddedMasterAdminProfessorReference(t.professorId, usersRows);
+      if (isMasterProf) {
+        recognizedSpecialCases.push({
+          type: 'MASTER_ADMIN_EMBEDDED_PROFESSOR',
+          identity: MASTER_ADMIN_NAME,
+          userId: MASTER_ADMIN_USER_ID,
+          uid: MASTER_ADMIN_UID,
+          tableName: 'turmas',
+          recordIdentifier: t.id,
+          reason: 'Professor embutido na conta administrativa Master Admin',
+          details: `Turma #${t.id} (${t.nome}): professor_id="${t.professorId}" reconhecido como Master Admin YURI CRUZ (conta administrativa com papel docente embutido).`,
+        });
+      } else if (!isProfessorValid(t.professorId)) {
         addIssue('turmas', {
           id: `turmas-${t.id}-prof`,
           tableName: 'turmas',
@@ -785,8 +863,22 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
 
   // --- SCAN 6: TURMA_PROFESSORES (N:N) ---
   for (const tp of turmaProfessoresRows) {
-    const profValid = isProfessorValid(tp.professorId);
+    const isMasterProf = isEmbeddedMasterAdminProfessorReference(tp.professorId, usersRows);
+    const profValid = isMasterProf || isProfessorValid(tp.professorId);
     const turmaValid = isTurmaValid(tp.turmaId);
+
+    if (isMasterProf && turmaValid) {
+      recognizedSpecialCases.push({
+        type: 'MASTER_ADMIN_EMBEDDED_PROFESSOR',
+        identity: MASTER_ADMIN_NAME,
+        userId: MASTER_ADMIN_USER_ID,
+        uid: MASTER_ADMIN_UID,
+        tableName: 'turma_professores',
+        recordIdentifier: String(tp.id),
+        reason: 'Professor embutido na conta administrativa Master Admin',
+        details: `Vínculo docente N:N #${tp.id} (Turma #${tp.turmaId}): professor_id="${tp.professorId}" reconhecido como Master Admin YURI CRUZ (docente embutido).`,
+      });
+    }
 
     if (!profValid || !turmaValid) {
       let reason = '';
@@ -821,7 +913,8 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
     const raw = (c.rawCarteirinha as any) || {};
     const refUserId = c.userId || raw.userId;
     const refAlunoId = c.alunoId || raw.alunoId;
-    const hasValidParent = isPersonValid(refUserId) || isPersonValid(refAlunoId);
+    const refEntityId = c.entityId || raw.entityId;
+    const hasValidParent = isPersonValid(refUserId) || isPersonValid(refAlunoId) || isPersonValid(refEntityId);
 
     if (!hasValidParent) {
       addIssue('carteirinhas', {
@@ -1151,6 +1244,17 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
     recommendations.push('Lembre-se: o diagnóstico é estritamente somente-leitura. O AI Studio deve implementar a correção no código para evitar reincidência antes de qualquer limpeza de dados.');
   }
 
+  if (recognizedSpecialCases.length > 0) {
+    const profCount = recognizedSpecialCases.filter((c) => c.type === 'MASTER_ADMIN_EMBEDDED_PROFESSOR').length;
+    const cpfCount = recognizedSpecialCases.filter((c) => c.type === 'MASTER_ADMIN_RESERVED_CPF').length;
+    const details: string[] = [];
+    if (profCount > 0) details.push(`${profCount} vínculo(s) docente(s) de turmas`);
+    if (cpfCount > 0) details.push(`CPF reservado sistêmico`);
+    recommendations.push(
+      `Regra arquitetural canônica reconhecida: Master Admin YURI CRUZ (ID ${MASTER_ADMIN_USER_ID}, UID ${MASTER_ADMIN_UID}) validado com sucesso (${details.join(', ')}). Excluído de falsos positivos de órfãos e corrupção.`
+    );
+  }
+
   const scanDurationMs = Date.now() - startTime;
 
   return {
@@ -1169,6 +1273,7 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
       status: totalIssues === 0 ? 'CLEAN' : (totalOrphans > 5 || totalCorrupted > 5 ? 'CRITICAL' : 'WARNING'),
     },
     tables: sortedTables,
+    recognizedSpecialCases,
     recommendations,
   };
 }

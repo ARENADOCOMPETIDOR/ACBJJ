@@ -158,3 +158,105 @@ export function assertNotCorruptingMasterAdmin(
     }
   }
 }
+
+/**
+ * Verifies if a candidate user record in users corresponds to the authentic, canonical Master Admin.
+ * Cross-validates identity (ID 349, UID 1, email admin@admin.com, name YURI CRUZ, tipo admin).
+ */
+export function isCanonicalMasterAdminUser(candidate?: any): boolean {
+  if (!candidate) return false;
+
+  // Numeric database ID must match if present
+  if (candidate.id !== undefined && candidate.id !== null) {
+    if (Number(candidate.id) !== MASTER_ADMIN_USER_ID) return false;
+  }
+
+  // UID must match if present
+  if (candidate.uid !== undefined && candidate.uid !== null && candidate.uid !== '') {
+    const uidClean = String(candidate.uid).trim();
+    if (uidClean !== MASTER_ADMIN_UID && uidClean !== String(MASTER_ADMIN_USER_ID)) return false;
+  }
+
+  // At least one of id or uid must be present and valid
+  const hasId = candidate.id !== undefined && candidate.id !== null && Number(candidate.id) === MASTER_ADMIN_USER_ID;
+  const hasUid =
+    candidate.uid !== undefined &&
+    candidate.uid !== null &&
+    (String(candidate.uid).trim() === MASTER_ADMIN_UID || String(candidate.uid).trim() === String(MASTER_ADMIN_USER_ID));
+  if (!hasId && !hasUid) return false;
+
+  // Role must not be something else
+  const role = candidate.tipo || candidate.role || candidate.cargo;
+  if (role && role !== 'admin') return false;
+
+  // Email must match canonical email if present
+  if (candidate.email) {
+    const emailClean = String(candidate.email).trim().toLowerCase();
+    if (emailClean !== MASTER_ADMIN_EMAIL.toLowerCase()) return false;
+  }
+
+  // Name must match if present
+  const rawName = candidate.name || candidate.nome || candidate.rawUser?.nome || candidate.rawUser?.name;
+  if (rawName) {
+    const nameClean = String(rawName).trim().toUpperCase();
+    if (nameClean !== MASTER_ADMIN_NAME) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Validates whether a professor reference is the embedded Master Admin professor reference.
+ * 
+ * Rules:
+ * 1. Reference must match ID 349, UID 1, user-349, user-1, or canonical Name YURI CRUZ.
+ * 2. If users collection is provided, the canonical Master Admin account MUST exist in it
+ *    with valid canonical identity (cannot be hijacked or an unrelated user).
+ */
+export function isEmbeddedMasterAdminProfessorReference(
+  ref?: string | number | null,
+  usersRows?: any[]
+): boolean {
+  if (ref === undefined || ref === null || ref === '') return false;
+  const cleanRef = String(ref).trim();
+
+  // Must match Master Admin ID (349), UID (1), 'user-349', 'user-1', or canonical Name ('YURI CRUZ')
+  const isMasterRef =
+    cleanRef === String(MASTER_ADMIN_USER_ID) ||
+    cleanRef === MASTER_ADMIN_UID ||
+    cleanRef.toLowerCase() === `user-${MASTER_ADMIN_USER_ID}` ||
+    cleanRef.toLowerCase() === `user-${MASTER_ADMIN_UID}` ||
+    cleanRef.toUpperCase() === MASTER_ADMIN_NAME;
+
+  if (!isMasterRef) return false;
+
+  // If usersRows provided, verify that the authentic Master Admin exists in users
+  if (usersRows && Array.isArray(usersRows) && usersRows.length > 0) {
+    const masterUser = usersRows.find((u) => {
+      const matchId = u.id === MASTER_ADMIN_USER_ID || String(u.id) === String(MASTER_ADMIN_USER_ID);
+      const matchUid = String(u.uid || '').trim() === MASTER_ADMIN_UID;
+      return matchId || matchUid;
+    });
+
+    if (!masterUser) {
+      // Reference points to 349/1, but Master Admin user record does not exist in users
+      return false;
+    }
+
+    // Must be verified canonical master admin
+    return isCanonicalMasterAdminUser(masterUser);
+  }
+
+  return true;
+}
+
+/**
+ * Checks if a CPF belongs to the canonical Master Administrator as a reserved system identifier ('00000000000').
+ */
+export function isMasterAdminReservedCpf(candidate: any, cpf?: string | null): boolean {
+  if (!candidate || !isCanonicalMasterAdminUser(candidate)) return false;
+  const rawCpf = cpf || candidate.cpf || candidate.rawUser?.cpf;
+  if (!rawCpf) return false;
+  const digits = String(rawCpf).replace(/\D/g, '');
+  return digits === '00000000000';
+}

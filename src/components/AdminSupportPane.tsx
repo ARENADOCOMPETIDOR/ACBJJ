@@ -2629,6 +2629,34 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                   </div>
                 </div>
 
+                {/* SPECIAL CANONICAL EXCEPTIONS CARD */}
+                {orphanScanReport.recognizedSpecialCases && orphanScanReport.recognizedSpecialCases.length > 0 && (
+                  <div className="bg-emerald-950/20 p-4 rounded-xl border border-emerald-800/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <Shield className="w-3.5 h-3.5 text-emerald-400" /> Regras Arquiteturais Canônicas Validadas ({orphanScanReport.recognizedSpecialCases.length})
+                      </span>
+                      <span className="text-[10px] font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                        Em Conformidade
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-300">
+                      O auditor reconhece o <strong>Master Admin YURI CRUZ (ID 349 / UID 1)</strong> com o perfil integrado de <em>Master Admin + Professor Embutido</em>, bem como seu CPF sistêmico reservado. As relações abaixo foram validadas e protegidas contra falsos positivos:
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      {orphanScanReport.recognizedSpecialCases.map((sc: any, idx: number) => (
+                        <div key={idx} className="bg-neutral-900/80 p-2.5 rounded-lg border border-emerald-900/30 text-xs space-y-0.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-mono text-emerald-400 font-bold">{sc.tableName}</span>
+                            <span className="text-[10px] text-neutral-400">{sc.type === 'MASTER_ADMIN_EMBEDDED_PROFESSOR' ? 'Docência Embutida' : 'Identificador Reservado'}</span>
+                          </div>
+                          <p className="text-neutral-300 text-[11px]">{sc.details || sc.reason}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* RECOMMENDATIONS BOX */}
                 {orphanScanReport.recommendations && orphanScanReport.recommendations.length > 0 && (
                   <div className="bg-[#121212] p-4 rounded-xl border border-neutral-800 space-y-2">
