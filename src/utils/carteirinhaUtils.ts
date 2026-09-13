@@ -2343,3 +2343,118 @@ export function formatPraticanteDesde(dataStr?: string | null): string {
   return '—';
 }
 
+/**
+ * Inteligência de quebra e formatação responsiva de nomes de turmas para carteirinhas (UI e Impressão/PDF).
+ * Garante a exibição do nome completo sem reticências (...), sem cortes, preservando palavras completas
+ * e organizando blocos entre parênteses de forma esteticamente agradável e equilibrada.
+ *
+ * Regras:
+ * - 1 linha: quando cabe confortavelmente (<= 18 caracteres ou sem quebras necessárias)
+ * - 2 linhas: quebra natural por espaços, antes de parênteses '(' ou após delimitadores
+ * - 3 linhas: suportado naturalmente para turmas longas sem estourar o layout
+ * - Preserva palavras inteiras (sem hifens ou cortes no meio de palavras normais)
+ * - Nunca oculta texto nem usa text-overflow: ellipsis
+ */
+export function formatCarteirinhaTurmaLines(turmaNome?: string | null, maxLineChars = 20): string[] {
+  if (!turmaNome || typeof turmaNome !== 'string') {
+    return ['—'];
+  }
+
+  const clean = turmaNome.trim().replace(/\s+/g, ' ');
+  if (!clean) {
+    return ['—'];
+  }
+
+  // 1. Se couber confortavelmente em 1 linha (até 18 caracteres), mantém em uma única linha
+  if (clean.length <= 18) {
+    return [clean];
+  }
+
+  // Função auxiliar para quebrar palavras respeitando limites de caracteres
+  const wrapByWords = (text: string, targetMax = maxLineChars): string[] => {
+    const trimmed = text.trim();
+    if (!trimmed) return [];
+    if (trimmed.length <= targetMax) return [trimmed];
+
+    const words = trimmed.split(/\s+/);
+    if (words.length <= 1) return [trimmed];
+
+    const lines: string[] = [];
+    let currentLine = '';
+
+    for (const word of words) {
+      if (!currentLine) {
+        currentLine = word;
+      } else if (currentLine.length + 1 + word.length <= targetMax) {
+        currentLine += ' ' + word;
+      } else {
+        lines.push(currentLine);
+        currentLine = word;
+      }
+    }
+
+    if (currentLine) {
+      lines.push(currentLine);
+    }
+
+    return lines;
+  };
+
+  // 2. Tratamento Inteligente de Parênteses:
+  // Exemplo clássico: "TURMA INFANTIL ( A PARTIR 3 A )" -> "TURMA INFANTIL" / "( A PARTIR 3 A )"
+  // Prioriza quebrar ANTES do '(' para que a abertura fique organizada na nova linha sem parêntese órfão.
+  const parenIdx = clean.indexOf('(');
+  if (parenIdx > 0) {
+    const mainPart = clean.slice(0, parenIdx).trim();
+    const parenAndRest = clean.slice(parenIdx).trim();
+
+    if (mainPart && parenAndRest) {
+      // Se tiver texto depois do fechamento do parêntese, por exemplo "TURMA A (KIDS) MANHÃ"
+      const closeIdx = parenAndRest.indexOf(')');
+      let parenPart = parenAndRest;
+      let afterPart = '';
+      if (closeIdx > 0 && closeIdx < parenAndRest.length - 1) {
+        parenPart = parenAndRest.slice(0, closeIdx + 1).trim();
+        afterPart = parenAndRest.slice(closeIdx + 1).trim();
+      }
+
+      const mainLines = mainPart.length <= maxLineChars ? [mainPart] : wrapByWords(mainPart, maxLineChars);
+      const parenLines = parenPart.length <= maxLineChars + 2 ? [parenPart] : wrapByWords(parenPart, maxLineChars);
+      const afterLines = afterPart ? (afterPart.length <= maxLineChars ? [afterPart] : wrapByWords(afterPart, maxLineChars)) : [];
+
+      return [...mainLines, ...parenLines, ...afterLines];
+    }
+  }
+
+  // 3. Tratamento de Turmas Múltiplas com Barra Separadora: "Jiu-Jitsu Manhã / Jiu-Jitsu Noite"
+  if (clean.includes(' / ') || (clean.includes('/') && !clean.includes('http'))) {
+    const parts = clean.split(/\s*\/\s*/).filter(Boolean);
+    if (parts.length > 1) {
+      const lines: string[] = [];
+      parts.forEach((p, idx) => {
+        const prefix = idx > 0 ? '/ ' : '';
+        const wrapped = wrapByWords(prefix + p, maxLineChars);
+        lines.push(...wrapped);
+      });
+      return lines;
+    }
+  }
+
+  // 4. Tratamento de Delimitador Hífen Espaçado: "JIU-JITSU MANHÃ - INICIANTES"
+  if (clean.includes(' - ')) {
+    const parts = clean.split(/\s+-\s+/).filter(Boolean);
+    if (parts.length > 1) {
+      const lines: string[] = [];
+      parts.forEach((p, idx) => {
+        const prefix = idx > 0 ? '- ' : '';
+        const wrapped = wrapByWords(prefix + p, maxLineChars);
+        lines.push(...wrapped);
+      });
+      return lines;
+    }
+  }
+
+  // 5. Quebra natural por palavras para nomes longos sem delimitadores especiais
+  return wrapByWords(clean, maxLineChars);
+}
+

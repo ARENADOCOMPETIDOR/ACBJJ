@@ -11,6 +11,7 @@ import {
   isCarteirinhaProfessorOrInstrutor,
   resolveCarteirinhaRelationship,
   formatFaixaDisplay,
+  formatCarteirinhaTurmaLines,
 } from '../utils/carteirinhaUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
 import {
@@ -97,6 +98,10 @@ export default function CarteirinhaCard({
   const showProfessorField = resolved.showProfessorField;
   const turmaNome = resolved.turmaNome;
   const showTurmaField = resolved.showTurmaField;
+
+  const turmaLines = React.useMemo(() => {
+    return formatCarteirinhaTurmaLines(turmaNome);
+  }, [turmaNome]);
 
   const regNumber = credential.registro || (student?.id
     ? `ACBJJ2026${String(student.id).padStart(3, '0')}`
@@ -388,7 +393,7 @@ export default function CarteirinhaCard({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 items-start">
                   {config.exibirRegistro && (
                     <div>
                       <span className="text-[7px] text-neutral-400 font-bold uppercase tracking-wider block">
@@ -414,13 +419,30 @@ export default function CarteirinhaCard({
                   )}
 
                   {config.exibirTurma && showTurmaField ? (
-                    <div>
-                      <span className="text-[7px] text-neutral-400 font-bold uppercase tracking-wider block">
+                    <div className="min-w-0">
+                      <span className="text-[7px] text-neutral-400 font-bold uppercase tracking-wider block leading-tight mb-0.5">
                         Turma
                       </span>
-                      <span className="text-neutral-200 text-[10px] font-bold block truncate">
-                        {turmaNome}
-                      </span>
+                      <div
+                        className={`text-neutral-200 font-bold flex flex-col min-w-0 break-words ${
+                          turmaLines.length >= 3 || (turmaNome && turmaNome.length > 35)
+                            ? 'text-[8.5px] sm:text-[9px] leading-[1.12]'
+                            : turmaLines.length === 2
+                            ? 'text-[9.5px] sm:text-[10px] leading-[1.18]'
+                            : 'text-[10px] leading-tight'
+                        }`}
+                        title={turmaNome}
+                      >
+                        {turmaLines.map((line, idx) => (
+                          <span
+                            key={idx}
+                            className="block whitespace-normal break-words overflow-visible"
+                            style={{ overflowWrap: 'break-word', wordBreak: 'normal' }}
+                          >
+                            {line}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   ) : (
                     <div></div>

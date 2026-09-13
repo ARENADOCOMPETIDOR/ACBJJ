@@ -8,8 +8,18 @@ import {
   isCarteirinhaProfessorOrInstrutor,
   resolveCarteirinhaRelationship,
   formatPraticanteDesde,
+  formatCarteirinhaTurmaLines,
 } from './carteirinhaUtils';
 import { formatProfessorDisplayName } from './professorUtils';
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
 
 export interface CarteirinhaPrintOptions {
   user: User;
@@ -80,6 +90,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
   const showProfessorField = resolved.showProfessorField;
   const turmaNome = resolved.turmaNome;
   const showTurmaField = resolved.showTurmaField;
+  const turmaLines = formatCarteirinhaTurmaLines(turmaNome);
 
   const regNumber =
     credential.registro ||
@@ -565,6 +576,39 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
             display: block;
           }
 
+          .meta-val.turma {
+            color: #dddddd;
+            font-size: 10.5px;
+            line-height: 12.5px;
+            height: auto;
+            min-height: 14px;
+            max-height: none;
+            font-weight: 700;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            white-space: normal;
+            word-break: normal;
+            overflow-wrap: break-word;
+            overflow: visible;
+            text-overflow: clip;
+          }
+
+          .meta-val.turma.compact {
+            font-size: 9px;
+            line-height: 11px;
+          }
+
+          .meta-val.turma .turma-line {
+            display: block;
+            white-space: normal;
+            word-break: normal;
+            overflow-wrap: break-word;
+            margin: 0;
+            padding: 0;
+          }
+
           .footer {
             display: flex;
             justify-content: space-between;
@@ -749,9 +793,11 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                   ${
                     config.exibirTurma && showTurmaField
                       ? `
-                    <div class="meta-col">
+                    <div class="meta-col" style="min-width: 0;">
                       <span class="meta-label">Turma</span>
-                      <span class="meta-val prof">${turmaNome}</span>
+                      <div class="meta-val turma ${turmaLines.length >= 3 || turmaNome.length > 35 ? 'compact' : ''}">
+                        ${turmaLines.map((l) => `<span class="turma-line">${escapeHtml(l)}</span>`).join('')}
+                      </div>
                     </div>
                   `
                       : '<div class="meta-col"></div>'
