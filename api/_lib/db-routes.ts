@@ -13270,19 +13270,246 @@ const handleGetAlunoLedger = async (req: Request, res: Response) => {
     }
 
     if (alunoId) {
-      const balances = await calculateAlunoBalances(String(alunoId));
-      let query = db.select()
-        .from(schema.xpLedger)
-        .where(eq(schema.xpLedger.alunoId, String(alunoId)))
-        .orderBy(desc(schema.xpLedger.createdAt))
-        .limit(limit);
+      const cleanAid = String(alunoId).trim();
+      const balances = await calculateAlunoBalances(cleanAid);
 
-      const entries = await query;
+      // Buscar dados do aluno para enriquecimento canônico
+      let alunoRow: any = null;
+      try {
+        const studentQuery = !isNaN(Number(cleanAid))
+          ? or(eq(schema.alunos.id, Number(cleanAid)), eq(schema.alunos.id, cleanAid as any))
+          : or(eq(schema.alunos.id, cleanAid as any), eq(schema.alunos.userId, cleanAid));
+        const [found] = await db.select().from(schema.alunos).where(studentQuery).limit(1);
+        alunoRow = found;
+      } catch (err) {
+        console.warn('[handleGetAlunoLedger] Aluno lookup notice:', err);
+      }
+
+      const rawStudent = (alunoRow?.rawStudent as any) || {};
+
+      // Buscar turmas para enriquecimento de presenças
+      const turmasList = await db.select().from(schema.turmas).catch(() => []);
+      const turmasMap = new Map<string, any>();
+      for (const t of turmasList) {
+        if (t?.id) turmasMap.set(String(t.id), t);
+      }
+
+      // Buscar checkins do aluno para cruzamento de horários e turmas
+      const checkinsList = await db.select().from(schema.checkins).where(eq(schema.checkins.alunoId, cleanAid)).limit(200).catch(() => []);
+      const checkinsMap = new Map<string, any>();
+      for (const c of checkinsList) {
+        if (c?.id) checkinsMap.set(String(c.id), c);
+        const raw = (c?.rawCheckin as any) || {};
+        if (raw?.data) {
+          checkinsMap.set('date:' + raw.data, c);
+        }
+      }
+
+      // Buscar todas as entradas para a auditoria de progressão
+      const allEntries = await db
+        .select()
+        .from(schema.xpLedger)
+        .where(eq(schema.xpLedger.alunoId, cleanAid))
+        .orderBy(desc(schema.xpLedger.createdAt));
+
+      // Cálculo rigoroso dos totais de progressão (fonte única de verdade do saldo)
+      let totalCreditosProgressao = 0;
+      let totalEstornosProgressao = 0;
+
+      for (const tx of allEntries) {
+        const delta = Number(tx.deltaXp) || 0;
+        const nat = tx.natureza;
+
+        if (nat === 'CREDITO_PROGRESSAO') {
+          totalCreditosProgressao += Math.abs(delta);
+        } else if (
+          nat === 'ESTORNO_PROGRESSAO' ||
+          nat === 'ESTORNO' ||
+          (typeof nat === 'string' && nat.startsWith('ESTORNO') && nat !== 'ESTORNO_RECOMPENSA')
+        ) {
+          totalEstornosProgressao += Math.abs(delta);
+        } else if (nat === 'AJUSTE_ADMINISTRATIVO') {
+          const meta = (tx.metadata as any) || {};
+          if (meta.afetaProgressao !== false) {
+            if (delta >= 0) {
+              totalCreditosProgressao += delta;
+            } else {
+              totalEstornosProgressao += Math.abs(delta);
+            }
+          }
+        }
+      }
+
+      const saldoLiquidoProgressao = Math.max(0, totalCreditosProgressao - totalEstornosProgressao);
+
+      // Enriquecer cada entrada com dados contextuais reais
+      const enrichedEntries = allEntries.slice(0, limit).map((tx) => {
+        const tipo = String(tx.tipoEvento || '').toUpperCase();
+        const nat = String(tx.natureza || '').toUpperCase();
+        const meta = (tx.metadata as any) || {};
+
+        const isReversal =
+          nat === 'ESTORNO_PROGRESSAO' ||
+          nat === 'ESTORNO_RECOMPENSA' ||
+          tipo.startsWith('ESTORNO_') ||
+          tipo.includes('ESTORNO');
+
+        let origemFormatada = 'Origem não especificada';
+        let categoriaLabel = 'Outro';
+        let turmaNome: string | undefined = undefined;
+        let horario: string | undefined = undefined;
+        let professorNome: string | undefined = undefined;
+        let conquistaNome: string | undefined = undefined;
+        let metaNome: string | undefined = undefined;
+        let campeonatoNome: string | undefined = undefined;
+        let medalhaTipo: 'ouro' | 'prata' | 'bronze' | undefined = undefined;
+        let dataOcorrenciaFormatada: string | undefined = undefined;
+
+        // 1. Presença / Check-in
+        if (
+          tipo === 'CHECKIN_CONFIRMADO' ||
+          tipo === 'FALTA_JUSTIFICADA_APROVADA' ||
+          tx.referenciaTipo === 'checkin' ||
+          tx.referenciaTipo === 'justificativa'
+        ) {
+          categoriaLabel = 'Presença';
+          origemFormatada = tipo === 'FALTA_JUSTIFICADA_APROVADA' ? 'Falta Justificada Aprovada' : 'Presença no Treino';
+
+          // Tentar correlacionar com checkin específico
+          let matchedCheckin: any = null;
+          if (tx.referenciaId && checkinsMap.has(String(tx.referenciaId))) {
+            matchedCheckin = checkinsMap.get(String(tx.referenciaId));
+          } else if (meta?.checkinId && checkinsMap.has(String(meta.checkinId))) {
+            matchedCheckin = checkinsMap.get(String(meta.checkinId));
+          } else if (meta?.data && checkinsMap.has('date:' + meta.data)) {
+            matchedCheckin = checkinsMap.get('date:' + meta.data);
+          }
+
+          const rawChk = (matchedCheckin?.rawCheckin as any) || {};
+          const rawData = rawChk?.data || meta?.data || meta?.dataFalta || meta?.dataHora;
+          if (rawData) {
+            dataOcorrenciaFormatada = String(rawData).slice(0, 10);
+          } else {
+            const matchData = tx.descricao?.match(/\d{4}-\d{2}-\d{2}/);
+            if (matchData) {
+              dataOcorrenciaFormatada = matchData[0];
+            }
+          }
+
+          const tId = matchedCheckin?.turmaId || rawChk?.turmaId || meta?.turmaId || rawStudent?.turmaId;
+          if (tId && turmasMap.has(String(tId))) {
+            const t = turmasMap.get(String(tId));
+            turmaNome = t.nome;
+            horario = t.horario;
+            professorNome = t.professorNome || t.professor;
+          } else if (rawChk?.turma) {
+            turmaNome = rawChk.turma;
+          } else if (meta?.turmaNome) {
+            turmaNome = meta.turmaNome;
+          } else if (rawStudent?.turma) {
+            turmaNome = rawStudent.turma;
+          }
+
+          if (!horario && (rawChk?.hora || meta?.hora)) {
+            horario = (rawChk?.hora || meta?.hora).slice(0, 5);
+          }
+          if (!horario && rawStudent?.horario) {
+            horario = rawStudent.horario;
+          }
+
+          if (!professorNome && (rawChk?.professorNome || meta?.professorNome)) {
+            professorNome = rawChk?.professorNome || meta?.professorNome;
+          } else if (!professorNome && rawStudent?.professorResponsavelNome) {
+            professorNome = rawStudent.professorResponsavelNome;
+          }
+        }
+        // 2. Conquistas
+        else if (tipo === 'CONQUISTA_DESBLOQUEADA' || tipo === 'ESTORNO_CONQUISTA' || tx.referenciaTipo === 'conquista') {
+          categoriaLabel = 'Conquista';
+          origemFormatada = isReversal ? 'Estorno de Conquista' : 'Conquista Desbloqueada';
+          conquistaNome = meta?.conquistaTitulo || meta?.titulo || tx.descricao?.replace(/^(Conquista desbloqueada:\s*|Estorno de conquista:\s*)/i, '');
+        }
+        // 3. Metas
+        else if (tipo === 'META_CONCLUIDA' || tipo === 'ESTORNO_META' || tx.referenciaTipo === 'meta') {
+          categoriaLabel = 'Meta';
+          origemFormatada = isReversal ? 'Estorno de Meta' : 'Meta Concluída';
+          metaNome = meta?.metaTitulo || meta?.titulo || tx.descricao?.replace(/^(Meta automática concluída:\s*|Meta concluída:\s*|Estorno de meta[^:]*:\s*)/i, '');
+        }
+        // 4. Competições / Medalhas
+        else if (tipo.startsWith('MEDALHA_') || tipo === 'ESTORNO_MEDALHA' || tx.referenciaTipo === 'historico_medalha') {
+          categoriaLabel = 'Competição';
+          if (tipo.includes('OURO')) medalhaTipo = 'ouro';
+          if (tipo.includes('PRATA')) medalhaTipo = 'prata';
+          if (tipo.includes('BRONZE')) medalhaTipo = 'bronze';
+
+          origemFormatada = isReversal
+            ? 'Estorno de Medalha'
+            : medalhaTipo
+            ? `Medalha de ${medalhaTipo.toUpperCase()}`
+            : 'Pódio em Competição';
+
+          campeonatoNome = meta?.evento || meta?.campeonato || meta?.torneio;
+          if (!campeonatoNome) {
+            const matchEvento = tx.descricao?.match(/"([^"]+)"/);
+            if (matchEvento) {
+              campeonatoNome = matchEvento[1];
+            }
+          }
+        }
+        // 5. Streaks / Bônus
+        else if (tipo === 'STREAK_SEMANAL_BONUS' || tx.categoria === 'frequencia') {
+          categoriaLabel = 'Bônus';
+          origemFormatada = 'Bônus de Semana Ativa';
+        }
+        // 6. Ajustes Administrativos
+        else if (tipo === 'AJUSTE_ADMINISTRATIVO' || tx.categoria === 'ajuste') {
+          categoriaLabel = 'Ajuste';
+          origemFormatada = 'Ajuste Administrativo';
+          if (tx.autorNome) {
+            professorNome = tx.autorNome;
+          }
+        }
+        // 7. Resgates
+        else if (tipo === 'RESGATE_RECOMPENSA' || tipo === 'ESTORNO_RESGATE' || tx.referenciaTipo === 'resgate') {
+          categoriaLabel = 'Resgate';
+          origemFormatada = isReversal ? 'Estorno de Resgate' : 'Resgate de Recompensa';
+        }
+
+        return {
+          ...tx,
+          origemFormatada,
+          categoriaLabel,
+          turmaNome,
+          horario,
+          professorNome,
+          conquistaNome,
+          metaNome,
+          campeonatoNome,
+          medalhaTipo,
+          isReversal,
+          dataOcorrenciaFormatada,
+        };
+      });
+
       return res.status(200).json({
         success: true,
-        alunoId: String(alunoId),
+        alunoId: cleanAid,
+        aluno: {
+          id: alunoRow?.id || cleanAid,
+          nome: alunoRow?.nome || rawStudent?.nome || 'Atleta',
+          faixa: rawStudent?.faixa || 'Faixa Branca',
+          turma: rawStudent?.turma || '',
+          foto: rawStudent?.foto || rawStudent?.fotoPerfil || null,
+        },
         balances,
-        entries,
+        audit: {
+          totalCreditosProgressao,
+          totalEstornosProgressao,
+          saldoLiquidoProgressao,
+          totalTransacoes: allEntries.length,
+          isReconciled: saldoLiquidoProgressao === balances.xpProgressaoValido,
+        },
+        entries: enrichedEntries,
       });
     }
 

@@ -80,6 +80,7 @@ import {
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { showConfirmation, showSuccess, showError, showWarning } from '../utils/feedbackManager';
 import { getAuthHeaders } from '../utils/authHeaders';
+import { XpProgressionLedgerModal } from './XpProgressionLedgerModal';
 
 export type { RewardItem };
 
@@ -507,6 +508,7 @@ export default function GamificacaoPane({
   const [isLoadingLedger, setIsLoadingLedger] = useState<boolean>(false);
   const [adminLedgerFilterAluno, setAdminLedgerFilterAluno] = useState<string>('todos');
   const [adminLedgerFilterEvento, setAdminLedgerFilterEvento] = useState<string>('todos');
+  const [isXpLedgerModalOpen, setIsXpLedgerModalOpen] = useState<boolean>(false);
 
   // Manual XP Adjustment Modal State (Admin only)
   const [showManualAdjustmentModal, setShowManualAdjustmentModal] = useState<boolean>(false);
@@ -2019,34 +2021,57 @@ export default function GamificacaoPane({
               </div>
 
               {/* Total Progression XP Card */}
-              <div className="bg-neutral-950/90 border border-orange-500/30 p-4 rounded-2xl flex items-center gap-4 shrink-0 shadow-lg">
-                <div className="p-3 bg-orange-500/15 text-orange-400 rounded-xl border border-orange-500/30">
-                  <Zap className="w-6 h-6" />
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-black text-neutral-400 block tracking-wider">XP de Progressão</span>
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-yellow-400">
-                      {profile.xpTotal.toLocaleString('pt-BR')}
-                    </span>
-                    <span className="text-xs font-bold text-orange-400">XP</span>
+              <div className="bg-neutral-950/90 border border-orange-500/30 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 shrink-0 shadow-lg">
+                <div className="flex items-center gap-4">
+                  <div className="p-3 bg-orange-500/15 text-orange-400 rounded-xl border border-orange-500/30 shrink-0">
+                    <Zap className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-black text-neutral-400 block tracking-wider">XP de Progressão</span>
+                    <div className="flex items-baseline gap-1">
+                      <span className="text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-yellow-400">
+                        {profile.xpTotal.toLocaleString('pt-BR')}
+                      </span>
+                      <span className="text-xs font-bold text-orange-400">XP</span>
+                    </div>
                   </div>
                 </div>
+
+                <button
+                  id="btn-ver-extrato-xp-progressao"
+                  type="button"
+                  onClick={() => setIsXpLedgerModalOpen(true)}
+                  className="sm:ml-auto flex items-center justify-center gap-1.5 px-3 py-1.5 bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/40 hover:border-orange-500/60 text-orange-400 hover:text-orange-300 text-xs font-extrabold rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer"
+                  title="Ver extrato detalhado de XP de Progressão auditado pelo livro-razão"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Ver Extrato</span>
+                </button>
               </div>
             </div>
 
             {/* Official 4-Pillar Ledger Balance Grid */}
             <div className="relative z-10 grid grid-cols-2 md:grid-cols-4 gap-3 mt-6 pt-5 border-t border-neutral-800/80">
-              <div className="p-3.5 bg-[#121212] rounded-2xl border border-neutral-800/90">
-                <div className="flex items-center gap-2 mb-1">
-                  <Zap className="w-3.5 h-3.5 text-orange-400" />
-                  <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">XP Progressão</span>
+              <div 
+                id="card-xp-progressao-pilar"
+                onClick={() => setIsXpLedgerModalOpen(true)}
+                className="p-3.5 bg-[#121212] rounded-2xl border border-neutral-800/90 hover:border-orange-500/50 cursor-pointer transition-all group relative"
+                title="Clique para ver o extrato detalhado de XP de Progressão"
+              >
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-3.5 h-3.5 text-orange-400 group-hover:scale-110 transition-transform" />
+                    <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 group-hover:text-orange-300">XP Progressão</span>
+                  </div>
+                  <span className="text-[9px] font-bold text-orange-400 opacity-80 group-hover:opacity-100 flex items-center gap-0.5">
+                    Extrato →
+                  </span>
                 </div>
-                <div className="text-lg sm:text-xl font-black text-white">
+                <div className="text-lg sm:text-xl font-black text-white group-hover:text-orange-400 transition-colors">
                   {profile.xpTotal.toLocaleString('pt-BR')}
                   <span className="text-[10px] text-orange-400 ml-1">XP</span>
                 </div>
-                <p className="text-[9px] text-neutral-500 mt-0.5">Determina nível e graduação</p>
+                <p className="text-[9px] text-neutral-500 mt-0.5 group-hover:text-neutral-400">Ver origem dos lançamentos</p>
               </div>
 
               <div className="p-3.5 bg-[#121212] rounded-2xl border border-emerald-500/30">
@@ -5284,6 +5309,19 @@ export default function GamificacaoPane({
           </div>
         </div>
       )}
+
+      {/* Modal de Extrato Auditado de XP de Progressão */}
+      <XpProgressionLedgerModal
+        isOpen={isXpLedgerModalOpen}
+        onClose={() => setIsXpLedgerModalOpen(false)}
+        alunoId={inspectedStudent?.id || targetStudent?.id || currentUser?.alunoId || currentUser?.id}
+        alunoNome={inspectedStudent?.nome || targetStudent?.nome || currentUser?.nome}
+        alunoFaixa={inspectedStudent?.faixa || targetStudent?.faixa}
+        alunoFoto={inspectedStudent?.foto || inspectedStudent?.fotoPerfil}
+        currentUser={currentUser}
+        initialEntries={alunoLedgerEntries}
+        initialBalances={ledgerBalances}
+      />
 
     </div>
   );
