@@ -367,6 +367,7 @@ export interface ClassScheduleResult {
 }
 
 import { isAulaCancelada } from './aulasCanceladasUtils';
+import { AulaCancelada } from '../types';
 
 export interface ClassWindowInfo {
   startHour: number;
@@ -453,7 +454,8 @@ export function validateStudentCheckinWindow(
   user: User | null | undefined,
   trainingSchedules: TrainingSchedule[] = [],
   turmas: any[] = [],
-  nowInput?: Date | string | number
+  nowInput?: Date | string | number,
+  aulasCanceladasList?: AulaCancelada[]
 ): CheckinWindowStatus {
   const spNow = getSaoPauloDateInfo(nowInput);
   const nowMs = (nowInput instanceof Date ? nowInput : (nowInput ? new Date(nowInput) : new Date())).getTime();
@@ -477,7 +479,7 @@ export function validateStudentCheckinWindow(
     const cTurmaId = String(c.turmaId || (c as any).turma_id || (c as any).id || (c as any).nomeTurma || '').trim();
     const cTurmaNome = String(c.nomeTurma || (c as any).turmaNome || (c as any).turma || '').trim();
     const cHorario = c.horario || '';
-    const cancelInfo = isAulaCancelada(cTurmaId, todayDateStr, cHorario) || (cTurmaNome ? isAulaCancelada(cTurmaNome, todayDateStr, cHorario) : null);
+    const cancelInfo = isAulaCancelada(cTurmaId, todayDateStr, cHorario, aulasCanceladasList) || (cTurmaNome ? isAulaCancelada(cTurmaNome, todayDateStr, cHorario, aulasCanceladasList) : null);
 
     if (cancelInfo) {
       cancelledClassesToday.push({ sched: c, cancelInfo });
@@ -490,7 +492,7 @@ export function validateStudentCheckinWindow(
     const cTurmaId = String(c.turmaId || (c as any).turma_id || (c as any).id || (c as any).nomeTurma || '').trim();
     const cTurmaNome = String(c.nomeTurma || (c as any).turmaNome || (c as any).turma || '').trim();
     const cHorario = c.horario || '';
-    const cancelInfo = isAulaCancelada(cTurmaId, yesterdayDateStr, cHorario) || (cTurmaNome ? isAulaCancelada(cTurmaNome, yesterdayDateStr, cHorario) : null);
+    const cancelInfo = isAulaCancelada(cTurmaId, yesterdayDateStr, cHorario, aulasCanceladasList) || (cTurmaNome ? isAulaCancelada(cTurmaNome, yesterdayDateStr, cHorario, aulasCanceladasList) : null);
     return !cancelInfo;
   });
 

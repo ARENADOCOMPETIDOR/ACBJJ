@@ -162,6 +162,7 @@ import { runReconciliationAudit } from './reconciliation-service.js';
 import { runOrphanScan } from './orphan-scan-service.js';
 import { runGhostAbsencesScan } from './ghost-absences-service.js';
 import { generateAuditFixPrompt } from './audit-prompt-service.js';
+import { runCancelledClassesReconciliation } from './cancelled-classes-reconciliation.js';
 
 router.get(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], async (req: Request, res: Response) => {
   try {
@@ -211,6 +212,36 @@ router.post('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
 router.post('/audit/reconcile-execute', async (req: Request, res: Response) => {
   try {
     const report = await runReconciliationAudit('EXECUTE');
+    res.json({ success: true, report });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
+router.all(['/audit/cancelled-classes-reconcile-dry-run', '/audit/reconcile-cancelled-classes-dry-run'], async (req: Request, res: Response) => {
+  try {
+    const dates = req.body?.dates || (req.query?.dates ? String(req.query.dates).split(',') : undefined);
+    const report = await runCancelledClassesReconciliation({
+      dates,
+      mode: 'DRY_RUN',
+      autorNome: (req as any).user?.name || 'Administrador',
+      autorId: (req as any).user?.id || '349',
+    });
+    res.json({ success: true, report });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
+router.post(['/audit/cancelled-classes-reconcile-execute', '/audit/reconcile-cancelled-classes-execute'], async (req: Request, res: Response) => {
+  try {
+    const dates = req.body?.dates || (req.query?.dates ? String(req.query.dates).split(',') : undefined);
+    const report = await runCancelledClassesReconciliation({
+      dates,
+      mode: 'EXECUTE',
+      autorNome: (req as any).user?.name || 'Administrador',
+      autorId: (req as any).user?.id || '349',
+    });
     res.json({ success: true, report });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || String(err) });
@@ -3586,6 +3617,19 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
         );
 
         if (!windowCheck.allowed) {
+          if (windowCheck.status === 'CLASS_CANCELLED') {
+            return res.status(422).json({
+              success: false,
+              code: 'CLASS_CANCELLED',
+              reason: 'CLASS_CANCELLED',
+              error: windowCheck.message,
+              message: windowCheck.message,
+              motivoCancelamento: windowCheck.motivoCancelamento,
+              classTime: windowCheck.classTimeStr,
+              turmaInfo: windowCheck.turmaInfo,
+              businessDate: windowCheck.businessDate,
+            });
+          }
           if (windowCheck.status === 'BEFORE_WINDOW') {
             return res.status(422).json({
               success: false,
@@ -6551,7 +6595,7 @@ function calculateClassWindowServer(
 
 export interface ServerCheckinWindowResult {
   allowed: boolean;
-  status: 'OPEN' | 'BEFORE_WINDOW' | 'AFTER_WINDOW' | 'NO_CLASS';
+  status: 'OPEN' | 'BEFORE_WINDOW' | 'AFTER_WINDOW' | 'NO_CLASS' | 'CLASS_CANCELLED';
   businessDate: string;
   classTimeStr?: string;
   windowStartStr?: string;
@@ -6559,6 +6603,7 @@ export interface ServerCheckinWindowResult {
   turmaInfo?: string;
   turmaId?: string;
   professorNome?: string;
+  motivoCancelamento?: string;
   message: string;
 }
 
@@ -6595,6 +6640,46 @@ async function checkClassScheduleAndWindowForToday(
       message: 'Modo offline ou sem banco configurado.',
     };
   }
+
+  // Load active cancelled classes for today and yesterday from database
+  const cancelledRows = await db
+    .select()
+    .from(schema.aulasCanceladas)
+    .where(
+      or(
+        eq(schema.aulasCanceladas.data, todayDateStr),
+        eq(schema.aulasCanceladas.data, yesterdayDateStr)
+      )
+    )
+    .catch(() => []);
+
+  const isClassCancelledHelper = (turmaId?: string, turmaNome?: string, dateStr?: string, horario?: string) => {
+    if (!cancelledRows || cancelledRows.length === 0) return null;
+    const cleanTId = String(turmaId || '').trim().toLowerCase();
+    const cleanTNome = String(turmaNome || '').trim().toLowerCase();
+    const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+    for (const cr of cancelledRows) {
+      if ((cr.status || 'cancelada').toLowerCase() === 'revertida') continue;
+      if (dateStr && cr.data !== dateStr) continue;
+
+      const crTurmaId = String(cr.turmaId || '').trim().toLowerCase();
+      const crTurmaNome = String(cr.turmaNome || '').trim().toLowerCase();
+
+      let matchTurma = false;
+      if (cleanTId && crTurmaId && cleanTId === crTurmaId) matchTurma = true;
+      if (!matchTurma && cleanTNome && crTurmaNome && norm(cleanTNome) === norm(crTurmaNome)) matchTurma = true;
+      if (!matchTurma && cleanTId && crTurmaNome && norm(cleanTId) === norm(crTurmaNome)) matchTurma = true;
+      if (!matchTurma && cleanTNome && crTurmaId && norm(cleanTNome) === norm(crTurmaId)) matchTurma = true;
+
+      if (matchTurma) {
+        if (!cr.horario || !horario || cr.horario.trim() === '' || cr.horario === horario || cr.horario.substring(0, 5) === horario.substring(0, 5)) {
+          return cr;
+        }
+      }
+    }
+    return null;
+  };
 
   const tipoStr = String(
     rawTipo ||
@@ -6727,13 +6812,36 @@ async function checkClassScheduleAndWindowForToday(
       };
     }
 
+    // Check if professor's classes are cancelled today
+    const profClassesCancelledInfo = matchedClasses.map((c) => ({
+      classItem: c,
+      cancelled: isClassCancelledHelper(c.turmaId, c.turmaInfo, todayDateStr, c.horario),
+    }));
+    const activeProfClasses = profClassesCancelledInfo.filter((item) => !item.cancelled).map((item) => item.classItem);
+    const cancelledProfClasses = profClassesCancelledInfo.filter((item) => item.cancelled);
+
+    if (matchedClasses.length > 0 && activeProfClasses.length === 0) {
+      const primaryCancel = cancelledProfClasses[0]?.cancelled;
+      return {
+        allowed: false,
+        status: 'CLASS_CANCELLED',
+        businessDate: todayDateStr,
+        classTimeStr: cancelledProfClasses[0]?.classItem.horario || primaryCancel?.horario,
+        turmaInfo: cancelledProfClasses[0]?.classItem.turmaInfo || primaryCancel?.turmaNome,
+        turmaId: cancelledProfClasses[0]?.classItem.turmaId || primaryCancel?.turmaId,
+        professorNome: cancelledProfClasses[0]?.classItem.professorNome,
+        motivoCancelamento: primaryCancel?.motivo || 'Aula cancelada',
+        message: `AULA CANCELADA HOJE (${todayDateStr}): ${primaryCancel?.motivo || 'Aula cancelada'}. O check-in docente está desativado para esta aula.`,
+      };
+    }
+
     // RULE: Professor or Instrutor with classes: Window is H - 45min to H + 3h
     let isAnyWindowOpen = false;
     let openClassInfo: any = null;
     let earliestWin: any = null;
     let latestWin: any = null;
 
-    for (const c of matchedClasses) {
+    for (const c of activeProfClasses) {
       const win = calculateClassWindowServer(c.horario, todayDateStr, 45, 180);
       if (!win) continue;
 
@@ -6976,9 +7084,32 @@ async function checkClassScheduleAndWindowForToday(
   const todayClasses = resolveClassesForDay(todayDayName);
   const yesterdayClasses = resolveClassesForDay(yesterdayDayName);
 
+  // Check if student's classes today are cancelled
+  const studentTodayCancelledInfo = todayClasses.map((c) => ({
+    classItem: c,
+    cancelled: isClassCancelledHelper(c.turmaId, c.turmaInfo, todayDateStr, c.horario),
+  }));
+  const activeStudentTodayClasses = studentTodayCancelledInfo.filter((item) => !item.cancelled).map((item) => item.classItem);
+  const cancelledStudentTodayClasses = studentTodayCancelledInfo.filter((item) => item.cancelled);
+
+  if (todayClasses.length > 0 && activeStudentTodayClasses.length === 0) {
+    const primaryCancel = cancelledStudentTodayClasses[0]?.cancelled;
+    return {
+      allowed: false,
+      status: 'CLASS_CANCELLED',
+      businessDate: todayDateStr,
+      classTimeStr: cancelledStudentTodayClasses[0]?.classItem.horario || primaryCancel?.horario,
+      turmaInfo: cancelledStudentTodayClasses[0]?.classItem.turmaInfo || primaryCancel?.turmaNome,
+      turmaId: cancelledStudentTodayClasses[0]?.classItem.turmaId || primaryCancel?.turmaId,
+      professorNome: cancelledStudentTodayClasses[0]?.classItem.professorNome,
+      motivoCancelamento: primaryCancel?.motivo || 'Aula cancelada pela equipe de professores',
+      message: `AULA CANCELADA HOJE (${todayDateStr}): ${primaryCancel?.motivo || 'Aula cancelada'}. O check-in está desativado e sua presença não é exigida.`,
+    };
+  }
+
   // 1. Check for an OPEN window first
   // Check today's classes
-  for (const c of todayClasses) {
+  for (const c of activeStudentTodayClasses) {
     const win = calculateClassWindowServer(c.horario, todayDateStr);
     if (!win) continue;
     if (nowMs >= win.windowStartMs && nowMs <= win.windowEndMs) {
@@ -6999,6 +7130,9 @@ async function checkClassScheduleAndWindowForToday(
 
   // Check yesterday's rollover classes (e.g. 23:00 class on Friday open until 02:00 Saturday)
   for (const c of yesterdayClasses) {
+    const isYesterdayCancelled = isClassCancelledHelper(c.turmaId, c.turmaInfo, yesterdayDateStr, c.horario);
+    if (isYesterdayCancelled) continue;
+
     const win = calculateClassWindowServer(c.horario, yesterdayDateStr);
     if (!win) continue;
     if (nowMs >= win.windowStartMs && nowMs <= win.windowEndMs) {
@@ -7018,8 +7152,8 @@ async function checkClassScheduleAndWindowForToday(
   }
 
   // 2. If no open window, evaluate future and past classes today
-  if (todayClasses.length > 0) {
-    const windows = todayClasses
+  if (activeStudentTodayClasses.length > 0) {
+    const windows = activeStudentTodayClasses
       .map((c) => ({ classItem: c, win: calculateClassWindowServer(c.horario, todayDateStr) }))
       .filter((item): item is { classItem: any; win: NonNullable<ReturnType<typeof calculateClassWindowServer>> } => item.win !== null);
 
@@ -7564,6 +7698,19 @@ router.post('/presencas/save', requireAuth, async (req: AuthRequest, res: Respon
           );
 
           if (!windowCheck.allowed) {
+            if (windowCheck.status === 'CLASS_CANCELLED') {
+              return res.status(422).json({
+                success: false,
+                code: 'CLASS_CANCELLED',
+                reason: 'CLASS_CANCELLED',
+                error: windowCheck.message,
+                message: windowCheck.message,
+                motivoCancelamento: windowCheck.motivoCancelamento,
+                classTime: windowCheck.classTimeStr,
+                turmaInfo: windowCheck.turmaInfo,
+                businessDate: windowCheck.businessDate,
+              });
+            }
             if (windowCheck.status === 'BEFORE_WINDOW') {
               return res.status(422).json({
                 success: false,

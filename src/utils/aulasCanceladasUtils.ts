@@ -1,6 +1,8 @@
 import { AulaCancelada } from '../types';
 import { getSaoPauloDateInfo, parseScheduleDayIndices } from './scheduleUtils';
 
+export type { AulaCancelada };
+
 export const STORAGE_KEY_AULAS_CANCELADAS = 'arena_aulas_canceladas';
 
 export function getAulasCanceladasStorage(): AulaCancelada[] {
@@ -211,11 +213,14 @@ export function checkWeeklyClassCancellation(
     horario?: string;
     status?: string;
   },
-  aulasCanceladasList?: AulaCancelada[]
+  aulasCanceladasList?: AulaCancelada[],
+  referenceDate?: string | Date
 ): WeeklyClassCancellationInfo {
   const isStatusCancelled = scheduleItem.status === 'cancelado';
 
-  const spNow = getSaoPauloDateInfo();
+  const spNow = referenceDate
+    ? getSaoPauloDateInfo(typeof referenceDate === 'string' ? new Date(referenceDate + 'T12:00:00') : referenceDate)
+    : getSaoPauloDateInfo();
   // spNow.dateStr is YYYY-MM-DD, spNow.dayOfWeek is 0..6
   const [y, m, d] = spNow.dateStr.split('-').map(Number);
   const todayDate = new Date(y, m - 1, d, 12, 0, 0);
@@ -306,4 +311,210 @@ export function checkWeeklyClassCancellation(
     primaryMotivo,
     firstCancelledDate,
   };
+}
+
+export interface ClassOccurrenceAttendanceCheck {
+  hasClass: boolean;
+  isCancelled: boolean;
+  attendanceRequired: boolean;
+  cancelInfo: AulaCancelada | null;
+  turmaId?: string;
+  turmaNome?: string;
+  date: string;
+  horario?: string;
+  professorNome?: string;
+  motivoCancelamento?: string;
+}
+
+/**
+ * Helper central que determina se uma ocorrência de aula exige presença.
+ * Regra canônica: Presença exigida = hasClass && !isCancelled.
+ */
+export function isClassOccurrenceAttendanceRequired(params: {
+  turmaId?: string | number;
+  turmaNome?: string;
+  date: string;
+  horario?: string;
+  professorNome?: string;
+  aulasCanceladasList?: AulaCancelada[];
+  hasClass?: boolean;
+}): ClassOccurrenceAttendanceCheck {
+  const { turmaId, turmaNome, date, horario, professorNome, aulasCanceladasList } = params;
+  const hasClass = params.hasClass !== undefined ? params.hasClass : true;
+
+  if (!hasClass) {
+    return {
+      hasClass: false,
+      isCancelled: false,
+      attendanceRequired: false,
+      cancelInfo: null,
+      turmaId: turmaId ? String(turmaId) : undefined,
+      turmaNome,
+      date,
+      horario,
+      professorNome,
+    };
+  }
+
+  const cancelInfo =
+    (turmaId ? isAulaCancelada(turmaId, date, horario, aulasCanceladasList) : null) ||
+    (turmaNome ? isAulaCancelada(turmaNome, date, horario, aulasCanceladasList) : null);
+
+  const isCancelled = Boolean(cancelInfo);
+  const attendanceRequired = hasClass && !isCancelled;
+
+  return {
+    hasClass,
+    isCancelled,
+    attendanceRequired,
+    cancelInfo: cancelInfo || null,
+    turmaId: turmaId ? String(turmaId) : undefined,
+    turmaNome: cancelInfo?.turmaNome || turmaNome,
+    date,
+    horario: cancelInfo?.horario || horario,
+    professorNome: cancelInfo?.canceladoPorNome || professorNome,
+    motivoCancelamento: cancelInfo?.motivo || (isCancelled ? 'Cancelada pelo responsável' : undefined),
+  };
+}
+
+export interface StudentCancelledClassItem {
+  cancelInfo: AulaCancelada;
+  turmaId: string;
+  turmaNome: string;
+  horario: string;
+  professorNome: string;
+  motivo: string;
+  dateStr: string;
+}
+
+/**
+ * Retorna a lista de todas as aulas canceladas para um aluno em uma data específica (padrão hoje SP).
+ */
+export function getCancelledClassesForStudent(
+  student: any,
+  user: any,
+  turmas: any[] = [],
+  trainingSchedules: any[] = [],
+  dateStr?: string,
+  aulasCanceladasList?: AulaCancelada[]
+): StudentCancelledClassItem[] {
+  const targetDate = dateStr || getSaoPauloDateInfo().dateStr;
+  const sourceList = aulasCanceladasList && Array.isArray(aulasCanceladasList)
+    ? aulasCanceladasList
+    : getAulasCanceladasStorage();
+
+  const activeCancels = sourceList.filter(
+    (a) => a.status !== 'revertida' && String(a.data).trim() === String(targetDate).trim()
+  );
+
+  if (activeCancels.length === 0) return [];
+
+  // Coleta todas as chaves de turmas do aluno
+  const studentTurmaKeys = new Set<string>();
+
+  const addKeys = (val: any) => {
+    if (!val) return;
+    if (typeof val === 'string' || typeof val === 'number') {
+      const parts = String(val).split(/[,;/+]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+      parts.forEach((p) => studentTurmaKeys.add(p));
+    } else if (Array.isArray(val)) {
+      val.forEach(addKeys);
+    } else if (typeof val === 'object') {
+      if (val.id) studentTurmaKeys.add(String(val.id).trim().toLowerCase());
+      if (val.nome) studentTurmaKeys.add(String(val.nome).trim().toLowerCase());
+      if (val.turma) addKeys(val.turma);
+      if (val.turmaId) addKeys(val.turmaId);
+      if (val.turmas) addKeys(val.turmas);
+    }
+  };
+
+  if (student) {
+    addKeys(student.turma);
+    addKeys(student.turmaId);
+    addKeys(student.turmaIds);
+    addKeys(student.turmas);
+    if (student.rawStudent) {
+      const raw = typeof student.rawStudent === 'string' ? JSON.parse(student.rawStudent) : student.rawStudent;
+      addKeys(raw.turma);
+      addKeys(raw.turmaId);
+      addKeys(raw.turmaIds);
+      addKeys(raw.turmas);
+    }
+  }
+
+  if (user) {
+    addKeys(user.turma);
+    addKeys(user.turmaId);
+    addKeys(user.turmaIds);
+    addKeys(user.turmas);
+    if (user.rawUser) {
+      const raw = typeof user.rawUser === 'string' ? JSON.parse(user.rawUser) : user.rawUser;
+      addKeys(raw.turma);
+      addKeys(raw.turmaId);
+      addKeys(raw.turmaIds);
+      addKeys(raw.turmas);
+    }
+  }
+
+  // Verifica turmas onde o aluno está matriculado na lista de alunos
+  const studentId = String(student?.id || user?.id || '').trim();
+  const studentCpf = String(student?.cpf || user?.cpf || '').replace(/\D/g, '');
+
+  for (const t of turmas || []) {
+    if (!t) continue;
+    const enrolled = t.alunos || (t as any).studentIds || (t.rawTurma && t.rawTurma.alunos);
+    if (Array.isArray(enrolled)) {
+      const isEnrolled = enrolled.some((al: any) => {
+        if (!al) return false;
+        const alId = String(typeof al === 'object' ? al.id || al.alunoId : al).trim();
+        const alCpf = typeof al === 'object' ? String(al.cpf || '').replace(/\D/g, '') : '';
+        return (studentId && alId === studentId) || (studentCpf && alCpf && alCpf === studentCpf);
+      });
+      if (isEnrolled) {
+        if (t.id) studentTurmaKeys.add(String(t.id).trim().toLowerCase());
+        if (t.nome) studentTurmaKeys.add(String(t.nome).trim().toLowerCase());
+      }
+    }
+  }
+
+  const result: StudentCancelledClassItem[] = [];
+
+  for (const cancel of activeCancels) {
+    const cancelTurmaId = String(cancel.turmaId || '').trim().toLowerCase();
+    const cancelTurmaNome = String(cancel.turmaNome || '').trim().toLowerCase();
+
+    const matches =
+      (cancelTurmaId && studentTurmaKeys.has(cancelTurmaId)) ||
+      (cancelTurmaNome && studentTurmaKeys.has(cancelTurmaNome)) ||
+      Array.from(studentTurmaKeys).some(
+        (k) => k && (cancelTurmaNome.includes(k) || k.includes(cancelTurmaNome))
+      );
+
+    if (matches) {
+      const linkedTurma = turmas?.find(
+        (t) =>
+          String(t?.id).trim().toLowerCase() === cancelTurmaId ||
+          (t?.nome && cancelTurmaNome && t.nome.trim().toLowerCase() === cancelTurmaNome)
+      );
+
+      const resolvedProf =
+        cancel.canceladoPorNome ||
+        linkedTurma?.professorNome ||
+        linkedTurma?.professor ||
+        (student as any)?.professorResponsavelNome ||
+        'Professor Responsável';
+
+      result.push({
+        cancelInfo: cancel,
+        turmaId: String(cancel.turmaId || linkedTurma?.id || ''),
+        turmaNome: cancel.turmaNome || linkedTurma?.nome || 'Turma de Treino',
+        horario: cancel.horario || linkedTurma?.horario || 'Horário Oficial',
+        professorNome: resolvedProf,
+        motivo: cancel.motivo || 'Feriado / Recesso ou Suspensão de Aula',
+        dateStr: targetDate,
+      });
+    }
+  }
+
+  return result;
 }

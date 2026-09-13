@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote, AulaCancelada } from '../types';
-import { checkWeeklyClassCancellation } from '../utils/aulasCanceladasUtils';
-import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin } from 'lucide-react';
+import { checkWeeklyClassCancellation, isClassOccurrenceAttendanceRequired, getCancelledClassesForStudent, StudentCancelledClassItem } from '../utils/aulasCanceladasUtils';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin, CalendarX } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
 import VideosPane from './VideosPane';
@@ -10,6 +10,7 @@ import CertificadosPane from './CertificadosPane';
 import GamificacaoPane from './GamificacaoPane';
 import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
 import CalendarioCompletoPane from './CalendarioCompletoPane';
+import ModalAulaCancelada from './ModalAulaCancelada';
 import { calculateGamificationProfile, OfficialLedgerBalances } from '../utils/gamificationEngine';
 import { getCarteirinhaConfig, getUserCarteirinhaData, getUserCredential, formatFaixaDisplay } from '../utils/carteirinhaUtils';
 import { getStudentClassesForToday, getSaoPauloDateInfo, parseScheduleDayIndices, validateStudentCheckinWindow } from '../utils/scheduleUtils';
@@ -257,6 +258,52 @@ export default function AlunoArea({
         historicoGraduacoes: [],
       };
 
+  // Cancelled classes modal for today's classes
+  const [showAulaCanceladaModal, setShowAulaCanceladaModal] = useState(false);
+  const [activeCancelledClassesToday, setActiveCancelledClassesToday] = useState<StudentCancelledClassItem[]>([]);
+
+  useEffect(() => {
+    if (!currentStudent && !user) return;
+    const spInfo = getSaoPauloDateInfo();
+    const todayStr = spInfo.dateStr;
+    const studentCancelled = getCancelledClassesForStudent(
+      currentStudent,
+      user,
+      turmas,
+      trainingSchedules,
+      todayStr,
+      aulasCanceladas
+    );
+
+    setActiveCancelledClassesToday(studentCancelled);
+
+    if (studentCancelled.length > 0) {
+      const studentKey = String(user?.id || currentStudent?.id || 'unknown');
+      const sessionKey = `acbjj_cancel_modal_seen_${studentKey}_${todayStr}`;
+      try {
+        const alreadySeenThisSession = sessionStorage.getItem(sessionKey);
+        if (!alreadySeenThisSession) {
+          setShowAulaCanceladaModal(true);
+        }
+      } catch {
+        setShowAulaCanceladaModal(true);
+      }
+    }
+  }, [currentStudent, user, turmas, trainingSchedules, aulasCanceladas]);
+
+  const handleCloseAulaCanceladaModal = () => {
+    setShowAulaCanceladaModal(false);
+    const spInfo = getSaoPauloDateInfo();
+    const todayStr = spInfo.dateStr;
+    const studentKey = String(user?.id || currentStudent?.id || 'unknown');
+    const sessionKey = `acbjj_cancel_modal_seen_${studentKey}_${todayStr}`;
+    try {
+      sessionStorage.setItem(sessionKey, '1');
+    } catch (e) {
+      console.warn('Erro ao salvar flag de modal de aula cancelada na sessão:', e);
+    }
+  };
+
   useEffect(() => {
     const fetchMinhasPresencas = async () => {
       try {
@@ -399,9 +446,10 @@ export default function AlunoArea({
   // Helper to check if a specific day is an eligible class day for the current student
   const isStudentClassDay = React.useCallback(
     (targetDate: Date) => {
-      if (!currentStudent) return { hasClass: false, turmaName: '', horario: '', professor: '' };
+      if (!currentStudent) return { hasClass: false, isCancelled: false, attendanceRequired: false, turmaName: '', horario: '', professor: '', motivoCancelamento: '' };
 
       const dSpInfo = getSaoPauloDateInfo(targetDate);
+      const dateStr = dSpInfo.dateStr;
       const dayName = dSpInfo.dayName;
       const dayOfWeek = dSpInfo.dayOfWeek;
 
@@ -420,18 +468,37 @@ export default function AlunoArea({
           parsedIndices.has(dayOfWeek) ||
           String(directDays).toLowerCase().includes(dayName.toLowerCase().replace('-feira', ''))
         ) {
+          const turmaId = currentStudent.turmaId || (currentStudent as any).turma_id;
+          const turmaName = currentStudent.turma || 'Turma Cadastrada';
+          const horario = (currentStudent as any).horario || 'Horário Oficial';
+          const prof = currentStudent.professorResponsavelNome || '';
+
+          const cancelCheck = isClassOccurrenceAttendanceRequired({
+            turmaId,
+            turmaNome,
+            date: dateStr,
+            horario,
+            professorNome: prof,
+            aulasCanceladasList: aulasCanceladas,
+            hasClass: true,
+          });
+
           return {
             hasClass: true,
-            turmaName: currentStudent.turma || 'Turma Cadastrada',
-            horario: (currentStudent as any).horario || 'Horário Oficial',
-            professor: currentStudent.professorResponsavelNome || '',
+            isCancelled: cancelCheck.isCancelled,
+            attendanceRequired: cancelCheck.attendanceRequired,
+            cancelInfo: cancelCheck.cancelInfo,
+            turmaName,
+            horario,
+            professor: prof,
+            motivoCancelamento: cancelCheck.motivoCancelamento,
           };
         }
       }
 
       // If no turma is associated with the student, they do not have unassigned mandatory class days
       if (!assignedTurmasData || (assignedTurmasData.turmaIds.length === 0 && assignedTurmasData.turmaNames.length === 0)) {
-        return { hasClass: false, turmaName: '', horario: '', professor: '' };
+        return { hasClass: false, isCancelled: false, attendanceRequired: false, turmaName: '', horario: '', professor: '', motivoCancelamento: '' };
       }
 
       // 2. Match against student's schedules
@@ -452,12 +519,27 @@ export default function AlunoArea({
         );
         const resolvedInstrutor = sched.instrutorNome || (sched as any).instrutor || (sched as any).instrutorResponsavelNome || linkedTurma?.instrutorNome || linkedTurma?.instrutorResponsavelNome || '';
         const resolvedProf = sched.professorNome || (sched as any).professor || (sched as any).professorResponsavelNome || linkedTurma?.professorNome || linkedTurma?.professorResponsavelNome || currentStudent.professorResponsavelNome || '';
+        const finalProf = resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || '');
+
+        const cancelCheck = isClassOccurrenceAttendanceRequired({
+          turmaId: schedTurmaId || linkedTurma?.id,
+          turmaNome: schedTurmaName || linkedTurma?.nome,
+          date: dateStr,
+          horario: sched.horario,
+          professorNome: finalProf,
+          aulasCanceladasList: aulasCanceladas,
+          hasClass: true,
+        });
 
         return {
           hasClass: true,
+          isCancelled: cancelCheck.isCancelled,
+          attendanceRequired: cancelCheck.attendanceRequired,
+          cancelInfo: cancelCheck.cancelInfo,
           turmaName: sched.nomeTurma || currentStudent.turma || 'Turma Cadastrada',
           horario: sched.horario || 'Horário Oficial',
-          professor: resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || ''),
+          professor: finalProf,
+          motivoCancelamento: cancelCheck.motivoCancelamento,
         };
       }
 
@@ -470,18 +552,33 @@ export default function AlunoArea({
 
         const resolvedInstrutor = t.instrutorNome || t.instrutorResponsavelNome || (t as any).instrutor || '';
         const resolvedProf = t.professorNome || (t as any).professor || currentStudent.professorResponsavelNome || '';
+        const finalProf = resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || '');
+
+        const cancelCheck = isClassOccurrenceAttendanceRequired({
+          turmaId: t.id,
+          turmaNome: t.nome,
+          date: dateStr,
+          horario: t.horario,
+          professorNome: finalProf,
+          aulasCanceladasList: aulasCanceladas,
+          hasClass: true,
+        });
 
         return {
           hasClass: true,
+          isCancelled: cancelCheck.isCancelled,
+          attendanceRequired: cancelCheck.attendanceRequired,
+          cancelInfo: cancelCheck.cancelInfo,
           turmaName: t.nome || currentStudent.turma || 'Turma Cadastrada',
           horario: t.horario || 'Horário Oficial',
-          professor: resolvedInstrutor ? (resolvedInstrutor.toUpperCase().startsWith('INSTRUTOR') ? resolvedInstrutor.toUpperCase() : `INSTRUTOR ${resolvedInstrutor.toUpperCase()}`) : (resolvedProf || ''),
+          professor: finalProf,
+          motivoCancelamento: cancelCheck.motivoCancelamento,
         };
       }
 
-      return { hasClass: false, turmaName: '', horario: '', professor: '' };
+      return { hasClass: false, isCancelled: false, attendanceRequired: false, turmaName: '', horario: '', professor: '', motivoCancelamento: '' };
     },
-    [currentStudent, user, assignedTurmasData, studentSchedules, turmas]
+    [currentStudent, user, assignedTurmasData, studentSchedules, turmas, aulasCanceladas]
   );
 
   // Identify all past unconfirmed class dates for current student (Pending Absences)
@@ -512,7 +609,7 @@ export default function AlunoArea({
       // Check if student had class on this day (scoped strictly to student's own turma)
       const classCheck = isStudentClassDay(d);
 
-      if (classCheck.hasClass) {
+      if (classCheck.hasClass && !classCheck.isCancelled && classCheck.attendanceRequired) {
         const hasCheckin =
           (currentStudent.checkins || []).includes(dateStr) ||
           checkinsConfirmados.some(
@@ -1029,12 +1126,25 @@ export default function AlunoArea({
       currentStudent,
       user,
       trainingSchedules,
-      turmas
+      turmas,
+      undefined,
+      aulasCanceladas
     );
 
     if (!windowValidation.allowed) {
       if (windowValidation.status === 'CANCELADA') {
-        alert(`⚠️ AULA SUSPENSA / CANCELADA HOJE\n\nEsta aula foi cancelada pela equipe de professores para a data de hoje.\nMotivo: ${windowValidation.motivoCancelamento || 'Não informado'}\n\nVocê não receberá falta e o check-in está desativado para esta turma hoje.`);
+        const studentCancelled = getCancelledClassesForStudent(
+          currentStudent,
+          user,
+          turmas,
+          trainingSchedules,
+          hojeStr,
+          aulasCanceladas
+        );
+        if (studentCancelled.length > 0) {
+          setActiveCancelledClassesToday(studentCancelled);
+        }
+        setShowAulaCanceladaModal(true);
         return;
       }
       if (windowValidation.status === 'BEFORE_WINDOW') {
@@ -1210,7 +1320,7 @@ export default function AlunoArea({
 
           if (isPresent) {
             presencasCount++;
-          } else if (classCheck.hasClass || isRejected) {
+          } else if ((classCheck.hasClass && !classCheck.isCancelled) || isRejected) {
             if (!isJustified && dateStr <= hojeStr) {
               faltasCount++;
             }
@@ -1666,6 +1776,50 @@ export default function AlunoArea({
 
     const scheduleResult = getStudentClassesForToday(currentStudent, user, trainingSchedules, turmas);
     const classesToday = scheduleResult.classesToday;
+
+    const studentCancelledToday = activeCancelledClassesToday.length > 0
+      ? activeCancelledClassesToday
+      : getCancelledClassesForStudent(currentStudent, user, turmas, trainingSchedules, hojeStr, aulasCanceladas);
+
+    const hasOnlyCancelledToday =
+      studentCancelledToday.length > 0 &&
+      (!scheduleResult.hasClassToday ||
+        classesToday.every((c) => {
+          const cTurmaId = String(c.turmaId || (c as any).id || '').trim().toLowerCase();
+          const cTurmaNome = String(c.nomeTurma || (c as any).turma || '').trim().toLowerCase();
+          return studentCancelledToday.some(
+            (sc) =>
+              sc.turmaId.toLowerCase() === cTurmaId ||
+              sc.turmaNome.toLowerCase() === cTurmaNome ||
+              (cTurmaNome && sc.turmaNome.toLowerCase().includes(cTurmaNome))
+          );
+        }));
+
+    if (hasOnlyCancelledToday) {
+      const primaryCancel = studentCancelledToday[0];
+      return (
+        <div className="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-xl space-y-2 text-left">
+          <div className="flex items-center gap-2.5 text-xs font-bold text-amber-400">
+            <CalendarX className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>Aula Cancelada Hoje ({spInfo.dayName})</span>
+          </div>
+          <div className="pl-6 space-y-0.5 text-[11px] text-neutral-300">
+            <div>• <strong className="text-white">{primaryCancel.turmaNome}</strong> ({primaryCancel.horario})</div>
+            <div className="text-amber-300/90">• Motivo: {primaryCancel.motivo}</div>
+            <div className="text-[10px] text-emerald-400 flex items-center gap-1 mt-1">
+              <CheckCircle2 className="w-3 h-3 text-emerald-400 inline" />
+              <span>Presença não exigida. Seu streak e aproveitamento estão mantidos.</span>
+            </div>
+          </div>
+          <button
+            onClick={() => setShowAulaCanceladaModal(true)}
+            className="w-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg cursor-pointer active:scale-95 transition flex items-center justify-center gap-1.5"
+          >
+            <span>Ver Comunicado Oficial</span>
+          </button>
+        </div>
+      );
+    }
 
     if (scheduleResult.hasClassToday) {
       return (
@@ -2674,7 +2828,7 @@ export default function AlunoArea({
 
                 if (!isPresent && !isPendingCheckin) {
                   const classCheck = isStudentClassDay(d);
-                  if (classCheck.hasClass) {
+                  if (classCheck.hasClass && !classCheck.isCancelled) {
                     const matchedJust = justificativasFaltas.find(
                       (j) =>
                         (String(j.alunoId) === String(currentStudent.id) ||
@@ -5116,6 +5270,16 @@ export default function AlunoArea({
           </div>
         </div>,
         document.body
+      )}
+
+      {/* Modal de Aula Cancelada no Login */}
+      {showAulaCanceladaModal && activeCancelledClassesToday.length > 0 && (
+        <ModalAulaCancelada
+          isOpen={showAulaCanceladaModal}
+          onClose={handleCloseAulaCanceladaModal}
+          cancelledClasses={activeCancelledClassesToday}
+          studentName={currentStudent?.nome || user?.nome || 'Aluno'}
+        />
       )}
     </div>
   );
