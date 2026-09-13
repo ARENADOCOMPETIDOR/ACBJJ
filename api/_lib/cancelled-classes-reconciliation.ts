@@ -1,10 +1,11 @@
 import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq, or, and, inArray, sql } from 'drizzle-orm';
+import { evaluateStudentGoalsProgress } from './metas-service.js';
 
 export interface CancelledClassReconciliationItem {
   id: string;
-  type: 'checkin' | 'xp_ledger' | 'justificativa' | 'notificacao';
+  type: 'checkin' | 'xp_ledger' | 'justificativa' | 'notificacao' | 'student_presence_raw';
   entityId: string; // alunoId or userId
   entityNome?: string;
   date: string;
@@ -19,6 +20,7 @@ export interface CancelledClassReconciliationReport {
   targetDates: string[];
   totalAulasCanceladasAnalisadas: number;
   totalCheckinsRemovidos: number;
+  totalAlunosSaneados: number;
   totalXpRemovido: number;
   totalJustificativasRemovidas: number;
   totalNotificacoesRemovidas: number;
@@ -45,6 +47,7 @@ export async function runCancelledClassesReconciliation(
       targetDates: options.dates || [],
       totalAulasCanceladasAnalisadas: 0,
       totalCheckinsRemovidos: 0,
+      totalAlunosSaneados: 0,
       totalXpRemovido: 0,
       totalJustificativasRemovidas: 0,
       totalNotificacoesRemovidas: 0,
@@ -78,6 +81,7 @@ export async function runCancelledClassesReconciliation(
       targetDates,
       totalAulasCanceladasAnalisadas: 0,
       totalCheckinsRemovidos: 0,
+      totalAlunosSaneados: 0,
       totalXpRemovido: 0,
       totalJustificativasRemovidas: 0,
       totalNotificacoesRemovidas: 0,
@@ -91,6 +95,7 @@ export async function runCancelledClassesReconciliation(
   const allAlunos = await db.select().from(schema.alunos).catch(() => []);
   const allTurmas = await db.select().from(schema.turmas).catch(() => []);
   const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
+  const allUsuarioTurmas = await db.select().from(schema.usuarioTurmas).catch(() => []);
 
   const studentMap = new Map<string, any>();
   for (const a of allAlunos) {
@@ -110,11 +115,12 @@ export async function runCancelledClassesReconciliation(
   const xpIdsToRemove: number[] = [];
   const justIdsToRemove: string[] = [];
   const notifIdsToRemove: string[] = [];
+  const studentsToSanitize = new Map<string, { aluno: any; datesToRemove: Set<string>; reasons: string[] }>();
 
   // Helper to normalize strings for comparison
   const norm = (s: string) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
-  // 3. Inspect check-ins for the target dates
+  // 3. Inspect check-ins table for the target dates
   for (const targetDate of targetDates) {
     const dayCancels = cancelsByDate.get(targetDate) || [];
     if (dayCancels.length === 0) continue;
@@ -162,6 +168,7 @@ export async function runCancelledClassesReconciliation(
           const alunoTurmas = [
             rawSt.turma,
             ...(Array.isArray(rawSt.turmas) ? rawSt.turmas : []),
+            ...(Array.isArray(rawSt.turmaIds) ? rawSt.turmaIds : []),
             rawSt.turmaId,
           ].map((t) => String(t || '').trim()).filter(Boolean);
 
@@ -208,8 +215,6 @@ export async function runCancelledClassesReconciliation(
       const aluno = studentMap.get(String(j.alunoId));
       const alunoNome = aluno?.nome || `Aluno ID ${j.alunoId}`;
 
-      // A justificativa on a date where all user's classes were cancelled is invalid
-      // (or if user created it precisely because of the cancelled class/feriado)
       let isInvalidJustificativa = false;
       let reasonMatch = dayCancels[0]?.motivo || 'Aula Cancelada';
 
@@ -222,6 +227,7 @@ export async function runCancelledClassesReconciliation(
           const alunoTurmas = [
             rawSt.turma,
             ...(Array.isArray(rawSt.turmas) ? rawSt.turmas : []),
+            ...(Array.isArray(rawSt.turmaIds) ? rawSt.turmaIds : []),
             rawSt.turmaId,
           ].map((t) => String(t || '').trim()).filter(Boolean);
 
@@ -267,29 +273,153 @@ export async function runCancelledClassesReconciliation(
         });
       }
     }
+
+    // 4b. Inspect student records in schema.alunos (rawStudent.checkins, checkinsConfirmados, justificativasFaltas)
+    for (const aluno of allAlunos) {
+      const rawSt = aluno.rawStudent || {};
+      const alunoCheckins: string[] = Array.isArray(rawSt.checkins) ? rawSt.checkins : [];
+      const alunoCheckinsConf: any[] = Array.isArray(rawSt.checkinsConfirmados) ? rawSt.checkinsConfirmados : [];
+      const alunoJusts: any[] = Array.isArray(rawSt.justificativasFaltas) ? rawSt.justificativasFaltas : [];
+
+      const hasDateInCheckins = alunoCheckins.includes(targetDate);
+      const hasDateInConf = alunoCheckinsConf.some((c: any) => {
+        const d = typeof c === 'string' ? c : (c?.data || c?.dataHora || '');
+        return String(d).startsWith(targetDate);
+      });
+      const hasDateInJusts = alunoJusts.some((j: any) => {
+        const d = typeof j === 'string' ? j : (j?.data || j?.dataFalta || '');
+        return String(d).startsWith(targetDate);
+      });
+
+      if (!hasDateInCheckins && !hasDateInConf && !hasDateInJusts) continue;
+
+      // Match enrolled turmas with cancelled classes on targetDate
+      const alunoTurmas = [
+        rawSt.turma,
+        ...(Array.isArray(rawSt.turmas) ? rawSt.turmas : []),
+        ...(Array.isArray(rawSt.turmaIds) ? rawSt.turmaIds : []),
+        rawSt.turmaId,
+      ].map((t) => String(t || '').trim()).filter(Boolean);
+
+      const stUserTurmas = allUsuarioTurmas
+        .filter((ut: any) => String(ut.userId) === String(aluno.userId) || String(ut.usuarioId) === String(aluno.usuarioId))
+        .map((ut: any) => String(ut.turmaId || ut.turmaNome || '').trim());
+
+      const combinedTurmaRefs = Array.from(new Set([...alunoTurmas, ...stUserTurmas]));
+
+      let matchedCancel: any = null;
+      for (const cr of dayCancels) {
+        const crId = String(cr.turmaId || '').trim();
+        const crNome = String(cr.turmaNome || '').trim();
+
+        const isMatch = combinedTurmaRefs.some((t) => {
+          return (crId && t === crId) || (crNome && norm(t) === norm(crNome));
+        });
+
+        if (isMatch) {
+          matchedCancel = cr;
+          break;
+        }
+      }
+
+      // If aluno has presence on this date and is linked to the cancelled class
+      if (matchedCancel) {
+        let entry = studentsToSanitize.get(String(aluno.id));
+        if (!entry) {
+          entry = { aluno, datesToRemove: new Set<string>(), reasons: [] };
+          studentsToSanitize.set(String(aluno.id), entry);
+        }
+        entry.datesToRemove.add(targetDate);
+        entry.reasons.push(`${targetDate} (${matchedCancel.turmaNome || matchedCancel.turmaId}): ${matchedCancel.motivo}`);
+
+        itemsToRemove.push({
+          id: `aluno_${aluno.id}_presence_${targetDate}`,
+          type: 'student_presence_raw',
+          entityId: String(aluno.id),
+          entityNome: aluno.nome,
+          date: targetDate,
+          turmaInfo: matchedCancel.turmaNome || matchedCancel.turmaId,
+          motivo: `Presença persistida no cadastro do aluno (rawStudent) vinculada a aula cancelada: ${matchedCancel.motivo}`,
+          details: {
+            alunoId: aluno.id,
+            targetDate,
+            cancelamentoId: matchedCancel.id,
+            turma: matchedCancel.turmaNome || matchedCancel.turmaId,
+          },
+        });
+      }
+    }
   }
 
-  // 5. Inspect XP Ledger rows linked to the identified check-ins
-  if (checkinIdsToRemove.length > 0) {
-    const xpRows = await db
-      .select()
-      .from(schema.xpLedger)
-      .where(inArray(schema.xpLedger.referenciaId, checkinIdsToRemove))
-      .catch(() => []);
+  // 5. Inspect XP Ledger rows linked to the identified check-ins, justificativas, or cancelled class occurrences
+  const allXpRows = await db.select().from(schema.xpLedger).catch(() => []);
+  const affectedStudentIdSet = new Set<string>([
+    ...itemsToRemove.map((it) => String(it.entityId)),
+    ...Array.from(studentsToSanitize.keys()),
+  ]);
 
-    for (const xp of xpRows) {
+  for (const xp of allXpRows) {
+    const xpRefId = String(xp.referenciaId || '').trim();
+    const xpAlunoId = String(xp.alunoId || '').trim();
+    const xpDesc = String(xp.descricao || '');
+    const xpIdempotency = String((xp as any).idempotencyKey || '');
+
+    let isXpMatch = false;
+    let matchReason = '';
+
+    // A. Direct link to checkin scheduled for removal
+    if (xpRefId && checkinIdsToRemove.includes(xpRefId)) {
+      isXpMatch = true;
+      matchReason = `Vinculado a check-in removido (${xpRefId})`;
+    }
+
+    // B. Direct link to justificativa scheduled for removal
+    if (!isXpMatch && xpRefId && justIdsToRemove.includes(xpRefId)) {
+      isXpMatch = true;
+      matchReason = `Vinculado a justificativa de aula cancelada (${xpRefId})`;
+    }
+
+    // C. Idempotency key referencing a removed justification
+    if (!isXpMatch && xpIdempotency) {
+      for (const jId of justIdsToRemove) {
+        if (xpIdempotency.includes(jId)) {
+          isXpMatch = true;
+          matchReason = `Idempotency key vinculada à justificativa ${jId}`;
+          break;
+        }
+      }
+    }
+
+    // D. Affected student receiving XP for presence or justified absence on target cancelled dates
+    if (!isXpMatch && affectedStudentIdSet.has(xpAlunoId)) {
+      for (const targetDate of targetDates) {
+        const dBr = targetDate.split('-').reverse().join('/'); // DD/MM/YYYY
+        const dBrShort = dBr.slice(0, 5); // DD/MM
+        if (
+          (xpDesc.includes(targetDate) || xpDesc.includes(dBr) || xpDesc.includes(dBrShort)) &&
+          (xp.tipoEvento === 'FALTA_JUSTIFICADA_APROVADA' || xp.tipoEvento === 'CHECKIN_CONFIRMADO')
+        ) {
+          isXpMatch = true;
+          matchReason = `XP de presença/justificativa concedido indevidamente em data de aula cancelada (${targetDate}): ${xpDesc}`;
+          break;
+        }
+      }
+    }
+
+    if (isXpMatch && !xpIdsToRemove.includes(xp.id)) {
       xpIdsToRemove.push(xp.id);
-      const aluno = studentMap.get(String(xp.alunoId));
+      const aluno = studentMap.get(xpAlunoId);
       itemsToRemove.push({
         id: String(xp.id),
         type: 'xp_ledger',
-        entityId: String(xp.alunoId),
-        entityNome: aluno?.nome || `Aluno ID ${xp.alunoId}`,
+        entityId: xpAlunoId,
+        entityNome: aluno?.nome || `Aluno ID ${xpAlunoId}`,
         date: String(xp.createdAt || '').slice(0, 10),
-        motivo: `Remoção de ${xp.deltaXp} XP associado a check-in em aula cancelada (${xp.referenciaId})`,
+        motivo: `${matchReason} [${xp.deltaXp > 0 ? '+' : ''}${xp.deltaXp} XP]`,
         details: {
           xpLedgerId: xp.id,
           deltaXp: xp.deltaXp,
+          tipoEvento: xp.tipoEvento,
           referenciaId: xp.referenciaId,
           descricao: xp.descricao,
         },
@@ -356,29 +486,79 @@ export async function runCancelledClassesReconciliation(
           .where(inArray(schema.notificacoes.id, notifIdsToRemove));
       }
 
+      // Sanitize students' rawStudent (checkins, checkinsConfirmados, justificativasFaltas)
+      for (const [alunoId, { aluno, datesToRemove }] of studentsToSanitize.entries()) {
+        const rawSt = { ...(aluno.rawStudent || {}) };
+        let modified = false;
+
+        if (Array.isArray(rawSt.checkins)) {
+          const prevLen = rawSt.checkins.length;
+          rawSt.checkins = rawSt.checkins.filter((d: string) => !datesToRemove.has(d));
+          if (rawSt.checkins.length !== prevLen) modified = true;
+        }
+
+        if (Array.isArray(rawSt.checkinsConfirmados)) {
+          const prevLen = rawSt.checkinsConfirmados.length;
+          rawSt.checkinsConfirmados = rawSt.checkinsConfirmados.filter((c: any) => {
+            const d = typeof c === 'string' ? c : (c?.data || c?.dataHora || '');
+            const datePart = String(d).split('T')[0];
+            return !datesToRemove.has(datePart);
+          });
+          if (rawSt.checkinsConfirmados.length !== prevLen) modified = true;
+        }
+
+        if (Array.isArray(rawSt.justificativasFaltas)) {
+          const prevLen = rawSt.justificativasFaltas.length;
+          rawSt.justificativasFaltas = rawSt.justificativasFaltas.filter((j: any) => {
+            const d = typeof j === 'string' ? j : (j?.data || j?.dataFalta || '');
+            const datePart = String(d).split('T')[0];
+            return !datesToRemove.has(datePart);
+          });
+          if (rawSt.justificativasFaltas.length !== prevLen) modified = true;
+        }
+
+        if (modified) {
+          await tx
+            .update(schema.alunos)
+            .set({ rawStudent: rawSt })
+            .where(eq(schema.alunos.id, alunoId));
+        }
+      }
+
       // Create Audit Log
       const auditId = `audit-reconcil-cancels-${Date.now()}`;
       await tx.insert(schema.auditLogs).values({
         id: auditId,
         userId: options.autorId || '349',
         acao: 'RECONCILIACAO_AULAS_CANCELADAS',
-        detalhe: `Reconciliação executada para datas [${targetDates.join(', ')}]. Removidos: ${checkinIdsToRemove.length} checkins, ${xpIdsToRemove.length} registros XP, ${justIdsToRemove.length} justificativas, ${notifIdsToRemove.length} notificações.`,
+        detalhe: `Reconciliação executada para datas [${targetDates.join(', ')}]. Removidos: ${checkinIdsToRemove.length} checkins, ${xpIdsToRemove.length} registros XP, ${justIdsToRemove.length} justificativas, ${studentsToSanitize.size} cadastros de alunos saneados, ${notifIdsToRemove.length} notificações.`,
         rawLog: {
           timestamp,
           targetDates,
           autorNome: options.autorNome || 'Master Admin',
           autorId: options.autorId || '349',
           totalCheckinsRemovidos: checkinIdsToRemove.length,
+          totalAlunosSaneados: studentsToSanitize.size,
           totalXpRemovido: xpIdsToRemove.length,
           totalJustificativasRemovidas: justIdsToRemove.length,
           totalNotificacoesRemovidas: notifIdsToRemove.length,
           checkinIds: checkinIdsToRemove,
           xpIds: xpIdsToRemove,
           justificativaIds: justIdsToRemove,
+          saneadosAlunoIds: Array.from(studentsToSanitize.keys()),
           notificacaoIds: notifIdsToRemove,
         },
       });
     });
+
+    // Post-transaction: Recompute goals progress for affected students
+    for (const alunoId of affectedStudentIdSet) {
+      await evaluateStudentGoalsProgress(alunoId, {
+        forceSyncCurrentCycle: false,
+        authorId: options.autorId || '349',
+        authorNome: options.autorNome || 'Sistema de Reconciliação',
+      }).catch((e) => console.warn(`[Reconcil Goals Sync Error] Aluno ${alunoId}:`, e));
+    }
   }
 
   return {
@@ -387,6 +567,7 @@ export async function runCancelledClassesReconciliation(
     targetDates,
     totalAulasCanceladasAnalisadas: targetCancels.length,
     totalCheckinsRemovidos: checkinIdsToRemove.length,
+    totalAlunosSaneados: studentsToSanitize.size,
     totalXpRemovido: xpIdsToRemove.length,
     totalJustificativasRemovidas: justIdsToRemove.length,
     totalNotificacoesRemovidas: notifIdsToRemove.length,
@@ -394,7 +575,7 @@ export async function runCancelledClassesReconciliation(
     sucesso: true,
     mensagem:
       mode === 'DRY_RUN'
-        ? `[DRY RUN] Identificados ${itemsToRemove.length} registros indevidos vinculados a aulas canceladas nas datas [${targetDates.join(', ')}]. Nenhuma alteração foi persistida.`
-        : `[EXECUTE] Reconciliação concluída com sucesso. Foram removidos ${checkinIdsToRemove.length} check-ins indevidos, ${xpIdsToRemove.length} registros de XP, ${justIdsToRemove.length} justificativas e ${notifIdsToRemove.length} notificações para as datas [${targetDates.join(', ')}].`,
+        ? `[DRY RUN] Identificados ${itemsToRemove.length} registros indevidos vinculados a aulas canceladas nas datas [${targetDates.join(', ')}] (${studentsToSanitize.size} cadastros de alunos afetados, ${xpIdsToRemove.length} registros XP). Nenhuma alteração foi persistida.`
+        : `[EXECUTE] Reconciliação concluída com sucesso. Foram saneados ${studentsToSanitize.size} cadastros de alunos, removidos ${checkinIdsToRemove.length} check-ins indevidos, ${xpIdsToRemove.length} registros de XP, ${justIdsToRemove.length} justificativas e ${notifIdsToRemove.length} notificações para as datas [${targetDates.join(', ')}]. Metas sincronizadas.`,
   };
 }

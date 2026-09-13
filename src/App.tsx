@@ -7439,6 +7439,12 @@ export default function App() {
             turmas={turmas}
             currentUser={usuarioLogado}
             onDeletarUsuario={handleDeletarUsuario}
+            onUpdateAluno={(updated: Student) => {
+              setAlunos((prev) => prev.map((a) => (String(a.id) === String(updated.id) ? updated : a)));
+            }}
+            onUpdateUsuario={(updated: User) => {
+              setUsuarios((prev) => prev.map((u) => (String(u.id) === String(updated.id) ? updated : u)));
+            }}
           />
         );
       case 'registroPresenca':

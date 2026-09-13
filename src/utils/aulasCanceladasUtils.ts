@@ -498,9 +498,9 @@ export function getCancelledClassesForStudent(
       );
 
       const resolvedProf =
-        cancel.canceladoPorNome ||
         linkedTurma?.professorNome ||
         linkedTurma?.professor ||
+        cancel.canceladoPorNome ||
         (student as any)?.professorResponsavelNome ||
         'Professor Responsável';
 

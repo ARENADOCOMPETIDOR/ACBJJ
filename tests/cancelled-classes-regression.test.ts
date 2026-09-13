@@ -41,6 +41,10 @@ const sampleCancels: AulaCancelada[] = [
     horario: '20:00',
     motivo: 'Feriado da Independência',
     status: 'cancelada',
+    canceladoPorId: '349',
+    canceladoPorNome: 'Admin',
+    canceladoPorTipo: 'admin',
+    criadoEm: '2026-09-01T10:00:00.000Z',
   },
   {
     id: 'cancel-2',
@@ -50,6 +54,10 @@ const sampleCancels: AulaCancelada[] = [
     horario: '', // all schedules cancelled
     motivo: 'Feriado da Independência',
     status: 'cancelada',
+    canceladoPorId: '349',
+    canceladoPorNome: 'Admin',
+    canceladoPorTipo: 'admin',
+    criadoEm: '2026-09-01T10:00:00.000Z',
   },
   {
     id: 'cancel-3',
@@ -59,6 +67,10 @@ const sampleCancels: AulaCancelada[] = [
     horario: '10:00',
     motivo: 'Cancelamento que foi revertido',
     status: 'revertida',
+    canceladoPorId: '349',
+    canceladoPorNome: 'Admin',
+    canceladoPorTipo: 'admin',
+    criadoEm: '2026-09-01T10:00:00.000Z',
   },
 ];
 

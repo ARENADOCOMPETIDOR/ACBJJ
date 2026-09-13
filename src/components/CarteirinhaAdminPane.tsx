@@ -54,9 +54,19 @@ interface CarteirinhaAdminPaneProps {
   turmas?: ClassUnit[];
   currentUser?: User | null;
   onDeletarUsuario?: (idOrUid: number | string, userObj?: User) => Promise<void> | void;
+  onUpdateAluno?: (updated: Student) => void;
+  onUpdateUsuario?: (updated: User) => void;
 }
 
-export default function CarteirinhaAdminPane({ usuarios, alunos, turmas = [], currentUser, onDeletarUsuario }: CarteirinhaAdminPaneProps) {
+export default function CarteirinhaAdminPane({
+  usuarios,
+  alunos,
+  turmas = [],
+  currentUser,
+  onDeletarUsuario,
+  onUpdateAluno,
+  onUpdateUsuario,
+}: CarteirinhaAdminPaneProps) {
   const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'personalizacao' | 'usuarios' | 'validacao'>('dashboard');
 
   // Config state
@@ -1473,7 +1483,14 @@ export default function CarteirinhaAdminPane({ usuarios, alunos, turmas = [], cu
       {activeSubTab === 'usuarios' && (
         <div className="space-y-6 animate-fade-in">
           {/* SEÇÃO 1: EMISSÃO E DOWNLOAD DE CARTEIRINHAS (NOVA ÁREA DE GESTÃO) */}
-          <CarteirinhaBatchManager usuarios={validApprovedUsers} alunos={alunos} turmas={turmas} config={config} />
+          <CarteirinhaBatchManager
+            usuarios={validApprovedUsers}
+            alunos={alunos}
+            turmas={turmas}
+            config={config}
+            onUpdateAluno={onUpdateAluno}
+            onUpdateUsuario={onUpdateUsuario}
+          />
 
           {/* SEÇÃO 2: GESTÃO DE STATUS, VALIDADE E REEMISSÃO DE VIAS */}
           <div className="bg-[#141414] p-5 sm:p-6 rounded-3xl border border-neutral-800 space-y-5 shadow-xl">

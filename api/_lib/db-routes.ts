@@ -1422,6 +1422,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       if (existingRawUser.professorResponsavelId !== undefined) updatedRawUser.professorResponsavelId = existingRawUser.professorResponsavelId;
       if (existingRawUser.professorResponsavelNome !== undefined) updatedRawUser.professorResponsavelNome = existingRawUser.professorResponsavelNome;
       if (existingRawUser.tipo) updatedRawUser.tipo = existingRawUser.tipo;
+      if (existingRawUser.carteirinhaTurmaFixadaId !== undefined) updatedRawUser.carteirinhaTurmaFixadaId = existingRawUser.carteirinhaTurmaFixadaId;
     }
 
     if (!isDatabaseUrlConfigured) {
@@ -2808,6 +2809,7 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       if (existingRawStudent.professorNome !== undefined) updatedRawStudent.professorNome = existingRawStudent.professorNome;
       if (existingRawStudent.turma !== undefined) updatedRawStudent.turma = existingRawStudent.turma;
       if (existingRawStudent.horario !== undefined) updatedRawStudent.horario = existingRawStudent.horario;
+      if (existingRawStudent.carteirinhaTurmaFixadaId !== undefined) updatedRawStudent.carteirinhaTurmaFixadaId = existingRawStudent.carteirinhaTurmaFixadaId;
     }
 
     if (isDatabaseUrlConfigured) {
@@ -5284,6 +5286,16 @@ router.post('/aulas-canceladas/save', async (req: Request, res: Response) => {
         },
       })
       .returning();
+
+    // Auto-reconciliação canônica de presenças/check-ins/XP para a aula cancelada
+    if (status !== 'revertida' && data) {
+      runCancelledClassesReconciliation({
+        dates: [data],
+        mode: 'EXECUTE',
+        autorNome: canceladoPorNome || 'Sistema',
+        autorId: canceladoPorId || '349',
+      }).catch((e) => console.warn('[Auto-reconcil canceladas error]', e));
+    }
 
     res.json({ success: true, aulaCancelada: payloadToStore, stored: result[0] });
   } catch (err) {

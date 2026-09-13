@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Printer,
   Eye,
@@ -15,18 +15,27 @@ import {
   Sparkles,
   FileText,
   User as UserIcon,
+  Pin,
+  Layers,
+  X,
+  Check,
+  Loader2,
 } from 'lucide-react';
-import { User, Student, CarteirinhaConfig, UserCarteirinhaData, ClassUnit } from '../types';
+import { User, Student, CarteirinhaConfig, UserCarteirinhaData, ClassUnit, stripTurmaFields } from '../types';
 import {
   getUserCarteirinhaData,
   getPerfilCarteirinhaLabel,
   getCarteirinhaConfig,
+  getPersonCandidateTurmas,
+  CandidateTurmaItem,
+  invalidateCarteirinhaCache,
 } from '../utils/carteirinhaUtils';
 import {
   openCarteirinhaInNewTab,
   printCarteirinhaInNewTab,
 } from '../utils/carteirinhaPrintDocument';
 import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
+import { getAuthHeaders } from '../utils/authHeaders';
 
 export function parseUserRegistrationDate(user: User): Date | null {
   const raw = user.dataCadastro || (user as any).createdAt;
@@ -94,6 +103,8 @@ interface CarteirinhaBatchManagerProps {
   alunos?: Student[];
   turmas?: ClassUnit[];
   config?: CarteirinhaConfig;
+  onUpdateAluno?: (updated: Student) => void;
+  onUpdateUsuario?: (updated: User) => void;
 }
 
 export default function CarteirinhaBatchManager({
@@ -101,8 +112,33 @@ export default function CarteirinhaBatchManager({
   alunos = [],
   turmas = [],
   config: propConfig,
+  onUpdateAluno,
+  onUpdateUsuario,
 }: CarteirinhaBatchManagerProps) {
   const config = propConfig || getCarteirinhaConfig();
+
+  // Internal synchronized states
+  const [localUsers, setLocalUsers] = useState<User[]>(usuarios);
+  const [localAlunos, setLocalAlunos] = useState<Student[]>(alunos);
+
+  useEffect(() => {
+    setLocalUsers(usuarios);
+  }, [usuarios]);
+
+  useEffect(() => {
+    setLocalAlunos(alunos);
+  }, [alunos]);
+
+  // Modal State for Fixing Turma
+  const [fixingTurmaTarget, setFixingTurmaTarget] = useState<{
+    user: User;
+    student: Student | null;
+    candidateTurmas: CandidateTurmaItem[];
+    currentFixedId: string;
+  } | null>(null);
+
+  const [selectedModalTurmaId, setSelectedModalTurmaId] = useState<string>('');
+  const [isSavingFixedTurma, setIsSavingFixedTurma] = useState<boolean>(false);
 
   // Selection state
   const [selectedUserIds, setSelectedUserIds] = useState<Set<number | string>>(new Set());
@@ -125,6 +161,75 @@ export default function CarteirinhaBatchManager({
     }, 5000);
   };
 
+  // Handler to persist chosen fixed turma
+  const handleSaveFixedTurma = async () => {
+    if (!fixingTurmaTarget) return;
+    const { user: targetUser, student: matchedStudent } = fixingTurmaTarget;
+    const newFixedTurmaId = selectedModalTurmaId.trim() || undefined;
+
+    setIsSavingFixedTurma(true);
+    try {
+      // 1. Salvar no aluno correspondente (se existir)
+      let updatedStudent: Student | null = null;
+      if (matchedStudent) {
+        updatedStudent = {
+          ...matchedStudent,
+          carteirinhaTurmaFixadaId: newFixedTurmaId,
+        };
+        const resStudent = await fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(stripTurmaFields(updatedStudent)),
+        });
+        const dataStudent = await resStudent.json().catch(() => ({}));
+        if (!resStudent.ok || dataStudent.success === false) {
+          throw new Error(dataStudent.message || dataStudent.error || 'Falha ao salvar turma fixa do aluno');
+        }
+      }
+
+      // 2. Salvar no usuário
+      const updatedUser: User = {
+        ...targetUser,
+        carteirinhaTurmaFixadaId: newFixedTurmaId,
+      };
+      const resUser = await fetch('/api/cloudsql/users/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(stripTurmaFields(updatedUser)),
+      });
+      const dataUser = await resUser.json().catch(() => ({}));
+      if (!resUser.ok || dataUser.success === false) {
+        throw new Error(dataUser.message || dataUser.error || 'Falha ao salvar turma fixa do usuário');
+      }
+
+      // 3. Confirmar persistência no backend antes de atualizar estado local (Regra 7)
+      invalidateCarteirinhaCache();
+
+      setLocalUsers((prev) =>
+        prev.map((u) => (String(u.id) === String(targetUser.id) ? updatedUser : u))
+      );
+      if (updatedStudent) {
+        setLocalAlunos((prev) =>
+          prev.map((a) => (String(a.id) === String(updatedStudent!.id) ? updatedStudent! : a))
+        );
+        onUpdateAluno?.(updatedStudent);
+      }
+      onUpdateUsuario?.(updatedUser);
+
+      showNotification(
+        newFixedTurmaId
+          ? 'Turma fixada na carteirinha com sucesso!'
+          : 'Fixação de turma removida. A carteirinha exibirá todas as turmas vinculadas.',
+        'success'
+      );
+      setFixingTurmaTarget(null);
+    } catch (err: any) {
+      showNotification(err.message || 'Erro ao salvar turma fixada.', 'error');
+    } finally {
+      setIsSavingFixedTurma(false);
+    }
+  };
+
   // Helper to check if a user is approved by the administrator
   const isUserApproved = (u: User) => {
     if (u.aprovado !== true) return false;
@@ -142,8 +247,8 @@ export default function CarteirinhaBatchManager({
 
   // Base list: ONLY APPROVED AND ACTIVE ACCOUNTS
   const allActiveUsers = useMemo(() => {
-    return usuarios.filter(isUserActiveAndApproved);
-  }, [usuarios]);
+    return localUsers.filter(isUserActiveAndApproved);
+  }, [localUsers]);
 
   const last7DaysActiveUsers = useMemo(() => {
     return allActiveUsers.filter((u) => isUserRegisteredInLastNDays(u, 7));
@@ -244,7 +349,7 @@ export default function CarteirinhaBatchManager({
   const handleVerCarteirinhaIndividual = async (user: User) => {
     try {
       const cardData = getUserCarteirinhaData(user.id, user);
-      const matchedStudent = findCanonicalStudentForUser(user, alunos);
+      const matchedStudent = findCanonicalStudentForUser(user, localAlunos);
       await openCarteirinhaInNewTab({
         user,
         student: matchedStudent || null,
@@ -261,7 +366,7 @@ export default function CarteirinhaBatchManager({
   const handlePrintIndividual = async (user: User) => {
     try {
       const cardData = getUserCarteirinhaData(user.id, user);
-      const matchedStudent = findCanonicalStudentForUser(user, alunos);
+      const matchedStudent = findCanonicalStudentForUser(user, localAlunos);
       await printCarteirinhaInNewTab({
         user,
         student: matchedStudent || null,
@@ -534,6 +639,15 @@ export default function CarteirinhaBatchManager({
                 const isLast7Days = isUserRegisteredInLast7Days(u);
                 const formattedDate = formatUserRegistrationDate(u);
 
+                const matchedStudent = findCanonicalStudentForUser(u, localAlunos);
+                const candidateTurmas = getPersonCandidateTurmas(u, matchedStudent, turmas);
+                const currentFixedTurmaId = String(matchedStudent?.carteirinhaTurmaFixadaId || u.carteirinhaTurmaFixadaId || '').trim();
+                const fixedTurmaObj = currentFixedTurmaId
+                  ? candidateTurmas.find(
+                      (t) => String(t.id).trim() === currentFixedTurmaId || t.nome.trim().toUpperCase() === currentFixedTurmaId.toUpperCase()
+                    )
+                  : null;
+
                 return (
                   <tr
                     key={u.id}
@@ -580,6 +694,25 @@ export default function CarteirinhaBatchManager({
                           <div className="text-[10px] text-neutral-500 truncate max-w-[200px] sm:max-w-xs">
                             {u.email}
                           </div>
+
+                          {/* Status da Turma para Carteirinha */}
+                          {candidateTurmas.length > 1 ? (
+                            fixedTurmaObj ? (
+                              <div className="flex items-center gap-1 mt-1 text-[10px] text-emerald-400 font-medium">
+                                <Pin className="w-3 h-3 text-emerald-400 shrink-0" />
+                                <span>Turma Fixada: <strong className="text-emerald-300 font-semibold">{fixedTurmaObj.nome}</strong></span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1 mt-1 text-[10px] text-amber-400/90 font-medium">
+                                <Layers className="w-3 h-3 text-amber-400 shrink-0" />
+                                <span>{candidateTurmas.length} turmas vinculadas (exibição padrão)</span>
+                              </div>
+                            )
+                          ) : candidateTurmas.length === 1 ? (
+                            <div className="text-[10px] text-neutral-400 mt-1 truncate max-w-[200px] sm:max-w-xs">
+                              <span>Turma: {candidateTurmas[0].nome}</span>
+                            </div>
+                          ) : null}
                         </div>
                       </div>
                     </td>
@@ -619,6 +752,35 @@ export default function CarteirinhaBatchManager({
                     {/* Actions */}
                     <td className="py-3 px-3 text-right">
                       <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                        {/* Botão Fixar Turma se o usuário tiver > 1 turma candidata */}
+                        {candidateTurmas.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFixingTurmaTarget({
+                                user: u,
+                                student: matchedStudent || null,
+                                candidateTurmas,
+                                currentFixedId: currentFixedTurmaId,
+                              });
+                              setSelectedModalTurmaId(currentFixedTurmaId);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer flex items-center gap-1 shadow active:scale-95 border ${
+                              fixedTurmaObj
+                                ? 'bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-300 border-emerald-500/40'
+                                : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white border-neutral-700'
+                            }`}
+                            title={
+                              fixedTurmaObj
+                                ? `Turma fixa na carteirinha: ${fixedTurmaObj.nome}. Clique para alterar.`
+                                : 'Fixar uma única turma para impressão/exibição na carteirinha'
+                            }
+                          >
+                            <Pin className={`w-3.5 h-3.5 ${fixedTurmaObj ? 'text-emerald-400' : 'text-orange-400'}`} />
+                            <span>{fixedTurmaObj ? 'Alterar Turma Fixa' : 'Fixar Turma'}</span>
+                          </button>
+                        )}
+
                         <button
                           onClick={() => handleVerCarteirinhaIndividual(u)}
                           className="px-2.5 py-1 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white rounded-lg text-[10px] font-extrabold transition cursor-pointer flex items-center gap-1 shadow-md shadow-orange-950/40 active:scale-95"
@@ -651,6 +813,161 @@ export default function CarteirinhaBatchManager({
           </tbody>
         </table>
       </div>
+
+      {/* MODAL DE FIXAR TURMA NA CARTEIRINHA */}
+      {fixingTurmaTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div
+            className="bg-[#181818] border border-neutral-800 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-turma-fixa-title"
+          >
+            {/* Header */}
+            <div className="p-4 sm:p-5 border-b border-neutral-800 flex items-center justify-between bg-neutral-900/60">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-400">
+                  <Pin className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 id="modal-turma-fixa-title" className="text-sm font-bold text-white flex items-center gap-2">
+                    Fixar Turma na Carteirinha
+                  </h3>
+                  <p className="text-xs text-neutral-400">
+                    {fixingTurmaTarget.user.nome} • {getPerfilCarteirinhaLabel(fixingTurmaTarget.user.tipo, fixingTurmaTarget.user.perfilLabel)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isSavingFixedTurma && setFixingTurmaTarget(null)}
+                disabled={isSavingFixedTurma}
+                className="text-neutral-400 hover:text-white p-1 rounded-lg hover:bg-neutral-800 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+              {/* Aviso de Regra de Negócio */}
+              <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-start gap-2.5 text-xs text-amber-300">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <span className="font-semibold text-amber-200">Atenção:</span> Esta escolha é <strong>exclusivamente visual para impressão e exibição da carteirinha</strong>. A matrícula, cronograma, frequências e check-ins continuam ativos em todas as turmas reais do atleta/professor.
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-2">
+                  Selecione a turma que aparecerá escrita na carteirinha:
+                </label>
+                <div className="space-y-2">
+                  {fixingTurmaTarget.candidateTurmas.map((t) => {
+                    const isSelected = selectedModalTurmaId === String(t.id);
+                    const isCurrentlySaved =
+                      fixingTurmaTarget.currentFixedId === String(t.id) ||
+                      fixingTurmaTarget.currentFixedId.toUpperCase() === t.nome.toUpperCase();
+
+                    return (
+                      <label
+                        key={t.id}
+                        className={`flex items-start gap-3 p-3 rounded-xl border transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-orange-500/10 border-orange-500/50 text-white'
+                            : 'bg-neutral-900/50 border-neutral-800 hover:border-neutral-700 text-neutral-300'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="modalTurmaFixaRadio"
+                          value={String(t.id)}
+                          checked={isSelected}
+                          onChange={() => setSelectedModalTurmaId(String(t.id))}
+                          className="mt-0.5 text-orange-500 focus:ring-orange-500 bg-neutral-800 border-neutral-700"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-xs">{t.nome}</span>
+                            {isCurrentlySaved && (
+                              <span className="text-[9px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded font-bold shrink-0">
+                                Fixada Atualmente
+                              </span>
+                            )}
+                          </div>
+                          {(t.horario || t.diasSemana) && (
+                            <div className="text-[11px] text-neutral-400 mt-0.5">
+                              {t.horario && <span>Horário: {t.horario}</span>}
+                              {t.horario && t.diasSemana && <span> • </span>}
+                              {t.diasSemana && (
+                                <span>Dias: {Array.isArray(t.diasSemana) ? t.diasSemana.join(', ') : t.diasSemana}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+
+                  {/* Opção para desfazer a fixação / padrão */}
+                  <label
+                    className={`flex items-start gap-3 p-3 rounded-xl border transition cursor-pointer ${
+                      selectedModalTurmaId === ''
+                        ? 'bg-orange-500/10 border-orange-500/50 text-white'
+                        : 'bg-neutral-900/50 border-neutral-800 hover:border-neutral-700 text-neutral-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="modalTurmaFixaRadio"
+                      value=""
+                      checked={selectedModalTurmaId === ''}
+                      onChange={() => setSelectedModalTurmaId('')}
+                      className="mt-0.5 text-orange-500 focus:ring-orange-500 bg-neutral-800 border-neutral-700"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="font-bold text-xs">Exibição Padrão (Sem turma fixa)</div>
+                      <div className="text-[11px] text-neutral-400 mt-0.5">
+                        Exibe todas as turmas vinculadas concatenadas na carteirinha (comportamento original).
+                      </div>
+                    </div>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 sm:p-5 border-t border-neutral-800 flex items-center justify-end gap-2 bg-neutral-900/60">
+              <button
+                type="button"
+                disabled={isSavingFixedTurma}
+                onClick={() => setFixingTurmaTarget(null)}
+                className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isSavingFixedTurma}
+                onClick={handleSaveFixedTurma}
+                className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-lg shadow-orange-950/40 disabled:opacity-50"
+              >
+                {isSavingFixedTurma ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Salvar Turma Fixada</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
