@@ -2305,7 +2305,10 @@ export async function calculateOfficialRanking(
     if (b.pontosCompeticao !== a.pontosCompeticao) {
       return b.pontosCompeticao - a.pontosCompeticao;
     }
-    return b.totalTreinos - a.totalTreinos;
+    if (b.totalTreinos !== a.totalTreinos) {
+      return b.totalTreinos - a.totalTreinos;
+    }
+    return (a.nome || '').localeCompare(b.nome || '');
   });
 
   return rankedList.map((item, index) => ({

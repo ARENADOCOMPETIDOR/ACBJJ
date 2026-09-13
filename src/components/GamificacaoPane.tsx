@@ -706,9 +706,19 @@ export default function GamificacaoPane({
 
   // Sorter helpers for Competition and Frequency
   const eligibleAlunos = useMemo(() => {
-    return alunos.filter(
-      (a) => a.ativo !== false && (a as any).aprovado !== false && (a as any).status !== 'pendente' && (a as any).status !== 'rejeitado'
-    );
+    return (alunos || []).filter((a) => {
+      const st = String((a as any).status || 'ativo').toLowerCase();
+      const isInactive =
+        (a as any).ativo === false ||
+        st === 'pendente' ||
+        st === 'aguardando' ||
+        st === 'aguardando_aprovacao' ||
+        st === 'rejeitado' ||
+        st === 'inativo' ||
+        st === 'bloqueado' ||
+        st === 'desativado';
+      return !isInactive;
+    });
   }, [alunos]);
 
   // Pontuação de competição oficial para ordenação e pódio (Fonte B como única fonte de verdade)

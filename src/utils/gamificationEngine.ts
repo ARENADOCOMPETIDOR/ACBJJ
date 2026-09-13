@@ -838,14 +838,21 @@ export function calculateMultiCriteriaRankings(
   } = {}
 ): RankingStudentItem[] {
   // Filter active and eligible students, isolating test accounts
-  const activeAlunos = (alunos || []).filter(
-    (a) =>
-      a.ativo !== false &&
-      (a as any).aprovado !== false &&
-      (a as any).status !== 'pendente' &&
-      (a as any).status !== 'rejeitado' &&
-      (options.includeTestAccounts || !isTestAccount(a))
-  );
+  const activeAlunos = (alunos || []).filter((a) => {
+    const st = String((a as any).status || 'ativo').toLowerCase();
+    const isInactive =
+      (a as any).ativo === false ||
+      st === 'pendente' ||
+      st === 'aguardando' ||
+      st === 'aguardando_aprovacao' ||
+      st === 'rejeitado' ||
+      st === 'inativo' ||
+      st === 'bloqueado' ||
+      st === 'desativado';
+    if (isInactive) return false;
+    if (!options.includeTestAccounts && isTestAccount(a)) return false;
+    return true;
+  });
 
   // Faixa Filter
   const filteredByFaixa = activeAlunos.filter((a) => {
@@ -925,24 +932,31 @@ export function calculateMultiCriteriaRankings(
     if (criterio === 'xp') {
       if (b.xpTotal !== a.xpTotal) return b.xpTotal - a.xpTotal;
       if (b.pontosCompeticao !== a.pontosCompeticao) return b.pontosCompeticao - a.pontosCompeticao;
-      return b.totalTreinos - a.totalTreinos;
+      if (b.totalTreinos !== a.totalTreinos) return b.totalTreinos - a.totalTreinos;
+      return (a.nome || '').localeCompare(b.nome || '');
     }
     if (criterio === 'competicao') {
       if (b.pontosCompeticao !== a.pontosCompeticao) return b.pontosCompeticao - a.pontosCompeticao;
       if (b.medalhasOuro !== a.medalhasOuro) return b.medalhasOuro - a.medalhasOuro;
       if (b.medalhasPrata !== a.medalhasPrata) return b.medalhasPrata - a.medalhasPrata;
-      return b.medalhasBronze - a.medalhasBronze;
+      if (b.medalhasBronze !== a.medalhasBronze) return b.medalhasBronze - a.medalhasBronze;
+      return (a.nome || '').localeCompare(b.nome || '');
     }
     if (criterio === 'frequencia_mes') {
       if (b.treinosMesAtual !== a.treinosMesAtual) return b.treinosMesAtual - a.treinosMesAtual;
-      return b.totalTreinos - a.totalTreinos;
+      if (b.totalTreinos !== a.totalTreinos) return b.totalTreinos - a.totalTreinos;
+      return (a.nome || '').localeCompare(b.nome || '');
     }
     if (criterio === 'frequencia_total') {
       if (b.totalTreinos !== a.totalTreinos) return b.totalTreinos - a.totalTreinos;
-      return b.treinosMesAtual - a.treinosMesAtual;
+      if (b.treinosMesAtual !== a.treinosMesAtual) return b.treinosMesAtual - a.treinosMesAtual;
+      return (a.nome || '').localeCompare(b.nome || '');
     }
     // Default fallback
-    return b.xpTotal - a.xpTotal;
+    if (b.xpTotal !== a.xpTotal) return b.xpTotal - a.xpTotal;
+    if (b.pontosCompeticao !== a.pontosCompeticao) return b.pontosCompeticao - a.pontosCompeticao;
+    if (b.totalTreinos !== a.totalTreinos) return b.totalTreinos - a.totalTreinos;
+    return (a.nome || '').localeCompare(b.nome || '');
   });
 
   // Assign ranks with ties handled
