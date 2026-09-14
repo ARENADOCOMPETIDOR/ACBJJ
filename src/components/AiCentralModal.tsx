@@ -36,6 +36,7 @@ import {
   Star,
   ShieldAlert
 } from 'lucide-react';
+import { getAuthHeaders } from '../utils/authHeaders';
 
 interface ProtocolResponse {
   autor: string;
@@ -419,16 +420,9 @@ Estou aqui como o seu suporte técnico para tirar dúvidas sobre cadastros, recu
     try {
       const response = await fetch('/api/ai-chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           message: text,
-          userRole: currentUser?.tipo || currentUser?.role || 'Visitante',
-          userName: currentUser?.nome || 'Visitante',
-          userCpf: currentUser?.cpf,
-          userFaixa: currentUser?.faixa,
-          userUnidade: currentUser?.unidade,
-          userEmail: currentUser?.email,
-          isAuth,
           history: messages.slice(-6).map((m) => ({ sender: m.sender, text: m.text })),
         }),
       });

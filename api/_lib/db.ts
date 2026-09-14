@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pkg from 'pg';
 const { Pool } = pkg;
@@ -10,18 +11,14 @@ if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || 
   delete process.env.PGHOST;
 }
 
-export const NEON_CONNECTION_STRING = 
-  "postgresql://neondb_owner:npg_CjRZNX6Iz1Mk@ep-plain-mouse-ayk3tcnz-pooler.c-5.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
-
 export function getConnectionString(): string {
-  if (process.env.DATABASE_URL && process.env.DATABASE_URL.includes('neon.tech')) {
-    return process.env.DATABASE_URL;
-  }
   if (process.env.NEON_DATABASE_URL) {
     return process.env.NEON_DATABASE_URL;
   }
-  // Default primary URL is now Neon PostgreSQL
-  return NEON_CONNECTION_STRING;
+  if (process.env.DATABASE_URL && process.env.DATABASE_URL.includes('neon.tech')) {
+    return process.env.DATABASE_URL;
+  }
+  return process.env.DATABASE_URL || '';
 }
 
 const connectionString = getConnectionString();
