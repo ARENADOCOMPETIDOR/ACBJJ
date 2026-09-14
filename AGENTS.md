@@ -63,5 +63,10 @@ O sistema utiliza uma tabela `checkins` compartilhada (`tipo_checkin = 'aluno' |
 - Nomes armazenados em registros vinculados servem estritamente como cópia de conveniência visual (`alunoNome`), nunca como critério exclusivo de correspondência.
 - Ao salvar documentos e certificados, o backend e frontend devem assegurar que `alunoId` seja preenchido com o ID canônico do aluno. Registros legados sem `alunoId` devem ser curados retroativamente no banco.
 
+## 12. UNICIDADE DE MÉTRICA E FONTE DE DADOS EM PAINÉIS DE RANKING
+- Toda tela ou aba com múltiplos elementos visuais baseados em ranking (tabela principal, pódio dos 3 primeiros, Top 5/Destaques, cards de incentivo e mensagens dinâmicas) DEVE derivar 100% dos seus elementos da MESMA lista ranqueada baseada no critério e filtros ativos (`rankingCriterio`, filtros de faixa e mês).
+- NUNCA permitir que um elemento visual (ex.: cards do Top 5, pódio ou mensagens de posição) utilize métricas de frequência histórica geral quando a aba ativa for "Mês Atual" (`frequencia_mes`) ou quando um filtro específico de mês estiver selecionado na "Frequência Geral" (`frequencia_total`).
+- A posição relativa de um atleta nos cards de incentivo e no Top 5 deve ser extraída da mesma ordenação oficial que define a tabela principal.
+
 
 

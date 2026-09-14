@@ -835,6 +835,7 @@ export function calculateMultiCriteriaRankings(
     officialLedgerBalances?: Record<string, OfficialLedgerBalances>;
     checkinsMap?: Record<string, string[]>;
     justificativasFaltas?: JustificativaFalta[];
+    mesFiltroFrequencia?: string;
   } = {}
 ): RankingStudentItem[] {
   // Filter active and eligible students, isolating test accounts
@@ -893,7 +894,14 @@ export function calculateMultiCriteriaRankings(
 
     const totalTreinosCalculados = datasValidas.length;
     const officialTotal = official?.totalTreinos != null ? Number(official.totalTreinos) : 0;
-    const totalTreinos = Math.max(officialTotal, totalTreinosCalculados);
+    const totalTreinosHistorico = Math.max(officialTotal, totalTreinosCalculados);
+
+    let totalTreinos = totalTreinosHistorico;
+    if (criterio === 'frequencia_total' && options.mesFiltroFrequencia && options.mesFiltroFrequencia !== 'todos') {
+      const targetPrefix = options.mesFiltroFrequencia;
+      const treinosNoMes = datasValidas.filter((d) => d && d.startsWith(targetPrefix)).length;
+      totalTreinos = treinosNoMes;
+    }
 
     const streaks = calculateStudentStreaks(datasValidas);
     const profile = calculateGamificationProfile(a, datasValidas, [], [], [], official);
@@ -917,6 +925,7 @@ export function calculateMultiCriteriaRankings(
       medalhasPrata: silver,
       medalhasBronze: bronze,
       totalTreinos,
+      totalTreinosHistorico,
       treinosMesAtual,
       xpTotal: profile.xpTotal,
       nivel: profile.nivel,

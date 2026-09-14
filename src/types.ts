@@ -1521,6 +1521,7 @@ export interface RankingStudentItem {
   medalhasPrata: number;
   medalhasBronze: number;
   totalTreinos: number;
+  totalTreinosHistorico?: number;
   treinosMesAtual: number;
   xpTotal: number;
   nivel: number;

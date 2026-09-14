@@ -623,7 +623,72 @@ export default function GamificacaoPane({
   }, [initialTab, normalizedInitialTab]);
   const [rankingFaixaFilter, setRankingFaixaFilter] = useState<string>('todas');
   const [rankingSearch, setRankingSearch] = useState<string>('');
+  const [rankingMesFiltro, setRankingMesFiltro] = useState<string>('todos');
   const [officialRanking, setOfficialRanking] = useState<any[] | null>(null);
+
+  // Lista dinâmica de meses em que existe pelo menos um treino registrado
+  const availableMonths = useMemo(() => {
+    const monthsSet = new Set<string>();
+
+    const addDate = (d: any) => {
+      if (!d || typeof d !== 'string') return;
+      const clean = (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim();
+      if (/^\d{4}-\d{2}/.test(clean)) {
+        monthsSet.add(clean.slice(0, 7));
+      }
+    };
+
+    if (Array.isArray(checkinsConfirmados)) {
+      for (const c of checkinsConfirmados) {
+        if (!c) continue;
+        const st = String(c.status || '').toLowerCase();
+        if (!st || st === 'confirmado' || st === 'confirmada' || st === 'aprovado') {
+          addDate(c.data);
+        }
+      }
+    }
+
+    if (checkinsMap) {
+      for (const dates of Object.values(checkinsMap)) {
+        if (Array.isArray(dates)) {
+          dates.forEach(addDate);
+        }
+      }
+    }
+
+    if (Array.isArray(alunos)) {
+      for (const a of alunos) {
+        if (Array.isArray(a.checkins)) {
+          a.checkins.forEach(addDate);
+        }
+      }
+    }
+
+    if (Array.isArray(justificativasFaltas)) {
+      for (const j of justificativasFaltas) {
+        if (j && j.status === 'aprovada' && j.data) {
+          addDate(j.data);
+        }
+      }
+    }
+
+    return Array.from(monthsSet).sort((a, b) => b.localeCompare(a));
+  }, [checkinsConfirmados, checkinsMap, alunos, justificativasFaltas]);
+
+  // Formata "YYYY-MM" para formato amigável em pt-BR (ex: "Setembro/2026")
+  const formatMonthLabel = useCallback((yearMonth: string) => {
+    if (!yearMonth || yearMonth === 'todos') return 'Todos os meses';
+    const parts = yearMonth.split('-');
+    if (parts.length < 2) return yearMonth;
+    const year = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10);
+    if (isNaN(year) || isNaN(month) || month < 1 || month > 12) return yearMonth;
+    const monthNames = [
+      'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+      'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+    ];
+    return `${monthNames[month - 1]}/${year}`;
+  }, []);
 
   // Busca do Ranking Oficial do Ledger (Fonte B)
   const fetchOfficialRanking = useCallback(() => {
@@ -695,16 +760,25 @@ export default function GamificacaoPane({
     return map;
   }, [checkinsConfirmados]);
 
-  const rankedStudents = useMemo(() => {
-    const all = calculateMultiCriteriaRankings(alunos, rankingCriterio, rankingFaixaFilter, currentUser?.id, {
+  const allRankedStudents = useMemo(() => {
+    return calculateMultiCriteriaRankings(alunos, rankingCriterio, rankingFaixaFilter, currentUser?.id, {
       officialLedgerBalances: officialBalancesMap,
       checkinsMap,
       justificativasFaltas,
+      mesFiltroFrequencia: rankingCriterio === 'frequencia_total' ? rankingMesFiltro : undefined,
     });
-    if (!rankingSearch.trim()) return all;
+  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, officialBalancesMap, checkinsMap, justificativasFaltas, rankingMesFiltro]);
+
+  const rankedStudents = useMemo(() => {
+    if (!rankingSearch.trim()) return allRankedStudents;
     const term = rankingSearch.toLowerCase().trim();
-    return all.filter((s) => (s.nome || '').toLowerCase().includes(term) || (s.faixa || '').toLowerCase().includes(term));
-  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, rankingSearch, officialBalancesMap, checkinsMap, justificativasFaltas]);
+    return allRankedStudents.filter((s) => (s.nome || '').toLowerCase().includes(term) || (s.faixa || '').toLowerCase().includes(term));
+  }, [allRankedStudents, rankingSearch]);
+
+  // Top 5 Ranking Destaques alinhado ao critério ativo (Mês Atual ou Frequência Geral)
+  const top5Ranking = useMemo(() => {
+    return allRankedStudents.slice(0, 5);
+  }, [allRankedStudents]);
 
   // Sorter helpers for Competition and Frequency
   const eligibleAlunos = useMemo(() => {
@@ -761,7 +835,8 @@ export default function GamificacaoPane({
     });
   }, [eligibleAlunos, getAlunoTotalTreinos]);
 
-  const top5Freq = sortedFreq.slice(0, 5);
+  // Mantido para compatibilidade, utilizando top5Ranking do critério ativo
+  const top5Freq = top5Ranking;
 
   // Shared Rank Calculations
   const getSharedRankComp = (index: number, list: Student[]) => {
@@ -770,19 +845,6 @@ export default function GamificacaoPane({
     for (let i = 1; i <= index; i++) {
       const prevVal = getAlunoPontosComp(list[i - 1]);
       const currVal = getAlunoPontosComp(list[i]);
-      if (currVal < prevVal) {
-        rank = i + 1;
-      }
-    }
-    return rank;
-  };
-
-  const getSharedRankFreq = (index: number, list: Student[]) => {
-    if (index === 0) return 1;
-    let rank = 1;
-    for (let i = 1; i <= index; i++) {
-      const prevVal = getAlunoTotalTreinos(list[i - 1]);
-      const currVal = getAlunoTotalTreinos(list[i]);
       if (currVal < prevVal) {
         rank = i + 1;
       }
@@ -815,8 +877,21 @@ export default function GamificacaoPane({
   const myCompIndex = sortedComp.findIndex((a) => a.id === inspectedStudent?.id);
   const myLeaderboardRank = myCompIndex >= 0 ? getSharedRankComp(myCompIndex, sortedComp) : null;
 
-  const myFreqIndex = sortedFreq.findIndex((a) => a.id === inspectedStudent?.id);
-  const myFreqSharedRank = myFreqIndex >= 0 ? getSharedRankFreq(myFreqIndex, sortedFreq) : null;
+  // Posição e dados de frequência do aluno inspecionado calculados a partir de allRankedStudents (que já respeita rankingCriterio e filtro de mês)
+  const myRankedItem = useMemo(() => {
+    if (!inspectedStudent?.id) return null;
+    return allRankedStudents.find((s) => s.alunoId === inspectedStudent.id) || null;
+  }, [allRankedStudents, inspectedStudent]);
+
+  const myFreqSharedRank = myRankedItem?.posicao ?? null;
+
+  const myCurrentTreinosCount = useMemo(() => {
+    if (!myRankedItem) return 0;
+    if (rankingCriterio === 'frequencia_mes') {
+      return myRankedItem.treinosMesAtual;
+    }
+    return myRankedItem.totalTreinos;
+  }, [myRankedItem, rankingCriterio]);
 
   // Achievement Filter
   const [achievementCatFilter, setAchievementCatFilter] = useState<string>('todas');
@@ -3179,21 +3254,43 @@ export default function GamificacaoPane({
                 />
               </div>
 
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <Filter className="w-4 h-4 text-neutral-400 shrink-0" />
-                <select
-                  value={rankingFaixaFilter}
-                  onChange={(e) => setRankingFaixaFilter(e.target.value)}
-                  className="bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-orange-500 transition w-full sm:w-48"
-                >
-                  <option value="todas">Todas as Faixas</option>
-                  <option value="branca">Faixa Branca</option>
-                  <option value="azul">Faixa Azul</option>
-                  <option value="roxa">Faixa Roxa</option>
-                  <option value="marrom">Faixa Marrom</option>
-                  <option value="preta">Faixa Preta</option>
-                  <option value="kids">Graduações Kids</option>
-                </select>
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <Filter className="w-4 h-4 text-neutral-400 shrink-0" />
+                  <select
+                    value={rankingFaixaFilter}
+                    onChange={(e) => setRankingFaixaFilter(e.target.value)}
+                    className="bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-orange-500 transition w-full sm:w-48"
+                  >
+                    <option value="todas">Todas as Faixas</option>
+                    <option value="branca">Faixa Branca</option>
+                    <option value="azul">Faixa Azul</option>
+                    <option value="roxa">Faixa Roxa</option>
+                    <option value="marrom">Faixa Marrom</option>
+                    <option value="preta">Faixa Preta</option>
+                    <option value="kids">Graduações Kids</option>
+                  </select>
+                </div>
+
+                {/* Seletor de Mês (exibido na aba Frequência Geral) */}
+                {rankingCriterio === 'frequencia_total' && (
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <Calendar className="w-4 h-4 text-orange-400 shrink-0" />
+                    <select
+                      value={rankingMesFiltro}
+                      onChange={(e) => setRankingMesFiltro(e.target.value)}
+                      className="bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-orange-500 transition w-full sm:w-48 cursor-pointer"
+                      title="Filtrar por mês de treino"
+                    >
+                      <option value="todos">Todos os meses</option>
+                      {availableMonths.map((m) => (
+                        <option key={m} value={m}>
+                          {formatMonthLabel(m)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -3375,21 +3472,31 @@ export default function GamificacaoPane({
                   </div>
                   <div className="h-6 w-px bg-neutral-800" />
                   <div>
-                    <span className="text-[10px] text-neutral-400 font-bold uppercase block">Treinos Confirmados</span>
-                    <span className="text-sm font-black text-orange-400">{effectiveCheckins.length} treinos</span>
+                    <span className="text-[10px] text-neutral-400 font-bold uppercase block">
+                      {rankingCriterio === 'frequencia_mes'
+                        ? 'Treinos no Mês Atual'
+                        : rankingMesFiltro !== 'todos'
+                        ? `Treinos em ${formatMonthLabel(rankingMesFiltro)}`
+                        : 'Treinos Confirmados'}
+                    </span>
+                    <span className="text-sm font-black text-orange-400">{myCurrentTreinosCount} treinos</span>
                   </div>
                 </div>
               </div>
 
               {/* Status / Encouragement Message */}
-              {effectiveCheckins.length === 0 ? (
+              {myCurrentTreinosCount === 0 ? (
                 <div className="p-4 rounded-2xl border border-neutral-800 bg-neutral-900/60 text-center">
                   <p className="text-sm font-extrabold text-neutral-400 uppercase tracking-wider flex items-center justify-center gap-2">
                     <Flame className="w-4 h-4 text-neutral-500" />
-                    Ainda Sem Treinos Registrados
+                    {rankingCriterio === 'frequencia_mes'
+                      ? 'Ainda Sem Treinos no Mês Atual'
+                      : rankingMesFiltro !== 'todos'
+                      ? `Sem Treinos em ${formatMonthLabel(rankingMesFiltro)}`
+                      : 'Ainda Sem Treinos Registrados'}
                   </p>
                   <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
-                    {inspectedStudent?.nome || 'O atleta'} ainda não possui presenças confirmadas no sistema. Realize o check-in nos treinos para subir no ranking de frequência!
+                    {inspectedStudent?.nome || 'O atleta'} ainda não possui presenças confirmadas no período selecionado. Realize o check-in nos treinos para subir no ranking de frequência!
                   </p>
                 </div>
               ) : myFreqSharedRank && myFreqSharedRank >= 4 ? (
@@ -3399,7 +3506,7 @@ export default function GamificacaoPane({
                     Força nos Treinos, Guerreiro!
                   </p>
                   <p className="text-xs text-neutral-300 mt-1.5 leading-relaxed">
-                    {inspectedStudent?.nome || 'Você'} está em <strong className="text-white">#{myFreqSharedRank}º lugar</strong> no ranking de presença. 
+                    {inspectedStudent?.nome || 'Você'} está em <strong className="text-white">#{myFreqSharedRank}º lugar</strong> no ranking de presença{rankingCriterio === 'frequencia_mes' ? ' do mês atual' : rankingMesFiltro !== 'todos' ? ` de ${formatMonthLabel(rankingMesFiltro)}` : ''}. 
                     Aumente seu ritmo de treinos e conquiste também o seu lugar no pódio! Oss.
                   </p>
                 </div>
@@ -3410,7 +3517,7 @@ export default function GamificacaoPane({
                     Parabéns, Campeão da Disciplina!
                   </p>
                   <p className="text-xs text-neutral-200 mt-1.5 leading-relaxed">
-                    {inspectedStudent?.nome || 'Você'} está no pódio de frequência em <strong className="text-yellow-400">#{myFreqSharedRank}º lugar</strong>! 
+                    {inspectedStudent?.nome || 'Você'} está no pódio de frequência em <strong className="text-yellow-400">#{myFreqSharedRank}º lugar</strong>{rankingCriterio === 'frequencia_mes' ? ' do mês atual' : rankingMesFiltro !== 'todos' ? ` de ${formatMonthLabel(rankingMesFiltro)}` : ''}! 
                     Mantenha a chama do tatame sempre acesa com a sua constância. Oss! 🥋🔥
                   </p>
                 </div>
@@ -3421,30 +3528,44 @@ export default function GamificacaoPane({
                 <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900">
                   <Flame className="w-5.5 h-5.5 text-orange-500" />
                   <div>
-                    <h3 className="text-base font-bold text-white uppercase tracking-wider">Top 5 - Destaques Gerais de Frequência da Academia</h3>
-                    <p className="text-xs text-neutral-400 mt-0.5">Alunos mais presentes nos tatames da Arena</p>
+                    <h3 className="text-base font-bold text-white uppercase tracking-wider">
+                      {rankingCriterio === 'frequencia_mes'
+                        ? 'Top 5 - Destaques de Frequência do Mês Atual'
+                        : rankingMesFiltro !== 'todos'
+                        ? `Top 5 - Destaques de Frequência (${formatMonthLabel(rankingMesFiltro)})`
+                        : 'Top 5 - Destaques Gerais de Frequência da Academia'}
+                    </h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      {rankingCriterio === 'frequencia_mes'
+                        ? 'Alunos com maior comparecimento no mês corrente'
+                        : rankingMesFiltro !== 'todos'
+                        ? `Alunos com maior comparecimento em ${formatMonthLabel(rankingMesFiltro)}`
+                        : 'Alunos mais presentes nos tatames da Arena'}
+                    </p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-                  {top5Freq.map((aluno, index) => (
+                  {top5Ranking.map((aluno, index) => (
                     <div
-                      key={aluno.id}
+                      key={aluno.alunoId}
                       className={`p-4 rounded-xl border text-center relative overflow-hidden group transition-all shadow-md ${
-                        aluno.id === inspectedStudent?.id
+                        aluno.alunoId === inspectedStudent?.id
                           ? 'bg-orange-500/10 border-orange-500/40'
                           : 'bg-[#1a1a1a] border-neutral-800/80 hover:border-orange-500/30'
                       }`}
                     >
                       <div className="absolute top-2 left-2 w-5 h-5 rounded-full bg-orange-500/10 text-orange-400 flex items-center justify-center font-bold text-xs">
-                        #{index + 1}
+                        #{aluno.posicao || index + 1}
                       </div>
                       <Flame className="w-8 h-8 text-orange-500 mx-auto mb-2 opacity-80 group-hover:scale-110 transition-transform" />
                       <strong className="text-white text-xs block truncate mt-1">
-                        {aluno.nome} {aluno.id === inspectedStudent?.id && <span className="text-[10px] text-orange-400 block">(Você)</span>}
+                        {aluno.nome} {aluno.alunoId === inspectedStudent?.id && <span className="text-[10px] text-orange-400 block">(Você)</span>}
                       </strong>
                       <span className="text-[9px] text-neutral-400 font-bold uppercase block mt-1">{aluno.faixa}</span>
-                      <p className="text-orange-500 text-sm font-black mt-3">{getAlunoTotalTreinos(aluno)} treinos</p>
+                      <p className="text-orange-500 text-sm font-black mt-3">
+                        {rankingCriterio === 'frequencia_mes' ? aluno.treinosMesAtual : aluno.totalTreinos} treinos
+                      </p>
                     </div>
                   ))}
                 </div>
@@ -3475,6 +3596,8 @@ export default function GamificacaoPane({
                           ? `${rankedStudents[1].xpTotal} XP`
                           : rankingCriterio === 'competicao'
                           ? `${rankedStudents[1].pontosCompeticao} pts`
+                          : rankingCriterio === 'frequencia_mes'
+                          ? `${rankedStudents[1].treinosMesAtual} treinos`
                           : `${rankedStudents[1].totalTreinos} treinos`}
                       </span>
                     </div>
@@ -3503,6 +3626,8 @@ export default function GamificacaoPane({
                           ? `${rankedStudents[0].xpTotal} XP`
                           : rankingCriterio === 'competicao'
                           ? `${rankedStudents[0].pontosCompeticao} pts`
+                          : rankingCriterio === 'frequencia_mes'
+                          ? `${rankedStudents[0].treinosMesAtual} treinos`
                           : `${rankedStudents[0].totalTreinos} treinos`}
                       </span>
                     </div>
@@ -3530,6 +3655,8 @@ export default function GamificacaoPane({
                           ? `${rankedStudents[2].xpTotal} XP`
                           : rankingCriterio === 'competicao'
                           ? `${rankedStudents[2].pontosCompeticao} pts`
+                          : rankingCriterio === 'frequencia_mes'
+                          ? `${rankedStudents[2].treinosMesAtual} treinos`
                           : `${rankedStudents[2].totalTreinos} treinos`}
                       </span>
                     </div>
@@ -3615,7 +3742,21 @@ export default function GamificacaoPane({
 
                       {/* Trainings */}
                       <td className="py-3 px-4 text-center font-bold text-neutral-200">
-                        {st.totalTreinos} <span className="text-[10px] text-neutral-500">({st.treinosMesAtual} mês)</span>
+                        {rankingCriterio === 'frequencia_mes' ? (
+                          <>
+                            <span className="text-emerald-400 font-extrabold">{st.treinosMesAtual}</span>{' '}
+                            <span className="text-[10px] text-neutral-500 font-normal">({st.totalTreinosHistorico ?? st.totalTreinos} total)</span>
+                          </>
+                        ) : rankingCriterio === 'frequencia_total' && rankingMesFiltro !== 'todos' ? (
+                          <>
+                            <span className="text-blue-400 font-extrabold">{st.totalTreinos}</span>{' '}
+                            <span className="text-[10px] text-neutral-500 font-normal">({st.totalTreinosHistorico ?? st.totalTreinos} total)</span>
+                          </>
+                        ) : (
+                          <>
+                            {st.totalTreinos} <span className="text-[10px] text-neutral-500 font-normal">({st.treinosMesAtual} mês)</span>
+                          </>
+                        )}
                       </td>
 
                       {/* Medals */}
