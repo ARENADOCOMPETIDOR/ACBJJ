@@ -1902,7 +1902,7 @@ export default function App() {
       return saved;
     } catch (err: any) {
       console.error('Error saving mensalidade:', err);
-      alert(`⚠️ ${err.message || 'Falha ao salvar mensalidade no Cloud SQL'}`);
+      alert(`⚠️ ${err.message || 'Falha ao salvar mensalidade no Neon PostgreSQL'}`);
       return null;
     }
   };
@@ -1921,7 +1921,7 @@ export default function App() {
       return true;
     } catch (err: any) {
       console.error('Error deleting mensalidade:', err);
-      alert(`⚠️ ${err.message || 'Falha ao excluir mensalidade no Cloud SQL'}`);
+      alert(`⚠️ ${err.message || 'Falha ao excluir mensalidade no Neon PostgreSQL'}`);
       return false;
     }
   };
@@ -1942,7 +1942,7 @@ export default function App() {
       return updated;
     } catch (err: any) {
       console.error('Error recording payment:', err);
-      alert(`⚠️ ${err.message || 'Falha ao registrar pagamento no Cloud SQL'}`);
+      alert(`⚠️ ${err.message || 'Falha ao registrar pagamento no Neon PostgreSQL'}`);
       return null;
     }
   };
@@ -1963,7 +1963,7 @@ export default function App() {
       return updated;
     } catch (err: any) {
       console.error('Error canceling mensalidade:', err);
-      alert(`⚠️ ${err.message || 'Falha ao cancelar mensalidade no Cloud SQL'}`);
+      alert(`⚠️ ${err.message || 'Falha ao cancelar mensalidade no Neon PostgreSQL'}`);
       return null;
     }
   };
@@ -1984,7 +1984,7 @@ export default function App() {
       return updated;
     } catch (err: any) {
       console.error('Error refunding mensalidade:', err);
-      alert(`⚠️ ${err.message || 'Falha ao estornar mensalidade no Cloud SQL'}`);
+      alert(`⚠️ ${err.message || 'Falha ao estornar mensalidade no Neon PostgreSQL'}`);
       return null;
     }
   };

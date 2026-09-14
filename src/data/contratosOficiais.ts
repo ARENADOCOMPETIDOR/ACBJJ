@@ -166,7 +166,7 @@ e) Revogação do consentimento, ciente de que a revogação poderá inviabiliza
         numero: 4,
         titulo: 'CAPÍTULO IV — DO ARMAZENAMENTO NO COFRE DIGITAL E PRAZO DE RETENÇÃO',
         subtitulo: 'Atemporalidade de Registros Históricos e Auditoria',
-        conteudo: `Os dados pessoais permanecerão armazenados no Cofre Digital (Google Drive e Cloud SQL Repository da Arena do Competidor) pelo período estritamente necessário ao cumprimento das finalidades esportivas e contratuais.
+        conteudo: `Os dados pessoais permanecerão armazenados no Cofre Digital (Google Drive e Neon PostgreSQL Repository da Arena do Competidor) pelo período estritamente necessário ao cumprimento das finalidades esportivas e contratuais.
 
 O histórico de graduações e títulos esportivos será mantido de forma perpétua no acervo histórico da modalidade para salvaguarda da memória desportiva do atleta, salvo expressa oposição do titular nos termos da lei.`,
       },

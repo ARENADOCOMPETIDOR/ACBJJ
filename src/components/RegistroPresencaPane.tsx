@@ -1738,7 +1738,7 @@ export default function RegistroPresencaPane({
                 </p>
               </div>
               <p className="text-xs sm:text-sm text-neutral-400 max-w-lg mx-auto">
-                Passe o código de barras da carteirinha virtual no leitor ótico para registrar a entrada física. A confirmação e gravação no Cloud SQL ocorrem em tempo real.
+                Passe o código de barras da carteirinha virtual no leitor ótico para registrar a entrada física. A confirmação e gravação no Neon PostgreSQL ocorrem em tempo real.
               </p>
             </div>
           )}
@@ -1774,7 +1774,7 @@ export default function RegistroPresencaPane({
                 <h1 className="text-2xl sm:text-4xl font-black text-white uppercase tracking-wider">
                   REGISTRANDO PRESENÇA...
                 </h1>
-                <p className="text-sm text-emerald-300 font-bold">Enviando confirmação ao Cloud SQL...</p>
+                <p className="text-sm text-emerald-300 font-bold">Enviando confirmação ao Neon PostgreSQL...</p>
               </div>
             </div>
           )}
@@ -2179,7 +2179,7 @@ export default function RegistroPresencaPane({
             <span>TERMINAL OPERACIONAL DA RECEPÇÃO — FOCO AUTOMÁTICO ATIVO</span>
           </div>
           <div>
-            <span>CLOUD SQL SYNC OK</span>
+            <span>NEON SYNC OK</span>
           </div>
         </div>
       </div>
@@ -2210,7 +2210,7 @@ export default function RegistroPresencaPane({
               </span>
               <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                Cloud SQL Conectado
+                Neon PostgreSQL Conectado
               </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-black text-white uppercase tracking-wider mt-1">
@@ -2318,7 +2318,7 @@ export default function RegistroPresencaPane({
                 <span>Indicadores de Frequência da Portaria</span>
               </h2>
               <p className="text-xs text-neutral-400 mt-0.5">
-                Resumo em tempo real dos acessos gravados no Cloud SQL
+                Resumo em tempo real dos acessos gravados no Neon PostgreSQL
               </p>
             </div>
 
@@ -2349,7 +2349,7 @@ export default function RegistroPresencaPane({
                 <Users className="w-5 h-5 text-orange-500" />
               </div>
               <div className="text-3xl font-black text-white font-mono">{metrics.totalHoje}</div>
-              <div className="text-[10px] text-neutral-500 uppercase font-semibold">Total de presenças hoje no Cloud SQL</div>
+              <div className="text-[10px] text-neutral-500 uppercase font-semibold">Total de presenças hoje no Neon PostgreSQL</div>
             </div>
 
             <div className="bg-[#141414] border border-neutral-800 p-6 rounded-2xl space-y-2 relative overflow-hidden shadow-lg">
@@ -2419,7 +2419,7 @@ export default function RegistroPresencaPane({
 
               {metrics.ultimasCinco.length === 0 && (
                 <div className="py-12 text-center text-neutral-500 text-xs font-bold">
-                  Nenhum registro de presença encontrado hoje no Cloud SQL.
+                  Nenhum registro de presença encontrado hoje no Neon PostgreSQL.
                 </div>
               )}
             </div>
@@ -2516,7 +2516,7 @@ export default function RegistroPresencaPane({
           <div className="bg-[#141414] border border-neutral-800 rounded-2xl overflow-hidden shadow-xl">
             <div className="p-4 border-b border-neutral-850 flex items-center justify-between text-xs font-bold text-neutral-400">
               <span>Registros Encontrados: {filteredPresencas.length}</span>
-              <span>Servidor: Cloud SQL</span>
+              <span>Servidor: Neon PostgreSQL</span>
             </div>
 
             <div className="overflow-x-auto">
@@ -2579,7 +2579,7 @@ export default function RegistroPresencaPane({
                           </button>
                           <button
                             onClick={() => handleOpenDeleteConfirm(item)}
-                            title="Excluir registro do Cloud SQL"
+                            title="Excluir registro do Neon PostgreSQL"
                             className={`p-1.5 rounded-lg border transition cursor-pointer ${
                               recordToDelete?.id === item.id
                                 ? 'bg-red-600 text-white border-red-500 shadow-md shadow-red-950/60'
@@ -2618,7 +2618,7 @@ export default function RegistroPresencaPane({
               <span>Registrar Presença Manualmente</span>
             </h3>
             <p className="text-xs text-neutral-400 mt-1">
-              Localize o aluno ou professor pelo nome ou CPF para lançar presença manual diretamente no Cloud SQL.
+              Localize o aluno ou professor pelo nome ou CPF para lançar presença manual diretamente no Neon PostgreSQL.
             </p>
           </div>
 
@@ -2796,14 +2796,14 @@ export default function RegistroPresencaPane({
                   EXCLUIR REGISTRO?
                 </h3>
                 <p className="text-[11px] text-red-400 font-bold uppercase tracking-wide">
-                  Confirmação de Exclusão do Cloud SQL
+                  Confirmação de Exclusão do Neon PostgreSQL
                 </p>
               </div>
             </div>
 
             <div className="space-y-3">
               <p className="text-xs sm:text-sm text-neutral-300 font-medium leading-relaxed">
-                Tem certeza que deseja excluir esta presença do Cloud SQL?
+                Tem certeza que deseja excluir esta presença do Neon PostgreSQL?
               </p>
 
               <div className="bg-[#0a0a0a] border border-neutral-800 rounded-xl p-3.5 space-y-2 text-xs">
@@ -3019,7 +3019,7 @@ export default function RegistroPresencaPane({
                   Frequência de sincronização automática:
                 </label>
                 <span className="text-[10px] text-neutral-500 block -mt-1">
-                  Atualiza confirmações de presença do Cloud SQL silenciosamente sem recarregar a tela.
+                  Atualiza confirmações de presença do Neon PostgreSQL silenciosamente sem recarregar a tela.
                 </span>
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   {[

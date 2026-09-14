@@ -524,7 +524,7 @@ export default function EvolucaoEmpresarialPane({
               Plano Mestre de Governança & Inteligência da Arena
             </h2>
             <p className="text-xs text-neutral-400 mt-1 max-w-3xl leading-relaxed">
-              Auditoria em tempo real, persistência unificada de dados no Cloud SQL & Google Drive, acompanhamento de alunos, IA do professor, mapa da academia e sistema anti-evasão.
+              Auditoria em tempo real, persistência unificada de dados no Neon PostgreSQL & Google Drive, acompanhamento de alunos, IA do professor, mapa da academia e sistema anti-evasão.
             </p>
           </div>
 
@@ -1451,10 +1451,10 @@ export default function EvolucaoEmpresarialPane({
                 <div>
                   <h4 className="text-sm font-extrabold text-white uppercase tracking-wider flex items-center gap-2">
                     <DollarSign className="w-4 h-4 text-emerald-400" />
-                    Gestão de Mensalidades & Cobranças Recorrentes (Cloud SQL)
+                    Gestão de Mensalidades & Cobranças Recorrentes (Neon PostgreSQL)
                   </h4>
                   <p className="text-xs text-neutral-400 mt-0.5">
-                    Fonte oficial de verdade financeira. Registros persistem individualmente no Cloud SQL / PostgreSQL.
+                    Fonte oficial de verdade financeira. Registros persistem individualmente no Neon PostgreSQL.
                   </p>
                 </div>
                 <button
@@ -1519,7 +1519,7 @@ export default function EvolucaoEmpresarialPane({
                 if (filtered.length === 0) {
                   return (
                     <div className="text-center py-8 text-neutral-500 text-xs bg-neutral-900/50 rounded-xl border border-neutral-850">
-                      Nenhuma mensalidade encontrada no Cloud SQL para os filtros selecionados.
+                      Nenhuma mensalidade encontrada no Neon PostgreSQL para os filtros selecionados.
                     </div>
                   );
                 }
@@ -2255,7 +2255,7 @@ export default function EvolucaoEmpresarialPane({
                         </span>
                       </div>
                       <span className="text-[10px] text-neutral-400 font-mono block">
-                        SHA-256: {sigData.hashAssinatura.substring(0, 16)}... | Local: Google Drive Vault & Cloud SQL
+                        SHA-256: {sigData.hashAssinatura.substring(0, 16)}... | Local: Google Drive Vault & Neon PostgreSQL
                       </span>
                       <span className="text-[10px] text-neutral-500 block">Assinado em: {sigData.dataAssinatura}</span>
                     </div>
@@ -2457,7 +2457,7 @@ export default function EvolucaoEmpresarialPane({
               }}
               className="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs py-2.5 px-5 rounded-xl transition cursor-pointer flex items-center gap-2 shadow-lg shadow-emerald-600/20"
             >
-              <Download className="w-4 h-4" /> Gerar Backup em Tempo Real (JSON/Cloud SQL)
+              <Download className="w-4 h-4" /> Gerar Backup em Tempo Real (JSON/Neon PostgreSQL)
             </button>
           </div>
 
@@ -2565,7 +2565,7 @@ export default function EvolucaoEmpresarialPane({
               <div className="p-3 bg-neutral-950 rounded-xl border border-neutral-800 space-y-1">
                 <span className="text-[10px] text-neutral-400 font-bold uppercase block">Localização do Arquivo no Cofre:</span>
                 <span className="font-mono text-[11px] text-emerald-400 break-all block">
-                  Google Drive / Cloud SQL Repository: {selectedSignatureAudit.caminhoArquivo || `/vault/documentos/${selectedSignatureAudit.id}.pdf`}
+                  Google Drive / Neon PostgreSQL Repository: {selectedSignatureAudit.caminhoArquivo || `/vault/documentos/${selectedSignatureAudit.id}.pdf`}
                 </span>
               </div>
 
@@ -2974,7 +2974,7 @@ export default function EvolucaoEmpresarialPane({
                   type="submit"
                   className="bg-emerald-500 hover:bg-emerald-600 text-black font-extrabold text-xs py-2 px-4 rounded-xl transition cursor-pointer shadow-lg shadow-emerald-500/20"
                 >
-                  Gerar Cobrança no Cloud SQL
+                  Gerar Cobrança no Neon PostgreSQL
                 </button>
               </div>
             </form>
@@ -3103,7 +3103,7 @@ export default function EvolucaoEmpresarialPane({
                 <Activity className="w-6 h-6 text-blue-400" />
                 <div>
                   <h3 className="text-sm font-black text-white uppercase tracking-wider">Histórico de Auditoria Financeira</h3>
-                  <p className="text-[10px] text-neutral-400">Registros gravados no audit_logs do Cloud SQL</p>
+                  <p className="text-[10px] text-neutral-400">Registros gravados no audit_logs do Neon PostgreSQL</p>
                 </div>
               </div>
               <button

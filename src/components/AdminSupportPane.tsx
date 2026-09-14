@@ -2460,7 +2460,7 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                 </div>
                 <h3 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
                   <ShieldAlert className="w-5 h-5 text-orange-500" />
-                  Varredura de Integridade, Órfãos & Inteligência Artificial (Cloud SQL)
+                  Varredura de Integridade, Órfãos & Inteligência Artificial (Neon PostgreSQL)
                 </h3>
                 <p className="text-xs text-neutral-400">
                   Audita dinamicamente todas as tabelas do banco em busca de registros órfãos, CPFs inválidos e dados corrompidos. Gera prompts técnicos de 16 seções para o Google AI Studio.

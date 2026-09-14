@@ -132,7 +132,7 @@ const ELEMENT_METADATA: Record<
 
   // RODAPÉ
   footer_terminalBadge: { name: 'Badge Rodapé "Terminal Operacional"', category: 'footer' },
-  footer_connectionBadge: { name: 'Badge Rodapé "Cloud SQL Sync"', category: 'footer' },
+  footer_connectionBadge: { name: 'Badge Rodapé "Neon Sync"', category: 'footer' },
 };
 
 type PreviewStateMode = 'WAITING' | 'IDENTIFYING' | 'REGISTERING' | 'SUCCESS' | 'NOT_FOUND' | 'DUPLICATE' | 'ERROR';
@@ -2395,7 +2395,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                         selectedKeys.includes('reg_subtitle') ? 'ring-2 ring-orange-500 rounded' : ''
                       }`}
                     >
-                      Gravando presença no banco de dados Cloud SQL...
+                      Gravando presença no banco de dados Neon PostgreSQL...
                     </p>
                   </div>
                 )}
@@ -2653,7 +2653,7 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
                   selectedKeys.includes('footer_connectionBadge') ? 'ring-2 ring-orange-500 rounded px-1' : ''
                 }`}
               >
-                <span>CLOUD SQL SYNC OK</span>
+                <span>NEON SYNC OK</span>
               </div>
             </div>
           </div>

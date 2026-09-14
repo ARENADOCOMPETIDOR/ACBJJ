@@ -2347,7 +2347,7 @@ export default function TerminalPresencaStandalone({
                         ? 'bg-orange-500/20 border-orange-500/40 text-orange-300 animate-pulse'
                         : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:text-orange-400 hover:bg-neutral-800'
                     }`}
-                    title={lastSyncTime ? `Última sincronização: ${lastSyncTime.toLocaleTimeString('pt-BR')}` : 'Sincronizar dados agora com Cloud SQL'}
+                    title={lastSyncTime ? `Última sincronização: ${lastSyncTime.toLocaleTimeString('pt-BR')}` : 'Sincronizar dados agora com Neon PostgreSQL'}
                   >
                     <RotateCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-orange-400' : 'text-neutral-400'}`} />
                     <span className="hidden sm:inline">{isSyncing ? 'SINCRONIZANDO...' : 'ATUALIZAR AGORA'}</span>
@@ -2565,7 +2565,7 @@ export default function TerminalPresencaStandalone({
                         style={getRenderStyle('reg_subtitle')}
                         className="text-xs sm:text-sm text-neutral-400"
                       >
-                        Gravando presença no banco de dados Cloud SQL...
+                        Gravando presença no banco de dados Neon PostgreSQL...
                       </p>
                     </div>
                   )}
@@ -3228,7 +3228,7 @@ export default function TerminalPresencaStandalone({
                   )}
                   <span className="inline-flex items-center gap-1.5 text-emerald-400">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                    <span>CLOUD SQL SYNC OK</span>
+                    <span>NEON SYNC OK</span>
                   </span>
                 </div>
               </div>
@@ -3311,7 +3311,7 @@ export default function TerminalPresencaStandalone({
                   Frequência de sincronização automática:
                 </label>
                 <span className="text-[10px] text-neutral-500 block -mt-1">
-                  Atualiza confirmações de presença do Cloud SQL silenciosamente sem recarregar a tela.
+                  Atualiza confirmações de presença do Neon PostgreSQL silenciosamente sem recarregar a tela.
                 </span>
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   {[
