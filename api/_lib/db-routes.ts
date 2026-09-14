@@ -3783,45 +3783,40 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
 
         if (isProf) {
           const profUserId = String(ch.usuarioId || ch.userId || ch.professorId || userId || '0');
-          const presId = `pres-prof-${profUserId}-${dateStr}`;
-          const isApproved = statusVal === 'CONFIRMADO' || statusVal === 'confirmado' || statusVal === 'confirmada';
-          const isRejected = statusVal === 'REJEITADO' || statusVal === 'rejeitado' || statusVal === 'rejeitada';
-          const presencaStatus = isApproved ? 'confirmada' : (isRejected ? 'rejeitada' : 'pendente');
+          // RULE 2: Cruzar com a tabela users para garantir que o usuário é de fato professor/instrutor
+          let isActuallyProf = false;
+          if (profUserId !== '0') {
+            try {
+              const uRow = await db.select({ tipo: schema.users.tipo }).from(schema.users).where(eq(schema.users.id, parseInt(profUserId, 10))).limit(1);
+              if (uRow.length > 0 && (uRow[0].tipo === 'professor' || uRow[0].tipo === 'instrutor')) {
+                isActuallyProf = true;
+              }
+            } catch (e) {}
+          }
 
-          await db.insert(schema.presencas)
-            .values({
-              id: presId,
-              userId: profUserId !== '0' ? profUserId : null,
-              alunoId: null,
-              nome: ch.nome || ch.professorNome || 'Professor / Instrutor',
-              tipo: tipoCheckinVal || 'professor',
-              data: dateStr,
-              horario: timeStr,
-              timestamp: String(Date.now()),
-              origem: ch.origem || 'leitor',
-              status: presencaStatus,
-              turma: ch.turma || null,
-              faixaCargo: ch.cargo || ch.faixaCargo || (tipoCheckinVal === 'instrutor' ? 'instrutor' : 'professor'),
-              carteirinhaCode: ch.carteirinhaCode || null,
-              cpf: ch.cpf || null,
-              rawPresenca: {
-                usuarioId: profUserId,
-                nome: ch.nome,
-                cargo: ch.cargo || tipoCheckinVal,
-                status: presencaStatus,
-                checkinId: id,
-                origem: ch.origem || 'leitor',
-                dataConfirmacao: ch.dataConfirmacao,
-                adminResponsavelNome: ch.adminResponsavelNome,
-              },
-            })
-            .onConflictDoUpdate({
-              target: schema.presencas.id,
-              set: {
-                status: presencaStatus,
-                turma: ch.turma || null,
+          const isPhysicalTerminal = Boolean(ch.carteirinhaCode) || ch.origem === 'leitor' || ch.origem === 'terminal';
+          if (isActuallyProf && isPhysicalTerminal) {
+            const presId = `pres-prof-${profUserId}-${dateStr}`;
+            const isApproved = statusVal === 'CONFIRMADO' || statusVal === 'confirmado' || statusVal === 'confirmada';
+            const isRejected = statusVal === 'REJEITADO' || statusVal === 'rejeitado' || statusVal === 'rejeitada';
+            const presencaStatus = isApproved ? 'confirmada' : (isRejected ? 'rejeitada' : 'pendente');
+
+            await db.insert(schema.presencas)
+              .values({
+                id: presId,
+                userId: profUserId !== '0' ? profUserId : null,
+                alunoId: null,
+                nome: ch.nome || ch.professorNome || 'Professor / Instrutor',
+                tipo: tipoCheckinVal || 'professor',
                 data: dateStr,
                 horario: timeStr,
+                timestamp: String(Date.now()),
+                origem: ch.origem || 'leitor',
+                status: presencaStatus,
+                turma: ch.turma || null,
+                faixaCargo: ch.cargo || ch.faixaCargo || (tipoCheckinVal === 'instrutor' ? 'instrutor' : 'professor'),
+                carteirinhaCode: ch.carteirinhaCode || null,
+                cpf: ch.cpf || null,
                 rawPresenca: {
                   usuarioId: profUserId,
                   nome: ch.nome,
@@ -3832,8 +3827,27 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
                   dataConfirmacao: ch.dataConfirmacao,
                   adminResponsavelNome: ch.adminResponsavelNome,
                 },
-              }
-            });
+              })
+              .onConflictDoUpdate({
+                target: schema.presencas.id,
+                set: {
+                  status: presencaStatus,
+                  turma: ch.turma || null,
+                  data: dateStr,
+                  horario: timeStr,
+                  rawPresenca: {
+                    usuarioId: profUserId,
+                    nome: ch.nome,
+                    cargo: ch.cargo || tipoCheckinVal,
+                    status: presencaStatus,
+                    checkinId: id,
+                    origem: ch.origem || 'leitor',
+                    dataConfirmacao: ch.dataConfirmacao,
+                    adminResponsavelNome: ch.adminResponsavelNome,
+                  },
+                }
+              });
+          }
         } else if (effectiveAlunoId) {
           const cleanAlunoId = effectiveAlunoId;
           const presId = `pres-${cleanAlunoId}-${dateStr}`;
@@ -3841,39 +3855,44 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
             ? 'confirmada'
             : (statusVal === 'falta' || statusVal === 'rejeitado' ? 'falta' : 'pendente');
 
-          await db.insert(schema.presencas)
-            .values({
-              id: presId,
-              userId,
-              alunoId: cleanAlunoId,
-              nome: ch.alunoNome || 'Aluno',
-              tipo: 'aluno',
-              data: dateStr,
-              horario: timeStr,
-              timestamp: String(Date.now()),
-              origem: ch.origem || (ch.carteirinhaCode ? 'leitor' : 'portal'),
-              status: presencaStatus,
-              turma: ch.turma || null,
-              faixaCargo: ch.faixa || null,
-              carteirinhaCode: ch.carteirinhaCode || null,
-              rawPresenca: {
+          // Apenas acessos físicos via carteirinha/terminal devem ir para a tabela 'presencas' (Registro de Presença da Recepção)
+          // Check-ins normais de celular/portal devem viver estritamente no módulo de Check-in
+          const isPhysicalTerminalCheckin = Boolean(ch.carteirinhaCode) || ch.origem === 'leitor' || ch.origem === 'terminal';
+          if (isPhysicalTerminalCheckin) {
+            await db.insert(schema.presencas)
+              .values({
+                id: presId,
+                userId,
                 alunoId: cleanAlunoId,
-                alunoNome: ch.alunoNome,
-                turma: ch.turma,
-                origem: ch.origem || (ch.carteirinhaCode ? 'leitor' : 'portal'),
-                status: presencaStatus,
-                checkinId: id,
-              },
-            })
-            .onConflictDoUpdate({
-              target: schema.presencas.id,
-              set: {
-                status: presencaStatus,
-                turma: ch.turma || null,
+                nome: ch.alunoNome || 'Aluno',
+                tipo: 'aluno',
                 data: dateStr,
                 horario: timeStr,
-              }
-            });
+                timestamp: String(Date.now()),
+                origem: ch.origem || 'leitor',
+                status: presencaStatus,
+                turma: ch.turma || null,
+                faixaCargo: ch.faixa || null,
+                carteirinhaCode: ch.carteirinhaCode || null,
+                rawPresenca: {
+                  alunoId: cleanAlunoId,
+                  alunoNome: ch.alunoNome,
+                  turma: ch.turma,
+                  origem: ch.origem || 'leitor',
+                  status: presencaStatus,
+                  checkinId: id,
+                },
+              })
+              .onConflictDoUpdate({
+                target: schema.presencas.id,
+                set: {
+                  status: presencaStatus,
+                  turma: ch.turma || null,
+                  data: dateStr,
+                  horario: timeStr,
+                }
+              });
+          }
 
           if (presencaStatus === 'confirmada') {
             const foundStudent = await db.select().from(schema.alunos).where(eq(schema.alunos.id, cleanAlunoId)).limit(1);
@@ -4032,39 +4051,42 @@ router.post('/checkins/add', async (req: Request, res: Response) => {
           ? 'confirmada'
           : (statusVal === 'falta' || statusVal === 'rejeitado' ? 'falta' : 'pendente');
 
-        await db.insert(schema.presencas)
-          .values({
-            id: presId,
-            userId,
-            alunoId: cleanAlunoId,
-            nome: ch.alunoNome || 'Aluno',
-            tipo: 'aluno',
-            data: dateStr,
-            horario: timeStr,
-            timestamp: String(Date.now()),
-            origem: ch.origem || (ch.carteirinhaCode ? 'leitor' : 'portal'),
-            status: presencaStatus,
-            turma: ch.turma || null,
-            faixaCargo: ch.faixa || null,
-            carteirinhaCode: ch.carteirinhaCode || null,
-            rawPresenca: {
+        const isPhysicalTerminalCheckin = Boolean(ch.carteirinhaCode) || ch.origem === 'leitor' || ch.origem === 'terminal';
+        if (isPhysicalTerminalCheckin) {
+          await db.insert(schema.presencas)
+            .values({
+              id: presId,
+              userId,
               alunoId: cleanAlunoId,
-              alunoNome: ch.alunoNome,
-              turma: ch.turma,
-              origem: ch.origem || (ch.carteirinhaCode ? 'leitor' : 'portal'),
-              status: presencaStatus,
-              checkinId: id,
-            },
-          })
-          .onConflictDoUpdate({
-            target: schema.presencas.id,
-            set: {
-              status: presencaStatus,
-              turma: ch.turma || null,
+              nome: ch.alunoNome || 'Aluno',
+              tipo: 'aluno',
               data: dateStr,
               horario: timeStr,
-            }
-          });
+              timestamp: String(Date.now()),
+              origem: ch.origem || 'leitor',
+              status: presencaStatus,
+              turma: ch.turma || null,
+              faixaCargo: ch.faixa || null,
+              carteirinhaCode: ch.carteirinhaCode || null,
+              rawPresenca: {
+                alunoId: cleanAlunoId,
+                alunoNome: ch.alunoNome,
+                turma: ch.turma,
+                origem: ch.origem || 'leitor',
+                status: presencaStatus,
+                checkinId: id,
+              },
+            })
+            .onConflictDoUpdate({
+              target: schema.presencas.id,
+              set: {
+                status: presencaStatus,
+                turma: ch.turma || null,
+                data: dateStr,
+                horario: timeStr,
+              }
+            });
+        }
 
         if (presencaStatus === 'confirmada') {
           const foundStudent = await db.select().from(schema.alunos).where(eq(schema.alunos.id, cleanAlunoId)).limit(1);
@@ -6294,6 +6316,8 @@ router.get('/presencas', async (req: Request, res: Response) => {
       }
       if (tipo && tipo !== 'todos') conditions.push(eq(schema.presencas.tipo, tipo));
       if (data) conditions.push(eq(schema.presencas.data, data));
+      // Sempre filtrar registros de portal da rota de presenças físicas da portaria/terminal
+      conditions.push(ne(schema.presencas.origem, 'portal'));
 
       if (conditions.length > 0) {
         list = await db.select().from(schema.presencas).where(and(...conditions)).limit(limit);
@@ -6323,6 +6347,7 @@ router.get('/presencas', async (req: Request, res: Response) => {
           list = list.filter((p: any) => {
             const pCode = (p.carteirinhaCode || p.rawCode || '').toUpperCase();
             if (pCode === 'ACBJJ-TU81-IT5W') return false;
+            if (p.origem === 'portal' || p.rawPresenca?.origem === 'portal') return false;
 
             const hasValidStudent = p.alunoId && validStudentIds.has(String(p.alunoId));
             const hasValidUser = (p.userId && validUserIds.has(String(p.userId))) || (p.uid && validUserIds.has(String(p.uid)));

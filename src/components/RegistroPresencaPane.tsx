@@ -372,8 +372,10 @@ export default function RegistroPresencaPane({
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.presencas)) {
-          const parsedList: PresencaRecord[] = json.presencas.map((item: any) => {
-            const raw = item.rawPresenca || {};
+          const parsedList: PresencaRecord[] = json.presencas
+            .filter((item: any) => item.origem !== 'portal' && item.rawPresenca?.origem !== 'portal')
+            .map((item: any) => {
+              const raw = item.rawPresenca || {};
             return {
               id: item.id || raw.id,
               userId: item.userId || raw.userId,
