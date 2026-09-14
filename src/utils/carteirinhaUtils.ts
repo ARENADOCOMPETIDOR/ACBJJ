@@ -1874,8 +1874,18 @@ export function getPersonCandidateTurmas(
   if (student && !user && !(student as any).tipo) {
     rawRole = 'aluno';
   }
-  const isProfessor = rawRole === 'professor' || rawRole === 'mestre';
-  const isInstrutor = rawRole === 'instrutor' || rawRole === 'instrutor auxiliar';
+
+  const userPerfil = (user?.perfilLabel || (user as any)?.funcao || (student as any)?.perfilLabel || (student as any)?.funcao || '').toLowerCase();
+  let isProfessor = rawRole === 'professor' || rawRole === 'mestre' || userPerfil.includes('professor');
+  let isInstrutor = rawRole === 'instrutor' || rawRole === 'instrutor auxiliar' || userPerfil.includes('instrutor') || userPerfil.includes('auxiliar');
+
+  // Regra Permanente 2: se user.tipo for 'aluno', nunca promover a professor/instrutor por label solto
+  if (user && user.tipo === 'aluno') {
+    isProfessor = false;
+    isInstrutor = false;
+  }
+
+  const isAluno = !isProfessor && !isInstrutor && rawRole !== 'admin' && rawRole !== 'administrador' && rawRole !== 'arbitro' && rawRole !== 'árbitro';
 
   const candidates: CandidateTurmaItem[] = [];
   const addedIds = new Set<string>();
@@ -1897,73 +1907,115 @@ export function getPersonCandidateTurmas(
     });
   };
 
-  // 1. Check explicit turmaIds in student and user
-  const explicitTurmaIds: string[] = [];
-  if (Array.isArray(student?.turmaIds)) {
-    student!.turmaIds.forEach((id) => id && explicitTurmaIds.push(String(id).trim()));
-  }
-  if (Array.isArray((user as any)?.turmaIds)) {
-    (user as any).turmaIds.forEach((id: any) => id && explicitTurmaIds.push(String(id).trim()));
-  }
-  explicitTurmaIds.forEach((tId) => {
-    const match = turmas.find((t) => String(t.id).trim() === tId);
-    if (match) {
-      addCandidate(match.id, match.nome, match.horario, match.diasSemana || match.diaSemana || match.dias);
+  // 3.2: Os blocos 1, 2 e 3 (turmaIds, turmas e turma/turmaId como campos soltos da pessoa)
+  // aplicam-se EXCLUSIVAMENTE a ALUNOS. Para professor e instrutor, o vínculo de turmas
+  // é estritamente via banco/turma_professores (blocos 4 e 5), nunca misturando campos soltos legados.
+  if (isAluno) {
+    // 1. Check explicit turmaIds in student and user
+    const explicitTurmaIds: string[] = [];
+    if (Array.isArray(student?.turmaIds)) {
+      student!.turmaIds.forEach((id) => id && explicitTurmaIds.push(String(id).trim()));
     }
-  });
-
-  // 2. Check explicit turmas array in student and user
-  const explicitTurmaNames: string[] = [];
-  if (Array.isArray(student?.turmas)) {
-    student!.turmas.forEach((name) => name && explicitTurmaNames.push(String(name).trim()));
-  }
-  if (Array.isArray((user as any)?.turmas)) {
-    (user as any).turmas.forEach((name: any) => name && explicitTurmaNames.push(String(name).trim()));
-  }
-  explicitTurmaNames.forEach((tName) => {
-    const match = turmas.find((t) => t.nome && t.nome.trim().toLowerCase() === tName.toLowerCase());
-    if (match) {
-      addCandidate(match.id, match.nome, match.horario, match.diasSemana || match.diaSemana || match.dias);
-    } else {
-      addCandidate(tName, tName);
+    if (Array.isArray((user as any)?.turmaIds)) {
+      (user as any).turmaIds.forEach((id: any) => id && explicitTurmaIds.push(String(id).trim()));
     }
-  });
-
-  // 3. Single turmaId or turma field
-  const singleTurmaId = student?.turmaId || (user as any)?.turmaId;
-  if (singleTurmaId) {
-    const match = turmas.find((t) => String(t.id).trim() === String(singleTurmaId).trim());
-    if (match) {
-      addCandidate(match.id, match.nome, match.horario, match.diasSemana || match.diaSemana || match.dias);
-    }
-  }
-  const singleTurmaNome = student?.turma || (user as any)?.turma;
-  if (singleTurmaNome && !isFictitiousTurma(singleTurmaNome)) {
-    const parts = singleTurmaNome.split(/[\/,]+/).map((p: string) => p.trim()).filter(Boolean);
-    parts.forEach((p: string) => {
-      const match = turmas.find((t) => t.nome && t.nome.trim().toLowerCase() === p.toLowerCase());
+    explicitTurmaIds.forEach((tId) => {
+      const match = turmas.find((t) => String(t.id).trim() === tId);
       if (match) {
         addCandidate(match.id, match.nome, match.horario, match.diasSemana || match.diaSemana || match.dias);
-      } else {
-        addCandidate(p, p);
       }
     });
+
+    // 2. Check explicit turmas array in student and user
+    const explicitTurmaNames: string[] = [];
+    if (Array.isArray(student?.turmas)) {
+      student!.turmas.forEach((name) => name && explicitTurmaNames.push(String(name).trim()));
+    }
+    if (Array.isArray((user as any)?.turmas)) {
+      (user as any).turmas.forEach((name: any) => name && explicitTurmaNames.push(String(name).trim()));
+    }
+    explicitTurmaNames.forEach((tName) => {
+      if (!tName || isFictitiousTurma(tName)) return;
+      const trimmed = tName.trim();
+      // Checa primeiro se corresponde ao nome inteiro de uma turma real existente
+      const exactMatch = turmas.find((t) => t.nome && t.nome.trim().toLowerCase() === trimmed.toLowerCase());
+      if (exactMatch) {
+        addCandidate(exactMatch.id, exactMatch.nome, exactMatch.horario, exactMatch.diasSemana || exactMatch.diaSemana || exactMatch.dias);
+      } else {
+        // Só aplica split por vírgula ou barra como fallback se não bater com nenhuma turma inteira
+        const parts = trimmed.split(/[\/,]+/).map((p: string) => p.trim()).filter(Boolean);
+        parts.forEach((p: string) => {
+          const match = turmas.find((t) => t.nome && t.nome.trim().toLowerCase() === p.toLowerCase());
+          if (match) {
+            addCandidate(match.id, match.nome, match.horario, match.diasSemana || match.diaSemana || match.dias);
+          }
+          // Se não bater com nenhuma turma real cadastrada, descarta silenciosamente (NUNCA addCandidate(p, p))
+        });
+      }
+    });
+
+    // 3. Single turmaId or turma field
+    const singleTurmaId = student?.turmaId || (user as any)?.turmaId;
+    if (singleTurmaId) {
+      const match = turmas.find((t) => String(t.id).trim() === String(singleTurmaId).trim());
+      if (match) {
+        addCandidate(match.id, match.nome, match.horario, match.diasSemana || match.diaSemana || match.dias);
+      }
+    }
+    const singleTurmaNome = student?.turma || (user as any)?.turma;
+    if (singleTurmaNome && !isFictitiousTurma(singleTurmaNome)) {
+      const trimmed = singleTurmaNome.trim();
+      // 3.1: Verificar se singleTurmaNome (o texto inteiro, sem alteração) já corresponde
+      // exatamente ao nome de uma turma real existente em turmas (case-insensitive, com trim).
+      // Se corresponder, tratar como UMA ÚNICA turma candidata e NÃO dividir o texto de forma alguma.
+      const fullMatch = turmas.find((t) => t.nome && t.nome.trim().toLowerCase() === trimmed.toLowerCase());
+      if (fullMatch) {
+        addCandidate(fullMatch.id, fullMatch.nome, fullMatch.horario, fullMatch.diasSemana || fullMatch.diaSemana || fullMatch.dias);
+      } else {
+        // Só aplicar o split(/[\/,]+/) como fallback quando o texto NÃO bater com nenhuma turma real inteira
+        const parts = trimmed.split(/[\/,]+/).map((p: string) => p.trim()).filter(Boolean);
+        parts.forEach((p: string) => {
+          // Para cada pedaço resultante do split, só adicionar como candidato se esse pedaço corresponder a uma turma real existente
+          const match = turmas.find((t) => t.nome && t.nome.trim().toLowerCase() === p.toLowerCase());
+          if (match) {
+            addCandidate(match.id, match.nome, match.horario, match.diasSemana || match.diaSemana || match.dias);
+          }
+          // Se um pedaço não corresponder a nenhuma turma real, ele deve ser descartado silenciosamente — NUNCA criar candidato fictício!
+        });
+      }
+    }
   }
 
   // 4. If Professor: check turmas linked to this professor
+  // Para professor, a lista de turmas candidatas vem exclusivamente do vínculo real
   if (isProfessor) {
-    const uId = user?.id !== undefined ? String(user.id).trim() : (student?.usuarioId ? String(student.usuarioId).trim() : '');
+    const uId = user?.id !== undefined && user?.id !== null ? String(user.id).trim() : (student?.usuarioId ? String(student.usuarioId).trim() : '');
     const uUid = user?.uid ? String(user.uid).trim() : '';
     const uNome = (user?.nome || student?.nome || '').trim().toUpperCase();
 
     turmas.forEach((t) => {
       const tProfId = t.professorId !== undefined && t.professorId !== null ? String(t.professorId).trim() : '';
       const tProfRespId = t.professorResponsavelId !== undefined && t.professorResponsavelId !== null ? String(t.professorResponsavelId).trim() : '';
-      const tProfNome = (t.professorNome || t.professorResponsavelNome || '').trim().toUpperCase();
+      const tProfNome = (t.professorNome || t.professorResponsavelNome || t.professor || '').trim().toUpperCase();
 
-      const profMatches = (uId && (tProfId === uId || tProfRespId === uId)) ||
+      // N:N Multi-professores (Regra Permanente 8)
+      const multiMatch = Array.isArray(t.professores) && t.professores.some((p: any) => {
+        const pId = p.professorId !== undefined && p.professorId !== null ? String(p.professorId).trim() : (p.id !== undefined && p.id !== null ? String(p.id).trim() : '');
+        const pUid = p.uid ? String(p.uid).trim() : '';
+        const pNome = (p.nome || '').trim().toUpperCase();
+        return (uId && pId === uId) || (uUid && pUid === uUid) || (uNome && pNome && pNome === uNome);
+      });
+
+      const multiIdListMatch =
+        (Array.isArray(t.professoresIds) && t.professoresIds.some((pid) => (uId && String(pid).trim() === uId) || (uUid && String(pid).trim() === uUid))) ||
+        (Array.isArray(t.professorIds) && t.professorIds.some((pid) => (uId && String(pid).trim() === uId) || (uUid && String(pid).trim() === uUid)));
+
+      const profMatches =
+        (uId && (tProfId === uId || tProfRespId === uId)) ||
         (uUid && (tProfId === uUid || tProfRespId === uUid)) ||
-        (uNome && tProfNome && (tProfNome === uNome || uNome.includes(tProfNome) || tProfNome.includes(uNome)));
+        multiMatch ||
+        multiIdListMatch ||
+        (uNome && tProfNome && (tProfNome === uNome || (uNome.length > 5 && tProfNome.length > 5 && (uNome.startsWith(tProfNome) || tProfNome.startsWith(uNome)))));
 
       if (profMatches) {
         addCandidate(t.id, t.nome, t.horario, t.diasSemana || t.diaSemana || t.dias);
@@ -1972,19 +2024,35 @@ export function getPersonCandidateTurmas(
   }
 
   // 5. If Instrutor: check turmas linked to this instrutor
+  // Para instrutor, a lista de turmas candidatas vem exclusivamente do vínculo real
   if (isInstrutor) {
-    const uId = user?.id !== undefined ? String(user.id).trim() : (student?.usuarioId ? String(student.usuarioId).trim() : '');
+    const uId = user?.id !== undefined && user?.id !== null ? String(user.id).trim() : (student?.usuarioId ? String(student.usuarioId).trim() : '');
     const uUid = user?.uid ? String(user.uid).trim() : '';
     const uNome = (user?.nome || student?.nome || '').trim().toUpperCase();
 
     turmas.forEach((t) => {
       const tInstId = t.instrutorId !== undefined && t.instrutorId !== null ? String(t.instrutorId).trim() : '';
       const tInstRespId = t.instrutorResponsavelId !== undefined && t.instrutorResponsavelId !== null ? String(t.instrutorResponsavelId).trim() : '';
-      const tInstNome = (t.instrutorNome || t.instrutorResponsavelNome || '').trim().toUpperCase();
+      const tInstNome = (t.instrutorNome || t.instrutorResponsavelNome || t.instrutor || '').trim().toUpperCase();
 
-      const instMatches = (uId && (tInstId === uId || tInstRespId === uId)) ||
+      // N:N Multi-professores/instrutores (Regra Permanente 8)
+      const multiMatch = Array.isArray(t.professores) && t.professores.some((p: any) => {
+        const pId = p.professorId !== undefined && p.professorId !== null ? String(p.professorId).trim() : (p.id !== undefined && p.id !== null ? String(p.id).trim() : '');
+        const pUid = p.uid ? String(p.uid).trim() : '';
+        const pNome = (p.nome || '').trim().toUpperCase();
+        return (uId && pId === uId) || (uUid && pUid === uUid) || (uNome && pNome && pNome === uNome);
+      });
+
+      const multiIdListMatch =
+        (Array.isArray(t.professoresIds) && t.professoresIds.some((pid) => (uId && String(pid).trim() === uId) || (uUid && String(pid).trim() === uUid))) ||
+        (Array.isArray(t.professorIds) && t.professorIds.some((pid) => (uId && String(pid).trim() === uId) || (uUid && String(pid).trim() === uUid)));
+
+      const instMatches =
+        (uId && (tInstId === uId || tInstRespId === uId)) ||
         (uUid && (tInstId === uUid || tInstRespId === uUid)) ||
-        (uNome && tInstNome && (tInstNome === uNome || uNome.includes(tInstNome) || tInstNome.includes(uNome)));
+        multiMatch ||
+        multiIdListMatch ||
+        (uNome && tInstNome && (tInstNome === uNome || (uNome.length > 5 && tInstNome.length > 5 && (uNome.startsWith(tInstNome) || tInstNome.startsWith(uNome)))));
 
       if (instMatches) {
         addCandidate(t.id, t.nome, t.horario, t.diasSemana || t.diaSemana || t.dias);
@@ -2148,120 +2216,12 @@ export function resolveCarteirinhaRelationship(
     }
   }
 
-  // Fallback caso não haja turma fixada válida
+  // Fallback caso não haja turma fixada válida: utiliza candidateTurmas (já devidamente sanitizadas e isoladas por perfil)
   if (!hasFixedTurmaMatch) {
-    if (isAluno) {
-      const candidateTurmasList: string[] = [];
-      const candidateTurmaIds = Array.isArray(student?.turmaIds) && student!.turmaIds.length > 0
-        ? student!.turmaIds
-        : (Array.isArray((user as any)?.turmaIds) && (user as any).turmaIds.length > 0 ? (user as any).turmaIds : []);
-
-      if (candidateTurmaIds.length > 0) {
-        candidateTurmaIds.forEach((tId: string) => {
-          const match = turmas.find((t) => String(t.id).trim() === String(tId).trim());
-          if (match && match.nome && !isFictitiousTurma(match.nome)) {
-            if (!candidateTurmasList.includes(match.nome.toUpperCase())) {
-              candidateTurmasList.push(match.nome.toUpperCase());
-            }
-          }
-        });
-      }
-
-      const candidateTurmaNames = Array.isArray(student?.turmas) && student!.turmas.length > 0
-        ? student!.turmas
-        : (Array.isArray((user as any)?.turmas) && (user as any).turmas.length > 0 ? (user as any).turmas : []);
-
-      if (candidateTurmaNames.length > 0) {
-        candidateTurmaNames.forEach((tName: string) => {
-          if (tName && !isFictitiousTurma(tName)) {
-            const upper = tName.trim().toUpperCase();
-            if (!candidateTurmasList.includes(upper)) {
-              candidateTurmasList.push(upper);
-            }
-          }
-        });
-      }
-
-      if (candidateTurmasList.length > 0) {
-        turmaNome = candidateTurmasList.join(' / ');
-        turmaId = candidateTurmaIds[0];
-        showTurmaField = true;
-      } else {
-        const candidateTurmaId = student?.turmaId || (user as any)?.turmaId;
-        const candidateTurmaNome = student?.turma || (user as any)?.turma;
-
-        if (candidateTurmaId) {
-          const match = turmas.find((t) => String(t.id).trim() === String(candidateTurmaId).trim());
-          if (match && match.nome && !isFictitiousTurma(match.nome)) {
-            turmaNome = match.nome.toUpperCase();
-            turmaId = match.id;
-            showTurmaField = true;
-          }
-        }
-
-        if (!showTurmaField && candidateTurmaNome && !isFictitiousTurma(candidateTurmaNome)) {
-          const match = turmas.find((t) => t.nome.trim().toLowerCase() === candidateTurmaNome.trim().toLowerCase());
-          if (match && match.nome) {
-            turmaNome = match.nome.toUpperCase();
-            turmaId = match.id;
-          } else {
-            turmaNome = candidateTurmaNome.trim().toUpperCase();
-          }
-          showTurmaField = true;
-        }
-      }
-    } else if (isProfessor) {
-      // Professor: busca turmas criadas/vinculadas a este professor
-      const uId = user?.id !== undefined ? String(user.id) : (student?.usuarioId ? String(student.usuarioId) : '');
-      const uNome = (user?.nome || student?.nome || '').trim().toUpperCase();
-
-      const profTurma = turmas.find((t) => {
-        const tProfId = t.professorId !== undefined && t.professorId !== null ? String(t.professorId).trim() : '';
-        const tProfRespId =
-          t.professorResponsavelId !== undefined && t.professorResponsavelId !== null
-            ? String(t.professorResponsavelId).trim()
-            : '';
-        const tProfNome = (t.professorNome || t.professorResponsavelNome || '').trim().toUpperCase();
-
-        if (uId && (tProfId === uId || tProfRespId === uId)) return true;
-        if (uNome && tProfNome && (tProfNome === uNome || uNome.includes(tProfNome) || tProfNome.includes(uNome))) return true;
-        return false;
-      });
-
-      if (profTurma && profTurma.nome && !isFictitiousTurma(profTurma.nome)) {
-        turmaNome = profTurma.nome.toUpperCase();
-        turmaId = profTurma.id;
-        showTurmaField = true;
-      } else {
-        showTurmaField = false;
-        turmaNome = '';
-      }
-    } else if (isInstrutor) {
-      // Instrutor: busca turmas criadas/vinculadas a este instrutor
-      const uId = user?.id !== undefined ? String(user.id) : (student?.usuarioId ? String(student.usuarioId) : '');
-      const uNome = (user?.nome || student?.nome || '').trim().toUpperCase();
-
-      const instTurma = turmas.find((t) => {
-        const tInstId = t.instrutorId !== undefined && t.instrutorId !== null ? String(t.instrutorId).trim() : '';
-        const tInstRespId =
-          t.instrutorResponsavelId !== undefined && t.instrutorResponsavelId !== null
-            ? String(t.instrutorResponsavelId).trim()
-            : '';
-        const tInstNome = (t.instrutorNome || t.instrutorResponsavelNome || '').trim().toUpperCase();
-
-        if (uId && (tInstId === uId || tInstRespId === uId)) return true;
-        if (uNome && tInstNome && (tInstNome === uNome || uNome.includes(tInstNome) || tInstNome.includes(uNome))) return true;
-        return false;
-      });
-
-      if (instTurma && instTurma.nome && !isFictitiousTurma(instTurma.nome)) {
-        turmaNome = instTurma.nome.toUpperCase();
-        turmaId = instTurma.id;
-        showTurmaField = true;
-      } else {
-        showTurmaField = false;
-        turmaNome = '';
-      }
+    if ((isAluno || isProfessor || isInstrutor) && candidateTurmas.length > 0) {
+      turmaNome = candidateTurmas.map((c) => c.nome.toUpperCase()).join(' / ');
+      turmaId = String(candidateTurmas[0].id);
+      showTurmaField = true;
     } else {
       showTurmaField = false;
       turmaNome = '';
