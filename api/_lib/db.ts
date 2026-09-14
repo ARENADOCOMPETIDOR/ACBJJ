@@ -43,41 +43,6 @@ function checkIsDbConfigured(): boolean {
 
 export const isDatabaseUrlConfigured = checkIsDbConfigured();
 
-function getCaCertificate(): string | undefined {
-  const raw = process.env.DB_CA_CERT 
-    || process.env.POSTGRES_CA_CERT 
-    || process.env.SSL_CERT 
-    || process.env.POSTGRES_CA 
-    || process.env.CA_CERT;
-
-  if (!raw) return undefined;
-
-  let cert = raw.trim();
-  if (!cert.includes('-----BEGIN CERTIFICATE-----')) {
-    try {
-      const decoded = Buffer.from(cert, 'base64').toString('utf-8');
-      if (decoded.includes('-----BEGIN CERTIFICATE-----')) {
-        cert = decoded;
-      }
-    } catch {}
-  }
-
-  if (cert.includes('\\n')) {
-    cert = cert.replace(/\\n/g, '\n');
-  }
-  cert = cert.replace(/\r\n/g, '\n');
-
-  // Ensure clean separation if concatenated without newlines
-  cert = cert.replace(/-----END CERTIFICATE-----\s*-----BEGIN CERTIFICATE-----/g, '-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----');
-
-  if (!cert.includes('-----BEGIN CERTIFICATE-----') || !cert.includes('-----END CERTIFICATE-----')) {
-    console.warn('[Cloud SQL CA] Provided DB_CA_CERT does not contain valid PEM certificate delimiters.');
-    return undefined;
-  }
-
-  return cert;
-}
-
 function createDummyPool(reason: string) {
   const dummy: any = {
     options: {},
@@ -128,19 +93,7 @@ export const createPool = () => {
       }
 
       const isNeon = host.includes('neon.tech') || host.includes('neon.build');
-      const ca = isNeon ? undefined : getCaCertificate();
-
-      const ssl = process.env.SQL_SSL === 'false'
-        ? false
-        : isNeon
-        ? { rejectUnauthorized: false }
-        : ca
-        ? {
-            rejectUnauthorized: false,
-            ca,
-            checkServerIdentity: () => undefined,
-          }
-        : { rejectUnauthorized: false };
+      const ssl = { rejectUnauthorized: false };
 
       console.log(`[Database Pool] Initializing target database (host=${host}, port=${port}, database=${database}, provider=${isNeon ? 'Neon' : 'PostgreSQL'})`);
 
@@ -191,7 +144,7 @@ export async function ensureSchema(force = false) {
     schemaPromise = null;
     lastSchemaErrorTime = 0;
   } else if (lastSchemaErrorTime && now - lastSchemaErrorTime < 3000) {
-    throw new Error('Cloud SQL connection is currently unreachable.');
+    throw new Error('Database connection is currently unreachable.');
   }
 
   if (!schemaPromise) {
