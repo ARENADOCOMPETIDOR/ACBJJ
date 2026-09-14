@@ -180,23 +180,36 @@ export default function AlunosPane({
 
     setEditUserNaoPossuiWhatsapp(Boolean(user.naoPossuiWhatsapp || matchedStudent?.naoPossuiWhatsapp || (!user.whatsapp && !matchedStudent?.whatsapp)));
 
-    // Fonte canônica de turmas: turmaIds. Nunca fazer merge com turmas antigas ou strings legadas.
-    let userRawTurmaIds: string[] = [];
+    // União de todas as fontes possíveis de vínculo de turma (mesmo padrão do card de exibição)
+    const userTurmaIds = new Set<string>();
     if (Array.isArray((user as any).turmaIds)) {
-      userRawTurmaIds = (user as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean);
-    } else if (matchedStudent && Array.isArray((matchedStudent as any).turmaIds)) {
-      userRawTurmaIds = (matchedStudent as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean);
-    } else if ((user as any).turmaId) {
-      userRawTurmaIds = [String((user as any).turmaId).trim()];
-    } else if ((matchedStudent as any)?.turmaId) {
-      userRawTurmaIds = [String((matchedStudent as any).turmaId).trim()];
+      ((user as any).turmaIds as any[]).forEach((id) => { if (id) userTurmaIds.add(String(id).trim()); });
+    }
+    if (Array.isArray((matchedStudent as any)?.turmaIds)) {
+      ((matchedStudent as any).turmaIds as any[]).forEach((id) => { if (id) userTurmaIds.add(String(id).trim()); });
+    }
+    const userTurmaNames = new Set<string>();
+    if (Array.isArray((user as any).turmas)) {
+      ((user as any).turmas as any[]).forEach((name) => { if (name) userTurmaNames.add(String(name).trim().toLowerCase()); });
+    }
+    if (Array.isArray((matchedStudent as any)?.turmas)) {
+      ((matchedStudent as any).turmas as any[]).forEach((name) => { if (name) userTurmaNames.add(String(name).trim().toLowerCase()); });
+    }
+    if ((user as any).turmaId) userTurmaIds.add(String((user as any).turmaId).trim());
+    if ((matchedStudent as any)?.turmaId) userTurmaIds.add(String((matchedStudent as any).turmaId).trim());
+    if ((user as any).turma && typeof (user as any).turma === 'string') {
+      (user as any).turma.split(',').forEach((s: string) => { if (s.trim()) userTurmaNames.add(s.trim().toLowerCase()); });
+    }
+    if ((matchedStudent as any)?.turma && typeof (matchedStudent as any).turma === 'string') {
+      (matchedStudent as any).turma.split(',').forEach((s: string) => { if (s.trim()) userTurmaNames.add(s.trim().toLowerCase()); });
     }
 
-    const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
-    const userValidInitIds = Array.from(new Set(userRawTurmaIds.filter((id) => existingTurmaIds.has(id))));
-    const userValidInitNomes = userValidInitIds
-      .map((id) => turmas.find((t) => String(t.id) === id)?.nome)
-      .filter(Boolean) as string[];
+    const enrolledUserTurmas = turmas.filter((t) =>
+      userTurmaIds.has(String(t.id)) || userTurmaNames.has((t.nome || '').trim().toLowerCase())
+    );
+
+    const userValidInitIds = enrolledUserTurmas.map((t) => String(t.id));
+    const userValidInitNomes = enrolledUserTurmas.map((t) => t.nome);
 
     setEditUserTurma(userValidInitNomes[0] || '');
     setEditUserTurmaId(userValidInitIds[0] || '');
@@ -230,23 +243,36 @@ export default function AlunosPane({
 
     setEditNaoPossuiWhatsapp(Boolean(aluno.naoPossuiWhatsapp || matchedUser?.naoPossuiWhatsapp || (!aluno.whatsapp && !matchedUser?.whatsapp)));
 
-    // Fonte canônica de turmas: aluno.turmaIds. Nunca fazer merge com turmas antigas ou strings legadas.
-    let studentRawTurmaIds: string[] = [];
+    // União de todas as fontes possíveis de vínculo de turma (mesmo padrão do card de exibição)
+    const studentTurmaIds = new Set<string>();
     if (Array.isArray(aluno.turmaIds)) {
-      studentRawTurmaIds = aluno.turmaIds.map((t) => String(t).trim()).filter(Boolean);
-    } else if (matchedUser && Array.isArray((matchedUser as any).turmaIds)) {
-      studentRawTurmaIds = (matchedUser as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean);
-    } else if ((aluno as any).turmaId) {
-      studentRawTurmaIds = [String((aluno as any).turmaId).trim()];
-    } else if ((matchedUser as any)?.turmaId) {
-      studentRawTurmaIds = [String((matchedUser as any).turmaId).trim()];
+      aluno.turmaIds.forEach((id) => { if (id) studentTurmaIds.add(String(id).trim()); });
+    }
+    if (Array.isArray(matchedUser?.turmaIds)) {
+      (matchedUser.turmaIds as any[]).forEach((id) => { if (id) studentTurmaIds.add(String(id).trim()); });
+    }
+    const studentTurmaNames = new Set<string>();
+    if (Array.isArray(aluno.turmas)) {
+      aluno.turmas.forEach((name) => { if (name) studentTurmaNames.add(String(name).trim().toLowerCase()); });
+    }
+    if (Array.isArray(matchedUser?.turmas)) {
+      (matchedUser.turmas as any[]).forEach((name) => { if (name) studentTurmaNames.add(String(name).trim().toLowerCase()); });
+    }
+    if ((aluno as any).turmaId) studentTurmaIds.add(String((aluno as any).turmaId).trim());
+    if ((matchedUser as any)?.turmaId) studentTurmaIds.add(String((matchedUser as any).turmaId).trim());
+    if ((aluno as any).turma && typeof (aluno as any).turma === 'string') {
+      (aluno as any).turma.split(',').forEach((s: string) => { if (s.trim()) studentTurmaNames.add(s.trim().toLowerCase()); });
+    }
+    if ((matchedUser as any)?.turma && typeof (matchedUser as any).turma === 'string') {
+      (matchedUser as any).turma.split(',').forEach((s: string) => { if (s.trim()) studentTurmaNames.add(s.trim().toLowerCase()); });
     }
 
-    const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
-    const validInitIds = Array.from(new Set(studentRawTurmaIds.filter((id) => existingTurmaIds.has(id))));
-    const validInitNomes = validInitIds
-      .map((id) => turmas.find((t) => String(t.id) === id)?.nome)
-      .filter(Boolean) as string[];
+    const enrolledTurmas = turmas.filter((t) =>
+      studentTurmaIds.has(String(t.id)) || studentTurmaNames.has((t.nome || '').trim().toLowerCase())
+    );
+
+    const validInitIds = enrolledTurmas.map((t) => String(t.id));
+    const validInitNomes = enrolledTurmas.map((t) => t.nome);
 
     let initialProfId: number | '' = aluno.professorResponsavelId ? Number(aluno.professorResponsavelId) : '';
     let initialProfNome = aluno.professorResponsavelNome || '';
