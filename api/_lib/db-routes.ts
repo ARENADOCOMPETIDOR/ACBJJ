@@ -738,7 +738,56 @@ export async function syncUsuarioTurmasServer(
   );
   if (validUserKeys.length === 0) return;
 
-  // Resolve turmaIds
+  // 1. Resolve and verify canonical users.uid that actually exist in schema.users
+  // (usuario_turmas.usuario_id has a foreign key constraint referencing users.uid)
+  const numericIds = validUserKeys
+    .map((k) => parseInt(k, 10))
+    .filter((n) => !isNaN(n) && n > 0 && String(n) !== String(MASTER_ADMIN_USER_ID));
+
+  const orConditions = [inArray(schema.users.uid, validUserKeys)];
+  if (numericIds.length > 0) {
+    orConditions.push(inArray(schema.users.id, numericIds));
+  }
+
+  const existingUsers = await db
+    .select({ uid: schema.users.uid, id: schema.users.id })
+    .from(schema.users)
+    .where(or(...orConditions))
+    .catch(() => []);
+
+  // Also check if any validUserKey is an aluno.id in schema.alunos, to find that aluno's userId
+  const matchedAlunos = await db
+    .select({ id: schema.alunos.id, userId: schema.alunos.userId })
+    .from(schema.alunos)
+    .where(inArray(schema.alunos.id, validUserKeys))
+    .catch(() => []);
+
+  const alunoUserIds = matchedAlunos
+    .map((a) => a.userId)
+    .filter((uid): uid is string => Boolean(uid) && uid !== MASTER_ADMIN_UID);
+
+  let additionalUsersFromAlunos: { uid: string }[] = [];
+  if (alunoUserIds.length > 0) {
+    additionalUsersFromAlunos = await db
+      .select({ uid: schema.users.uid })
+      .from(schema.users)
+      .where(inArray(schema.users.uid, alunoUserIds))
+      .catch(() => []);
+  }
+
+  const verifiedUserUids = Array.from(
+    new Set(
+      [
+        ...existingUsers.map((u) => u.uid),
+        ...additionalUsersFromAlunos.map((u) => u.uid),
+      ].filter((uid): uid is string => Boolean(uid) && uid !== MASTER_ADMIN_UID)
+    )
+  );
+
+  // 2. Resolve and verify turmaIds against the real turmas table
+  const allTurmas = await db.select().from(schema.turmas).catch(() => []);
+  const validDbTurmaIds = new Set(allTurmas.map((t) => String(t.id)));
+
   const resolvedTurmaIds = new Set<string>();
 
   if (Array.isArray(turmaIdsInput)) {
@@ -753,7 +802,6 @@ export async function syncUsuarioTurmasServer(
 
   // If turmaIds are not provided (undefined) and need resolving from names
   if (turmaIdsInput === undefined && turmaNamesInput && resolvedTurmaIds.size === 0) {
-    const allTurmas = await db.select().from(schema.turmas).catch(() => []);
     const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
     const nameList = Array.isArray(turmaNamesInput)
       ? turmaNamesInput
@@ -771,30 +819,43 @@ export async function syncUsuarioTurmasServer(
         const matchedSchedule = allSchedules.find(
           (s) => (s.disciplina && s.disciplina.trim().toLowerCase() === norm) || s.id === rawName
         );
-        if (matchedSchedule) {
-          resolvedTurmaIds.add(String(matchedSchedule.turmaId || matchedSchedule.id));
+        if (matchedSchedule && (matchedSchedule.turmaId || matchedSchedule.id)) {
+          const scheduleTurmaId = String(matchedSchedule.turmaId || matchedSchedule.id);
+          if (validDbTurmaIds.has(scheduleTurmaId)) {
+            resolvedTurmaIds.add(scheduleTurmaId);
+          }
         }
       }
     });
   }
 
-  const finalTurmaIds = Array.from(resolvedTurmaIds);
+  // Filter resolvedTurmaIds strictly against real turmas in the database
+  const finalTurmaIds = Array.from(resolvedTurmaIds).filter((tid) => {
+    const exists = validDbTurmaIds.has(tid);
+    if (!exists) {
+      console.warn(`[syncUsuarioTurmasServer] Descartando turmaId inexistente na tabela turmas: "${tid}"`);
+    }
+    return exists;
+  });
 
   // ATOMIC DATABASE TRANSACTION: Delete old links, insert exact new links
   await db.transaction(async (tx) => {
-    // 1. Delete existing links for these user keys
-    await tx.delete(schema.usuarioTurmas).where(
-      inArray(schema.usuarioTurmas.usuarioId, validUserKeys)
-    );
+    // 1. Delete existing links for these user keys AND verified user UIDs
+    const allKeysToDelete = Array.from(new Set([...validUserKeys, ...verifiedUserUids]));
+    if (allKeysToDelete.length > 0) {
+      await tx.delete(schema.usuarioTurmas).where(
+        inArray(schema.usuarioTurmas.usuarioId, allKeysToDelete)
+      );
+    }
 
-    // 2. Insert new exact links
-    if (finalTurmaIds.length > 0) {
-      for (const uKey of validUserKeys) {
+    // 2. Insert new exact links ONLY using verified users.uid and verified turmas.id
+    if (finalTurmaIds.length > 0 && verifiedUserUids.length > 0) {
+      for (const uUid of verifiedUserUids) {
         for (const tid of finalTurmaIds) {
           await tx
             .insert(schema.usuarioTurmas)
             .values({
-              usuarioId: uKey,
+              usuarioId: uUid,
               turmaId: tid,
             })
             .onConflictDoNothing();
@@ -5528,42 +5589,56 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       res.json({ success: true, message: 'Status atualizado no Cloud SQL.', carteirinha: updatedRaw });
     } else {
       // Auto-create carteirinha entry if missing rather than returning 404
-      const fallbackId = targetId || `user-${targetEntityId || Date.now()}`;
+      let verifiedUser: any = null;
+      if (targetEntityId) {
+        const uMatches = await db.select().from(schema.users).where(
+          or(
+            eq(schema.users.uid, targetEntityId),
+            eq(schema.users.id, parseInt(targetEntityId, 10) || -1)
+          )
+        ).limit(1).catch(() => []);
+        if (uMatches.length > 0) verifiedUser = uMatches[0];
+      }
+
+      const verifiedUid = verifiedUser ? verifiedUser.uid : (targetEntityId || targetId);
+      const fallbackId = targetId || `user-${verifiedUid}`;
       const newRaw = {
         id: fallbackId,
         entityType: entityType || 'user',
-        entityId: targetEntityId || fallbackId,
-        userId: targetEntityId || fallbackId,
+        entityId: verifiedUid,
+        userId: verifiedUid,
         status: status || 'ativo',
         validade: validade || 'DEZ/2027',
         motivoAtualizacao: motivo || 'Aprovação / Atualização automática',
         updatedAt: new Date().toISOString(),
       };
 
-      await db.insert(schema.carteirinhas)
-        .values({
-          id: fallbackId,
-          credentialId: targetCredId || `ACBJJ-${targetEntityId || Date.now()}`,
-          authCode: `AUTH-${Date.now()}`,
-          entityType: entityType || 'user',
-          entityId: targetEntityId || fallbackId,
-          userId: targetEntityId || fallbackId,
-          userNome: 'Titular',
-          userTipo: 'aluno',
-          status: status || 'ativo',
-          validade: validade || 'DEZ/2027',
-          rawCarteirinha: newRaw,
-        })
-        .onConflictDoUpdate({
-          target: schema.carteirinhas.id,
-          set: {
+      if (verifiedUser) {
+        await db.insert(schema.carteirinhas)
+          .values({
+            id: fallbackId,
+            credentialId: targetCredId || `ACBJJ-${verifiedUid}`,
+            authCode: `AUTH-${Date.now()}`,
+            entityType: entityType || 'user',
+            entityId: verifiedUid,
+            userId: verifiedUid,
+            userNome: verifiedUser.name || 'Titular',
+            userTipo: verifiedUser.tipo || 'aluno',
             status: status || 'ativo',
             validade: validade || 'DEZ/2027',
             rawCarteirinha: newRaw,
-            updatedAt: new Date(),
-          }
-        })
-        .catch((err) => console.warn('[Carteirinhas Auto-create Notice]:', err));
+          })
+          .onConflictDoUpdate({
+            target: schema.carteirinhas.id,
+            set: {
+              status: status || 'ativo',
+              validade: validade || 'DEZ/2027',
+              rawCarteirinha: newRaw,
+              updatedAt: new Date(),
+            }
+          })
+          .catch((err) => console.warn('[Carteirinhas Auto-create Notice]:', err));
+      }
 
       res.json({ success: true, message: 'Carteirinha provisionada com sucesso.', carteirinha: newRaw });
     }

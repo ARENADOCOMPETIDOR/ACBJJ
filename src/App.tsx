@@ -4093,23 +4093,35 @@ export default function App() {
     let resolvedProfNome = cleanedFields.professorResponsavelNome || targetStudent.professorResponsavelNome;
 
     const isExplicitTurmaUpdate = (cleanedFields as any).turmaIds !== undefined || (cleanedFields as any).isExplicitTurmaUpdate === true;
+    const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
     if (isAluno) {
       if (isExplicitTurmaUpdate) {
         resolvedTurmaIds = Array.isArray((cleanedFields as any).turmaIds)
-          ? (cleanedFields as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+          ? (cleanedFields as any).turmaIds
+              .map((t: any) => String(t).trim())
+              .filter((tid: string) => {
+                const ok = existingTurmaIds.has(tid);
+                if (!ok) console.warn(`[handleUpdateAluno] Ignorando turmaId que não existe no cadastro de turmas: "${tid}"`);
+                return ok;
+              })
           : [];
-        resolvedTurmas = resolvedTurmaIds.map((tid: string) => {
-          const found = turmas.find((t) => String(t.id) === tid);
-          return found ? found.nome : tid;
-        });
+        resolvedTurmas = resolvedTurmaIds
+          .map((tid: string) => turmas.find((t) => String(t.id) === tid)?.nome)
+          .filter(Boolean) as string[];
         resolvedTurmaId = resolvedTurmaIds[0] || '';
         resolvedTurmaNome = resolvedTurmas.join(', ');
       } else if (Array.isArray((cleanedFields as any).turmas)) {
-        resolvedTurmas = (cleanedFields as any).turmas.map((t: any) => String(t).trim()).filter(Boolean);
-        resolvedTurmaIds = resolvedTurmas.map((tName: string) => {
+        const rawNames = (cleanedFields as any).turmas.map((t: any) => String(t).trim()).filter(Boolean);
+        const matched = rawNames.map((tName: string) => {
           const found = turmas.find((t) => t.nome === tName || String(t.id) === String(tName));
-          return found ? String(found.id) : tName;
-        });
+          if (!found) {
+            console.warn(`[handleUpdateAluno] Ignorando turma com nome não encontrado: "${tName}"`);
+            return null;
+          }
+          return found;
+        }).filter(Boolean);
+        resolvedTurmaIds = matched.map((t: any) => String(t.id));
+        resolvedTurmas = matched.map((t: any) => t.nome);
         resolvedTurmaId = resolvedTurmaIds[0] || '';
         resolvedTurmaNome = resolvedTurmas.join(', ');
       } else {
@@ -4374,24 +4386,35 @@ export default function App() {
     let resolvedProfId = cleanedFields.professorResponsavelId !== undefined ? cleanedFields.professorResponsavelId : targetUser.professorResponsavelId;
     let resolvedProfNome = cleanedFields.professorResponsavelNome !== undefined ? cleanedFields.professorResponsavelNome : targetUser.professorResponsavelNome;
 
-    const isExplicitUserTurmaUpdate = (cleanedFields as any).turmaIds !== undefined;
+    const isExplicitUserTurmaUpdate = (cleanedFields as any).turmaIds !== undefined || (cleanedFields as any).isExplicitTurmaUpdate === true;
     if (isAluno) {
       if (isExplicitUserTurmaUpdate) {
         resolvedTurmaIds = Array.isArray((cleanedFields as any).turmaIds)
-          ? (cleanedFields as any).turmaIds.map((t: any) => String(t).trim()).filter(Boolean)
+          ? (cleanedFields as any).turmaIds
+              .map((t: any) => String(t).trim())
+              .filter((tid: string) => {
+                const ok = existingTurmaIds.has(tid);
+                if (!ok) console.warn(`[handleUpdateUsuario] Ignorando turmaId que não existe no cadastro de turmas: "${tid}"`);
+                return ok;
+              })
           : [];
-        resolvedTurmas = resolvedTurmaIds.map((tid: string) => {
-          const found = turmas.find((t) => String(t.id) === tid);
-          return found ? found.nome : tid;
-        });
+        resolvedTurmas = resolvedTurmaIds
+          .map((tid: string) => turmas.find((t) => String(t.id) === tid)?.nome)
+          .filter(Boolean) as string[];
         resolvedTurmaId = resolvedTurmaIds[0] || '';
         resolvedTurmaNome = resolvedTurmas.join(', ');
       } else if (Array.isArray((cleanedFields as any).turmas)) {
-        resolvedTurmas = (cleanedFields as any).turmas.map((t: any) => String(t).trim()).filter(Boolean);
-        resolvedTurmaIds = resolvedTurmas.map((tName: string) => {
+        const rawNames = (cleanedFields as any).turmas.map((t: any) => String(t).trim()).filter(Boolean);
+        const matched = rawNames.map((tName: string) => {
           const found = turmas.find((t) => t.nome === tName || String(t.id) === String(tName));
-          return found ? String(found.id) : tName;
-        });
+          if (!found) {
+            console.warn(`[handleUpdateUsuario] Ignorando turma com nome não encontrado: "${tName}"`);
+            return null;
+          }
+          return found;
+        }).filter(Boolean);
+        resolvedTurmaIds = matched.map((t: any) => String(t.id));
+        resolvedTurmas = matched.map((t: any) => t.nome);
         resolvedTurmaId = resolvedTurmaIds[0] || '';
         resolvedTurmaNome = resolvedTurmas.join(', ');
       } else {

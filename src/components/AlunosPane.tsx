@@ -1708,6 +1708,12 @@ export default function AlunosPane({
                   }
 
                   const finalUpperNome = editNome.trim().toUpperCase();
+                  const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
+                  const unverifiedIds = editTurmaIds.filter((id) => !existingTurmaIds.has(String(id)));
+                  if (unverifiedIds.length > 0) {
+                    console.warn('[AlunosPane] Ignorando turmaIds que não existem na lista de turmas carregada:', unverifiedIds);
+                  }
+
                   const selectedTurmaObjs = turmas.filter((t) => editTurmaIds.includes(String(t.id)));
                   const finalTurmaIds = selectedTurmaObjs.map((t) => String(t.id));
                   const finalTurmas = selectedTurmaObjs.map((t) => t.nome);
@@ -1747,7 +1753,7 @@ export default function AlunosPane({
                       tipo: editStudentTipo,
                       whatsapp: editNaoPossuiWhatsapp ? '' : editWhatsapp.trim(),
                       naoPossuiWhatsapp: editNaoPossuiWhatsapp,
-                      turma: editStudentTipo === 'aluno' ? (primaryTurma?.nome || editTurmas[0] || '') : '',
+                      turma: editStudentTipo === 'aluno' ? (primaryTurma?.nome || finalTurmas[0] || '') : '',
                       turmaId: editStudentTipo === 'aluno' ? (primaryTurma?.id ? String(primaryTurma.id) : (finalTurmaIds[0] || undefined)) : undefined,
                       turmas: editStudentTipo === 'aluno' ? finalTurmas : [],
                       turmaIds: editStudentTipo === 'aluno' ? finalTurmaIds : [],
@@ -2217,6 +2223,12 @@ export default function AlunosPane({
                     updatedUserIsProvisorio = false;
                   }
 
+                  const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
+                  const unverifiedUserIds = editUserTurmaIds.filter((id) => !existingTurmaIds.has(String(id)));
+                  if (unverifiedUserIds.length > 0) {
+                    console.warn('[AlunosPane] Ignorando userTurmaIds que não existem na lista de turmas carregada:', unverifiedUserIds);
+                  }
+
                   const selectedTurmaObjs = turmas.filter((t) => editUserTurmaIds.includes(String(t.id)));
                   const finalUserTurmaIds = selectedTurmaObjs.map((t) => String(t.id));
                   const finalUserTurmas = selectedTurmaObjs.map((t) => t.nome);
@@ -2243,10 +2255,11 @@ export default function AlunosPane({
                       naoPossuiWhatsapp: editUserNaoPossuiWhatsapp,
                       faixa: editUserFaixa,
                       tipo: finalTipo,
-                      turma: finalTipo === 'aluno' ? (primaryUserTurma?.nome || editUserTurmas[0] || '') : '',
+                      turma: finalTipo === 'aluno' ? (primaryUserTurma?.nome || finalUserTurmas[0] || '') : '',
                       turmaId: finalTipo === 'aluno' ? (primaryUserTurma?.id ? String(primaryUserTurma.id) : (finalUserTurmaIds[0] || undefined)) : undefined,
                       turmas: finalTipo === 'aluno' ? finalUserTurmas : [],
                       turmaIds: finalTipo === 'aluno' ? finalUserTurmaIds : [],
+                      isExplicitTurmaUpdate: true,
                       dataInicioTreino: editUserDataInicioTreino,
                       contatoEmergenciaNome: editUserContatoEmergenciaNome.trim().toUpperCase(),
                       contatoEmergenciaTelefone: editUserContatoEmergenciaTelefone.trim(),
@@ -2267,7 +2280,7 @@ export default function AlunosPane({
                       naoPossuiWhatsapp: editUserNaoPossuiWhatsapp,
                       faixa: editUserFaixa,
                       tipo: finalTipo,
-                      turma: finalTipo === 'aluno' ? (primaryUserTurma?.nome || editUserTurmas[0] || '') : '',
+                      turma: finalTipo === 'aluno' ? (primaryUserTurma?.nome || finalUserTurmas[0] || '') : '',
                       turmaId: finalTipo === 'aluno' ? (primaryUserTurma?.id ? String(primaryUserTurma.id) : (finalUserTurmaIds[0] || undefined)) : undefined,
                       turmas: finalTipo === 'aluno' ? finalUserTurmas : [],
                       turmaIds: finalTipo === 'aluno' ? finalUserTurmaIds : [],
