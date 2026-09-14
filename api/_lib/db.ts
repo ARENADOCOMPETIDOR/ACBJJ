@@ -10,12 +10,27 @@ if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || 
   delete process.env.PGHOST;
 }
 
-const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+export const NEON_CONNECTION_STRING = 
+  "postgresql://neondb_owner:npg_CjRZNX6Iz1Mk@ep-plain-mouse-ayk3tcnz-pooler.c-5.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
+
+export function getConnectionString(): string {
+  if (process.env.DATABASE_URL && process.env.DATABASE_URL.includes('neon.tech')) {
+    return process.env.DATABASE_URL;
+  }
+  if (process.env.NEON_DATABASE_URL) {
+    return process.env.NEON_DATABASE_URL;
+  }
+  // Default primary URL is now Neon PostgreSQL
+  return NEON_CONNECTION_STRING;
+}
+
+const connectionString = getConnectionString();
 
 function checkIsDbConfigured(): boolean {
-  if (!connectionString) return false;
+  const str = getConnectionString();
+  if (!str) return false;
   try {
-    const parsed = new URL(connectionString);
+    const parsed = new URL(str);
     const host = parsed.hostname;
     if (host === '127.0.0.1' || host === 'localhost' || host === '::1' || !host) {
       return false;
@@ -77,9 +92,9 @@ function createDummyPool(reason: string) {
 
 export const createPool = () => {
   try {
-    if (connectionString) {
-      let cleanConnectionString = connectionString;
-      const ca = getCaCertificate();
+    const connStr = getConnectionString();
+    if (connStr) {
+      let cleanConnectionString = connStr;
 
       let host = '';
       let port = 5432;
@@ -88,10 +103,10 @@ export const createPool = () => {
       let password: string | undefined = undefined;
 
       try {
-        const parsed = new URL(connectionString);
+        const parsed = new URL(connStr);
         host = parsed.hostname;
         port = parsed.port ? Number(parsed.port) : 5432;
-        database = parsed.pathname.replace(/^\//, '') || 'postgres';
+        database = parsed.pathname.replace(/^\//, '') || 'neondb';
         user = parsed.username ? decodeURIComponent(parsed.username) : undefined;
         password = parsed.password ? decodeURIComponent(parsed.password) : undefined;
 
@@ -108,12 +123,17 @@ export const createPool = () => {
       } catch {}
 
       if (host === '127.0.0.1' || host === 'localhost' || host === '::1') {
-        console.warn('[Cloud SQL Notice] DATABASE_URL points to localhost/127.0.0.1. Using fallback pool.');
+        console.warn('[Database Notice] DATABASE_URL points to localhost/127.0.0.1. Using fallback pool.');
         return createDummyPool('DATABASE_URL points to localhost/127.0.0.1');
       }
 
+      const isNeon = host.includes('neon.tech') || host.includes('neon.build');
+      const ca = isNeon ? undefined : getCaCertificate();
+
       const ssl = process.env.SQL_SSL === 'false'
         ? false
+        : isNeon
+        ? { rejectUnauthorized: false }
         : ca
         ? {
             rejectUnauthorized: false,
@@ -122,7 +142,7 @@ export const createPool = () => {
           }
         : { rejectUnauthorized: false };
 
-      console.log(`[Cloud SQL Pool] Initializing via DATABASE_URL target (host=${host}, port=${port}, database=${database}, customCa=${Boolean(ca)})`);
+      console.log(`[Database Pool] Initializing target database (host=${host}, port=${port}, database=${database}, provider=${isNeon ? 'Neon' : 'PostgreSQL'})`);
 
       return new Pool({
         host: host || undefined,
@@ -132,19 +152,19 @@ export const createPool = () => {
         password: password || undefined,
         connectionString: cleanConnectionString,
         ssl,
-        connectionTimeoutMillis: 8000,
-        idleTimeoutMillis: 10000,
-        max: 5,
+        connectionTimeoutMillis: 10000,
+        idleTimeoutMillis: 15000,
+        max: 10,
         keepAlive: true,
         allowExitOnIdle: true,
       });
     }
   } catch (err: any) {
-    console.warn('[Cloud SQL Pool Init Notice]:', err?.message || err);
+    console.warn('[Database Pool Init Notice]:', err?.message || err);
     return createDummyPool(err?.message || 'Database initialization error');
   }
 
-  console.log('[Cloud SQL Pool] DATABASE_URL is not configured.');
+  console.log('[Database Pool] DATABASE_URL is not configured.');
   return createDummyPool('DATABASE_URL is not configured');
 };
 

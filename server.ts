@@ -139,6 +139,37 @@ app.post('/api/ai-chat', async (req, res) => {
   }
 });
 
+// TEMPORARY PROTECTED ROUTE FOR CLOUD SQL -> NEON MIGRATION
+app.all(['/api/migration/neon', '/api/migration/run'], async (req, res) => {
+  const expectedSecret = process.env.MIGRATION_SECRET || 'arena_neon_migracao_2026';
+  const providedSecret = 
+    req.query.migrationSecret || 
+    req.headers['x-migration-secret'] || 
+    req.body?.migrationSecret;
+
+  if (!providedSecret || providedSecret !== expectedSecret) {
+    return res.status(401).json({
+      success: false,
+      error: 'Unauthorized: invalid or missing migration secret. Provide ?migrationSecret=... or x-migration-secret header.',
+    });
+  }
+
+  try {
+    const { runMigration } = await import('./src/server/neon-migration.js');
+    const summary = await runMigration();
+    res.json({
+      success: summary.failedTables === 0,
+      summary,
+    });
+  } catch (err: any) {
+    console.error('Migration API execution error:', err);
+    res.status(500).json({
+      success: false,
+      error: err?.message || String(err),
+    });
+  }
+});
+
 // Catch-all 404 for unhandled /api routes to prevent falling through to Vite SPA index.html
 app.use('/api/*', (req, res) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
