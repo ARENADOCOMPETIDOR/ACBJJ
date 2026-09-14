@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Zap,
@@ -18,6 +19,8 @@ import {
   RefreshCw,
   Gift,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import {
   XpLedgerItem,
@@ -62,6 +65,41 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [pageSize, setPageSize] = useState<number>(50);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState<boolean>(false);
+  const [canScrollRight, setCanScrollRight] = useState<boolean>(false);
+
+  const updateScrollButtons = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }, []);
+
+  const scrollByAmount = (amount: number) => {
+    scrollContainerRef.current?.scrollBy({ left: amount, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    updateScrollButtons();
+    const handleResize = () => updateScrollButtons();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [updateScrollButtons, statement]);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    updateScrollButtons();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        updateScrollButtons();
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, [updateScrollButtons, isOpen, statement]);
 
   const cleanAlunoId = String(alunoId || '').trim();
 
@@ -293,10 +331,10 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
 
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <div
       id="xp-progression-ledger-modal-overlay"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-[999999] flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -502,8 +540,29 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
             </button>
           </div>
 
-          {/* Categorias / Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-xs">
+          {/* Categorias / Pills com navegação horizontal */}
+          <div className="relative flex items-center group/catscroll">
+            {canScrollLeft && (
+              <div className="absolute left-0 z-10 flex items-center pr-2 bg-gradient-to-r from-[#111111] via-[#111111]/90 to-transparent h-full">
+                <button
+                  type="button"
+                  onClick={() => scrollByAmount(-150)}
+                  className="bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white border border-neutral-700 rounded-full p-1.5 shadow-lg shadow-black/80 transition cursor-pointer"
+                  aria-label="Rolar categorias para a esquerda"
+                  title="Rolar categorias para a esquerda"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div
+              ref={scrollContainerRef}
+              onScroll={updateScrollButtons}
+              className={`flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-xs scroll-smooth ${
+                canScrollLeft ? 'pl-8' : ''
+              } ${canScrollRight ? 'pr-8' : ''}`}
+            >
             <button
               type="button"
               onClick={() => setSelectedCategory('todos')}
@@ -607,6 +666,21 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
                 <RotateCcw className="w-3.5 h-3.5" />
                 Estornos ({categoryCounts.estorno || 0})
               </button>
+            )}
+            </div>
+
+            {canScrollRight && (
+              <div className="absolute right-0 z-10 flex items-center pl-2 bg-gradient-to-l from-[#111111] via-[#111111]/90 to-transparent h-full">
+                <button
+                  type="button"
+                  onClick={() => scrollByAmount(150)}
+                  className="bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white border border-neutral-700 rounded-full p-1.5 shadow-lg shadow-black/80 transition cursor-pointer"
+                  aria-label="Rolar categorias para a direita"
+                  title="Rolar categorias para a direita"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -869,6 +943,7 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

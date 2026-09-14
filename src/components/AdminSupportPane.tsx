@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { updateSystemStateKey } from '../lib/systemState';
 import { getAuthHeaders } from '../utils/authHeaders';
 
@@ -3059,8 +3060,8 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
       </div>
 
       {/* INCIDENT DETAIL MODAL OVERLAY */}
-      {selectedIncidentDetail && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[1300] flex items-center justify-center p-4">
+      {selectedIncidentDetail && createPortal(
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[999999] flex items-center justify-center p-4">
           <div className="bg-[#161616] border border-neutral-800 rounded-3xl p-6 max-w-lg w-full space-y-4 animate-scale-in text-left">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
               <div className="flex items-center gap-2">
@@ -3131,12 +3132,13 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
               FECHAR DETALHES
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* DELETE CONFIRMATION MODAL FOR AI SUGGESTIONS */}
-      {deleteConfirmSuggestion && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[1300] flex items-center justify-center p-4">
+      {deleteConfirmSuggestion && createPortal(
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[999999] flex items-center justify-center p-4">
           <div className="bg-[#161616] border border-neutral-800 rounded-3xl p-6 max-w-md w-full space-y-4 animate-scale-in text-left shadow-2xl">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
               <div className="flex items-center gap-2">
@@ -3192,12 +3194,13 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* REGRA 1: MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE TICKET ENCERRADO */}
-      {ticketToDelete && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1300] flex items-center justify-center p-4 animate-fade-in">
+      {ticketToDelete && createPortal(
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-red-500/40 shadow-2xl space-y-4 text-center">
             <div className="w-12 h-12 bg-red-500/20 text-red-400 rounded-2xl flex items-center justify-center mx-auto border border-red-500/30">
               <Trash2 className="w-6 h-6" />
@@ -3225,12 +3228,13 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* REGRA 2: MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE INCIDENTE */}
-      {incidentToDelete && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1300] flex items-center justify-center p-4 animate-fade-in">
+      {incidentToDelete && createPortal(
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-red-500/40 shadow-2xl space-y-4 text-center">
             <div className="w-12 h-12 bg-red-500/20 text-red-400 rounded-2xl flex items-center justify-center mx-auto border border-red-500/30">
               <ShieldAlert className="w-6 h-6" />
@@ -3258,12 +3262,13 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL DE VISUALIZAÇÃO E CÓPIA DO PROMPT TÉCNICO DO GOOGLE AI STUDIO */}
-      {activeModalPrompt && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[1400] flex items-center justify-center p-4 animate-fade-in">
+      {activeModalPrompt && createPortal(
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[999999] flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-[#141414] rounded-3xl max-w-4xl w-full border border-purple-500/40 shadow-2xl shadow-purple-950/40 flex flex-col max-h-[90vh] overflow-hidden">
             {/* MODAL HEADER */}
             <div className="p-5 border-b border-neutral-800 flex items-center justify-between gap-4 bg-[#181818]">
@@ -3369,7 +3374,8 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
