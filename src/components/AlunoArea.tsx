@@ -629,9 +629,6 @@ export default function AlunoArea({
           (j) =>
             (String(j.alunoId) === String(currentStudent.id) ||
               Number(j.alunoId) === Number(currentStudent.id) ||
-              (currentStudent.usuarioId && (String(j.alunoId) === String(currentStudent.usuarioId) || Number(j.alunoId) === Number(currentStudent.usuarioId))) ||
-              String(j.alunoId) === String(user.id) ||
-              Number(j.alunoId) === Number(user.id) ||
               (j.userId && (String(j.userId) === String(user.id) || (currentStudent.usuarioId && String(j.userId) === String(currentStudent.usuarioId))))) &&
             j.data === dateStr
         );
@@ -1256,9 +1253,6 @@ export default function AlunoArea({
       const matchId = 
         String(j.alunoId) === String(currentStudent.id) || 
         Number(j.alunoId) === Number(currentStudent.id) ||
-        (currentStudent.usuarioId && (String(j.alunoId) === String(currentStudent.usuarioId) || Number(j.alunoId) === Number(currentStudent.usuarioId))) ||
-        String(j.alunoId) === String(user.id) ||
-        Number(j.alunoId) === Number(user.id) ||
         (j.userId && (String(j.userId) === String(user.id) || (currentStudent.usuarioId && String(j.userId) === String(currentStudent.usuarioId))));
 
       if (matchId && j.status === 'aprovada' && j.data) {
@@ -1276,9 +1270,6 @@ export default function AlunoArea({
       const matchId = 
         String(j.alunoId) === String(currentStudent.id) || 
         Number(j.alunoId) === Number(currentStudent.id) ||
-        (currentStudent.usuarioId && (String(j.alunoId) === String(currentStudent.usuarioId) || Number(j.alunoId) === Number(currentStudent.usuarioId))) ||
-        String(j.alunoId) === String(user.id) ||
-        Number(j.alunoId) === Number(user.id) ||
         (j.userId && (String(j.userId) === String(user.id) || (currentStudent.usuarioId && String(j.userId) === String(currentStudent.usuarioId))));
 
       if (matchId && j.status === 'rejeitada' && j.data) {
@@ -1731,9 +1722,6 @@ export default function AlunoArea({
       (j) =>
         (String(j.alunoId) === String(currentStudent.id) || 
          Number(j.alunoId) === Number(currentStudent.id) ||
-         (currentStudent.usuarioId && (String(j.alunoId) === String(currentStudent.usuarioId) || Number(j.alunoId) === Number(currentStudent.usuarioId))) ||
-         String(j.alunoId) === String(user.id) ||
-         Number(j.alunoId) === Number(user.id) ||
          (j.userId && (String(j.userId) === String(user.id) || (currentStudent.usuarioId && String(j.userId) === String(currentStudent.usuarioId))))) &&
         j.data === hojeStr
     );

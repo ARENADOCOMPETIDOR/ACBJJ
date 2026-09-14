@@ -284,10 +284,12 @@ export default function DashboardPane({
     const sUserIdStr = selectedStudent.userId ? String(selectedStudent.userId) : null;
 
     checkinsConfirmados.forEach((c) => {
-      const isMatch =
-        (c.alunoId !== undefined && (String(c.alunoId) === sIdStr || Number(c.alunoId) === sIdNum)) ||
-        (sUsuarioIdStr && (String(c.alunoId) === sUsuarioIdStr || Number(c.alunoId) === sUsuarioIdNum)) ||
-        (sUserIdStr && (String(c.alunoId) === sUserIdStr || String(c.userId) === sUserIdStr));
+      const cAlunoIdMatch = c.alunoId !== undefined && (String(c.alunoId) === sIdStr || Number(c.alunoId) === sIdNum);
+      const cUserIdMatch =
+        (sUserIdStr && (String(c.userId) === sUserIdStr || String((c as any).usuarioId) === sUserIdStr)) ||
+        (sUsuarioIdStr && (String(c.userId) === sUsuarioIdStr || String((c as any).usuarioId) === sUsuarioIdStr || Number((c as any).usuarioId) === sUsuarioIdNum));
+
+      const isMatch = cAlunoIdMatch || cUserIdMatch;
 
       if (
         isMatch &&

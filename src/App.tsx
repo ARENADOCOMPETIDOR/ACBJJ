@@ -3203,7 +3203,7 @@ export default function App() {
     // Normalizar ID e verificar se já existe justificativa para este aluno nesta data
     if (justificativasFaltas.some(j => 
       (String(j.alunoId) === canonicalAlunoIdStr || 
-       (student?.usuarioId && (String(j.alunoId) === String(student.usuarioId) || String((j as any).userId) === String(student.usuarioId)))) && 
+       (student?.usuarioId && String((j as any).userId) === String(student.usuarioId))) && 
       j.data === data
     )) {
       return false;

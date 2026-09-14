@@ -14,6 +14,7 @@ export function getDatasTreinosValidasAluno(
   aluno: {
     id: number | string;
     usuarioId?: number | string;
+    userId?: number | string;
     checkins?: string[];
     diasIgnoradosFrequencia?: string[];
   },
@@ -40,8 +41,7 @@ export function getDatasTreinosValidasAluno(
       const match =
         String(j.alunoId) === alunoIdStr ||
         Number(j.alunoId) === alunoIdNum ||
-        (usuarioIdStr && (String(j.alunoId) === usuarioIdStr || Number(j.alunoId) === usuarioIdNum)) ||
-        (j.userId && (String(j.userId) === alunoIdStr || Number(j.userId) === alunoIdNum || (usuarioIdStr && (String(j.userId) === usuarioIdStr || Number(j.userId) === usuarioIdNum))));
+        (j.userId && (String(j.userId) === String(aluno.userId) || (usuarioIdStr && String(j.userId) === usuarioIdStr)));
       return Boolean(match);
     })
     .forEach((j) => {
@@ -67,6 +67,7 @@ export function getTotalTreinosAluno(
   aluno: {
     id: number | string;
     usuarioId?: number | string;
+    userId?: number | string;
     checkins?: string[];
     diasIgnoradosFrequencia?: string[];
   },
