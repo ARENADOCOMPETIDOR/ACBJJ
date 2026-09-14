@@ -626,70 +626,6 @@ export default function GamificacaoPane({
   const [rankingMesFiltro, setRankingMesFiltro] = useState<string>('todos');
   const [officialRanking, setOfficialRanking] = useState<any[] | null>(null);
 
-  // Lista dinâmica de meses em que existe pelo menos um treino registrado
-  const availableMonths = useMemo(() => {
-    const monthsSet = new Set<string>();
-
-    const addDate = (d: any) => {
-      if (!d || typeof d !== 'string') return;
-      const clean = (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim();
-      if (/^\d{4}-\d{2}/.test(clean)) {
-        monthsSet.add(clean.slice(0, 7));
-      }
-    };
-
-    if (Array.isArray(checkinsConfirmados)) {
-      for (const c of checkinsConfirmados) {
-        if (!c) continue;
-        const st = String(c.status || '').toLowerCase();
-        if (!st || st === 'confirmado' || st === 'confirmada' || st === 'aprovado') {
-          addDate(c.data);
-        }
-      }
-    }
-
-    if (checkinsMap) {
-      for (const dates of Object.values(checkinsMap)) {
-        if (Array.isArray(dates)) {
-          dates.forEach(addDate);
-        }
-      }
-    }
-
-    if (Array.isArray(alunos)) {
-      for (const a of alunos) {
-        if (Array.isArray(a.checkins)) {
-          a.checkins.forEach(addDate);
-        }
-      }
-    }
-
-    if (Array.isArray(justificativasFaltas)) {
-      for (const j of justificativasFaltas) {
-        if (j && j.status === 'aprovada' && j.data) {
-          addDate(j.data);
-        }
-      }
-    }
-
-    return Array.from(monthsSet).sort((a, b) => b.localeCompare(a));
-  }, [checkinsConfirmados, checkinsMap, alunos, justificativasFaltas]);
-
-  // Formata "YYYY-MM" para formato amigável em pt-BR (ex: "Setembro/2026")
-  const formatMonthLabel = useCallback((yearMonth: string) => {
-    if (!yearMonth || yearMonth === 'todos') return 'Todos os meses';
-    const parts = yearMonth.split('-');
-    if (parts.length < 2) return yearMonth;
-    const year = parseInt(parts[0], 10);
-    const month = parseInt(parts[1], 10);
-    if (isNaN(year) || isNaN(month) || month < 1 || month > 12) return yearMonth;
-    const monthNames = [
-      'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
-      'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
-    ];
-    return `${monthNames[month - 1]}/${year}`;
-  }, []);
-
   // Busca do Ranking Oficial do Ledger (Fonte B)
   const fetchOfficialRanking = useCallback(() => {
     authFetch('/api/cloudsql/gamificacao/ranking')
@@ -759,6 +695,70 @@ export default function GamificacaoPane({
     }
     return map;
   }, [checkinsConfirmados]);
+
+  // Lista dinâmica de meses em que existe pelo menos um treino registrado
+  const availableMonths = useMemo(() => {
+    const monthsSet = new Set<string>();
+
+    const addDate = (d: any) => {
+      if (!d || typeof d !== 'string') return;
+      const clean = (d.includes('T') ? d.split('T')[0] : d.split(' ')[0]).trim();
+      if (/^\d{4}-\d{2}/.test(clean)) {
+        monthsSet.add(clean.slice(0, 7));
+      }
+    };
+
+    if (Array.isArray(checkinsConfirmados)) {
+      for (const c of checkinsConfirmados) {
+        if (!c) continue;
+        const st = String(c.status || '').toLowerCase();
+        if (!st || st === 'confirmado' || st === 'confirmada' || st === 'aprovado') {
+          addDate(c.data);
+        }
+      }
+    }
+
+    if (checkinsMap) {
+      for (const dates of Object.values(checkinsMap)) {
+        if (Array.isArray(dates)) {
+          dates.forEach(addDate);
+        }
+      }
+    }
+
+    if (Array.isArray(alunos)) {
+      for (const a of alunos) {
+        if (Array.isArray(a.checkins)) {
+          a.checkins.forEach(addDate);
+        }
+      }
+    }
+
+    if (Array.isArray(justificativasFaltas)) {
+      for (const j of justificativasFaltas) {
+        if (j && j.status === 'aprovada' && j.data) {
+          addDate(j.data);
+        }
+      }
+    }
+
+    return Array.from(monthsSet).sort((a, b) => b.localeCompare(a));
+  }, [checkinsConfirmados, checkinsMap, alunos, justificativasFaltas]);
+
+  // Formata "YYYY-MM" para formato amigável em pt-BR (ex: "Setembro/2026")
+  const formatMonthLabel = useCallback((yearMonth: string) => {
+    if (!yearMonth || yearMonth === 'todos') return 'Todos os meses';
+    const parts = yearMonth.split('-');
+    if (parts.length < 2) return yearMonth;
+    const year = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10);
+    if (isNaN(year) || isNaN(month) || month < 1 || month > 12) return yearMonth;
+    const monthNames = [
+      'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+      'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+    ];
+    return `${monthNames[month - 1]}/${year}`;
+  }, []);
 
   const allRankedStudents = useMemo(() => {
     return calculateMultiCriteriaRankings(alunos, rankingCriterio, rankingFaixaFilter, currentUser?.id, {
