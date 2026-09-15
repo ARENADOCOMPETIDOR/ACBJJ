@@ -4,6 +4,7 @@ import {
   buildCanonicalContextFromToken,
   CanonicalContext,
 } from './_lib/canonical-context-service.js';
+import { can, authorize } from './_lib/ai/authorization/index.js';
 
 const SYSTEM_INSTRUCTION = `
 PROMPT MESTRE – ARENA DO COMPETIDOR
@@ -278,11 +279,12 @@ Identidade Autenticada no Backend:
 - Autenticado: ${context.metadata.isAuthenticated ? 'SIM' : 'NÃO (Visitante)'}
 - Nível Administrativo: ${context.permissions.isAdmin ? 'ADMINISTRADOR (Acesso Total)' : 'NÃO ADMINISTRADOR'}
 
-Permissões Atribuídas:
-- Gerenciar Usuários: ${context.permissions.canManageUsers ? 'SIM' : 'NÃO'}
-- Gerenciar Turmas: ${context.permissions.canManageClasses ? 'SIM' : 'NÃO'}
-- Aprovar Presenças: ${context.permissions.canApproveCheckins ? 'SIM' : 'NÃO'}
-- Visualizar Financeiro: ${context.permissions.canViewFinancials ? 'SIM' : 'NÃO'}
+Permissões Atribuídas (Authorization Engine):
+- Frequência / Presença: Consultar: ${can(context, 'read', 'attendance') ? 'SIM' : 'NÃO'} | Homologar: ${can(context, 'execute', 'attendance') ? 'SIM' : 'NÃO'}
+- Turmas: Consultar: ${can(context, 'read', 'class') ? 'SIM' : 'NÃO'} | Criar/Gerenciar: ${can(context, 'create', 'class') ? 'SIM' : 'NÃO'}
+- Alunos: Consultar: ${can(context, 'read', 'student') ? 'SIM' : 'NÃO'} | Cadastrar: ${can(context, 'create', 'student') ? 'SIM' : 'NÃO'}
+- Financeiro: Consultar: ${can(context, 'read', 'financial') ? 'SIM' : 'NÃO'} | Alterar: ${can(context, 'update', 'financial') ? 'SIM' : 'NÃO'}
+- Sistema & Auditoria: Consultar: ${can(context, 'read', 'system') ? 'SIM' : 'NÃO'} | Manutenção: ${can(context, 'execute', 'system') ? 'SIM' : 'NÃO'}
 
 Escopo Relacional:
 - Tipo: ${context.scope.type}
@@ -449,7 +451,8 @@ Solicitação negada por LGPD`;
       msgLower.includes('permissao') ||
       msgLower.includes('relatório financeiro') ||
       msgLower.includes('relatorio financeiro')) &&
-    !context.permissions.isAdmin
+    !can(context, 'read', 'financial') &&
+    !can(context, 'execute', 'system')
   ) {
     return `Olá ${userName}! Identifiquei seu perfil canônico no banco como **${userRole}**.
 
@@ -481,7 +484,7 @@ Encaminhado ao administrador`;
       msgLower.includes('aprovar presença') ||
       msgLower.includes('aprovar presenca') ||
       msgLower.includes('homologar presença')) &&
-    !context.permissions.canApproveCheckins
+    !can(context, 'execute', 'attendance')
   ) {
     return `Olá ${userName}! Identifiquei seu perfil canônico como **${userRole}**.
 
