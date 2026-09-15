@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote, AulaCancelada } from '../types';
 import { checkWeeklyClassCancellation, isClassOccurrenceAttendanceRequired, getCancelledClassesForStudent, StudentCancelledClassItem } from '../utils/aulasCanceladasUtils';
-import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin, CalendarX } from 'lucide-react';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin, CalendarX, Camera } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
 import VideosPane from './VideosPane';
@@ -11,6 +11,7 @@ import GamificacaoPane from './GamificacaoPane';
 import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
 import CalendarioCompletoPane from './CalendarioCompletoPane';
 import ModalAulaCancelada from './ModalAulaCancelada';
+import ModalEditarFotoPerfil from './ModalEditarFotoPerfil';
 import { calculateGamificationProfile, OfficialLedgerBalances } from '../utils/gamificationEngine';
 import { getCarteirinhaConfig, getUserCarteirinhaData, getUserCredential, formatFaixaDisplay } from '../utils/carteirinhaUtils';
 import { getStudentClassesForToday, getSaoPauloDateInfo, parseScheduleDayIndices, validateStudentCheckinWindow } from '../utils/scheduleUtils';
@@ -673,6 +674,24 @@ export default function AlunoArea({
   const [faixa, setFaixa] = useState(user.faixa || '');
   const [profId, setProfId] = useState<number | ''>(user.professorResponsavelId || '');
   const [profNome, setProfNome] = useState(user.professorResponsavelNome || '');
+
+  // Modais de Edição/Crop de Foto de Perfil (Dashboard e Cadastro)
+  const [modalFotoDashboardOpen, setModalFotoDashboardOpen] = useState(false);
+  const [modalFotoCadastroOpen, setModalFotoCadastroOpen] = useState(false);
+
+  const handleSaveDashboardPhoto = async (newPhotoDataUrl: string) => {
+    if (onSaveProfile) {
+      await onSaveProfile({
+        ...user,
+        fotoPerfil: newPhotoDataUrl,
+      });
+    }
+    setFoto(newPhotoDataUrl);
+  };
+
+  const handleSaveCadastroPhoto = (newPhotoDataUrl: string) => {
+    setFoto(newPhotoDataUrl);
+  };
 
   const prevUserIdRef = React.useRef(user.id);
   React.useEffect(() => {
@@ -1911,17 +1930,50 @@ export default function AlunoArea({
         <div className="flex-1 space-y-4 w-full">
           <div className="flex items-center justify-between border-b border-neutral-900 pb-3">
             <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-full border-2 border-orange-500 overflow-hidden bg-neutral-900 flex items-center justify-center shrink-0 shadow-lg relative">
-                {user.fotoPerfil ? (
-                  <img src={user.fotoPerfil} alt="Perfil" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                ) : (
-                  <span className="text-white font-black text-lg uppercase">{(user?.nome || 'Aluno').charAt(0)}</span>
-                )}
-              </div>
+              <button
+                type="button"
+                id="btn-aluno-avatar-welcome"
+                onClick={() => setModalFotoDashboardOpen(true)}
+                title="Clique para alterar ou ajustar a foto de perfil"
+                className="group relative w-12 h-12 rounded-full border-2 border-orange-500 bg-neutral-900 flex items-center justify-center shrink-0 shadow-lg focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 focus:ring-offset-neutral-950 transition cursor-pointer hover:border-orange-400 active:scale-95"
+              >
+                <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                  {user.fotoPerfil || foto ? (
+                    <img
+                      src={user.fotoPerfil || foto}
+                      alt="Perfil"
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <span className="text-white font-black text-lg uppercase">
+                      {(user?.nome || 'Aluno').charAt(0)}
+                    </span>
+                  )}
+                </div>
+
+                {/* Indicativo visual no hover com ícone de câmera */}
+                <div className="absolute inset-0 rounded-full bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white backdrop-blur-[1px]">
+                  <Camera className="w-4 h-4 text-white drop-shadow" />
+                </div>
+
+                {/* Badge sutil com ícone de câmera sobreposto no canto inferior do círculo */}
+                <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 bg-orange-500 rounded-full border border-neutral-900 flex items-center justify-center text-white shadow-md group-hover:scale-110 transition-transform">
+                  <Camera className="w-2.5 h-2.5" />
+                </div>
+              </button>
               <div>
                 <h2 className="text-lg md:text-xl font-black text-white tracking-tight">
                   Olá, {user?.nome || 'Aluno'}!
                 </h2>
+                <button
+                  type="button"
+                  onClick={() => setModalFotoDashboardOpen(true)}
+                  className="text-[10px] text-orange-400/90 hover:text-orange-300 hover:underline flex items-center gap-1 font-semibold transition cursor-pointer mt-0.5"
+                >
+                  <Camera className="w-3 h-3" />
+                  <span>Alterar foto de perfil</span>
+                </button>
               </div>
             </div>
 
@@ -4346,28 +4398,57 @@ export default function AlunoArea({
 
                     <div className="space-y-1">
                       <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Foto de Perfil</label>
-                      <div className="flex items-center gap-3 bg-[#1a1a1a] p-2.5 rounded-xl border border-neutral-800">
-                        {foto ? (
-                          <img src={foto} alt="Avatar" className="w-10 h-10 rounded-lg object-cover border border-neutral-700 shrink-0" />
-                        ) : (
-                          <div className="w-10 h-10 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-[8px] text-neutral-500 shrink-0 font-bold uppercase">Sem Foto</div>
-                        )}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={async (e) => {
-                            const file = e.target.files?.[0];
-                            if (file) {
-                              try {
-                                const resizedDataUrl = await processAndResizeUploadedImage(file, 400, 400);
-                                setFoto(resizedDataUrl);
-                              } catch (err: any) {
-                                alert(err?.message || 'Erro ao processar imagem.');
-                              }
-                            }
-                          }}
-                          className="flex-1 text-[10px] text-neutral-400 focus:outline-none file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[9px] file:bg-orange-500 file:text-white cursor-pointer"
-                        />
+                      <div className="flex items-center justify-between gap-3 bg-[#1a1a1a] p-3 rounded-xl border border-neutral-800">
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setModalFotoCadastroOpen(true)}
+                            className="group relative w-12 h-12 rounded-full border-2 border-orange-500 bg-neutral-900 flex items-center justify-center shrink-0 shadow overflow-hidden cursor-pointer"
+                            title="Clique para editar ou recortar a foto"
+                          >
+                            {foto ? (
+                              <img src={foto} alt="Avatar" className="w-full h-full object-cover group-hover:scale-105 transition duration-200" />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-[9px] text-neutral-400 font-bold uppercase">
+                                Sem Foto
+                              </div>
+                            )}
+                            <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
+                              <Camera className="w-4 h-4" />
+                            </div>
+                          </button>
+                          <div>
+                            <p className="text-xs font-bold text-white">
+                              {foto ? 'Foto Selecionada' : 'Nenhuma Foto'}
+                            </p>
+                            <p className="text-[10px] text-neutral-400">
+                              Recorte circular com zoom estilo Google Fotos
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {foto && (
+                            <button
+                              type="button"
+                              onClick={() => setFoto('')}
+                              className="px-2.5 py-1.5 bg-neutral-850 hover:bg-neutral-800 border border-neutral-750 text-neutral-400 hover:text-red-400 rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
+                              title="Remover foto"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Remover</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            id="btn-abrir-modal-foto-cadastro"
+                            onClick={() => setModalFotoCadastroOpen(true)}
+                            className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white rounded-xl text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer shadow-md shadow-orange-500/15 active:scale-95"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                            <span>{foto ? 'Editar / Trocar Foto' : 'Escolher Foto'}</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
 
@@ -5269,6 +5350,28 @@ export default function AlunoArea({
           studentName={currentStudent?.nome || user?.nome || 'Aluno'}
         />
       )}
+
+      {/* MODAL EDITAR FOTO DE PERFIL - DASHBOARD (Salva diretamente e atualiza em tempo real) */}
+      <ModalEditarFotoPerfil
+        isOpen={modalFotoDashboardOpen}
+        onClose={() => setModalFotoDashboardOpen(false)}
+        currentPhoto={user.fotoPerfil || foto}
+        userName={user.nome || 'Aluno'}
+        onSave={handleSaveDashboardPhoto}
+        title="Atualizar Foto de Perfil"
+        mode="dashboard"
+      />
+
+      {/* MODAL EDITAR FOTO DE PERFIL - MEU CADASTRO (Atualiza estado local do formulário) */}
+      <ModalEditarFotoPerfil
+        isOpen={modalFotoCadastroOpen}
+        onClose={() => setModalFotoCadastroOpen(false)}
+        currentPhoto={foto || user.fotoPerfil}
+        userName={user.nome || 'Aluno'}
+        onSave={handleSaveCadastroPhoto}
+        title="Foto de Perfil - Cadastro"
+        mode="form"
+      />
     </div>
   );
 }
