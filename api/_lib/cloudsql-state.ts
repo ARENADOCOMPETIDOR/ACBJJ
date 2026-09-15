@@ -540,36 +540,39 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     // Hydrate multi-turmas for each user
     if (state.usuarios) {
       for (const u of state.usuarios) {
-        const uIdStr = u.id !== null && u.id !== undefined ? String(u.id) : '';
         const uUidStr = u.uid ? String(u.uid) : '';
 
-        // 1. Exact canonical matches from usuario_turmas
+        // 1. Exact canonical matches from usuario_turmas (authoritative source keyed by user.uid)
         const userLinkedTurmaIds: string[] = [];
-        allUsuarioTurmas.forEach((ut: any) => {
-          if ((uIdStr && ut.usuarioId === uIdStr) || (uUidStr && ut.usuarioId === uUidStr)) {
-            if (!userLinkedTurmaIds.includes(ut.turmaId)) {
-              userLinkedTurmaIds.push(ut.turmaId);
+        if (uUidStr) {
+          allUsuarioTurmas.forEach((ut: any) => {
+            if (ut.usuarioId === uUidStr) {
+              if (!userLinkedTurmaIds.includes(ut.turmaId)) {
+                userLinkedTurmaIds.push(ut.turmaId);
+              }
             }
-          }
-        });
+          });
+        }
 
-        // 2. Canonical resolution: usuario_turmas is the single source of truth.
-        // If usuario_turmas table already has records, do NOT resurrect old classes from legacy strings.
-        // Having 0 links in usuario_turmas means the user explicitly has NO active classes.
-        const isTablePopulated = allUsuarioTurmas.length > 0;
-        if (!isTablePopulated && userLinkedTurmaIds.length === 0) {
-          if (Array.isArray(u.turmaIds)) {
+        // 2. Canonical resolution:
+        // If usuario_turmas table has records for this user, it is the sole authority.
+        // If no records in usuario_turmas, preserve explicit turmaIds array if defined.
+        if (userLinkedTurmaIds.length === 0) {
+          if (Array.isArray(u.turmaIds) && u.turmaIds.length > 0) {
             u.turmaIds.forEach((tid: any) => {
               if (tid && !userLinkedTurmaIds.includes(String(tid))) {
                 userLinkedTurmaIds.push(String(tid));
               }
             });
-          } else if (u.turmaId && turmaMapById.has(String(u.turmaId))) {
-            userLinkedTurmaIds.push(String(u.turmaId));
-          } else if (u.turma && turmaMapByName.has(String(u.turma).trim().toLowerCase())) {
-            userLinkedTurmaIds.push(turmaMapByName.get(String(u.turma).trim().toLowerCase())!);
-          } else if (u.turmaId) {
-            userLinkedTurmaIds.push(String(u.turmaId));
+          } else if (u.turmaIds === undefined || u.turmaIds === null) {
+            // One-time legacy fallback ONLY if turmaIds was never initialized
+            if (u.turmaId && turmaMapById.has(String(u.turmaId))) {
+              userLinkedTurmaIds.push(String(u.turmaId));
+            } else if (u.turma && turmaMapByName.has(String(u.turma).trim().toLowerCase())) {
+              userLinkedTurmaIds.push(turmaMapByName.get(String(u.turma).trim().toLowerCase())!);
+            } else if (u.turmaId) {
+              userLinkedTurmaIds.push(String(u.turmaId));
+            }
           }
         }
 
@@ -584,43 +587,63 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     // Hydrate multi-turmas for each student
     if (state.alunos) {
       for (const a of state.alunos) {
-        const aIdStr = a.id !== null && a.id !== undefined ? String(a.id) : '';
-        const aUserIdStr = a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : '');
+        const aCpf = a.cpf ? String(a.cpf).replace(/\D/g, '') : '';
+        const aEmail = a.email ? String(a.email).trim().toLowerCase() : '';
+        const aUserIdStr = a.userId ? String(a.userId) : '';
+        const aUsuarioIdNum = a.usuarioId !== null && a.usuarioId !== undefined ? Number(a.usuarioId) : null;
 
-        // 1. Exact canonical matches from usuario_turmas
-        const studentLinkedTurmaIds: string[] = [];
-        allUsuarioTurmas.forEach((ut: any) => {
-          if ((aIdStr && ut.usuarioId === aIdStr) || (aUserIdStr && ut.usuarioId === aUserIdStr)) {
-            if (!studentLinkedTurmaIds.includes(ut.turmaId)) {
-              studentLinkedTurmaIds.push(ut.turmaId);
-            }
-          }
-        });
-
-        // 2. Check if matched user has canonical links
+        // Find matching canonical user safely without cross-table ID collisions
         const matchedUser = state.usuarios?.find((u: any) => {
-          if (aUserIdStr && (String(u.id) === aUserIdStr || String(u.uid) === aUserIdStr)) return true;
-          if (aIdStr && (String(u.id) === aIdStr || String(u.uid) === aIdStr)) return true;
+          if (aUserIdStr && String(u.uid) === aUserIdStr) return true;
+          if (aUsuarioIdNum !== null && Number(u.id) === aUsuarioIdNum) return true;
+          const uCpf = u.cpf ? String(u.cpf).replace(/\D/g, '') : '';
+          if (aCpf && uCpf && aCpf.length === 11 && uCpf.length === 11 && aCpf === uCpf) return true;
+          if (aEmail && !aEmail.endsWith('@arena.com') && u.email && String(u.email).trim().toLowerCase() === aEmail) return true;
           return false;
         });
 
-        // 2. Canonical resolution: usuario_turmas is the single source of truth.
-        // If usuario_turmas table already has records, do NOT resurrect old classes from legacy strings.
-        // Having 0 links in usuario_turmas means the student explicitly has NO active classes.
-        const isTablePopulated = allUsuarioTurmas.length > 0;
-        if (!isTablePopulated && studentLinkedTurmaIds.length === 0) {
-          if (Array.isArray(a.turmaIds)) {
+        const targetUid = aUserIdStr || (matchedUser ? String(matchedUser.uid) : '');
+
+        // 1. Exact canonical matches from usuario_turmas by canonical user UID
+        const studentLinkedTurmaIds: string[] = [];
+        if (targetUid) {
+          allUsuarioTurmas.forEach((ut: any) => {
+            if (ut.usuarioId === targetUid) {
+              if (!studentLinkedTurmaIds.includes(ut.turmaId)) {
+                studentLinkedTurmaIds.push(ut.turmaId);
+              }
+            }
+          });
+        }
+
+        // If matchedUser already has resolved turmaIds, sync with student
+        if (studentLinkedTurmaIds.length === 0 && matchedUser && Array.isArray(matchedUser.turmaIds) && matchedUser.turmaIds.length > 0) {
+          matchedUser.turmaIds.forEach((tid: string) => {
+            if (tid && !studentLinkedTurmaIds.includes(tid)) {
+              studentLinkedTurmaIds.push(tid);
+            }
+          });
+        }
+
+        // 2. Canonical resolution:
+        // If usuario_turmas table has records, it is the sole authority.
+        // If not, check explicit a.turmaIds array.
+        if (studentLinkedTurmaIds.length === 0) {
+          if (Array.isArray(a.turmaIds) && a.turmaIds.length > 0) {
             a.turmaIds.forEach((tid: any) => {
               if (tid && !studentLinkedTurmaIds.includes(String(tid))) {
                 studentLinkedTurmaIds.push(String(tid));
               }
             });
-          } else if (a.turmaId && turmaMapById.has(String(a.turmaId))) {
-            studentLinkedTurmaIds.push(String(a.turmaId));
-          } else if (a.turma && turmaMapByName.has(String(a.turma).trim().toLowerCase())) {
-            studentLinkedTurmaIds.push(turmaMapByName.get(String(a.turma).trim().toLowerCase())!);
-          } else if (a.turmaId) {
-            studentLinkedTurmaIds.push(String(a.turmaId));
+          } else if (a.turmaIds === undefined || a.turmaIds === null) {
+            // One-time legacy fallback ONLY if turmaIds was never initialized
+            if (a.turmaId && turmaMapById.has(String(a.turmaId))) {
+              studentLinkedTurmaIds.push(String(a.turmaId));
+            } else if (a.turma && turmaMapByName.has(String(a.turma).trim().toLowerCase())) {
+              studentLinkedTurmaIds.push(turmaMapByName.get(String(a.turma).trim().toLowerCase())!);
+            } else if (a.turmaId) {
+              studentLinkedTurmaIds.push(String(a.turmaId));
+            }
           }
         }
 

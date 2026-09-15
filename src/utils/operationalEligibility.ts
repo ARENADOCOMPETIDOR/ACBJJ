@@ -200,7 +200,7 @@ export function findCanonicalUser(entity?: any, usuarios?: User[]): User | null 
     if (matchByUid) return matchByUid;
   }
 
-  // 6. Fallback por entity.id === user.id com proteção estrita contra colisão de CPF
+  // 6. Fallback por entity.id === user.id com proteção estrita contra colisão entre tabelas e CPFs
   if (entId !== null) {
     const matchById = usuarios.find((u) => {
       if (!u) return false;
@@ -215,6 +215,18 @@ export function findCanonicalUser(entity?: any, usuarios?: User[]): User | null 
       // Se entity já tem usuarioId apontando para outro usuário, rejeitar
       if (entUsuarioId !== null && !areIdsEqual(entUsuarioId, u.id)) {
         return false;
+      }
+      // Proteção inter-tabelas (alunos x users): sequências numéricas de tabelas diferentes são independentes.
+      // Se a entidade não é um User confirmado (ex.: vem da tabela alunos), exigir confirmação por nome ou CPF idêntico.
+      const isEntityConfirmedUser = Boolean(entity.tipo && ['admin', 'professor', 'instrutor', 'aluno'].includes(entity.tipo));
+      if (!isEntityConfirmedUser && typeof entId === 'number') {
+        const entNormName = entity.nome ? normalizeText(entity.nome) : '';
+        const uNormName = u.nome ? normalizeText(u.nome) : '';
+        const namesMatch = Boolean(entNormName && uNormName && (entNormName === uNormName || entNormName.includes(uNormName) || uNormName.includes(entNormName)));
+        const cpfsMatch = Boolean(entCpf && uCpf && entCpf === uCpf);
+        if (!namesMatch && !cpfsMatch) {
+          return false;
+        }
       }
       return true;
     });
@@ -232,7 +244,7 @@ export function findCanonicalUser(entity?: any, usuarios?: User[]): User | null 
  * 3) student.userId === user.uid (FK explícita)
  * 4) Email limpo e não genérico
  * 5) student.id === user.uid (se for UID 'usr-')
- * 6) student.id === user.id SOMENTE se não houver conflito de CPF
+ * 6) student.id === user.id SOMENTE com validação de nome/CPF (anti-colisão de sequências)
  */
 export function findCanonicalStudentForUser(user?: User | null, alunos?: Student[]): Student | null {
   if (!user || !Array.isArray(alunos) || alunos.length === 0) {
@@ -286,7 +298,7 @@ export function findCanonicalStudentForUser(user?: User | null, alunos?: Student
     if (matchByIdUid) return matchByIdUid;
   }
 
-  // 6. aluno.id === user.id (fallback seguro com guarda de não-conflito de CPF)
+  // 6. aluno.id === user.id (fallback seguro com guarda estrita inter-tabelas)
   if (uId !== null) {
     const matchById = alunos.find((a) => {
       if (!a) return false;
@@ -294,6 +306,17 @@ export function findCanonicalStudentForUser(user?: User | null, alunos?: Student
       if (a.usuarioId !== undefined && a.usuarioId !== null && !areIdsEqual(a.usuarioId, uId)) return false;
       const aCpf = cleanCpfDigits(a.cpf);
       if (uCpf && aCpf && uCpf.length === 11 && aCpf.length === 11 && uCpf !== aCpf) return false;
+
+      // Proteção inter-tabelas (alunos.id x users.id): sequências numéricas distintas
+      // Exigir confirmação de nome normalizado ou CPF idêntico
+      const aNormName = a.nome ? normalizeText(a.nome) : '';
+      const uNormName = user.nome ? normalizeText(user.nome) : '';
+      const namesMatch = Boolean(aNormName && uNormName && (aNormName === uNormName || aNormName.includes(uNormName) || uNormName.includes(aNormName)));
+      const cpfsMatch = Boolean(uCpf && aCpf && uCpf === aCpf);
+      if (!namesMatch && !cpfsMatch) {
+        return false;
+      }
+
       return true;
     });
     if (matchById) return matchById;

@@ -29,7 +29,7 @@ import {
   getCleanDisplayEmail,
   formatUserDisplayEmail,
 } from '../utils/cpfUtils';
-import { isAlunoOperacional, findCanonicalStudentForUser } from '../utils/operationalEligibility';
+import { isAlunoOperacional, findCanonicalStudentForUser, findCanonicalUser } from '../utils/operationalEligibility';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 import { formatFaixaDisplay, getFaixaBadgeColor } from '../utils/carteirinhaUtils';
 
@@ -222,13 +222,7 @@ export default function AlunosPane({
     setStudentToEdit(aluno);
     setEditNome(aluno.nome || '');
 
-    const matchedUser = usuarios.find((u) => {
-      if (aluno.usuarioId != null && Number(u.id) === Number(aluno.usuarioId)) return true;
-      if (Number(u.id) === Number(aluno.id)) return true;
-      if (aluno.cpf && u.cpf && (isProvisionalCpf(aluno.cpf) ? u.cpf.toUpperCase() === aluno.cpf.toUpperCase() : u.cpf.replace(/\D/g, '') === aluno.cpf.replace(/\D/g, ''))) return true;
-      if (aluno.email && !isSyntheticEmail(aluno.email) && u.email && !isSyntheticEmail(u.email) && u.email.trim().toLowerCase() === aluno.email.trim().toLowerCase()) return true;
-      return false;
-    });
+    const matchedUser = findCanonicalUser(aluno, usuarios);
 
     const rawEmail = aluno.email || matchedUser?.email || '';
     const hasNoEmail = Boolean(aluno.naoPossuiEmail || matchedUser?.naoPossuiEmail || isSyntheticEmail(rawEmail));
@@ -243,33 +237,28 @@ export default function AlunosPane({
 
     setEditNaoPossuiWhatsapp(Boolean(aluno.naoPossuiWhatsapp || matchedUser?.naoPossuiWhatsapp || (!aluno.whatsapp && !matchedUser?.whatsapp)));
 
-    // União de todas as fontes possíveis de vínculo de turma (mesmo padrão do card de exibição)
-    const studentTurmaIds = new Set<string>();
-    if (Array.isArray(aluno.turmaIds)) {
-      aluno.turmaIds.forEach((id) => { if (id) studentTurmaIds.add(String(id).trim()); });
-    }
-    if (Array.isArray(matchedUser?.turmaIds)) {
-      (matchedUser.turmaIds as any[]).forEach((id) => { if (id) studentTurmaIds.add(String(id).trim()); });
-    }
-    const studentTurmaNames = new Set<string>();
-    if (Array.isArray(aluno.turmas)) {
-      aluno.turmas.forEach((name) => { if (name) studentTurmaNames.add(String(name).trim().toLowerCase()); });
-    }
-    if (Array.isArray(matchedUser?.turmas)) {
-      (matchedUser.turmas as any[]).forEach((name) => { if (name) studentTurmaNames.add(String(name).trim().toLowerCase()); });
-    }
-    if ((aluno as any).turmaId) studentTurmaIds.add(String((aluno as any).turmaId).trim());
-    if ((matchedUser as any)?.turmaId) studentTurmaIds.add(String((matchedUser as any).turmaId).trim());
-    if ((aluno as any).turma && typeof (aluno as any).turma === 'string') {
-      (aluno as any).turma.split(',').forEach((s: string) => { if (s.trim()) studentTurmaNames.add(s.trim().toLowerCase()); });
-    }
-    if ((matchedUser as any)?.turma && typeof (matchedUser as any).turma === 'string') {
-      (matchedUser as any).turma.split(',').forEach((s: string) => { if (s.trim()) studentTurmaNames.add(s.trim().toLowerCase()); });
+    // Resolução canônica de turmas para edição:
+    // Prioridade máxima e exclusiva para turmaIds (evita ressuscitação de turmas desmarcadas via strings legadas)
+    const activeTurmaIds = new Set<string>();
+    if (Array.isArray(aluno.turmaIds) && aluno.turmaIds.length > 0) {
+      aluno.turmaIds.forEach((id) => { if (id) activeTurmaIds.add(String(id).trim()); });
+    } else if (Array.isArray(matchedUser?.turmaIds) && matchedUser.turmaIds.length > 0) {
+      (matchedUser.turmaIds as any[]).forEach((id) => { if (id) activeTurmaIds.add(String(id).trim()); });
+    } else if ((aluno as any).turmaId) {
+      activeTurmaIds.add(String((aluno as any).turmaId).trim());
+    } else if ((matchedUser as any)?.turmaId) {
+      activeTurmaIds.add(String((matchedUser as any).turmaId).trim());
+    } else if ((aluno as any).turma && typeof (aluno as any).turma === 'string') {
+      // Fallback legado apenas se NENHUM ID de turma estiver definido
+      const fallbackNames = (aluno as any).turma.split(',').map((s: string) => s.trim().toLowerCase());
+      turmas.forEach((t) => {
+        if (t.nome && fallbackNames.includes(t.nome.trim().toLowerCase())) {
+          activeTurmaIds.add(String(t.id));
+        }
+      });
     }
 
-    const enrolledTurmas = turmas.filter((t) =>
-      studentTurmaIds.has(String(t.id)) || studentTurmaNames.has((t.nome || '').trim().toLowerCase())
-    );
+    const enrolledTurmas = turmas.filter((t) => activeTurmaIds.has(String(t.id)));
 
     const validInitIds = enrolledTurmas.map((t) => String(t.id));
     const validInitNomes = enrolledTurmas.map((t) => t.nome);
@@ -603,11 +592,7 @@ export default function AlunosPane({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredAlunos.length > 0 ? (
               filteredAlunos.map((aluno) => {
-                const matchedUser = usuarios.find((u) => {
-                  if (aluno.usuarioId && Number(u.id) === Number(aluno.usuarioId)) return true;
-                  if (aluno.cpf && u.cpf && !aluno.cpf.startsWith('INF-') && !u.cpf.startsWith('INF-') && aluno.cpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, '')) return true;
-                  return false;
-                });
+                const matchedUser = findCanonicalUser(aluno, usuarios);
 
                 const rawEmail = aluno.email || matchedUser?.email || '';
                 const cleanEmail = getCleanDisplayEmail(rawEmail);
@@ -728,28 +713,26 @@ export default function AlunosPane({
 
                     {/* TURMAS MATRICULADAS (MÚLTIPLAS TURMAS N:N COM PROFESSORES/INSTRUTORES DE CADA TURMA) */}
                     {(() => {
-                      const studentTurmaIds = new Set<string>();
-                      if (Array.isArray(aluno.turmaIds)) {
-                        aluno.turmaIds.forEach((id) => { if (id) studentTurmaIds.add(String(id)); });
+                      const activeTurmaIds = new Set<string>();
+                      if (Array.isArray(aluno.turmaIds) && aluno.turmaIds.length > 0) {
+                        aluno.turmaIds.forEach((id) => { if (id) activeTurmaIds.add(String(id).trim()); });
+                      } else if (Array.isArray(matchedUser?.turmaIds) && matchedUser.turmaIds.length > 0) {
+                        (matchedUser.turmaIds as any[]).forEach((id) => { if (id) activeTurmaIds.add(String(id).trim()); });
+                      } else if (aluno.turmaId) {
+                        activeTurmaIds.add(String(aluno.turmaId).trim());
+                      } else if (matchedUser?.turmaId) {
+                        activeTurmaIds.add(String(matchedUser.turmaId).trim());
+                      } else if (aluno.turma && typeof aluno.turma === 'string') {
+                        // Fallback legado apenas se NENHUM ID estiver definido
+                        const fallbackNames = aluno.turma.split(',').map((s) => s.trim().toLowerCase());
+                        turmas.forEach((t) => {
+                          if (t.nome && fallbackNames.includes(t.nome.trim().toLowerCase())) {
+                            activeTurmaIds.add(String(t.id));
+                          }
+                        });
                       }
-                      if (Array.isArray(matchedUser?.turmaIds)) {
-                        matchedUser.turmaIds.forEach((id) => { if (id) studentTurmaIds.add(String(id)); });
-                      }
-                      const studentTurmaNames = new Set<string>();
-                      if (Array.isArray(aluno.turmas)) {
-                        aluno.turmas.forEach((name) => { if (name) studentTurmaNames.add(name.trim().toLowerCase()); });
-                      }
-                      if (Array.isArray(matchedUser?.turmas)) {
-                        matchedUser.turmas.forEach((name) => { if (name) studentTurmaNames.add(name.trim().toLowerCase()); });
-                      }
-                      if (aluno.turmaId) studentTurmaIds.add(String(aluno.turmaId));
-                      if (matchedUser?.turmaId) studentTurmaIds.add(String(matchedUser.turmaId));
-                      if (aluno.turma) aluno.turma.split(',').forEach((s) => studentTurmaNames.add(s.trim().toLowerCase()));
-                      if (matchedUser?.turma) matchedUser.turma.split(',').forEach((s) => studentTurmaNames.add(s.trim().toLowerCase()));
 
-                      const enrolledTurmas = turmas.filter((t) =>
-                        studentTurmaIds.has(String(t.id)) || studentTurmaNames.has((t.nome || '').trim().toLowerCase())
-                      );
+                      const enrolledTurmas = turmas.filter((t) => activeTurmaIds.has(String(t.id)));
 
                       return (
                         <div className="bg-neutral-950/60 p-2.5 rounded-xl border border-neutral-850 space-y-1.5 text-xs">

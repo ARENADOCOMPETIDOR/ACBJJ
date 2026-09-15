@@ -840,8 +840,16 @@ export async function syncUsuarioTurmasServer(
 
   // ATOMIC DATABASE TRANSACTION: Delete old links, insert exact new links
   await db.transaction(async (tx) => {
-    // 1. Delete existing links for these user keys AND verified user UIDs
-    const allKeysToDelete = Array.from(new Set([...validUserKeys, ...verifiedUserUids]));
+    // 1. Delete existing links for these user keys, verified user UIDs, legacy aluno- prefixes, and legacy numeric IDs
+    const allKeysToDelete = Array.from(
+      new Set([
+        ...validUserKeys,
+        ...verifiedUserUids,
+        ...verifiedUserUids.map((uid) => 'aluno-' + uid),
+        ...existingUsers.map((u) => String(u.id)),
+        ...matchedAlunos.map((a) => String(a.id)),
+      ])
+    );
     if (allKeysToDelete.length > 0) {
       await tx.delete(schema.usuarioTurmas).where(
         inArray(schema.usuarioTurmas.usuarioId, allKeysToDelete)
@@ -3036,14 +3044,12 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
 
       if (isDatabaseUrlConfigured) {
         const uLookupConds = [];
-        if (resolvedAlunosUserId) {
+        if (resolvedAlunosUserId && resolvedAlunosUserId.startsWith('usr-')) {
           uLookupConds.push(eq(schema.users.uid, resolvedAlunosUserId));
-          const numCandidate = parseInt(resolvedAlunosUserId, 10);
-          if (!isNaN(numCandidate)) uLookupConds.push(eq(schema.users.id, numCandidate));
         }
         if (a.usuarioId != null) {
           const numUId = parseInt(String(a.usuarioId), 10);
-          if (!isNaN(numUId)) uLookupConds.push(eq(schema.users.id, numUId));
+          if (!isNaN(numUId) && numUId !== MASTER_ADMIN_USER_ID) uLookupConds.push(eq(schema.users.id, numUId));
         }
         if (cleanCpf && cleanCpf !== '00000000000') {
           uLookupConds.push(eq(schema.users.cpf, cleanCpf));
