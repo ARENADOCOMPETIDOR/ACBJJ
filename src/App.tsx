@@ -103,6 +103,7 @@ import GamificacaoPane from './components/GamificacaoPane';
 import CheckinLocationsPane from './components/CheckinLocationsPane';
 import PasswordStrengthMeter from './components/PasswordStrengthMeter';
 import ArenaFeedbackModal from './components/ArenaFeedbackModal';
+import ModalEditarFotoPerfil from './components/ModalEditarFotoPerfil';
 import { FeedbackItem } from './types/feedback';
 import { classifyAlertMessage } from './utils/feedbackClassifier';
 import { feedbackManager } from './utils/feedbackManager';
@@ -658,6 +659,7 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Camera,
 } from 'lucide-react';
 
 export const maskPhone = (val: string) => {
@@ -2659,6 +2661,77 @@ export default function App() {
   const [editContatoEmergenciaTelefone, setEditContatoEmergenciaTelefone] = useState('');
   const [editNaoPossuiEmail, setEditNaoPossuiEmail] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [modalAdminFotoDashboardOpen, setModalAdminFotoDashboardOpen] = useState(false);
+  const [modalAdminFotoCadastroOpen, setModalAdminFotoCadastroOpen] = useState(false);
+
+  const handleSaveAdminDashboardPhoto = async (newPhotoDataUrl: string) => {
+    if (!usuarioLogado) return;
+    const updatedUser: User = {
+      ...usuarioLogado,
+      fotoPerfil: newPhotoDataUrl,
+    };
+
+    const token = (updatedUser as any)?.token || usuarioLogado?.token || (typeof localStorage !== 'undefined' ? localStorage.getItem('arena_auth_token') : null);
+    const authHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    // 1. Persistir no backend Cloud SQL antes de atualizar estado local (Regra 7)
+    const response = await fetch('/api/cloudsql/users/save', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify(stripTurmaFields(updatedUser)),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.success === false) {
+      throw new Error(data.message || data.error || `Erro ao salvar foto de perfil (Status ${response.status})`);
+    }
+
+    // Atualizar estado local após confirmação do backend
+    setUsuarioLogado(updatedUser);
+    persistSessionUser(updatedUser);
+    setUsuarios((prev) => prev.map((usr) => (Number(usr.id) === Number(updatedUser.id) ? updatedUser : usr)));
+    setEditFotoBase64(newPhotoDataUrl);
+
+    // Atualizar na lista de professores caso exista
+    setProfessores((prev) =>
+      prev.map((p) =>
+        Number(p.id) === Number(updatedUser.id)
+          ? { ...p, fotoPerfil: newPhotoDataUrl }
+          : p
+      )
+    );
+
+    // 2. Persistir entidade de aluno associada se existir (ex: Yuri Cruz ou professor/instrutor cadastrado como atleta)
+    const linkedStudent = alunos.find(
+      (a) => Number(a.usuarioId) === Number(updatedUser.id) || (updatedUser.cpf && a.cpf && a.cpf.replace(/\D/g, '') === updatedUser.cpf.replace(/\D/g, ''))
+    );
+    if (linkedStudent) {
+      const studentPayload = {
+        ...linkedStudent,
+        fotoPerfil: newPhotoDataUrl,
+      };
+      await fetch('/api/cloudsql/students/save', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(stripTurmaFields(studentPayload)),
+      }).catch((err) => console.warn('Aviso ao sincronizar foto com tabela de alunos:', err));
+
+      setAlunos((prev) =>
+        prev.map((a) =>
+          Number(a.usuarioId) === Number(updatedUser.id) || (updatedUser.cpf && a.cpf && a.cpf.replace(/\D/g, '') === updatedUser.cpf.replace(/\D/g, ''))
+            ? { ...a, fotoPerfil: newPhotoDataUrl }
+            : a
+        )
+      );
+    }
+  };
+
+  const handleSaveAdminCadastroPhoto = (newPhotoDataUrl: string) => {
+    setEditFotoBase64(newPhotoDataUrl);
+  };
 
   const handleOpenProfileModal = () => {
     if (!usuarioLogado) return;
@@ -2766,7 +2839,7 @@ export default function App() {
       endereco: editEndereco,
       tipoSangue: editTipoSangue,
       alergico: editAlergico,
-      fotoPerfil: editFotoBase64 || usuarioLogado.fotoPerfil,
+      fotoPerfil: editFotoBase64 !== undefined ? editFotoBase64 : (usuarioLogado.fotoPerfil || ''),
       cpf: finalSavedCpf,
       dataNascimento: isAdmin ? editDataNascimento : usuarioLogado.dataNascimento,
       faixa: isAdmin ? editFaixa : usuarioLogado.faixa,
@@ -8140,25 +8213,62 @@ export default function App() {
           {/* Profile Header Row with Bell Icon */}
           <div className="flex items-center justify-between border-b border-neutral-900 pb-3">
             <div className="flex items-center gap-3.5">
-              {/* Profile Circle */}
-              <div className="w-12 h-12 rounded-full border-2 border-orange-500 overflow-hidden bg-neutral-900 flex items-center justify-center shrink-0 shadow-lg relative">
-                {usuarioLogado?.fotoPerfil ? (
-                  <img src={usuarioLogado.fotoPerfil} alt="Perfil" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                ) : (
-                  <span className="text-white font-black text-lg uppercase">{(usuarioLogado?.nome || 'A').charAt(0)}</span>
-                )}
-              </div>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <h2 className="text-lg md:text-xl font-black text-white tracking-tight">
-                  Olá, {usuarioLogado?.nome || 'Usuário'}!
-                </h2>
+              {/* Profile Circle with clickable crop/zoom editor */}
+              <button
+                type="button"
+                id="btn-admin-avatar-welcome"
+                onClick={() => setModalAdminFotoDashboardOpen(true)}
+                title="Clique para alterar ou ajustar a foto de perfil"
+                className="group relative w-12 h-12 rounded-full border-2 border-orange-500 bg-neutral-900 flex items-center justify-center shrink-0 shadow-lg focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 focus:ring-offset-neutral-950 transition cursor-pointer hover:border-orange-400 active:scale-95"
+              >
+                <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                  {usuarioLogado?.fotoPerfil ? (
+                    <img
+                      src={usuarioLogado.fotoPerfil}
+                      alt="Perfil"
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <span className="text-white font-black text-lg uppercase">
+                      {(usuarioLogado?.nome || 'A').charAt(0)}
+                    </span>
+                  )}
+                </div>
+
+                {/* Indicativo visual no hover com ícone de câmera */}
+                <div className="absolute inset-0 rounded-full bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white backdrop-blur-[1px]">
+                  <Camera className="w-4 h-4 text-white drop-shadow" />
+                </div>
+
+                {/* Badge sutil com ícone de câmera sobreposto no canto inferior do círculo */}
+                <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 bg-orange-500 rounded-full border border-neutral-900 flex items-center justify-center text-white shadow-md group-hover:scale-110 transition-transform">
+                  <Camera className="w-2.5 h-2.5" />
+                </div>
+              </button>
+              <div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <h2 className="text-lg md:text-xl font-black text-white tracking-tight">
+                    Olá, {usuarioLogado?.nome || 'Usuário'}!
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={handleOpenProfileModal}
+                    className="p-1.5 bg-neutral-900 hover:bg-neutral-800 text-orange-400 hover:text-white rounded-lg border border-neutral-800 text-xs font-bold transition flex items-center gap-1 cursor-pointer w-fit"
+                    title="Editar Cadastro Pessoal"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>Editar Perfil</span>
+                  </button>
+                </div>
                 <button
-                  onClick={handleOpenProfileModal}
-                  className="p-1.5 bg-neutral-900 hover:bg-neutral-800 text-orange-400 hover:text-white rounded-lg border border-neutral-800 text-xs font-bold transition flex items-center gap-1 cursor-pointer w-fit"
-                  title="Editar Cadastro Pessoal do Administrador"
+                  type="button"
+                  id="btn-admin-alterar-foto-link"
+                  onClick={() => setModalAdminFotoDashboardOpen(true)}
+                  className="text-[10px] text-orange-400/90 hover:text-orange-300 hover:underline flex items-center gap-1 font-semibold transition cursor-pointer mt-0.5"
                 >
-                  <Edit2 className="w-3.5 h-3.5" />
-                  <span>Editar Perfil</span>
+                  <Camera className="w-3 h-3" />
+                  <span>Alterar foto de perfil</span>
                 </button>
               </div>
             </div>
@@ -9678,29 +9788,59 @@ export default function App() {
 
               <div className="space-y-1">
                 <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Foto de Perfil</label>
-                <div className="flex items-center gap-3 bg-[#1a1a1a] p-2.5 rounded-xl border border-neutral-800">
-                  {editFotoBase64 ? (
-                    <img src={editFotoBase64} alt="Avatar" className="w-10 h-10 rounded-lg object-cover border border-neutral-700 shrink-0" />
-                  ) : (
-                    <div className="w-10 h-10 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-[8px] text-neutral-500 shrink-0 font-bold uppercase">Sem Foto</div>
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        const reader = new FileReader();
-                        reader.onload = (event) => {
-                          if (event.target?.result) {
-                            setEditFotoBase64(event.target.result as string);
-                          }
-                        };
-                        reader.readAsDataURL(file);
-                      }
-                    }}
-                    className="flex-1 text-[10px] text-neutral-400 focus:outline-none file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[9px] file:bg-orange-500 file:text-white cursor-pointer"
-                  />
+                <div className="flex items-center justify-between gap-3 bg-[#1a1a1a] p-3 rounded-xl border border-neutral-800">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      id="btn-admin-avatar-cadastro"
+                      onClick={() => setModalAdminFotoCadastroOpen(true)}
+                      className="group relative w-12 h-12 rounded-full border-2 border-orange-500 bg-neutral-900 flex items-center justify-center shrink-0 shadow overflow-hidden cursor-pointer"
+                      title="Clique para editar ou recortar a foto"
+                    >
+                      {editFotoBase64 ? (
+                        <img src={editFotoBase64} alt="Avatar" className="w-full h-full object-cover group-hover:scale-105 transition duration-200" referrerPolicy="no-referrer" />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[9px] text-neutral-400 font-bold uppercase">
+                          Sem Foto
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
+                        <Camera className="w-4 h-4" />
+                      </div>
+                    </button>
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        {editFotoBase64 ? 'Foto Selecionada' : 'Nenhuma Foto'}
+                      </p>
+                      <p className="text-[10px] text-neutral-400">
+                        Recorte circular com zoom estilo Google Fotos
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {editFotoBase64 && (
+                      <button
+                        type="button"
+                        id="btn-admin-remover-foto-cadastro"
+                        onClick={() => setEditFotoBase64('')}
+                        className="px-2.5 py-1.5 bg-neutral-850 hover:bg-neutral-800 border border-neutral-750 text-neutral-400 hover:text-red-400 rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
+                        title="Remover foto"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Remover</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      id="btn-abrir-modal-admin-foto-cadastro"
+                      onClick={() => setModalAdminFotoCadastroOpen(true)}
+                      className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white rounded-xl text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer shadow-md shadow-orange-500/15 active:scale-95"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>{editFotoBase64 ? 'Editar / Trocar Foto' : 'Escolher Foto'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -9917,6 +10057,28 @@ export default function App() {
           currentUser={usuarioLogado}
         />
       )}
+
+      {/* MODAL EDITAR FOTO DE PERFIL - DASHBOARD ADMIN/PROFESSOR/INSTRUTOR */}
+      <ModalEditarFotoPerfil
+        isOpen={modalAdminFotoDashboardOpen}
+        onClose={() => setModalAdminFotoDashboardOpen(false)}
+        currentPhoto={usuarioLogado?.fotoPerfil || editFotoBase64}
+        userName={usuarioLogado?.nome || 'Usuário'}
+        onSave={handleSaveAdminDashboardPhoto}
+        title="Atualizar Foto de Perfil"
+        mode="dashboard"
+      />
+
+      {/* MODAL EDITAR FOTO DE PERFIL - CADASTRO PESSOAL ADMIN/PROFESSOR/INSTRUTOR */}
+      <ModalEditarFotoPerfil
+        isOpen={modalAdminFotoCadastroOpen}
+        onClose={() => setModalAdminFotoCadastroOpen(false)}
+        currentPhoto={editFotoBase64 || usuarioLogado?.fotoPerfil}
+        userName={usuarioLogado?.nome || 'Usuário'}
+        onSave={handleSaveAdminCadastroPhoto}
+        title="Foto de Perfil - Cadastro"
+        mode="form"
+      />
     </div>
   );
 }
