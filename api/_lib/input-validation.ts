@@ -46,7 +46,7 @@ export function validatePersonName(name?: string | null): ValidationResult {
   return { isValid: true };
 }
 
-export function validateCPF(cpf?: string | null, isProvisorioAllowed = true): ValidationResult {
+export function validateCPF(cpf?: string | null, isProvisorioAllowed = true, isSpecialAdminAllowed = false): ValidationResult {
   if (!cpf) return { isValid: true }; // optional if not provided
   const raw = String(cpf).trim();
   if (!raw) return { isValid: true };
@@ -63,6 +63,11 @@ export function validateCPF(cpf?: string | null, isProvisorioAllowed = true): Va
       errorCode: 'INVALID_CPF_FORMAT',
       errorMessage: 'CPF não pode conter apenas caracteres não numéricos.',
     };
+  }
+
+  // Master Admin / System placeholder CPF (00000000000 or sequence of identical digits for admin accounts)
+  if (isSpecialAdminAllowed && (digits === '00000000000' || /^(\d)\1{10}$/.test(digits))) {
+    return { isValid: true };
   }
 
   // Reject repeated sequences (00000000000, 11111111111, etc.)

@@ -1343,24 +1343,6 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       });
     }
 
-    // Name and CPF Validation (Etapa 3 - rejeitar dados corrompidos / CPFs repetidos / vazios)
-    const candidateName = user.nome || user.name || user.rawUser?.nome || user.rawUser?.name;
-    if (candidateName) {
-      const nameVal = validatePersonName(candidateName);
-      if (!nameVal.isValid) {
-        return res.status(400).json({ success: false, error: nameVal.errorMessage, code: nameVal.errorCode });
-      }
-    }
-
-    const candidateCpf = user.cpf || user.rawUser?.cpf;
-    if (candidateCpf) {
-      const isProvisorio = Boolean(user.isCpfProvisorio || String(candidateCpf).startsWith('INF-') || String(candidateCpf).startsWith('IIP-'));
-      const cpfVal = validateCPF(candidateCpf, isProvisorio);
-      if (!cpfVal.isValid) {
-        return res.status(400).json({ success: false, error: cpfVal.errorMessage, code: cpfVal.errorCode });
-      }
-    }
-
     // 1. Look up existing user in DB (TARGET USER resolution - ESTRITAMENTE POR IDENTIFICADOR CANÔNICO)
     let existingRawUser: any = {};
     let existingUserRecord: any = null;
@@ -1433,6 +1415,38 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       }
     }
 
+    // Name and CPF Validation (Etapa 3 - rejeitar dados corrompidos / CPFs repetidos / vazios)
+    const candidateName = user.nome || user.name || user.rawUser?.nome || user.rawUser?.name;
+    if (candidateName) {
+      const nameVal = validatePersonName(candidateName);
+      if (!nameVal.isValid) {
+        return res.status(400).json({ success: false, error: nameVal.errorMessage, code: nameVal.errorCode });
+      }
+    }
+
+    const isSpecialAdmin = Boolean(
+      isTargetingMasterAdmin ||
+      user.tipo === 'admin' ||
+      user.id === MASTER_ADMIN_USER_ID ||
+      String(user.id) === String(MASTER_ADMIN_USER_ID) ||
+      user.uid === MASTER_ADMIN_UID ||
+      String(user.email || '').trim().toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase() ||
+      String(user.nome || '').trim().toUpperCase() === MASTER_ADMIN_NAME ||
+      (existingUserRecord && isProtectedMasterAdminUser(existingUserRecord)) ||
+      existingUserRecord?.tipo === 'admin'
+    );
+
+    const candidateCpf = user.cpf || user.rawUser?.cpf;
+    if (candidateCpf) {
+      const cleanCandidateDigits = String(candidateCpf).replace(/\D/g, '');
+      const isProvisorio = Boolean(user.isCpfProvisorio || String(candidateCpf).startsWith('INF-') || String(candidateCpf).startsWith('IIP-'));
+      const isMasterAdminCpf = isSpecialAdmin && (cleanCandidateDigits === '00000000000' || /^(\d)\1{10}$/.test(cleanCandidateDigits));
+      const cpfVal = validateCPF(candidateCpf, isProvisorio, isMasterAdminCpf);
+      if (!cpfVal.isValid) {
+        return res.status(400).json({ success: false, error: cpfVal.errorMessage, code: cpfVal.errorCode });
+      }
+    }
+
     const targetUid = String(existingUserRecord?.uid || incomingUid || incomingId);
     const targetDbId = existingUserRecord?.id !== undefined ? existingUserRecord.id : (!isNaN(parseInt(incomingId, 10)) ? parseInt(incomingId, 10) : undefined);
 
@@ -1481,6 +1495,10 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       contatoEmergenciaTelefone: user.contatoEmergenciaTelefone !== undefined ? user.contatoEmergenciaTelefone : (existingRawUser.contatoEmergenciaTelefone || ''),
       ...(finalSenha ? { senha: finalSenha } : {}),
     } : user;
+
+    if (user && user.carteirinhaTurmaFixadaId !== undefined) {
+      updatedRawUser.carteirinhaTurmaFixadaId = user.carteirinhaTurmaFixadaId || null;
+    }
 
     // Protection of immutable administrative fields for non-admin users (Meu Cadastro flow)
     if (!authenticatedUser?.isAdmin && existingRawUser && Object.keys(existingRawUser).length > 0) {
@@ -1568,9 +1586,9 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
         (existingUserRecord?.rawUser as any)?.email === 'admin@admin.com'
       );
 
-      const isSpecialAdminCpf = cleanCpf === '00000000000';
+      const isSpecialAdminCpf = cleanCpf === '00000000000' || (isSpecialAdmin && /^(\d)\1{10}$/.test(cleanCpf));
 
-      if (cleanCpf && cleanCpf.length === 11 && !isPasswordOnlyUpdate && !(isSpecialAdminCpf && isTargetAdmin)) {
+      if (cleanCpf && cleanCpf.length === 11 && !isPasswordOnlyUpdate && !(isSpecialAdminCpf && (isTargetAdmin || isSpecialAdmin))) {
         // Collect all identifiers that represent the TARGET USER being edited/approved
         const userUidsToExclude = new Set<string>();
         const userDbIdsToExclude = new Set<number>();
@@ -2777,7 +2795,11 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       if (digitsOnly.length !== 11) {
         return res.status(400).json({ error: 'CPF deve conter exatamente 11 dígitos numéricos', code: 'INVALID_CPF' });
       }
-      const cpfVal = validateCPF(digitsOnly, false);
+      const isSpecialAdminStudent =
+        String(a.id) === String(MASTER_ADMIN_USER_ID) ||
+        String(a.userId) === MASTER_ADMIN_UID ||
+        String(a.email || '').toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase();
+      const cpfVal = validateCPF(digitsOnly, false, isSpecialAdminStudent);
       if (!cpfVal.isValid) {
         return res.status(400).json({ success: false, error: cpfVal.errorMessage, code: cpfVal.errorCode });
       }
@@ -2865,6 +2887,10 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       turmaId: studentTurmaIds[0] || '',
       ...(finalStudentSenha ? { senha: finalStudentSenha } : {}),
     } : a;
+
+    if (a && a.carteirinhaTurmaFixadaId !== undefined) {
+      updatedRawStudent.carteirinhaTurmaFixadaId = a.carteirinhaTurmaFixadaId || null;
+    }
 
     // Protection of immutable administrative fields for non-admin users (Meu Cadastro flow)
     if (!authenticatedUser?.isAdmin && existingRawStudent && Object.keys(existingRawStudent).length > 0) {

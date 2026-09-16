@@ -165,7 +165,9 @@ export default function CarteirinhaBatchManager({
   const handleSaveFixedTurma = async () => {
     if (!fixingTurmaTarget) return;
     const { user: targetUser, student: matchedStudent } = fixingTurmaTarget;
-    const newFixedTurmaId = selectedModalTurmaId.trim() || undefined;
+    const chosenFixedTurmaId = selectedModalTurmaId.trim();
+    const newFixedTurmaIdForState = chosenFixedTurmaId || undefined;
+    const newFixedTurmaIdForPayload = chosenFixedTurmaId || null;
 
     setIsSavingFixedTurma(true);
     try {
@@ -174,12 +176,16 @@ export default function CarteirinhaBatchManager({
       if (matchedStudent) {
         updatedStudent = {
           ...matchedStudent,
-          carteirinhaTurmaFixadaId: newFixedTurmaId,
+          carteirinhaTurmaFixadaId: newFixedTurmaIdForState,
+        };
+        const studentPayload = {
+          ...stripTurmaFields(updatedStudent),
+          carteirinhaTurmaFixadaId: newFixedTurmaIdForPayload,
         };
         const resStudent = await fetch('/api/cloudsql/students/save', {
           method: 'POST',
           headers: getAuthHeaders(),
-          body: JSON.stringify(stripTurmaFields(updatedStudent)),
+          body: JSON.stringify(studentPayload),
         });
         const dataStudent = await resStudent.json().catch(() => ({}));
         if (!resStudent.ok || dataStudent.success === false) {
@@ -190,12 +196,16 @@ export default function CarteirinhaBatchManager({
       // 2. Salvar no usuário
       const updatedUser: User = {
         ...targetUser,
-        carteirinhaTurmaFixadaId: newFixedTurmaId,
+        carteirinhaTurmaFixadaId: newFixedTurmaIdForState,
+      };
+      const userPayload = {
+        ...stripTurmaFields(updatedUser),
+        carteirinhaTurmaFixadaId: newFixedTurmaIdForPayload,
       };
       const resUser = await fetch('/api/cloudsql/users/save', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify(stripTurmaFields(updatedUser)),
+        body: JSON.stringify(userPayload),
       });
       const dataUser = await resUser.json().catch(() => ({}));
       if (!resUser.ok || dataUser.success === false) {
@@ -217,7 +227,7 @@ export default function CarteirinhaBatchManager({
       onUpdateUsuario?.(updatedUser);
 
       showNotification(
-        newFixedTurmaId
+        chosenFixedTurmaId
           ? 'Turma fixada na carteirinha com sucesso!'
           : 'Fixação de turma removida. A carteirinha exibirá todas as turmas vinculadas.',
         'success'
