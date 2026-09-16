@@ -675,17 +675,19 @@ export function getUserCredential(
     entityType = entityTypeOrUserId;
     entityId = String(entityIdOrUser || '');
     if (entityType === 'user') {
-      user = (userOrStudent as User) || null;
+      user = (userOrStudent && typeof userOrStudent === 'object' ? (userOrStudent as User) : null);
       student = null;
     } else {
-      student = (studentParam as Student) || (userOrStudent as Student) || null;
+      student = (studentParam && typeof studentParam === 'object'
+        ? (studentParam as Student)
+        : (userOrStudent && typeof userOrStudent === 'object' ? (userOrStudent as Student) : null));
       user = null;
     }
   } else {
     // Legacy fallback call: (userId, user, student)
     const numericOrStringId = String(entityTypeOrUserId);
-    user = (entityIdOrUser as User) || null;
-    student = (userOrStudent as Student) || null;
+    user = (entityIdOrUser && typeof entityIdOrUser === 'object' ? (entityIdOrUser as User) : null);
+    student = (userOrStudent && typeof userOrStudent === 'object' ? (userOrStudent as Student) : null);
 
     if (student && (!user || user.tipo === 'aluno')) {
       entityType = 'student';
@@ -1474,7 +1476,7 @@ export function getUserCarteirinhaData(holderKey: number | string, canonicalEnti
   let isCanonicalCancelled = false;
   let isCanonicalRevoked = false;
 
-  if (entity) {
+  if (entity && typeof entity === 'object') {
     const isUser = 'email' in (entity as any) && 'senha' in (entity as any);
     if (isUser) {
       const u = entity as User;
@@ -2514,15 +2516,52 @@ export function isAdminCarteirinhaGoldActive(
 
 /**
  * Toggles or sets the Admin-exclusive Gold Edition carteirinha state.
+ * Supports both call signatures:
+ *  - (active: boolean, user?: User | null, student?: Student | null)
+ *  - (user: User | null, student: Student | null, active: boolean)
  * Persists the state into CarteirinhaCredential.rawCarteirinha and local storage / events.
  */
 export async function setAdminCarteirinhaGoldActive(
-  active: boolean,
-  user?: User | null,
-  student?: Student | null
+  param1: boolean | User | null | undefined,
+  param2?: User | Student | boolean | null,
+  param3?: Student | boolean | null
 ): Promise<CarteirinhaCredential> {
+  let active = false;
+  let user: User | null = null;
+  let student: Student | null = null;
+
+  if (typeof param1 === 'boolean') {
+    active = param1;
+    user = (param2 && typeof param2 === 'object' && !('matricula' in param2) ? (param2 as User) : null);
+    student = (param3 && typeof param3 === 'object'
+      ? (param3 as Student)
+      : (param2 && typeof param2 === 'object' && ('matricula' in param2) ? (param2 as Student) : null));
+  } else if (typeof param3 === 'boolean') {
+    active = param3;
+    user = (param1 && typeof param1 === 'object' ? (param1 as User) : null);
+    student = (param2 && typeof param2 === 'object' ? (param2 as Student) : null);
+  } else if (typeof param2 === 'boolean') {
+    active = param2;
+    user = (param1 && typeof param1 === 'object' ? (param1 as User) : null);
+    student = (param3 && typeof param3 === 'object' ? (param3 as Student) : null);
+  } else {
+    active = Boolean(param1);
+  }
+
+  // Fallback to master admin profile if neither user nor student provided
+  if (!user && !student) {
+    user = {
+      id: 1,
+      nome: 'PROFESSOR YURI CRUZ',
+      email: 'admin@arenadocompetidor.com.br',
+      tipo: 'admin',
+      aprovado: true,
+      senha: '',
+    } as User;
+  }
+
   const entityType: 'user' | 'student' = student ? 'student' : 'user';
-  const entityId = String(student?.id || user?.id || '');
+  const entityId = String(student?.id || user?.id || '1');
   const cred = getUserCredential(entityType, entityId, user, student);
 
   const updatedRaw = {

@@ -182,7 +182,7 @@ export default function CarteirinhaAdminPane({
 
   const handleToggleGold = (enabled: boolean) => {
     setIsGoldActive(enabled);
-    setAdminCarteirinhaGoldActive(referenceUser, referenceStudent, enabled);
+    setAdminCarteirinhaGoldActive(enabled, referenceUser, referenceStudent);
   };
 
   // Handlers
@@ -1514,6 +1514,7 @@ export default function CarteirinhaAdminPane({
                 showPrintButton={true}
                 isSimulatedAvatar={true}
                 turmas={turmas}
+                isGoldEdition={isGoldActive}
               />
 
               <p className="text-[10px] text-neutral-500 text-center leading-relaxed">

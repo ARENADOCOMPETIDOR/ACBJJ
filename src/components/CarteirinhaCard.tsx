@@ -32,6 +32,7 @@ interface CarteirinhaCardProps {
   showPrintButton?: boolean;
   isSimulatedAvatar?: boolean;
   turmas?: any[];
+  isGoldEdition?: boolean;
 }
 
 export const BrazilFlagSvg = () => (
@@ -57,6 +58,7 @@ export default function CarteirinhaCard({
   showPrintButton = true,
   isSimulatedAvatar = false,
   turmas,
+  isGoldEdition: isGoldEditionProp,
 }: CarteirinhaCardProps) {
   const [currentConfig, setCurrentConfig] = React.useState<CarteirinhaConfig>(() => ({
     ...getCarteirinhaConfig(),
@@ -113,7 +115,9 @@ export default function CarteirinhaCard({
   const validadeStr = userCardData?.validade || credential.validade || 'DEZ/2026';
 
   const isAdminAccount = isUserAdminAccount(user, student);
-  const isGoldEdition = isAdminAccount && isAdminCarteirinhaGoldActive(user, student, credential);
+  const isGoldEdition = isGoldEditionProp !== undefined
+    ? (isAdminAccount && isGoldEditionProp)
+    : (isAdminAccount && isAdminCarteirinhaGoldActive(user, student, credential));
 
   const rawCpf = student?.cpf || user.cpf || '';
   const cleanCpfDigits = rawCpf.replace(/\D/g, '');
