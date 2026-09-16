@@ -11,6 +11,8 @@ import {
   MASTER_ADMIN_CANONICAL_DATA,
   isMasterAdminIdentifier,
   isProtectedMasterAdminUser,
+  isCanonicalMasterAdminUser,
+  isMasterAdminReservedCpf,
   getCanonicalMasterAdmin,
   assertNotCorruptingMasterAdmin,
 } from './master-admin-guard.js';
@@ -1274,75 +1276,6 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
     const incomingId = user.id !== undefined && user.id !== null ? String(user.id) : '';
     const authenticatedUser = req.user;
 
-    // --- PROTEÇÃO ABSOLUTA DA CONTA ADMINISTRADORA GERAL (ID 349 / UID 1) ---
-    const isTargetingMasterAdmin =
-      incomingId === String(MASTER_ADMIN_USER_ID) ||
-      incomingUid === MASTER_ADMIN_UID ||
-      user.id === MASTER_ADMIN_USER_ID ||
-      (user.email && String(user.email).trim().toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase());
-
-    if (isTargetingMasterAdmin) {
-      // Bloquear qualquer tentativa de alterar o tipo/perfil da conta master admin
-      if (user.tipo && user.tipo !== 'admin') {
-        try {
-          await db.insert(schema.auditLogs).values({
-            id: `audit-block-${Date.now()}-${Math.random().toString(36).substring(7)}`,
-            userId: authenticatedUser?.uid || incomingUid || 'unknown',
-            acao: 'MASTER_ADMIN_MUTATION_BLOCKED',
-            detalhe: `Tentativa de alterar tipo do Master Admin (ID 349) para '${user.tipo}' foi bloqueada.`,
-            rawLog: { targetId: MASTER_ADMIN_USER_ID, targetUid: MASTER_ADMIN_UID, attemptedTipo: user.tipo, user: authenticatedUser?.uid },
-          });
-        } catch (e) {}
-
-        return res.status(403).json({
-          success: false,
-          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) é sistêmica e imutável, e não pode ser sobrescrita ou alterada para outro perfil.',
-          code: 'MASTER_ADMIN_MUTATION_FORBIDDEN'
-        });
-      }
-
-      // Bloquear tentativa de sobrescrever conta master por cadastro de aluno/outro nome ou e-mail
-      const candidateName = user.nome || user.name;
-      const candidateEmail = user.email ? String(user.email).trim().toLowerCase() : '';
-      const isNameMismatch = candidateName && String(candidateName).trim().toUpperCase() !== MASTER_ADMIN_NAME;
-      const isEmailMismatch = candidateEmail && candidateEmail !== MASTER_ADMIN_EMAIL.toLowerCase();
-
-      if (isNameMismatch || isEmailMismatch || user.tipo === 'aluno' || user.alunoId || user.studentId) {
-        try {
-          await db.insert(schema.auditLogs).values({
-            id: `audit-block-${Date.now()}-${Math.random().toString(36).substring(7)}`,
-            userId: authenticatedUser?.uid || incomingUid || 'unknown',
-            acao: 'MASTER_ADMIN_MUTATION_BLOCKED',
-            detalhe: `Tentativa de sobrescrever Master Admin (ID 349) com dados de '${candidateName || candidateEmail}' foi bloqueada.`,
-            rawLog: { targetId: MASTER_ADMIN_USER_ID, targetUid: MASTER_ADMIN_UID, attemptedName: candidateName, attemptedEmail: candidateEmail, user: authenticatedUser?.uid },
-          });
-        } catch (e) {}
-
-        return res.status(403).json({
-          success: false,
-          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) não pode ser sobrescrita por dados de outro usuário/aluno.',
-          code: 'MASTER_ADMIN_MUTATION_FORBIDDEN'
-        });
-      }
-    }
-
-    // Privilege escalation check
-    if (user.tipo === 'admin' && !authenticatedUser?.isAdmin) {
-      return res.status(403).json({
-        error: 'Forbidden: Role change to admin requires admin privileges',
-        code: 'FORBIDDEN_ROLE_CHANGE'
-      });
-    }
-
-    // IDOR check: Non-admins can only update their own profile
-    const targetLookupKey = incomingUid || incomingId;
-    if (targetLookupKey !== authenticatedUser?.uid && !authenticatedUser?.isAdmin) {
-      return res.status(403).json({
-        error: 'Forbidden: You can only update your own user profile',
-        code: 'FORBIDDEN'
-      });
-    }
-
     // 1. Look up existing user in DB (TARGET USER resolution - ESTRITAMENTE POR IDENTIFICADOR CANÔNICO)
     let existingRawUser: any = {};
     let existingUserRecord: any = null;
@@ -1393,29 +1326,104 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       );
       if (memIndex >= 0) {
         existingRawUser = { ...inMemoryRegisteredUsers[memIndex] };
+        existingUserRecord = inMemoryRegisteredUsers[memIndex];
       }
     }
 
-    // Se o registro localizado no banco for o Master Admin, re-verificar proteção
-    if (existingUserRecord && isProtectedMasterAdminUser(existingUserRecord)) {
+    // 2. --- PROTEÇÃO ABSOLUTA DA CONTA ADMINISTRADORA GERAL (ID 349 / UID 1) ---
+    const isTargetingMasterAdmin = Boolean(
+      (existingUserRecord && isProtectedMasterAdminUser(existingUserRecord)) ||
+      incomingId === String(MASTER_ADMIN_USER_ID) ||
+      incomingUid === MASTER_ADMIN_UID ||
+      user.id === MASTER_ADMIN_USER_ID ||
+      (user.email && String(user.email).trim().toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase())
+    );
+
+    if (isTargetingMasterAdmin) {
+      // Garantir que a entidade alvo ou recebida não corrompa a conta Master Admin
+      try {
+        assertNotCorruptingMasterAdmin(existingUserRecord || getCanonicalMasterAdmin(), user, 'POST /users/save');
+      } catch (guardErr: any) {
+        return res.status(guardErr.statusCode || 403).json({
+          success: false,
+          error: guardErr.message || 'OPERAÇÃO BLOQUEADA: Mutação não permitida para a conta Master Admin.',
+          code: guardErr.code || 'MASTER_ADMIN_MUTATION_FORBIDDEN'
+        });
+      }
+
+      // Se existir outro registro no banco que não é o Master Admin tentando usurpar os dados do Master Admin
+      if (existingUserRecord && !isProtectedMasterAdminUser(existingUserRecord)) {
+        return res.status(403).json({
+          success: false,
+          error: 'OPERAÇÃO BLOQUEADA: Não é permitido associar a identidade Master Admin a outro cadastro existente.',
+          code: 'MASTER_ADMIN_USURPATION_BLOCKED'
+        });
+      }
+
+      // Bloquear qualquer tentativa de alterar o tipo/perfil da conta master admin
       if (user.tipo && user.tipo !== 'admin') {
+        try {
+          await db.insert(schema.auditLogs).values({
+            id: `audit-block-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+            userId: authenticatedUser?.uid || incomingUid || 'unknown',
+            acao: 'MASTER_ADMIN_MUTATION_BLOCKED',
+            detalhe: `Tentativa de alterar tipo do Master Admin (ID 349) para '${user.tipo}' foi bloqueada.`,
+            rawLog: { targetId: MASTER_ADMIN_USER_ID, targetUid: MASTER_ADMIN_UID, attemptedTipo: user.tipo, user: authenticatedUser?.uid },
+          });
+        } catch (e) {}
+
         return res.status(403).json({
           success: false,
-          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) é sistêmica e imutável, e não pode ser alterada para outro perfil.',
-          code: 'MASTER_ADMIN_UPDATE_BLOCKED'
+          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) é sistêmica e imutável, e não pode ser sobrescrita ou alterada para outro perfil.',
+          code: 'MASTER_ADMIN_ROLE_MUTATION_BLOCKED'
         });
       }
-      const candidateName = user.nome || user.name;
-      if (candidateName && String(candidateName).trim().toUpperCase() !== MASTER_ADMIN_NAME && (user.tipo === 'aluno' || user.alunoId)) {
+
+      // Bloquear tentativa de sobrescrever conta master por cadastro de aluno/outro nome ou e-mail
+      const candidateName = user.nome || user.name || user.rawUser?.nome;
+      const candidateEmail = user.email ? String(user.email).trim().toLowerCase() : '';
+      const isNameMismatch = candidateName && String(candidateName).trim().toUpperCase() !== MASTER_ADMIN_NAME;
+      const isEmailMismatch = candidateEmail && candidateEmail !== MASTER_ADMIN_EMAIL.toLowerCase();
+
+      if (isNameMismatch || isEmailMismatch || user.tipo === 'aluno' || user.alunoId || user.studentId) {
+        try {
+          await db.insert(schema.auditLogs).values({
+            id: `audit-block-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+            userId: authenticatedUser?.uid || incomingUid || 'unknown',
+            acao: 'MASTER_ADMIN_MUTATION_BLOCKED',
+            detalhe: `Tentativa de sobrescrever Master Admin (ID 349) com dados de '${candidateName || candidateEmail}' foi bloqueada.`,
+            rawLog: { targetId: MASTER_ADMIN_USER_ID, targetUid: MASTER_ADMIN_UID, attemptedName: candidateName, attemptedEmail: candidateEmail, user: authenticatedUser?.uid },
+          });
+        } catch (e) {}
+
         return res.status(403).json({
           success: false,
-          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) não pode ser sobrescrita por dados de aluno.',
-          code: 'MASTER_ADMIN_UPDATE_BLOCKED'
+          error: 'OPERAÇÃO BLOQUEADA: A conta Administradora Geral (ID 349 / UID 1) não pode ser sobrescrita por dados de outro usuário/aluno.',
+          code: 'MASTER_ADMIN_MUTATION_FORBIDDEN'
         });
       }
     }
 
-    // Name and CPF Validation (Etapa 3 - rejeitar dados corrompidos / CPFs repetidos / vazios)
+    // 3. Verificações de permissão e IDOR
+    if (user.tipo === 'admin' && !authenticatedUser?.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden: Role change to admin requires admin privileges',
+        code: 'FORBIDDEN_ROLE_CHANGE'
+      });
+    }
+
+    // IDOR check: Non-admins can only update their own profile
+    const targetLookupKey = incomingUid || incomingId;
+    if (targetLookupKey !== authenticatedUser?.uid && !authenticatedUser?.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden: You can only update your own user profile',
+        code: 'FORBIDDEN'
+      });
+    }
+
+    // 4. Validação de Nome
     const candidateName = user.nome || user.name || user.rawUser?.nome || user.rawUser?.name;
     if (candidateName) {
       const nameVal = validatePersonName(candidateName);
@@ -1424,24 +1432,31 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       }
     }
 
-    const isSpecialAdmin = Boolean(
-      isTargetingMasterAdmin ||
-      user.tipo === 'admin' ||
-      user.id === MASTER_ADMIN_USER_ID ||
-      String(user.id) === String(MASTER_ADMIN_USER_ID) ||
-      user.uid === MASTER_ADMIN_UID ||
-      String(user.email || '').trim().toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase() ||
-      String(user.nome || '').trim().toUpperCase() === MASTER_ADMIN_NAME ||
-      (existingUserRecord && isProtectedMasterAdminUser(existingUserRecord)) ||
-      existingUserRecord?.tipo === 'admin'
+    // 5. Validação de CPF com suporte ao CPF reservado (00000000000) SOMENTE para o Master Admin canônico
+    const isTargetCanonicalMaster = Boolean(
+      (existingUserRecord && isCanonicalMasterAdminUser(existingUserRecord)) ||
+      (!existingUserRecord && isCanonicalMasterAdminUser(user))
     );
 
     const candidateCpf = user.cpf || user.rawUser?.cpf;
+    let isMasterAdminReserved = false;
+
     if (candidateCpf) {
       const cleanCandidateDigits = String(candidateCpf).replace(/\D/g, '');
-      const isProvisorio = Boolean(user.isCpfProvisorio || String(candidateCpf).startsWith('INF-') || String(candidateCpf).startsWith('IIP-'));
-      const isMasterAdminCpf = isSpecialAdmin && (cleanCandidateDigits === '00000000000' || /^(\d)\1{10}$/.test(cleanCandidateDigits));
-      const cpfVal = validateCPF(candidateCpf, isProvisorio, isMasterAdminCpf);
+      const isProvisorio = Boolean(
+        user.isCpfProvisorio ||
+        String(candidateCpf).startsWith('INF-') ||
+        String(candidateCpf).startsWith('IIP-')
+      );
+
+      // O CPF reservado 00000000000 é autorizado EXCLUSIVAMENTE para o Master Admin canônico
+      isMasterAdminReserved = Boolean(
+        isTargetCanonicalMaster &&
+        cleanCandidateDigits === '00000000000' &&
+        isMasterAdminReservedCpf(existingUserRecord || user, candidateCpf)
+      );
+
+      const cpfVal = validateCPF(candidateCpf, isProvisorio, isMasterAdminReserved);
       if (!cpfVal.isValid) {
         return res.status(400).json({ success: false, error: cpfVal.errorMessage, code: cpfVal.errorCode });
       }
@@ -1575,20 +1590,8 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
         }
       }
 
-      const isTargetAdmin = Boolean(
-        user.tipo === 'admin' ||
-        user.id === 349 ||
-        String(user.id) === '349' ||
-        user.email === 'admin@admin.com' ||
-        existingUserRecord?.tipo === 'admin' ||
-        existingUserRecord?.id === 349 ||
-        (existingUserRecord?.rawUser as any)?.tipo === 'admin' ||
-        (existingUserRecord?.rawUser as any)?.email === 'admin@admin.com'
-      );
-
-      const isSpecialAdminCpf = cleanCpf === '00000000000' || (isSpecialAdmin && /^(\d)\1{10}$/.test(cleanCpf));
-
-      if (cleanCpf && cleanCpf.length === 11 && !isPasswordOnlyUpdate && !(isSpecialAdminCpf && (isTargetAdmin || isSpecialAdmin))) {
+      // O CPF reservado 00000000000 é exclusivo do Master Admin canônico e ignora checagem de duplicidade
+      if (cleanCpf && cleanCpf.length === 11 && !isPasswordOnlyUpdate && !isMasterAdminReserved) {
         // Collect all identifiers that represent the TARGET USER being edited/approved
         const userUidsToExclude = new Set<string>();
         const userDbIdsToExclude = new Set<number>();
@@ -2208,22 +2211,10 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             tipo: user.tipo,
           };
 
-          await db.insert(schema.professores)
-            .values({
-              id: isDifferentProfLifecycle ? profDbId : (existingProf?.id || profDbId),
-              userId: targetUid,
-              nome: rawProf.nome,
-              email: rawProf.email,
-              telefone: rawProf.telefone,
-              faixa: rawProf.faixa,
-              grau: rawProf.grau,
-              bio: rawProf.bio,
-              fotoPerfil: rawProf.fotoPerfil,
-              rawProfessor: rawProf,
-            })
-            .onConflictDoUpdate({
-              target: schema.professores.id,
-              set: {
+          try {
+            await db.insert(schema.professores)
+              .values({
+                id: isDifferentProfLifecycle ? profDbId : (existingProf?.id || profDbId),
                 userId: targetUid,
                 nome: rawProf.nome,
                 email: rawProf.email,
@@ -2233,9 +2224,29 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
                 bio: rawProf.bio,
                 fotoPerfil: rawProf.fotoPerfil,
                 rawProfessor: rawProf,
-              }
-            })
-            .catch((err) => console.warn('[Professors Sync Warning]:', err));
+              })
+              .onConflictDoUpdate({
+                target: schema.professores.id,
+                set: {
+                  userId: targetUid,
+                  nome: rawProf.nome,
+                  email: rawProf.email,
+                  telefone: rawProf.telefone,
+                  faixa: rawProf.faixa,
+                  grau: rawProf.grau,
+                  bio: rawProf.bio,
+                  fotoPerfil: rawProf.fotoPerfil,
+                  rawProfessor: rawProf,
+                }
+              });
+          } catch (syncProfErr: any) {
+            console.error('[POST /users/save] Erro crítico ao sincronizar professores:', syncProfErr);
+            return res.status(500).json({
+              success: false,
+              error: `Falha ao sincronizar cadastro na tabela de professores/instrutores: ${syncProfErr?.message || String(syncProfErr)}`,
+              code: 'SYNC_PROFESSOR_FAILED'
+            });
+          }
         } else {
           // Se perfil alterado para outro (ex: admin puro), atualizar tipo na ficha para consistência
           const existingStudentRows = await db.select()
@@ -3359,11 +3370,37 @@ router.get('/professors', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/professors/save', async (req: Request, res: Response) => {
+router.post('/professors/save', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const p = req.body;
     if (!p || !p.id) {
       return res.status(400).json({ error: 'Professor id is required' });
+    }
+
+    const authenticatedUser = req.user;
+    const id = String(p.id);
+    const targetUserId = p.userId ? String(p.userId) : id;
+
+    // IDOR check: Non-admins can only update their own professor record
+    if (id !== authenticatedUser?.uid && targetUserId !== authenticatedUser?.uid && !authenticatedUser?.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden: You can only update your own professor record',
+        code: 'FORBIDDEN'
+      });
+    }
+
+    // Master Admin protection
+    if (isProtectedMasterAdminUser(p) || isProtectedMasterAdminUser({ id, uid: targetUserId })) {
+      try {
+        assertNotCorruptingMasterAdmin(getCanonicalMasterAdmin(), p, 'POST /professors/save');
+      } catch (guardErr: any) {
+        return res.status(guardErr.statusCode || 403).json({
+          success: false,
+          error: guardErr.message,
+          code: guardErr.code || 'MASTER_ADMIN_MUTATION_FORBIDDEN'
+        });
+      }
     }
 
     if (p.nome) {
@@ -3372,9 +3409,6 @@ router.post('/professors/save', async (req: Request, res: Response) => {
         return res.status(400).json({ success: false, error: nameVal.errorMessage, code: nameVal.errorCode });
       }
     }
-
-    const id = String(p.id);
-    const targetUserId = p.userId ? String(p.userId) : id;
 
     // Verificar se já existe professor com id ou email
     const existingProfRows = await db.select()

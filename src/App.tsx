@@ -6330,33 +6330,7 @@ export default function App() {
     if (!u.nome) {
       u.nome = 'Administrador';
     }
-    setUsuarioLogado(u);
-    persistSessionUser(u);
-    setUsuarios((prev) => prev.map((usr) => (Number(usr.id) === Number(u.id) ? u : usr)));
 
-    // Update associated student details if necessary
-    setAlunos((prev) =>
-      prev.map((a) =>
-        Number(a.usuarioId) === Number(u.id) || (u.cpf && a.cpf && a.cpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, ''))
-          ? {
-              ...a,
-              nome: u.nome,
-              email: u.email || a.email,
-              whatsapp: u.whatsapp,
-              endereco: u.endereco,
-              tipoSangue: u.tipoSangue,
-              alergico: u.alergico,
-              fotoPerfil: u.fotoPerfil,
-              faixa: u.faixa || a.faixa,
-              contatoEmergenciaNome: u.contatoEmergenciaNome,
-              contatoEmergenciaTelefone: u.contatoEmergenciaTelefone,
-              ...(u.senha ? { senha: u.senha } : {}),
-            }
-          : a
-      )
-    );
-
-    // Direct persistence to Cloud SQL backend
     try {
       const token = (u as any)?.token || usuarioLogado?.token || (typeof localStorage !== 'undefined' ? localStorage.getItem('arena_auth_token') : null);
       const authHeaders: Record<string, string> = {
@@ -6364,12 +6338,16 @@ export default function App() {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
 
-      // 1. Persist user entity
-      await fetch('/api/cloudsql/users/save', {
+      // 1. Persist user entity to backend first and validate response (REGRA 7)
+      const res = await fetch('/api/cloudsql/users/save', {
         method: 'POST',
         headers: authHeaders,
         body: JSON.stringify(stripTurmaFields(u)),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(data.message || data.error || `Erro ao atualizar perfil (Status ${res.status})`);
+      }
 
       // 2. Persist associated student entity if existing
       const linkedStudent = alunos.find(
@@ -6397,10 +6375,39 @@ export default function App() {
           method: 'POST',
           headers: authHeaders,
           body: JSON.stringify(stripTurmaFields(studentPayload)),
-        });
+        }).catch((err) => console.warn('Aviso ao sincronizar dados com alunos:', err));
       }
-    } catch (saveErr) {
-      console.warn('Notice persisting user/student profile to Cloud SQL:', saveErr);
+
+      // 3. Atualizar estado local SOMENTE após confirmação do backend (Regra 7)
+      setUsuarioLogado(u);
+      persistSessionUser(u);
+      setUsuarios((prev) => prev.map((usr) => (Number(usr.id) === Number(u.id) ? u : usr)));
+
+      // Update associated student details if necessary
+      setAlunos((prev) =>
+        prev.map((a) =>
+          Number(a.usuarioId) === Number(u.id) || (u.cpf && a.cpf && a.cpf.replace(/\D/g, '') === u.cpf.replace(/\D/g, ''))
+            ? {
+                ...a,
+                nome: u.nome,
+                email: u.email || a.email,
+                whatsapp: u.whatsapp,
+                endereco: u.endereco,
+                tipoSangue: u.tipoSangue,
+                alergico: u.alergico,
+                fotoPerfil: u.fotoPerfil,
+                faixa: u.faixa || a.faixa,
+                contatoEmergenciaNome: u.contatoEmergenciaNome,
+                contatoEmergenciaTelefone: u.contatoEmergenciaTelefone,
+                ...(u.senha ? { senha: u.senha } : {}),
+              }
+            : a
+        )
+      );
+    } catch (saveErr: any) {
+      console.error('Erro ao persistir perfil no Cloud SQL:', saveErr);
+      alert(`⚠️ Erro ao salvar perfil: ${saveErr?.message || String(saveErr)}`);
+      throw saveErr;
     }
   };
 
@@ -6426,11 +6433,15 @@ export default function App() {
     }
 
     const trimmedNewPass = novaSenha.trim();
-    setUsuarios((prev) =>
-      prev.map((u) => (Number(u.id) === Number(matchedUser.id) ? { ...u, senha: trimmedNewPass } : u))
-    );
-
-    await saveUserPassword(matchedUser, trimmedNewPass);
+    // AWAIT backend confirmation before updating local state (Regra 7)
+    const success = await saveUserPassword(matchedUser, trimmedNewPass);
+    if (success) {
+      setUsuarios((prev) =>
+        prev.map((u) => (Number(u.id) === Number(matchedUser.id) ? { ...u, senha: trimmedNewPass } : u))
+      );
+    } else {
+      alert('⚠️ Erro ao atualizar senha no servidor. Nenhuma alteração local foi realizada.');
+    }
   };
 
   // Reusable helper function to persist user password changes to Cloud SQL

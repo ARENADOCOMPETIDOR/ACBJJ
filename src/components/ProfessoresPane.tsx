@@ -65,6 +65,7 @@ export default function ProfessoresPane({
 
   // Edit User Modal State
   const [userToEdit, setUserToEdit] = useState<User | null>(null);
+  const [isSavingUser, setIsSavingUser] = useState(false);
   const [editUserNome, setEditUserNome] = useState('');
   const [editUserEmail, setEditUserEmail] = useState('');
   const [editUserNaoPossuiEmail, setEditUserNaoPossuiEmail] = useState(false);
@@ -826,29 +827,35 @@ export default function ProfessoresPane({
                   const finalTipo = isEditingAdminAccount ? 'admin' : editUserTipo;
                   const finalEmail = editUserNaoPossuiEmail ? '' : editUserEmail.trim().toLowerCase();
 
-                  if (onUpdateUsuario) {
-                    const ok = await onUpdateUsuario(Number(userToEdit.id), {
-                      nome: finalUpperNome,
-                      email: finalEmail,
-                      naoPossuiEmail: editUserNaoPossuiEmail,
-                      cpf: finalCpf,
-                      dataNascimento: editUserDataNascimento,
-                      whatsapp: editUserNaoPossuiWhatsapp ? '' : editUserWhatsapp.trim(),
-                      naoPossuiWhatsapp: editUserNaoPossuiWhatsapp,
-                      faixa: editUserFaixa,
-                      tipo: finalTipo,
-                      tratamento: editUserTratamento,
-                      turma: finalTipo === 'aluno' ? (finalTurmas.join(', ') || primaryTurma?.nome || '') : '',
-                      turmaId: finalTipo === 'aluno' ? (primaryTurma?.id ? String(primaryTurma.id) : (finalTurmaIds[0] || undefined)) : undefined,
-                      turmaIds: finalTipo === 'aluno' ? finalTurmaIds : [],
-                      turmas: finalTipo === 'aluno' ? finalTurmas : [],
-                      dataInicioTreino: editUserDataInicioTreino || undefined,
-                      professorResponsavelId: profId ? Number(profId) : undefined,
-                      professorResponsavelNome: profNome,
-                    });
-                    if (ok === false) return;
+                  if (isSavingUser) return;
+                  setIsSavingUser(true);
+                  try {
+                    if (onUpdateUsuario) {
+                      const ok = await onUpdateUsuario(Number(userToEdit.id), {
+                        nome: finalUpperNome,
+                        email: finalEmail,
+                        naoPossuiEmail: editUserNaoPossuiEmail,
+                        cpf: finalCpf,
+                        dataNascimento: editUserDataNascimento,
+                        whatsapp: editUserNaoPossuiWhatsapp ? '' : editUserWhatsapp.trim(),
+                        naoPossuiWhatsapp: editUserNaoPossuiWhatsapp,
+                        faixa: editUserFaixa,
+                        tipo: finalTipo,
+                        tratamento: editUserTratamento,
+                        turma: finalTipo === 'aluno' ? (finalTurmas.join(', ') || primaryTurma?.nome || '') : '',
+                        turmaId: finalTipo === 'aluno' ? (primaryTurma?.id ? String(primaryTurma.id) : (finalTurmaIds[0] || undefined)) : undefined,
+                        turmaIds: finalTipo === 'aluno' ? finalTurmaIds : [],
+                        turmas: finalTipo === 'aluno' ? finalTurmas : [],
+                        dataInicioTreino: editUserDataInicioTreino || undefined,
+                        professorResponsavelId: profId ? Number(profId) : undefined,
+                        professorResponsavelNome: profNome,
+                      });
+                      if (ok === false) return;
+                    }
+                    setUserToEdit(null);
+                  } finally {
+                    setIsSavingUser(false);
                   }
-                  setUserToEdit(null);
                 }}
                 className="space-y-4 text-xs"
               >
@@ -1144,21 +1151,29 @@ export default function ProfessoresPane({
                 <div className="flex items-center justify-end gap-3 pt-4 border-t border-neutral-800">
                   <button
                     type="button"
+                    disabled={isSavingUser}
                     onClick={() => setUserToEdit(null)}
-                    className="px-4 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs transition cursor-pointer"
+                    className="px-4 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
-                    disabled={Boolean(userCpfError && !isEditingAdminAccount)}
-                    className={`px-5 py-2.5 rounded-xl font-extrabold text-xs transition cursor-pointer ${
-                      userCpfError && !isEditingAdminAccount
+                    disabled={Boolean((userCpfError && !isEditingAdminAccount) || isSavingUser)}
+                    className={`px-5 py-2.5 rounded-xl font-extrabold text-xs transition cursor-pointer flex items-center gap-2 ${
+                      (userCpfError && !isEditingAdminAccount) || isSavingUser
                         ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed border border-neutral-700'
                         : 'bg-orange-600 hover:bg-orange-500 text-white shadow-lg shadow-orange-600/20'
                     }`}
                   >
-                    Salvar Alterações
+                    {isSavingUser ? (
+                      <>
+                        <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        <span>Salvando...</span>
+                      </>
+                    ) : (
+                      <span>Salvar Alterações</span>
+                    )}
                   </button>
                 </div>
               </form>

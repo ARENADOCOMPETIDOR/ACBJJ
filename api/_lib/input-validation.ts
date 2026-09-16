@@ -46,7 +46,7 @@ export function validatePersonName(name?: string | null): ValidationResult {
   return { isValid: true };
 }
 
-export function validateCPF(cpf?: string | null, isProvisorioAllowed = true, isSpecialAdminAllowed = false): ValidationResult {
+export function validateCPF(cpf?: string | null, isProvisorioAllowed = true, isMasterAdminCanonicalReservedAllowed = false): ValidationResult {
   if (!cpf) return { isValid: true }; // optional if not provided
   const raw = String(cpf).trim();
   if (!raw) return { isValid: true };
@@ -65,12 +65,12 @@ export function validateCPF(cpf?: string | null, isProvisorioAllowed = true, isS
     };
   }
 
-  // Master Admin / System placeholder CPF (00000000000 or sequence of identical digits for admin accounts)
-  if (isSpecialAdminAllowed && (digits === '00000000000' || /^(\d)\1{10}$/.test(digits))) {
+  // Master Admin canonical reserved system CPF (00000000000 ONLY when explicitly verified for canonical master admin)
+  if (isMasterAdminCanonicalReservedAllowed && digits === '00000000000') {
     return { isValid: true };
   }
 
-  // Reject repeated sequences (00000000000, 11111111111, etc.)
+  // Reject repeated sequences (00000000000, 11111111111, etc.) for all other accounts
   if (/^(\d)\1{10}$/.test(digits)) {
     return {
       isValid: false,
