@@ -12,6 +12,8 @@ import {
   resolveCarteirinhaRelationship,
   formatFaixaDisplay,
   formatCarteirinhaTurmaLines,
+  isUserAdminAccount,
+  isAdminCarteirinhaGoldActive,
 } from '../utils/carteirinhaUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
 import {
@@ -110,14 +112,20 @@ export default function CarteirinhaCard({
   const status = userCardData?.status || credential.status || 'ativo';
   const validadeStr = userCardData?.validade || credential.validade || 'DEZ/2026';
 
+  const isAdminAccount = isUserAdminAccount(user, student);
+  const isGoldEdition = isAdminAccount && isAdminCarteirinhaGoldActive(user, student, credential);
+
   const rawCpf = student?.cpf || user.cpf || '';
-  const isCpfProvisorio = Boolean(user.isCpfProvisorio || student?.isCpfProvisorio || rawCpf.startsWith('INF-') || rawCpf.startsWith('IIP-'));
   const cleanCpfDigits = rawCpf.replace(/\D/g, '');
-  const hasValidCpf = !isCpfProvisorio && cleanCpfDigits.length === 11;
+  // Regra: se o CPF for uma sequência de 11 dígitos repetidos (ex.: 00000000000) e for Admin/Yuri Cruz, omitir o campo
+  const isAllSameDigits = cleanCpfDigits.length === 11 && /^(\d)\1{10}$/.test(cleanCpfDigits);
+  const isOmittedCpf = isAllSameDigits && (isAdminAccount || cleanCpfDigits === '00000000000');
+  const isCpfProvisorio = !isOmittedCpf && Boolean(user.isCpfProvisorio || student?.isCpfProvisorio || rawCpf.startsWith('INF-') || rawCpf.startsWith('IIP-'));
+  const hasValidCpf = !isOmittedCpf && !isCpfProvisorio && cleanCpfDigits.length === 11;
   const formattedCpf = hasValidCpf
     ? `CPF: ${cleanCpfDigits.slice(0, 3)}.${cleanCpfDigits.slice(3, 6)}.${cleanCpfDigits.slice(6, 9)}-${cleanCpfDigits.slice(9)}`
     : '';
-  const isIIPProvisorio = isCpfProvisorio || !hasValidCpf;
+  const isIIPProvisorio = !isOmittedCpf && (isCpfProvisorio || !hasValidCpf);
   const iipInfo = formatIipDisplay(rawCpf);
 
   const rawBelt = student?.faixa || student?.graduacao || user.faixa || user.graduacao;
@@ -270,20 +278,39 @@ export default function CarteirinhaCard({
         {/* FRONT CARD */}
         {(activeSide === 'frente' || activeSide === 'ambos') && (
           <div
-            style={bgStyle}
-            className="relative w-full aspect-[1.58/1] rounded-2xl border border-neutral-800 shadow-2xl p-5 flex flex-col justify-between overflow-hidden group transition-all duration-300"
+            style={
+              isGoldEdition
+                ? {
+                    background: 'linear-gradient(135deg, #18150f 0%, #0d0c0a 50%, #1f1a10 100%)',
+                    borderColor: 'rgba(245, 158, 11, 0.7)',
+                  }
+                : bgStyle
+            }
+            className={`relative w-full aspect-[1.58/1] rounded-2xl p-5 flex flex-col justify-between overflow-hidden group transition-all duration-300 ${
+              isGoldEdition
+                ? 'border-2 border-amber-500/70 shadow-[0_0_30px_rgba(245,158,11,0.22)]'
+                : 'border border-neutral-800 shadow-2xl'
+            }`}
           >
             {/* Glowing border frame */}
-            <div className="absolute inset-0 border-2 border-orange-500/15 rounded-2xl pointer-events-none group-hover:border-orange-500/30 transition-colors duration-500" />
+            <div
+              className={`absolute inset-0 border-2 rounded-2xl pointer-events-none transition-colors duration-500 ${
+                isGoldEdition
+                  ? 'border-amber-400/50 group-hover:border-amber-300/80 shadow-[inset_0_0_20px_rgba(245,158,11,0.18)]'
+                  : 'border-orange-500/15 group-hover:border-orange-500/30'
+              }`}
+            />
 
             {/* Institutional Watermark ACBJJ */}
             {config.exibirMarcaDagua && (
               <div
                 className="absolute inset-0 flex items-center justify-center pointer-events-none select-none z-0 overflow-hidden"
-                style={{ opacity: config.opacidadeMarcaDagua ?? 0.06 }}
+                style={{ opacity: isGoldEdition ? 0.12 : (config.opacidadeMarcaDagua ?? 0.06) }}
               >
                 <span
-                  className="font-black tracking-tighter text-orange-500 uppercase transition-all duration-150"
+                  className={`font-black tracking-tighter uppercase transition-all duration-150 ${
+                    isGoldEdition ? 'text-amber-500' : 'text-orange-500'
+                  }`}
                   style={{
                     fontFamily: `'${config.fonteMarcaDagua || 'JetBrains Mono'}', monospace, sans-serif`,
                     fontSize: `${config.tamanhoFonteMarcaDagua ?? 120}px`,
@@ -291,7 +318,7 @@ export default function CarteirinhaCard({
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {config.textoMarcaDagua || 'ACBJJ'}
+                  {isGoldEdition ? (config.textoMarcaDagua ? `${config.textoMarcaDagua} GOLD` : 'ACBJJ GOLD') : (config.textoMarcaDagua || 'ACBJJ')}
                 </span>
               </div>
             )}
@@ -299,7 +326,13 @@ export default function CarteirinhaCard({
             {/* Card Header */}
             <div className="flex justify-between items-start z-10">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center shadow-lg shadow-orange-500/20 shrink-0 overflow-hidden p-1">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 overflow-hidden p-1 shadow-lg ${
+                    isGoldEdition
+                      ? 'bg-gradient-to-br from-amber-400 via-yellow-500 to-amber-600 shadow-amber-500/30'
+                      : 'bg-gradient-to-br from-orange-500 to-red-600 shadow-orange-500/20'
+                  }`}
+                >
                   {config.logoPrincipalUrl ? (
                     <img
                       src={config.logoPrincipalUrl}
@@ -325,7 +358,13 @@ export default function CarteirinhaCard({
                 </div>
               </div>
 
-              {config.exibirStatus && (
+              {isGoldEdition ? (
+                <div className="text-right">
+                  <span className="text-[8px] px-2.5 py-0.5 rounded-full font-black uppercase tracking-widest border bg-gradient-to-r from-amber-500/20 via-yellow-500/30 to-amber-600/20 text-amber-300 border-amber-400/60 shadow-[0_0_12px_rgba(245,158,11,0.25)]">
+                    ● ATIVO • MASTER GOLD
+                  </span>
+                </div>
+              ) : config.exibirStatus ? (
                 <div className="text-right">
                   <span
                     className={`text-[8px] px-2.5 py-0.5 rounded-full font-black uppercase tracking-widest border ${
@@ -339,21 +378,31 @@ export default function CarteirinhaCard({
                     ● {status.toUpperCase()}
                   </span>
                 </div>
-              )}
+              ) : null}
             </div>
 
             {/* Card Content */}
             <div className="flex gap-4 items-center my-auto z-10">
               {config.exibirFoto && (
                 <div className="flex flex-col items-center shrink-0">
-                  <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-xl bg-gradient-to-b from-neutral-800 to-neutral-900 border-2 border-neutral-700/80 overflow-hidden shrink-0 shadow-lg flex items-center justify-center relative">
+                  <div
+                    className={`w-18 h-18 sm:w-20 sm:h-20 rounded-xl overflow-hidden shrink-0 shadow-lg flex items-center justify-center relative ${
+                      isGoldEdition
+                        ? 'bg-gradient-to-b from-neutral-800 to-neutral-900 border-2 border-amber-400/80 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
+                        : 'bg-gradient-to-b from-neutral-800 to-neutral-900 border-2 border-neutral-700/80'
+                    }`}
+                  >
                     {isSimulatedAvatar ? (
                       <div className="w-full h-full flex flex-col items-center justify-between p-1 bg-neutral-900 relative">
                         <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:6px_6px] pointer-events-none" />
                         <div className="w-9 h-9 rounded-full bg-neutral-800 border border-neutral-700 flex items-center justify-center text-neutral-300 shadow-inner mt-1">
                           <UserIcon className="w-5 h-5 text-neutral-400" />
                         </div>
-                        <span className="text-[7px] font-black tracking-tighter text-orange-400 uppercase bg-orange-500/10 px-1 py-0.5 rounded border border-orange-500/20 w-full text-center truncate z-10">
+                        <span className={`text-[7px] font-black tracking-tighter uppercase px-1 py-0.5 rounded border w-full text-center truncate z-10 ${
+                          isGoldEdition
+                            ? 'text-amber-300 bg-amber-500/20 border-amber-500/30'
+                            : 'text-orange-400 bg-orange-500/10 border-orange-500/20'
+                        }`}>
                           FOTO ATLETA
                         </span>
                       </div>
@@ -363,22 +412,24 @@ export default function CarteirinhaCard({
                       <UserIcon className="w-10 h-10 text-neutral-700" />
                     )}
                   </div>
-                  <div className="mt-1 text-center w-full max-w-[84px] mx-auto">
-                    {hasValidCpf && !isIIPProvisorio ? (
-                      <span className="text-[7.5px] font-mono font-bold text-neutral-300 block tracking-tight">
-                        {formattedCpf}
-                      </span>
-                    ) : (
-                      <div className="flex flex-col items-center justify-center bg-amber-500/10 px-1 py-0.5 rounded border border-amber-500/20">
-                        <span className="text-[6.5px] font-extrabold text-amber-400 block uppercase tracking-tight leading-tight">
-                          {iipInfo.label}
+                  {!isOmittedCpf && (
+                    <div className="mt-1 text-center w-full max-w-[84px] mx-auto">
+                      {hasValidCpf && !isIIPProvisorio ? (
+                        <span className="text-[7.5px] font-mono font-bold text-neutral-300 block tracking-tight">
+                          {formattedCpf}
                         </span>
-                        <span className="text-[7px] font-mono font-black text-amber-200 block tracking-tight leading-tight">
-                          {iipInfo.code}
-                        </span>
-                      </div>
-                    )}
-                  </div>
+                      ) : (
+                        <div className="flex flex-col items-center justify-center bg-amber-500/10 px-1 py-0.5 rounded border border-amber-500/20">
+                          <span className="text-[6.5px] font-extrabold text-amber-400 block uppercase tracking-tight leading-tight">
+                            {iipInfo.label}
+                          </span>
+                          <span className="text-[7px] font-mono font-black text-amber-200 block tracking-tight leading-tight">
+                            {iipInfo.code}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -503,7 +554,7 @@ export default function CarteirinhaCard({
             </div>
 
             {/* IIP Provisório Warning Banner */}
-            {isIIPProvisorio && (
+            {isIIPProvisorio && !isOmittedCpf && (
               <div className="mt-2 text-center text-[7px] font-extrabold text-amber-300 flex items-center justify-center gap-1 tracking-tight z-10">
                 <span>⚠️</span>
                 <span>Este é um IIP Provisório, competidor ainda não possui um CPF válido para uso.</span>
@@ -521,6 +572,7 @@ export default function CarteirinhaCard({
             config={config}
             userCardData={userCardData}
             credential={credential}
+            isGoldEdition={isGoldEdition}
           />
         )}
       </div>

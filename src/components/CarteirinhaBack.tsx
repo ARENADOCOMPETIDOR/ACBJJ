@@ -2,7 +2,13 @@ import React, { useEffect, useState, useMemo } from 'react';
 import QRCode from 'qrcode';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData, CarteirinhaCredential } from '../types';
 import { Shield, QrCode as QrIcon, CheckCircle, AlertTriangle, Lock } from 'lucide-react';
-import { getUserCredential, getOrCreateUserCredential, getCarteirinhaConfig, formatPraticanteDesde } from '../utils/carteirinhaUtils';
+import {
+  getUserCredential,
+  getOrCreateUserCredential,
+  getCarteirinhaConfig,
+  formatPraticanteDesde,
+  isAdminCarteirinhaGoldActive,
+} from '../utils/carteirinhaUtils';
 import BarcodeSvg from './BarcodeSvg';
 
 interface CarteirinhaBackProps {
@@ -11,6 +17,7 @@ interface CarteirinhaBackProps {
   config: CarteirinhaConfig;
   userCardData?: UserCarteirinhaData | null;
   credential?: CarteirinhaCredential | null;
+  isGoldEdition?: boolean;
 }
 
 export default function CarteirinhaBack({
@@ -19,6 +26,7 @@ export default function CarteirinhaBack({
   config: initialConfig,
   userCardData,
   credential: initialCredential,
+  isGoldEdition,
 }: CarteirinhaBackProps) {
   const [currentConfig, setCurrentConfig] = useState<CarteirinhaConfig>(() => ({
     ...getCarteirinhaConfig(),
@@ -84,23 +92,40 @@ export default function CarteirinhaBack({
     };
   }, [credential?.qrToken]);
 
-  const bgStyle = config.versoUsarGradient !== false
+  const isGold = isGoldEdition ?? isAdminCarteirinhaGoldActive(user, student, credential);
+
+  const bgStyle = isGold
+    ? {
+        background: 'linear-gradient(135deg, #18150f 0%, #0d0c0a 50%, #1f1a10 100%)',
+        borderColor: 'rgba(245, 158, 11, 0.7)',
+      }
+    : config.versoUsarGradient !== false
     ? { background: `linear-gradient(135deg, ${config.versoCorPrincipal || '#0f0f0f'} 0%, ${config.versoCorSecundaria || '#1c1c1c'} 100%)` }
     : { backgroundColor: config.versoCorPrincipal || '#0f0f0f' };
 
   return (
     <div
       style={bgStyle}
-      className="relative w-full aspect-[1.58/1] rounded-2xl border border-neutral-800 shadow-2xl p-4 sm:p-5 flex flex-col justify-between overflow-hidden group transition-all duration-300 text-left"
+      className={`relative w-full aspect-[1.58/1] rounded-2xl p-4 sm:p-5 flex flex-col justify-between overflow-hidden group transition-all duration-300 text-left ${
+        isGold
+          ? 'border-2 border-amber-500/70 shadow-[0_0_30px_rgba(245,158,11,0.22)]'
+          : 'border border-neutral-800 shadow-2xl'
+      }`}
     >
       {/* Glowing border frame */}
-      <div className="absolute inset-0 border-2 border-orange-500/15 rounded-2xl pointer-events-none group-hover:border-orange-500/30 transition-colors duration-500" />
+      <div
+        className={`absolute inset-0 border-2 rounded-2xl pointer-events-none transition-colors duration-500 ${
+          isGold
+            ? 'border-amber-400/50 group-hover:border-amber-300/80 shadow-[inset_0_0_20px_rgba(245,158,11,0.18)]'
+            : 'border-orange-500/15 group-hover:border-orange-500/30'
+        }`}
+      />
 
       {/* Institutional Watermark for Verso */}
       {config.versoMarcaDaguaExibir !== false && (
         <div
           className="absolute inset-0 flex items-center justify-center pointer-events-none select-none z-0 overflow-hidden"
-          style={{ opacity: config.versoMarcaDaguaOpacidade ?? 0.08 }}
+          style={{ opacity: isGold ? 0.12 : (config.versoMarcaDaguaOpacidade ?? 0.08) }}
         >
           {logoUrl ? (
             <img
@@ -114,7 +139,9 @@ export default function CarteirinhaBack({
             />
           ) : (
             <span
-              className="font-black tracking-tighter text-orange-500 uppercase transition-all duration-150"
+              className={`font-black tracking-tighter uppercase transition-all duration-150 ${
+                isGold ? 'text-amber-500' : 'text-orange-500'
+              }`}
               style={{
                 fontFamily: `'${config.fonteMarcaDagua || 'JetBrains Mono'}', monospace, sans-serif`,
                 fontSize: `${config.versoMarcaDaguaTamanho ?? 100}px`,
@@ -122,7 +149,7 @@ export default function CarteirinhaBack({
                 whiteSpace: 'nowrap',
               }}
             >
-              {config.textoMarcaDagua || 'CBJJ'}
+              {isGold ? (config.textoMarcaDagua ? `${config.textoMarcaDagua} GOLD` : 'ACBJJ GOLD') : (config.textoMarcaDagua || 'CBJJ')}
             </span>
           )}
         </div>
@@ -133,7 +160,11 @@ export default function CarteirinhaBack({
         {config.versoLogoExibir !== false && (
           <div className="flex items-center gap-2.5">
             <div
-              className="rounded-xl bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center shadow-md shadow-orange-500/20 shrink-0 overflow-hidden p-1"
+              className={`rounded-xl flex items-center justify-center shrink-0 overflow-hidden p-1 shadow-md ${
+                isGold
+                  ? 'bg-gradient-to-br from-amber-400 via-yellow-500 to-amber-600 shadow-amber-500/30'
+                  : 'bg-gradient-to-br from-orange-500 to-red-600 shadow-orange-500/20'
+              }`}
               style={{ width: `${config.versoLogoTamanho || 32}px`, height: `${config.versoLogoTamanho || 32}px` }}
             >
               <img
@@ -156,7 +187,11 @@ export default function CarteirinhaBack({
           </div>
         )}
 
-        {config.versoExibirStatus !== false && (
+        {isGold ? (
+          <span className="text-[8px] px-2.5 py-0.5 rounded-full font-black uppercase tracking-widest border bg-gradient-to-r from-amber-500/20 via-yellow-500/30 to-amber-600/20 text-amber-300 border-amber-400/60 shadow-[0_0_12px_rgba(245,158,11,0.25)]">
+            ● MASTER GOLD
+          </span>
+        ) : config.versoExibirStatus !== false ? (
           <span
             className={`text-[8px] px-2.5 py-0.5 rounded-full font-black uppercase tracking-widest border ${
               status === 'ativo'
@@ -168,7 +203,7 @@ export default function CarteirinhaBack({
           >
             ● {status.toUpperCase()}
           </span>
-        )}
+        ) : null}
       </div>
 
       {/* Main Body - QR Code & Details */}
@@ -203,7 +238,7 @@ export default function CarteirinhaBack({
                 CÓDIGO DE AUTENTICAÇÃO
               </span>
               <span
-                className="text-orange-400 font-black block tracking-wider truncate"
+                className={`font-black block tracking-wider truncate ${isGold ? 'text-amber-400' : 'text-orange-400'}`}
                 style={{
                   fontFamily: `'${config.versoCodigoFonte || 'JetBrains Mono'}', monospace`,
                   fontSize: `${config.versoCodigoTamanho || 11}px`,

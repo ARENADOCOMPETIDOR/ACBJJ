@@ -658,8 +658,8 @@ export default function AlunoArea({
   // Local profile states
   const [nome, setNome] = useState(user.nome);
   const [email, setEmail] = useState(user.email || '');
-  const [senha, setSenha] = useState(user.senha || '');
-  const [confirmarSenha, setConfirmarSenha] = useState(user.senha || '');
+  const [senha, setSenha] = useState('');
+  const [confirmarSenha, setConfirmarSenha] = useState('');
   const [showSenha, setShowSenha] = useState(false);
   const [showConfirmarSenha, setShowConfirmarSenha] = useState(false);
   const [whatsapp, setWhatsapp] = useState(user.whatsapp || '');
@@ -699,8 +699,8 @@ export default function AlunoArea({
       prevUserIdRef.current = user.id;
       setNome(user.nome);
       setEmail(user.email || '');
-      setSenha(user.senha || '');
-      setConfirmarSenha(user.senha || '');
+      setSenha('');
+      setConfirmarSenha('');
       setWhatsapp(user.whatsapp || '');
       setCpf(user.cpf || '');
       setDataNascimento(user.dataNascimento || '');
@@ -4078,9 +4078,12 @@ export default function AlunoArea({
                 const isPhoneEqual = cleanWa.length > 0 && cleanEmerg.length > 0 && cleanWa === cleanEmerg;
                 const showEmergencyPhoneError = !isMinorProvisorio && isPhoneEqual;
 
+                const trimmedSenha = (senha || '').trim();
+                const trimmedConfirm = (confirmarSenha || '').trim();
+                const isEditingPassword = trimmedSenha.length > 0 || trimmedConfirm.length > 0;
+
                 const isPasswordValid = (() => {
-                  const trimmedSenha = (senha || '').trim();
-                  const trimmedConfirm = (confirmarSenha || '').trim();
+                  if (!isEditingPassword) return true;
                   if (!trimmedSenha || !trimmedConfirm) return false;
                   if (trimmedSenha !== trimmedConfirm) return false;
                   if (trimmedSenha === '1234567') return false;
@@ -4115,17 +4118,27 @@ export default function AlunoArea({
                           return;
                         }
                       }
-                      if (!isPasswordValid) {
-                        if (senha !== confirmarSenha) {
+                      if (isEditingPassword) {
+                        if (trimmedSenha !== trimmedConfirm) {
                           alert('As senhas digitadas não coincidem!');
                           return;
                         }
-                        if (senha === '1234567') {
+                        if (trimmedSenha === '1234567') {
                           alert('Por favor, defina uma senha personalizada diferente da senha padrão 1234567.');
                           return;
                         }
-                        alert('A senha deve ter no mínimo 8 caracteres e conter letras e números.');
-                        return;
+                        const isAdmin = user.tipo === 'admin';
+                        if (isAdmin) {
+                          if (trimmedSenha.length < 3) {
+                            alert('A senha de Administrador deve ter no mínimo 3 caracteres.');
+                            return;
+                          }
+                        } else {
+                          if (trimmedSenha.length < 8 || !/[a-zA-Z]/.test(trimmedSenha) || !/[0-9]/.test(trimmedSenha)) {
+                            alert('A senha deve ter no mínimo 8 caracteres e conter letras e números.');
+                            return;
+                          }
+                        }
                       }
 
                       // Only validate CPF duplicity if the CPF is changed to a different value
@@ -4155,7 +4168,7 @@ export default function AlunoArea({
                           aprovado: user.aprovado,
                           // Update permitted editable fields
                           email: email.trim(),
-                          senha: senha.trim(),
+                          senha: isEditingPassword ? trimmedSenha : user.senha,
                           whatsapp: whatsapp.trim(),
                           endereco: endereco.trim(),
                           tipoSangue: tipoSangue.trim(),
@@ -4220,14 +4233,16 @@ export default function AlunoArea({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1">
-                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Senha de Acesso *</label>
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Nova Senha de Acesso</label>
+                          <span className="text-[9px] text-neutral-500 font-medium">Opcional</span>
+                        </div>
                         <div className="relative">
                           <input
                             type={showSenha ? 'text' : 'password'}
-                            required
                             value={senha}
                             onChange={(e) => setSenha(e.target.value)}
-                            placeholder="Digite a senha"
+                            placeholder="Deixe em branco para não alterar"
                             className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-3 pr-10 focus:border-orange-500 outline-none"
                           />
                           <button
@@ -4241,14 +4256,16 @@ export default function AlunoArea({
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Confirmar Senha *</label>
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Confirmar Nova Senha</label>
+                          <span className="text-[9px] text-neutral-500 font-medium">Opcional</span>
+                        </div>
                         <div className="relative">
                           <input
                             type={showConfirmarSenha ? 'text' : 'password'}
-                            required
                             value={confirmarSenha}
                             onChange={(e) => setConfirmarSenha(e.target.value)}
-                            placeholder="Confirme a senha"
+                            placeholder="Confirme a nova senha (opcional)"
                             className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 pl-3 pr-10 focus:border-orange-500 outline-none ${
                               confirmarSenha && senha !== confirmarSenha
                                 ? 'border-red-500 focus:border-red-500'
@@ -4269,10 +4286,12 @@ export default function AlunoArea({
                       </div>
                     </div>
 
-                    {/* MEDIDOR DE FORÇA DA SENHA COM ENTROPIA E REQUISITOS */}
-                    <div className="sm:col-span-2">
-                      <PasswordStrengthMeter password={senha} showRequirements={true} />
-                    </div>
+                    {/* MEDIDOR DE FORÇA DA SENHA COM ENTROPIA E REQUISITOS (apenas quando preenchida) */}
+                    {trimmedSenha.length > 0 && (
+                      <div className="sm:col-span-2">
+                        <PasswordStrengthMeter password={senha} showRequirements={true} />
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div className="space-y-1">

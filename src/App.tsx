@@ -2741,8 +2741,8 @@ export default function App() {
     setEditNaoPossuiEmail(userNoEmail);
     setEditEmail(userNoEmail ? '' : (usuarioLogado.email || ''));
     setEditWhatsapp(usuarioLogado.whatsapp || '');
-    setEditSenha(usuarioLogado.senha || '');
-    setEditConfirmarSenha(usuarioLogado.senha || '');
+    setEditSenha('');
+    setEditConfirmarSenha('');
     setShowEditSenha(false);
     setShowEditConfirmarSenha(false);
     setEditEndereco(usuarioLogado.endereco || '');
@@ -2795,25 +2795,28 @@ export default function App() {
     const isAdmin = isUserAdminOrYuri;
     const trimmedSenha = editSenha.trim();
     const trimmedConfirm = editConfirmarSenha.trim();
+    const isChangingPassword = trimmedSenha.length > 0 || trimmedConfirm.length > 0;
 
-    if (trimmedSenha !== trimmedConfirm) {
-      alert('As senhas digitadas não coincidem!');
-      return;
-    }
-
-    if (isUserAdminOrYuri) {
-      if (trimmedSenha.length < 3) {
-        alert('A senha de Administrador deve ter no mínimo 3 caracteres.');
+    if (isChangingPassword) {
+      if (trimmedSenha !== trimmedConfirm) {
+        alert('As senhas digitadas não coincidem!');
         return;
       }
-    } else {
-      if (trimmedSenha === '1234567') {
-        alert('Por favor, defina uma senha personalizada diferente da senha padrão 1234567.');
-        return;
-      }
-      if (trimmedSenha.length < 8 || !/[a-zA-Z]/.test(trimmedSenha) || !/[0-9]/.test(trimmedSenha)) {
-        alert('A senha deve ter no mínimo 8 caracteres e conter letras e números.');
-        return;
+
+      if (isUserAdminOrYuri) {
+        if (trimmedSenha.length < 3) {
+          alert('A senha de Administrador deve ter no mínimo 3 caracteres.');
+          return;
+        }
+      } else {
+        if (trimmedSenha === '1234567') {
+          alert('Por favor, defina uma senha personalizada diferente da senha padrão 1234567.');
+          return;
+        }
+        if (trimmedSenha.length < 8 || !/[a-zA-Z]/.test(trimmedSenha) || !/[0-9]/.test(trimmedSenha)) {
+          alert('A senha deve ter no mínimo 8 caracteres e conter letras e números.');
+          return;
+        }
       }
     }
 
@@ -2835,7 +2838,7 @@ export default function App() {
       email: finalEmail,
       naoPossuiEmail: finalNaoPossuiEmail,
       whatsapp: editWhatsapp,
-      senha: editSenha.trim() || usuarioLogado.senha,
+      senha: isChangingPassword ? trimmedSenha : usuarioLogado.senha,
       endereco: editEndereco,
       tipoSangue: editTipoSangue,
       alergico: editAlergico,
@@ -9463,7 +9466,9 @@ export default function App() {
           usuarioLogado?.nome?.toUpperCase().includes('YURI CRUZ') ||
           usuarioLogado?.nome?.toUpperCase().includes('ADMINISTRADOR')
         );
+        const isEditingEditPassword = Boolean((editSenha || '').trim().length > 0 || (editConfirmarSenha || '').trim().length > 0);
         const isEditPasswordValid = (() => {
+          if (!isEditingEditPassword) return true;
           const trimmedSenha = (editSenha || '').trim();
           const trimmedConfirm = (editConfirmarSenha || '').trim();
           if (!trimmedSenha || !trimmedConfirm) return false;
@@ -9582,14 +9587,16 @@ export default function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Senha de Acesso *</label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Nova Senha de Acesso</label>
+                      <span className="text-[9px] text-neutral-500 font-medium">Opcional</span>
+                    </div>
                     <div className="relative">
                       <input
                         type={showEditSenha ? 'text' : 'password'}
-                        required
                         value={editSenha}
                         onChange={(e) => setEditSenha(e.target.value)}
-                        placeholder="Digite a nova senha"
+                        placeholder="Deixe em branco para não alterar"
                         className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-3 pr-10 focus:border-orange-500 outline-none"
                       />
                       <button
@@ -9603,14 +9610,16 @@ export default function App() {
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Confirmar Senha *</label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider block">Confirmar Nova Senha</label>
+                      <span className="text-[9px] text-neutral-500 font-medium">Opcional</span>
+                    </div>
                     <div className="relative">
                       <input
                         type={showEditConfirmarSenha ? 'text' : 'password'}
-                        required
                         value={editConfirmarSenha}
                         onChange={(e) => setEditConfirmarSenha(e.target.value)}
-                        placeholder="Confirme a nova senha"
+                        placeholder="Confirme a nova senha (opcional)"
                         className={`w-full bg-[#1a1a1a] text-white border rounded-xl py-2.5 pl-3 pr-10 focus:border-orange-500 outline-none ${
                           editConfirmarSenha && editSenha !== editConfirmarSenha
                             ? 'border-red-500 focus:border-red-500'
@@ -9631,8 +9640,10 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* MEDIDOR DE FORÇA DA SENHA COM ENTROPIA E REQUISITOS */}
-                <PasswordStrengthMeter password={editSenha} showRequirements={true} />
+                {/* MEDIDOR DE FORÇA DA SENHA COM ENTROPIA E REQUISITOS (apenas quando preenchida) */}
+                {editSenha.trim().length > 0 && (
+                  <PasswordStrengthMeter password={editSenha} showRequirements={true} />
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-1">

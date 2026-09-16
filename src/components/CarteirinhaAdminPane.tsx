@@ -45,6 +45,9 @@ import {
   renewUserCarteirinhaValidade,
   issueNewViaUserCarteirinha,
   getPerfilCarteirinhaLabel,
+  isUserAdminAccount,
+  isAdminCarteirinhaGoldActive,
+  setAdminCarteirinhaGoldActive,
 } from '../utils/carteirinhaUtils';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 
@@ -172,6 +175,15 @@ export default function CarteirinhaAdminPane({
 
   const referenceStudent: Student | null = null;
   const referenceCardData = getUserCarteirinhaData(`user-${referenceUser.id}`);
+  const isReferenceAdmin = isUserAdminAccount(referenceUser, referenceStudent);
+  const [isGoldActive, setIsGoldActive] = useState<boolean>(() =>
+    isAdminCarteirinhaGoldActive(referenceUser, referenceStudent)
+  );
+
+  const handleToggleGold = (enabled: boolean) => {
+    setIsGoldActive(enabled);
+    setAdminCarteirinhaGoldActive(referenceUser, referenceStudent, enabled);
+  };
 
   // Handlers
   const handleSaveVisuals = async () => {
@@ -1459,6 +1471,39 @@ export default function CarteirinhaAdminPane({
                   Conta Logada
                 </span>
               </div>
+
+              {/* Master Gold Edition Toggle for Admin/Yuri Cruz */}
+              {isReferenceAdmin && (
+                <div className="bg-gradient-to-r from-amber-950/40 via-neutral-900 to-amber-950/30 p-3 rounded-2xl border border-amber-500/30 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-7 h-7 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
+                      <Sparkles className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-black text-amber-300 uppercase tracking-wide">
+                          Master Gold Edition
+                        </span>
+                        <span className="text-[8px] bg-amber-500/20 text-amber-400 border border-amber-500/30 px-1.5 py-0.5 rounded font-mono font-bold uppercase">
+                          Exclusivo
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-neutral-400 block leading-tight">
+                        Visual dourado com insígnia de liderança para o Professor Yuri Cruz
+                      </span>
+                    </div>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={isGoldActive}
+                      onChange={(e) => handleToggleGold(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-neutral-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500"></div>
+                  </label>
+                </div>
+              )}
 
               {/* Card Component Live Render (Simulated Avatar for Neutral Preview) */}
               <CarteirinhaCard

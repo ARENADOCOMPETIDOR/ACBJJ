@@ -118,6 +118,7 @@ export function cleanCredentialForStorage(cred: CarteirinhaCredential): Carteiri
     createdAt: cred.createdAt,
     updatedAt: cred.updatedAt,
     viasEmitidas: cred.viasEmitidas || 1,
+    rawCarteirinha: cred.rawCarteirinha,
   };
 }
 
@@ -1878,14 +1879,16 @@ export function getPersonCandidateTurmas(
   const userPerfil = (user?.perfilLabel || (user as any)?.funcao || (student as any)?.perfilLabel || (student as any)?.funcao || '').toLowerCase();
   let isProfessor = rawRole === 'professor' || rawRole === 'mestre' || userPerfil.includes('professor');
   let isInstrutor = rawRole === 'instrutor' || rawRole === 'instrutor auxiliar' || userPerfil.includes('instrutor') || userPerfil.includes('auxiliar');
+  let isAdmin = rawRole === 'admin' || rawRole === 'administrador' || isUserAdminAccount(user, student);
 
   // Regra Permanente 2: se user.tipo for 'aluno', nunca promover a professor/instrutor por label solto
   if (user && user.tipo === 'aluno') {
     isProfessor = false;
     isInstrutor = false;
+    isAdmin = false;
   }
 
-  const isAluno = !isProfessor && !isInstrutor && rawRole !== 'admin' && rawRole !== 'administrador' && rawRole !== 'arbitro' && rawRole !== 'árbitro';
+  const isAluno = !isProfessor && !isInstrutor && !isAdmin && rawRole !== 'arbitro' && rawRole !== 'árbitro';
 
   const candidates: CandidateTurmaItem[] = [];
   const addedIds = new Set<string>();
@@ -1986,9 +1989,9 @@ export function getPersonCandidateTurmas(
     }
   }
 
-  // 4. If Professor: check turmas linked to this professor
-  // Para professor, a lista de turmas candidatas vem exclusivamente do vínculo real
-  if (isProfessor) {
+  // 4. If Professor or Admin (Yuri Cruz): check turmas linked to this professor/admin
+  // Para professor e administrador, busca turmas onde ele é professor responsável ou consta na lista de professores
+  if (isProfessor || isAdmin) {
     const uId = user?.id !== undefined && user?.id !== null ? String(user.id).trim() : (student?.usuarioId ? String(student.usuarioId).trim() : '');
     const uUid = user?.uid ? String(user.uid).trim() : '';
     const uNome = (user?.nome || student?.nome || '').trim().toUpperCase();
@@ -2021,6 +2024,27 @@ export function getPersonCandidateTurmas(
         addCandidate(t.id, t.nome, t.horario, t.diasSemana || t.diaSemana || t.dias);
       }
     });
+
+    // Se for admin, também verifica vínculos diretos em turmaIds / turmas do perfil
+    if (isAdmin) {
+      const explicitTurmaIds: string[] = [];
+      if (Array.isArray((user as any)?.turmaIds)) {
+        (user as any).turmaIds.forEach((id: any) => id && explicitTurmaIds.push(String(id).trim()));
+      }
+      explicitTurmaIds.forEach((tId) => {
+        const match = turmas.find((t) => String(t.id).trim() === tId);
+        if (match) {
+          addCandidate(match.id, match.nome, match.horario, match.diasSemana || match.diaSemana || match.dias);
+        }
+      });
+      const singleTurmaId = (user as any)?.turmaId;
+      if (singleTurmaId) {
+        const match = turmas.find((t) => String(t.id).trim() === String(singleTurmaId).trim());
+        if (match) {
+          addCandidate(match.id, match.nome, match.horario, match.diasSemana || match.diaSemana || match.dias);
+        }
+      }
+    }
   }
 
   // 5. If Instrutor: check turmas linked to this instrutor
@@ -2218,7 +2242,7 @@ export function resolveCarteirinhaRelationship(
 
   // Fallback caso não haja turma fixada válida: utiliza candidateTurmas (já devidamente sanitizadas e isoladas por perfil)
   if (!hasFixedTurmaMatch) {
-    if ((isAluno || isProfessor || isInstrutor) && candidateTurmas.length > 0) {
+    if ((isAluno || isProfessor || isInstrutor || isAdmin) && candidateTurmas.length > 0) {
       turmaNome = candidateTurmas.map((c) => c.nome.toUpperCase()).join(' / ');
       turmaId = String(candidateTurmas[0].id);
       showTurmaField = true;
@@ -2417,4 +2441,123 @@ export function formatCarteirinhaTurmaLines(turmaNome?: string | null, maxLineCh
   // 5. Quebra natural por palavras para nomes longos sem delimitadores especiais
   return wrapByWords(clean, maxLineChars);
 }
+
+/**
+ * Detects if a given user/student account is an administrator account (e.g. Yuri Cruz / Admin).
+ */
+export function isUserAdminAccount(user?: User | null, student?: Student | null): boolean {
+  if (user) {
+    if (user.tipo === 'admin' || (user.tipo as string) === 'administrador') return true;
+    const n = (user.nome || '').toLowerCase();
+    if (n.includes('yuri cruz') || n.includes('administrador') || (user.email || '').toLowerCase().includes('admin')) {
+      return true;
+    }
+    const perfil = (user.perfilLabel || (user as any).funcao || '').toLowerCase();
+    if (perfil.includes('admin') || perfil.includes('gestor')) return true;
+  }
+  if (student) {
+    if ((student as any).tipo === 'admin' || (student as any).tipo === 'administrador') return true;
+    const n = (student.nome || '').toLowerCase();
+    if (n.includes('yuri cruz') || n.includes('administrador')) return true;
+  }
+  return false;
+}
+
+/**
+ * Checks whether the Admin-exclusive Gold Edition carteirinha is active.
+ * Reads from credential.rawCarteirinha?.versaoEspecialAtiva, isGoldEdition, or localStorage fallback.
+ */
+export function isAdminCarteirinhaGoldActive(
+  user?: User | null,
+  student?: Student | null,
+  credentialParam?: CarteirinhaCredential | null
+): boolean {
+  if (!isUserAdminAccount(user, student)) return false;
+
+  if (credentialParam?.rawCarteirinha) {
+    if (
+      credentialParam.rawCarteirinha.versaoEspecialAtiva === true ||
+      credentialParam.rawCarteirinha.isGoldEdition === true
+    ) {
+      return true;
+    }
+    if (
+      credentialParam.rawCarteirinha.versaoEspecialAtiva === false ||
+      credentialParam.rawCarteirinha.isGoldEdition === false
+    ) {
+      return false;
+    }
+  }
+
+  const entityType: 'user' | 'student' = student ? 'student' : 'user';
+  const entityId = String(student?.id || user?.id || '');
+  const cred = credentialParam || getUserCredential(entityType, entityId, user, student);
+  if (cred?.rawCarteirinha) {
+    if (cred.rawCarteirinha.versaoEspecialAtiva === true || cred.rawCarteirinha.isGoldEdition === true) {
+      return true;
+    }
+    if (cred.rawCarteirinha.versaoEspecialAtiva === false || cred.rawCarteirinha.isGoldEdition === false) {
+      return false;
+    }
+  }
+
+  try {
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem('arena_carteirinha_admin_gold_active');
+      if (stored === 'true') return true;
+      if (stored === 'false') return false;
+    }
+  } catch (_) {}
+
+  return false;
+}
+
+/**
+ * Toggles or sets the Admin-exclusive Gold Edition carteirinha state.
+ * Persists the state into CarteirinhaCredential.rawCarteirinha and local storage / events.
+ */
+export async function setAdminCarteirinhaGoldActive(
+  active: boolean,
+  user?: User | null,
+  student?: Student | null
+): Promise<CarteirinhaCredential> {
+  const entityType: 'user' | 'student' = student ? 'student' : 'user';
+  const entityId = String(student?.id || user?.id || '');
+  const cred = getUserCredential(entityType, entityId, user, student);
+
+  const updatedRaw = {
+    ...(cred.rawCarteirinha || {}),
+    versaoEspecialAtiva: active,
+    isGoldEdition: active,
+  };
+
+  const updatedCred: CarteirinhaCredential = {
+    ...cred,
+    rawCarteirinha: updatedRaw,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const key = `${entityType}-${entityId}`;
+  const credMap = getCarteirinhaCredentialsMap();
+  credMap[key] = updatedCred;
+  saveCarteirinhaCredentialsMap(credMap);
+
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('arena_carteirinha_admin_gold_active', active ? 'true' : 'false');
+      window.dispatchEvent(new Event('arena_carteirinha_credentials_updated'));
+      window.dispatchEvent(new Event('arena_carteirinha_config_updated'));
+    }
+  } catch (_) {}
+
+  // Sync to Cloud SQL in background if online
+  try {
+    saveSingleCredentialCloudSQL(updatedCred);
+  } catch (err) {
+    console.warn('Erro ao sincronizar credencial gold com CloudSQL:', err);
+  }
+
+  return updatedCred;
+}
+
 

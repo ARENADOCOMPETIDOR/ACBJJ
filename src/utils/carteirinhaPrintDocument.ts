@@ -9,6 +9,8 @@ import {
   resolveCarteirinhaRelationship,
   formatPraticanteDesde,
   formatCarteirinhaTurmaLines,
+  isUserAdminAccount,
+  isAdminCarteirinhaGoldActive,
 } from './carteirinhaUtils';
 import { formatProfessorDisplayName } from './professorUtils';
 
@@ -104,16 +106,21 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
   const rawDataInicioTreino = student?.dataInicioTreino || user?.dataInicioTreino || '';
   const praticanteDesdeStr = formatPraticanteDesde(rawDataInicioTreino);
 
+  const isAdminAccount = isUserAdminAccount(user, student);
+  const isGoldEdition = isAdminAccount && isAdminCarteirinhaGoldActive(user, student, credential);
+
   const rawCpf = student?.cpf || user.cpf || '';
-  const isCpfProvisorio = Boolean(
+  const cleanCpfDigits = rawCpf.replace(/\D/g, '');
+  const isAllSameDigits = cleanCpfDigits.length === 11 && /^(\d)\1{10}$/.test(cleanCpfDigits);
+  const isOmittedCpf = isAllSameDigits && (isAdminAccount || cleanCpfDigits === '00000000000');
+  const isCpfProvisorio = !isOmittedCpf && Boolean(
     user.isCpfProvisorio || student?.isCpfProvisorio || rawCpf.startsWith('INF-') || rawCpf.startsWith('IIP-')
   );
-  const cleanCpfDigits = rawCpf.replace(/\D/g, '');
-  const hasValidCpf = !isCpfProvisorio && cleanCpfDigits.length === 11;
+  const hasValidCpf = !isOmittedCpf && !isCpfProvisorio && cleanCpfDigits.length === 11;
   const formattedCpf = hasValidCpf
     ? `CPF: ${cleanCpfDigits.slice(0, 3)}.${cleanCpfDigits.slice(3, 6)}.${cleanCpfDigits.slice(6, 9)}-${cleanCpfDigits.slice(9)}`
     : '';
-  const isIIPProvisorio = isCpfProvisorio || !hasValidCpf;
+  const isIIPProvisorio = !isOmittedCpf && (isCpfProvisorio || !hasValidCpf);
   const iipInfo = formatIipDisplay(rawCpf);
 
   const rawBelt = student?.faixa || student?.graduacao || user.faixa || user.graduacao;
@@ -236,14 +243,17 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
     ? `<img src="${foto}" style="width: 100%; height: 100%; object-fit: cover;" />`
     : `<div style="font-size: 32px; color: #555; text-align: center; line-height: 80px;">🥋</div>`;
 
-  const bgStyleFront = config.usarGradient
+  const bgStyleFront = isGoldEdition
+    ? `background: linear-gradient(135deg, #18150f 0%, #0d0c0a 50%, #1f1a10 100%); border: 2px solid rgba(245, 158, 11, 0.7);`
+    : config.usarGradient
     ? `background: linear-gradient(135deg, ${config.corPrincipal || '#0f0f0f'} 0%, ${config.corSecundaria || '#1c1c1c'} 100%);`
     : `background-color: ${config.corPrincipal || '#0f0f0f'};`;
 
-  const bgStyleBack =
-    config.versoUsarGradient !== false
-      ? `background: linear-gradient(135deg, ${config.versoCorPrincipal || '#0f0f0f'} 0%, ${config.versoCorSecundaria || '#1c1c1c'} 100%);`
-      : `background-color: ${config.versoCorPrincipal || '#0f0f0f'};`;
+  const bgStyleBack = isGoldEdition
+    ? `background: linear-gradient(135deg, #18150f 0%, #0d0c0a 50%, #1f1a10 100%); border: 2px solid rgba(245, 158, 11, 0.7);`
+    : config.versoUsarGradient !== false
+    ? `background: linear-gradient(135deg, ${config.versoCorPrincipal || '#0f0f0f'} 0%, ${config.versoCorSecundaria || '#1c1c1c'} 100%);`
+    : `background-color: ${config.versoCorPrincipal || '#0f0f0f'};`;
 
   const logoSrc = config.logoPrincipalUrl || '/Logo%20branca.png';
   const logoHtmlFront = `<div style="display: flex; align-items: flex-start; gap: 10px;">
@@ -723,11 +733,17 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
         <div class="print-page">
           <!-- FRENTE DA CARTEIRINHA -->
           <div class="card frente">
-            ${config.exibirMarcaDagua ? `<div class="watermark">${config.textoMarcaDagua || 'ACBJJ'}</div>` : ''}
+            ${config.exibirMarcaDagua ? `<div class="watermark">${isGoldEdition ? (config.textoMarcaDagua ? `${config.textoMarcaDagua} GOLD` : 'ACBJJ GOLD') : (config.textoMarcaDagua || 'ACBJJ')}</div>` : ''}
 
             <div class="header">
               ${logoHtmlFront}
-              ${config.exibirStatus ? `<div class="status-badge">● ${status.toUpperCase()}</div>` : ''}
+              ${
+                isGoldEdition
+                  ? `<div class="status-badge" style="background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.6); box-shadow: 0 0 10px rgba(245, 158, 11, 0.3);">● ATIVO • MASTER GOLD</div>`
+                  : config.exibirStatus
+                  ? `<div class="status-badge">● ${status.toUpperCase()}</div>`
+                  : ''
+              }
             </div>
 
             <div class="content">
@@ -735,7 +751,10 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                 config.exibirFoto
                   ? `
                 <div class="photo-container">
-                  <div class="photo">${photoHtml}</div>
+                  <div class="photo" style="${isGoldEdition ? 'border: 2px solid rgba(245, 158, 11, 0.8); box-shadow: 0 0 12px rgba(245, 158, 11, 0.25);' : ''}">${photoHtml}</div>
+                  ${
+                    !isOmittedCpf
+                      ? `
                   <div class="photo-cpf">
                     ${
                       hasValidCpf && !isIIPProvisorio
@@ -748,6 +767,9 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                         `
                     }
                   </div>
+                  `
+                      : ''
+                  }
                 </div>
               `
                   : ''
@@ -862,7 +884,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
             </div>
 
             ${
-              isIIPProvisorio
+              isIIPProvisorio && !isOmittedCpf
                 ? `
               <div style="font-size: 6.5px; font-weight: 800; color: #fbbf24; text-align: center; line-height: 8px; margin-top: 5px; z-index: 10; letter-spacing: 0.1px; display: flex; align-items: center; justify-content: center; gap: 3px; font-family: 'Inter', sans-serif;">
                 <span>⚠️</span>
@@ -888,7 +910,11 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
 
             <div class="header">
               ${logoHtmlBack}
-              <div class="status-badge" style="align-self: flex-start; margin-top: 0px;">● ${status.toUpperCase()}</div>
+              ${
+                isGoldEdition
+                  ? `<div class="status-badge" style="align-self: flex-start; margin-top: 0px; background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.6); box-shadow: 0 0 10px rgba(245, 158, 11, 0.3);">● MASTER GOLD</div>`
+                  : `<div class="status-badge" style="align-self: flex-start; margin-top: 0px;">● ${status.toUpperCase()}</div>`
+              }
             </div>
 
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: auto 0; z-index: 10;">
