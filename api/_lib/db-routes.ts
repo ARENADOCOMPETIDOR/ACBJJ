@@ -605,6 +605,21 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     if (!matchedUserRow) {
+      console.warn(`[AUTH AUDIT] CPF_NOT_FOUND: Identificador não localizado para input '${maskCpfSafe(inputCpf)}'`);
+      try {
+        if (isDatabaseUrlConfigured) {
+          await db.insert(schema.auditLogs).values({
+            id: `audit-login-fail-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+            userId: 'anonymous',
+            acao: 'LOGIN_FAILED',
+            detalhe: `CPF_NOT_FOUND: Falha de autenticação. Identificador não localizado: ${maskCpfSafe(inputCpf)}`,
+            rawLog: { identifier: maskCpfSafe(inputCpf), motivo: 'CPF_NOT_FOUND' },
+          });
+        }
+      } catch (auditErr) {
+        console.warn('Audit log notice on login fail:', auditErr);
+      }
+
       if (substitutedMatchFound) {
         return res.status(401).json({
           ok: false,
@@ -627,13 +642,83 @@ router.post('/login', async (req: Request, res: Response) => {
     // Validate password - STRICT: NO admin bypasses, NO empty password access
     let storedSenha = String(matchedRawUser.senha || matchedRawUser.password || matchedUserRow.senha || '').trim();
 
+    // Secondary recovery: if storedSenha is empty, attempt to cross-match between dbUsers and dbStudents
+    if (!storedSenha) {
+      const crossUid = String(matchedUserRow.uid || matchedRawUser.uid || '');
+      const crossCpf = String(matchedUserRow.cpf || matchedRawUser.cpf || '').replace(/\D/g, '');
+      
+      // If matched from dbStudents, check dbUsers
+      const userCross = dbUsers.find(u => 
+        (crossUid && (u.uid === crossUid || String(u.id) === crossUid)) ||
+        (crossCpf && String(u.cpf || (u.rawUser as any)?.cpf || '').replace(/\D/g, '') === crossCpf)
+      );
+      if (userCross) {
+        const uRaw = (userCross.rawUser && typeof userCross.rawUser === 'object') ? userCross.rawUser : {};
+        storedSenha = String(uRaw.senha || uRaw.password || userCross.senha || '').trim();
+      }
+
+      // If still empty and matched from dbUsers, check dbStudents
+      if (!storedSenha) {
+        const studentCross = dbStudents.find(s =>
+          (crossUid && (s.userId === crossUid || String(s.id) === crossUid)) ||
+          (crossCpf && String(s.cpf || (s.rawStudent as any)?.cpf || '').replace(/\D/g, '') === crossCpf)
+        );
+        if (studentCross) {
+          const sRaw = (studentCross.rawStudent && typeof studentCross.rawStudent === 'object') ? studentCross.rawStudent : {};
+          storedSenha = String(sRaw.senha || sRaw.password || '').trim();
+        }
+      }
+    }
+
     // Initial admin fallback password ('123') ONLY if storedSenha in DB is empty for admin account
     const isAdminAccount = matchedUserRow.tipo === 'admin' || matchedRawUser.tipo === 'admin' || matchedRawUser.email === 'admin@admin.com';
     if (!storedSenha && isAdminAccount) {
       storedSenha = '123';
     }
 
-    if (!storedSenha || !inputSenha || storedSenha !== inputSenha) {
+    // Caso 1: Senha armazenada vazia no banco (erro do sistema ou conta sem senha configurada)
+    if (!storedSenha) {
+      console.warn(`[AUTH AUDIT] EMPTY_STORED_PASSWORD: User ${matchedUserRow.uid || matchedUserRow.id} (${maskCpfSafe(inputCpf)}) possui cadastro mas está sem senha cadastrada no banco.`);
+      try {
+        if (isDatabaseUrlConfigured) {
+          await db.insert(schema.auditLogs).values({
+            id: `audit-login-empty-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+            userId: String(matchedUserRow.uid || matchedUserRow.id),
+            acao: 'LOGIN_FAILED',
+            detalhe: `EMPTY_STORED_PASSWORD: Conta encontrada porém sem senha cadastrada no banco para ${matchedRawUser.nome || matchedUserRow.name || 'Usuário'} (${maskCpfSafe(inputCpf)})`,
+            rawLog: { userId: matchedUserRow.uid || matchedUserRow.id, cpf: maskCpfSafe(inputCpf), motivo: 'EMPTY_STORED_PASSWORD' },
+          });
+        }
+      } catch (auditErr) {
+        console.warn('Audit log notice on empty password:', auditErr);
+      }
+
+      return res.status(403).json({
+        ok: false,
+        success: false,
+        error: 'Sua conta não possui uma senha configurada no sistema. Por favor, solicite a definição de uma senha ao administrador da academia.',
+        message: 'Sua conta não possui uma senha configurada no sistema. Por favor, solicite a definição de uma senha ao administrador da academia.',
+        code: 'ACCOUNT_NEEDS_PASSWORD_RESET',
+      });
+    }
+
+    // Caso 2: Senha digitada não confere
+    if (storedSenha !== inputSenha) {
+      console.warn(`[AUTH AUDIT] PASSWORD_MISMATCH: Divergência de senha para usuário ${matchedUserRow.uid || matchedUserRow.id} (${maskCpfSafe(inputCpf)})`);
+      try {
+        if (isDatabaseUrlConfigured) {
+          await db.insert(schema.auditLogs).values({
+            id: `audit-login-mismatch-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+            userId: String(matchedUserRow.uid || matchedUserRow.id),
+            acao: 'LOGIN_FAILED',
+            detalhe: `PASSWORD_MISMATCH: Senha digitada incorreta para ${matchedRawUser.nome || matchedUserRow.name || 'Usuário'} (${maskCpfSafe(inputCpf)})`,
+            rawLog: { userId: matchedUserRow.uid || matchedUserRow.id, cpf: maskCpfSafe(inputCpf), motivo: 'PASSWORD_MISMATCH' },
+          });
+        }
+      } catch (auditErr) {
+        console.warn('Audit log notice on password mismatch:', auditErr);
+      }
+
       return res.status(401).json({
         ok: false,
         success: false,
@@ -1470,10 +1555,28 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
 
     // Extract incoming password if present in payload
     const incomingSenha = user.senha || user.password || user.rawUser?.senha || user.rawUser?.password;
-    const existingSenha = existingRawUser.senha || existingRawUser.password;
+    const existingSenha = existingRawUser.senha || existingRawUser.password || existingUserRecord?.senha;
     const finalSenha = (incomingSenha !== undefined && incomingSenha !== null && String(incomingSenha).trim() !== '')
       ? String(incomingSenha).trim()
       : (existingSenha ? String(existingSenha).trim() : undefined);
+
+    // Prevenção estrita contra perda de senha: nunca permitir que payload vazio/nulo apague a senha existente
+    const cleanUserPayload = typeof user === 'object' ? { ...user } : {};
+    if (!cleanUserPayload.senha || String(cleanUserPayload.senha).trim() === '') {
+      delete cleanUserPayload.senha;
+    }
+    if (!cleanUserPayload.password || String(cleanUserPayload.password).trim() === '') {
+      delete cleanUserPayload.password;
+    }
+    if (cleanUserPayload.rawUser && typeof cleanUserPayload.rawUser === 'object') {
+      cleanUserPayload.rawUser = { ...cleanUserPayload.rawUser };
+      if (!cleanUserPayload.rawUser.senha || String(cleanUserPayload.rawUser.senha).trim() === '') {
+        delete cleanUserPayload.rawUser.senha;
+      }
+      if (!cleanUserPayload.rawUser.password || String(cleanUserPayload.rawUser.password).trim() === '') {
+        delete cleanUserPayload.rawUser.password;
+      }
+    }
 
     const isNewUserRecord = !existingUserRecord && Object.keys(existingRawUser).length === 0;
     const isExplicitUserTurmaUpdate = Boolean(
@@ -1495,9 +1598,13 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
           ? existingRawUser.turmas.map((t: any) => String(t).trim()).filter(Boolean)
           : (existingRawUser.turma ? [String(existingRawUser.turma).trim()] : userTurmaIds));
 
+    const effectiveSenha = (finalSenha && finalSenha.trim() !== '')
+      ? finalSenha.trim()
+      : (existingSenha ? String(existingSenha).trim() : undefined);
+
     const updatedRawUser = typeof user === 'object' ? {
       ...existingRawUser,
-      ...user,
+      ...cleanUserPayload,
       uid: targetUid,
       ...(targetDbId !== undefined ? { id: targetDbId, rawId: targetDbId } : {}),
       aprovado: isApproved,
@@ -1508,7 +1615,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       turmaId: userTurmaIds[0] || '',
       contatoEmergenciaNome: user.contatoEmergenciaNome !== undefined ? user.contatoEmergenciaNome : (existingRawUser.contatoEmergenciaNome || ''),
       contatoEmergenciaTelefone: user.contatoEmergenciaTelefone !== undefined ? user.contatoEmergenciaTelefone : (existingRawUser.contatoEmergenciaTelefone || ''),
-      ...(finalSenha ? { senha: finalSenha } : {}),
+      ...(effectiveSenha ? { senha: effectiveSenha } : {}),
     } : user;
 
     if (user && user.carteirinhaTurmaFixadaId !== undefined) {
@@ -2861,6 +2968,24 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       ? String(incomingStudentSenha).trim()
       : (existingStudentSenha ? String(existingStudentSenha).trim() : undefined);
 
+    // Prevenção estrita contra perda de senha: nunca permitir que payload vazio/nulo apague a senha existente do aluno
+    const cleanStudentPayload = typeof a === 'object' ? { ...a } : {};
+    if (!cleanStudentPayload.senha || String(cleanStudentPayload.senha).trim() === '') {
+      delete cleanStudentPayload.senha;
+    }
+    if (!cleanStudentPayload.password || String(cleanStudentPayload.password).trim() === '') {
+      delete cleanStudentPayload.password;
+    }
+    if (cleanStudentPayload.rawStudent && typeof cleanStudentPayload.rawStudent === 'object') {
+      cleanStudentPayload.rawStudent = { ...cleanStudentPayload.rawStudent };
+      if (!cleanStudentPayload.rawStudent.senha || String(cleanStudentPayload.rawStudent.senha).trim() === '') {
+        delete cleanStudentPayload.rawStudent.senha;
+      }
+      if (!cleanStudentPayload.rawStudent.password || String(cleanStudentPayload.rawStudent.password).trim() === '') {
+        delete cleanStudentPayload.rawStudent.password;
+      }
+    }
+
     // REGRA PERMANENTE: Turmas só devem ser atualizadas se a requisição for EXPLICITAMENTE de atualização de turmas.
     // Chamadas secundárias (check-in, notas, medalhas, avaliações, graduações, etc.) NUNCA devem sobrescrever turmas!
     const isNewStudentRecord = !existingRawStudent || Object.keys(existingRawStudent).length === 0;
@@ -2886,9 +3011,13 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
           ? existingRawStudent.turmas.map((t: any) => String(t).trim()).filter(Boolean)
           : (existingRawStudent.turma ? [String(existingRawStudent.turma).trim()] : studentTurmaIds));
 
+    const effectiveStudentSenha = (finalStudentSenha && finalStudentSenha.trim() !== '')
+      ? finalStudentSenha.trim()
+      : (existingStudentSenha ? String(existingStudentSenha).trim() : undefined);
+
     const updatedRawStudent = typeof a === 'object' ? {
       ...existingRawStudent,
-      ...a,
+      ...cleanStudentPayload,
       cpf: cleanCpf || a.cpf,
       ativo: isActive,
       status: studentStatus,
@@ -2896,7 +3025,7 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       turmas: studentTurmaNames,
       turma: studentTurmaNames.join(', '),
       turmaId: studentTurmaIds[0] || '',
-      ...(finalStudentSenha ? { senha: finalStudentSenha } : {}),
+      ...(effectiveStudentSenha ? { senha: effectiveStudentSenha } : {}),
     } : a;
 
     if (a && a.carteirinhaTurmaFixadaId !== undefined) {
@@ -3196,9 +3325,14 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
 
         if (userMatches.length > 0) {
           for (const uMatch of userMatches) {
-            const currentRawUser = uMatch.rawUser || {};
+            let currentRawUser: any = uMatch.rawUser || {};
+            if (typeof currentRawUser === 'string') {
+              try { currentRawUser = JSON.parse(currentRawUser); } catch { currentRawUser = {}; }
+            }
+            const effectiveUserSenha = currentRawUser.senha || currentRawUser.password || uMatch.senha || effectiveStudentSenha;
             const syncedRawUser = {
               ...currentRawUser,
+              ...(effectiveUserSenha ? { senha: effectiveUserSenha } : {}),
               nome: a.nome || currentRawUser.nome || uMatch.name,
               cpf: cleanCpf || a.cpf || currentRawUser.cpf,
               email: a.email || currentRawUser.email || uMatch.email,
