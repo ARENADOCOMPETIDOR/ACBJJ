@@ -392,12 +392,14 @@ export default function CarteirinhaBatchManager({
     try {
       const cardData = getUserCarteirinhaData(user.id, user);
       const matchedStudent = findCanonicalStudentForUser(user, localAlunos);
+      const isGoldEdition = isCarteirinhaGoldActive(user, matchedStudent);
       await openCarteirinhaInNewTab({
         user,
         student: matchedStudent || null,
         config,
         userCardData: cardData,
         turmas,
+        isGoldEdition,
       });
     } catch (err) {
       console.error('Erro ao abrir visualização:', err);
@@ -409,12 +411,14 @@ export default function CarteirinhaBatchManager({
     try {
       const cardData = getUserCarteirinhaData(user.id, user);
       const matchedStudent = findCanonicalStudentForUser(user, localAlunos);
+      const isGoldEdition = isCarteirinhaGoldActive(user, matchedStudent);
       await printCarteirinhaInNewTab({
         user,
         student: matchedStudent || null,
         config,
         userCardData: cardData,
         turmas,
+        isGoldEdition,
       });
     } catch (err) {
       console.error('Erro ao abrir impressão:', err);

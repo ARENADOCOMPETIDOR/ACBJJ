@@ -224,6 +224,7 @@ export default function CarteirinhaCard({
       userCardData,
       credential,
       turmas,
+      isGoldEdition,
     });
   };
 
@@ -235,6 +236,7 @@ export default function CarteirinhaCard({
       userCardData,
       credential,
       turmas,
+      isGoldEdition,
     });
   };
 
