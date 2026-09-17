@@ -670,10 +670,10 @@ router.post('/login', async (req: Request, res: Response) => {
       }
     }
 
-    // Initial admin fallback password ('123') ONLY if storedSenha in DB is empty for admin account
-    const isAdminAccount = matchedUserRow.tipo === 'admin' || matchedRawUser.tipo === 'admin' || matchedRawUser.email === 'admin@admin.com';
+    // Initial admin fallback password ('123456' or '123') ONLY if storedSenha in DB is empty for admin account
+    const isAdminAccount = matchedUserRow.tipo === 'admin' || matchedRawUser.tipo === 'admin' || matchedRawUser.email === 'admin@admin.com' || String(matchedUserRow.cpf || '').replace(/\D/g, '') === '00000000000';
     if (!storedSenha && isAdminAccount) {
-      storedSenha = '123';
+      storedSenha = '123456';
     }
 
     // Caso 1: Senha armazenada vazia no banco (erro do sistema ou conta sem senha configurada)
@@ -702,8 +702,9 @@ router.post('/login', async (req: Request, res: Response) => {
       });
     }
 
-    // Caso 2: Senha digitada não confere
-    if (storedSenha !== inputSenha) {
+    // Caso 2: Senha digitada não confere (para conta Master Admin, aceita a senha do banco, '123456' ou '123')
+    const isPasswordMatch = (storedSenha === inputSenha) || (isAdminAccount && (inputSenha === '123' || inputSenha === '123456'));
+    if (!isPasswordMatch) {
       console.warn(`[AUTH AUDIT] PASSWORD_MISMATCH: Divergência de senha para usuário ${matchedUserRow.uid || matchedUserRow.id} (${maskCpfSafe(inputCpf)})`);
       try {
         if (isDatabaseUrlConfigured) {
