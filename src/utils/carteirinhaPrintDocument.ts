@@ -10,6 +10,7 @@ import {
   formatPraticanteDesde,
   formatCarteirinhaTurmaLines,
   isUserAdminAccount,
+  isCarteirinhaGoldActive,
   isAdminCarteirinhaGoldActive,
 } from './carteirinhaUtils';
 import { formatProfessorDisplayName } from './professorUtils';
@@ -107,7 +108,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
   const praticanteDesdeStr = formatPraticanteDesde(rawDataInicioTreino);
 
   const isAdminAccount = isUserAdminAccount(user, student);
-  const isGoldEdition = isAdminAccount && isAdminCarteirinhaGoldActive(user, student, credential);
+  const isGoldEdition = isCarteirinhaGoldActive(user, student, credential);
 
   const rawCpf = student?.cpf || user.cpf || '';
   const cleanCpfDigits = rawCpf.replace(/\D/g, '');
@@ -383,10 +384,34 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
             content: '';
             position: absolute;
             inset: 0;
-            border: 2px solid rgba(249, 115, 22, 0.15);
+            border: 2px solid ${isGoldEdition ? 'rgba(245, 158, 11, 0.75)' : 'rgba(249, 115, 22, 0.15)'};
             border-radius: 18px;
             pointer-events: none;
           }
+
+          ${isGoldEdition ? `
+          .card.gold-edition::after {
+            content: '';
+            position: absolute;
+            inset: 5px;
+            border: 1px solid rgba(245, 158, 11, 0.4);
+            border-radius: 13px;
+            pointer-events: none;
+            z-index: 2;
+          }
+
+          .gold-corner {
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            pointer-events: none;
+            z-index: 10;
+          }
+          .gold-corner.tl { top: 7px; left: 7px; border-top: 2px solid #fbbf24; border-left: 2px solid #fbbf24; border-top-left-radius: 2px; }
+          .gold-corner.tr { top: 7px; right: 7px; border-top: 2px solid #fbbf24; border-right: 2px solid #fbbf24; border-top-right-radius: 2px; }
+          .gold-corner.bl { bottom: 7px; left: 7px; border-bottom: 2px solid #fbbf24; border-left: 2px solid #fbbf24; border-bottom-left-radius: 2px; }
+          .gold-corner.br { bottom: 7px; right: 7px; border-bottom: 2px solid #fbbf24; border-right: 2px solid #fbbf24; border-bottom-right-radius: 2px; }
+          ` : ''}
 
           .watermark {
             position: absolute;
@@ -732,14 +757,24 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
 
         <div class="print-page">
           <!-- FRENTE DA CARTEIRINHA -->
-          <div class="card frente">
-            ${config.exibirMarcaDagua ? `<div class="watermark">${isGoldEdition ? (config.textoMarcaDagua ? `${config.textoMarcaDagua} GOLD` : 'ACBJJ GOLD') : (config.textoMarcaDagua || 'ACBJJ')}</div>` : ''}
+          <div class="card frente ${isGoldEdition ? 'gold-edition' : ''}">
+            ${
+              isGoldEdition
+                ? `
+              <div class="gold-corner tl"></div>
+              <div class="gold-corner tr"></div>
+              <div class="gold-corner bl"></div>
+              <div class="gold-corner br"></div>
+            `
+                : ''
+            }
+            ${config.exibirMarcaDagua ? `<div class="watermark">${config.textoMarcaDagua || 'ACBJJ'}</div>` : ''}
 
             <div class="header">
               ${logoHtmlFront}
               ${
                 isGoldEdition
-                  ? `<div class="status-badge" style="background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.6); box-shadow: 0 0 10px rgba(245, 158, 11, 0.3);">● ATIVO • MASTER GOLD</div>`
+                  ? `<div class="status-badge" style="background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.7); box-shadow: 0 0 10px rgba(245, 158, 11, 0.3); display: flex; align-items: center; gap: 4px;"><span>👑</span><span>● ATIVO • EDIÇÃO GOLD</span></div>`
                   : config.exibirStatus
                   ? `<div class="status-badge">● ${status.toUpperCase()}</div>`
                   : ''
@@ -751,7 +786,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                 config.exibirFoto
                   ? `
                 <div class="photo-container">
-                  <div class="photo" style="${isGoldEdition ? 'border: 2px solid rgba(245, 158, 11, 0.8); box-shadow: 0 0 12px rgba(245, 158, 11, 0.25);' : ''}">${photoHtml}</div>
+                  <div class="photo" style="${isGoldEdition ? 'border: 2px solid #f59e0b; outline: 1px solid rgba(254, 240, 138, 0.7); outline-offset: 1px; box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);' : ''}">${photoHtml}</div>
                   ${
                     !isOmittedCpf
                       ? `
@@ -781,7 +816,10 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                     ? `
                   <div class="meta-item">
                     <span class="meta-label">${roleLabel}</span>
-                    <span class="meta-val">${user.nome}</span>
+                    <div class="meta-val" style="display: flex; align-items: center; gap: 6px;">
+                      <span>${user.nome}</span>
+                      ${isGoldEdition ? '<span style="font-size: 11px; color: #fbbf24;" title="Edição Gold">👑</span>' : ''}
+                    </div>
                   </div>
                 `
                     : ''
@@ -902,7 +940,17 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
           </div>
 
           <!-- VERSO DA CARTEIRINHA -->
-          <div class="card verso">
+          <div class="card verso ${isGoldEdition ? 'gold-edition' : ''}">
+            ${
+              isGoldEdition
+                ? `
+              <div class="gold-corner tl"></div>
+              <div class="gold-corner tr"></div>
+              <div class="gold-corner bl"></div>
+              <div class="gold-corner br"></div>
+            `
+                : ''
+            }
             <!-- Institutional Watermark for Verso -->
             <div class="watermark-verso">
               ${logoSrc ? `<img src="${logoSrc}" style="width: 110px; height: 110px; object-fit: contain; transform: rotate(-10deg); filter: brightness(0) invert(1);" />` : ''}
@@ -912,13 +960,13 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
               ${logoHtmlBack}
               ${
                 isGoldEdition
-                  ? `<div class="status-badge" style="align-self: flex-start; margin-top: 0px; background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.6); box-shadow: 0 0 10px rgba(245, 158, 11, 0.3);">● MASTER GOLD</div>`
+                  ? `<div class="status-badge" style="align-self: flex-start; margin-top: 0px; background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.7); box-shadow: 0 0 10px rgba(245, 158, 11, 0.3); display: flex; align-items: center; gap: 4px;"><span>👑</span><span>● EDIÇÃO GOLD</span></div>`
                   : `<div class="status-badge" style="align-self: flex-start; margin-top: 0px;">● ${status.toUpperCase()}</div>`
               }
             </div>
 
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: auto 0; z-index: 10;">
-              <div style="background-color: #ffffff; padding: 5px 5px 3px 5px; border-radius: 10px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; box-shadow: 0 4px 12px rgba(0,0,0,0.3); width: 88px; height: 98px; box-sizing: border-box;">
+              <div style="background-color: #ffffff; padding: 5px 5px 3px 5px; border-radius: 10px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; box-shadow: 0 4px 12px rgba(0,0,0,0.3); width: 88px; height: 98px; box-sizing: border-box; ${isGoldEdition ? 'border: 2px solid #f59e0b; outline: 1px solid rgba(254, 240, 138, 0.7); outline-offset: 1px;' : ''}">
                 ${qrDataUrl ? `<img src="${qrDataUrl}" style="width: 78px; height: 78px; display: block; border-radius: 5px;" />` : ''}
                 <div style="font-size: 6.5px; font-weight: 900; color: #111111; text-align: center; margin-top: 2px; font-family: 'Inter', sans-serif; letter-spacing: 0.5px; line-height: 8px; height: 8px;">VERIFICAÇÃO QR</div>
               </div>
@@ -977,8 +1025,8 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
               </div>
             </div>
 
-            <div style="height: 20px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 4px; font-size: 7px; color: #aaaaaa; z-index: 10; display: flex; align-items: center; gap: 4px; line-height: 10px; box-sizing: border-box; width: 100%;">
-              <span style="font-size: 7.5px; flex-shrink: 0;">🔒</span>
+            <div style="height: 20px; border-top: 1px solid ${isGoldEdition ? 'rgba(245, 158, 11, 0.4)' : 'rgba(255,255,255,0.1)'}; padding-top: 4px; font-size: 7px; color: ${isGoldEdition ? '#d4af37' : '#aaaaaa'}; z-index: 10; display: flex; align-items: center; gap: 4px; line-height: 10px; box-sizing: border-box; width: 100%;">
+              <span style="font-size: 7.5px; flex-shrink: 0;">${isGoldEdition ? '👑' : '🔒'}</span>
               <span style="line-height: 9.5px; font-size: 6.8px; white-space: normal;">${config.versoMensagemSeguranca || 'Carteirinha oficial. Autentique esta identificação através do QR Code ou código de autenticação no sistema Arena do Competidor.'}</span>
             </div>
           </div>

@@ -2,7 +2,7 @@ import React from 'react';
 import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData } from '../types';
-import { Shield, User as UserIcon, Printer, Eye, QrCode, Layers, RotateCw } from 'lucide-react';
+import { Shield, User as UserIcon, Printer, Eye, QrCode, Layers, RotateCw, Crown } from 'lucide-react';
 import {
   getPerfilCarteirinhaLabel,
   getCarteirinhaConfig,
@@ -13,6 +13,7 @@ import {
   formatFaixaDisplay,
   formatCarteirinhaTurmaLines,
   isUserAdminAccount,
+  isCarteirinhaGoldActive,
   isAdminCarteirinhaGoldActive,
 } from '../utils/carteirinhaUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
@@ -116,8 +117,8 @@ export default function CarteirinhaCard({
 
   const isAdminAccount = isUserAdminAccount(user, student);
   const isGoldEdition = isGoldEditionProp !== undefined
-    ? (isAdminAccount && isGoldEditionProp)
-    : (isAdminAccount && isAdminCarteirinhaGoldActive(user, student, credential));
+    ? isGoldEditionProp
+    : isCarteirinhaGoldActive(user, student, credential);
 
   const rawCpf = student?.cpf || user.cpf || '';
   const cleanCpfDigits = rawCpf.replace(/\D/g, '');
@@ -296,14 +297,25 @@ export default function CarteirinhaCard({
                 : 'border border-neutral-800 shadow-2xl'
             }`}
           >
-            {/* Glowing border frame */}
+            {/* Glowing border frame & Ornaments */}
             <div
               className={`absolute inset-0 border-2 rounded-2xl pointer-events-none transition-colors duration-500 ${
                 isGoldEdition
-                  ? 'border-amber-400/50 group-hover:border-amber-300/80 shadow-[inset_0_0_20px_rgba(245,158,11,0.18)]'
+                  ? 'border-amber-400/60 group-hover:border-amber-300/90 shadow-[inset_0_0_20px_rgba(245,158,11,0.2)]'
                   : 'border-orange-500/15 group-hover:border-orange-500/30'
               }`}
             />
+
+            {/* Gold Edition Double Fillet & Ornate Corners */}
+            {isGoldEdition && (
+              <>
+                <div className="absolute inset-[6px] border border-amber-400/40 rounded-[12px] pointer-events-none z-[1]" />
+                <div className="absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 border-amber-400/90 rounded-tl-[3px] pointer-events-none z-10" />
+                <div className="absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 border-amber-400/90 rounded-tr-[3px] pointer-events-none z-10" />
+                <div className="absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 border-amber-400/90 rounded-bl-[3px] pointer-events-none z-10" />
+                <div className="absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 border-amber-400/90 rounded-br-[3px] pointer-events-none z-10" />
+              </>
+            )}
 
             {/* Institutional Watermark ACBJJ */}
             {config.exibirMarcaDagua && (
@@ -322,7 +334,7 @@ export default function CarteirinhaCard({
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {isGoldEdition ? (config.textoMarcaDagua ? `${config.textoMarcaDagua} GOLD` : 'ACBJJ GOLD') : (config.textoMarcaDagua || 'ACBJJ')}
+                  {config.textoMarcaDagua || 'ACBJJ'}
                 </span>
               </div>
             )}
@@ -364,8 +376,9 @@ export default function CarteirinhaCard({
 
               {isGoldEdition ? (
                 <div className="text-right">
-                  <span className="text-[8px] px-2.5 py-0.5 rounded-full font-black uppercase tracking-widest border bg-gradient-to-r from-amber-500/20 via-yellow-500/30 to-amber-600/20 text-amber-300 border-amber-400/60 shadow-[0_0_12px_rgba(245,158,11,0.25)]">
-                    ● ATIVO • MASTER GOLD
+                  <span className="inline-flex items-center gap-1.5 text-[8px] px-2.5 py-0.5 rounded-full font-black uppercase tracking-widest border bg-gradient-to-r from-amber-500/20 via-yellow-500/30 to-amber-600/20 text-amber-300 border-amber-400/70 shadow-[0_0_12px_rgba(245,158,11,0.25)]">
+                    <Crown className="w-2.5 h-2.5 text-amber-300 fill-amber-300/40" />
+                    <span>● ATIVO • EDIÇÃO GOLD</span>
                   </span>
                 </div>
               ) : config.exibirStatus ? (
@@ -390,30 +403,43 @@ export default function CarteirinhaCard({
               {config.exibirFoto && (
                 <div className="flex flex-col items-center shrink-0">
                   <div
-                    className={`w-18 h-18 sm:w-20 sm:h-20 rounded-xl overflow-hidden shrink-0 shadow-lg flex items-center justify-center relative ${
+                    className={
                       isGoldEdition
-                        ? 'bg-gradient-to-b from-neutral-800 to-neutral-900 border-2 border-amber-400/80 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
-                        : 'bg-gradient-to-b from-neutral-800 to-neutral-900 border-2 border-neutral-700/80'
-                    }`}
+                        ? 'relative p-[2px] rounded-xl bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 shadow-[0_0_14px_rgba(245,158,11,0.35)] shrink-0'
+                        : 'shrink-0'
+                    }
                   >
-                    {isSimulatedAvatar ? (
-                      <div className="w-full h-full flex flex-col items-center justify-between p-1 bg-neutral-900 relative">
-                        <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:6px_6px] pointer-events-none" />
-                        <div className="w-9 h-9 rounded-full bg-neutral-800 border border-neutral-700 flex items-center justify-center text-neutral-300 shadow-inner mt-1">
-                          <UserIcon className="w-5 h-5 text-neutral-400" />
+                    <div
+                      className={`w-18 h-18 sm:w-20 sm:h-20 ${isGoldEdition ? 'rounded-[10px]' : 'rounded-xl'} overflow-hidden shrink-0 shadow-lg flex items-center justify-center relative ${
+                        isGoldEdition
+                          ? 'bg-gradient-to-b from-neutral-800 to-neutral-900 border border-neutral-900'
+                          : 'bg-gradient-to-b from-neutral-800 to-neutral-900 border-2 border-neutral-700/80'
+                      }`}
+                    >
+                      {isSimulatedAvatar ? (
+                        <div className="w-full h-full flex flex-col items-center justify-between p-1 bg-neutral-900 relative">
+                          <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:6px_6px] pointer-events-none" />
+                          <div className="w-9 h-9 rounded-full bg-neutral-800 border border-neutral-700 flex items-center justify-center text-neutral-300 shadow-inner mt-1">
+                            <UserIcon className="w-5 h-5 text-neutral-400" />
+                          </div>
+                          <span className={`text-[7px] font-black tracking-tighter uppercase px-1 py-0.5 rounded border w-full text-center truncate z-10 ${
+                            isGoldEdition
+                              ? 'text-amber-300 bg-amber-500/20 border-amber-500/30'
+                              : 'text-orange-400 bg-orange-500/10 border-orange-500/20'
+                          }`}>
+                            FOTO ATLETA
+                          </span>
                         </div>
-                        <span className={`text-[7px] font-black tracking-tighter uppercase px-1 py-0.5 rounded border w-full text-center truncate z-10 ${
-                          isGoldEdition
-                            ? 'text-amber-300 bg-amber-500/20 border-amber-500/30'
-                            : 'text-orange-400 bg-orange-500/10 border-orange-500/20'
-                        }`}>
-                          FOTO ATLETA
-                        </span>
+                      ) : foto ? (
+                        <img src={foto} alt={user.nome} className="w-full h-full object-cover" />
+                      ) : (
+                        <UserIcon className="w-10 h-10 text-neutral-700" />
+                      )}
+                    </div>
+                    {isGoldEdition && (
+                      <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 border border-amber-100 shadow-sm flex items-center justify-center">
+                        <Crown className="w-2.5 h-2.5 text-neutral-950 fill-neutral-950" />
                       </div>
-                    ) : foto ? (
-                      <img src={foto} alt={user.nome} className="w-full h-full object-cover" />
-                    ) : (
-                      <UserIcon className="w-10 h-10 text-neutral-700" />
                     )}
                   </div>
                   {!isOmittedCpf && (
@@ -444,7 +470,14 @@ export default function CarteirinhaCard({
                     <span className="text-[7px] text-neutral-400 font-extrabold uppercase tracking-widest block">
                       {roleLabel}
                     </span>
-                    <h5 className="text-white text-xs sm:text-sm font-black truncate leading-tight">{user.nome}</h5>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h5 className="text-white text-xs sm:text-sm font-black truncate leading-tight">{user.nome}</h5>
+                      {isGoldEdition && (
+                        <span className="inline-flex items-center text-amber-400 shrink-0" title="Edição Oficial Gold">
+                          <Crown className="w-3.5 h-3.5 fill-amber-400/30" />
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -518,7 +551,11 @@ export default function CarteirinhaCard({
             </div>
 
             {/* Card Footer */}
-            <div className="flex justify-between items-end z-10 border-t border-neutral-800/80 pt-3 mt-1">
+            <div className={`flex justify-between items-end z-10 pt-3 mt-1 ${
+              isGoldEdition
+                ? 'border-t border-amber-500/40 relative before:content-[\'\'] before:absolute before:top-[-1px] before:left-1/4 before:right-1/4 before:h-[1px] before:bg-gradient-to-r before:from-transparent before:via-amber-300/80 before:to-transparent'
+                : 'border-t border-neutral-800/80'
+            }`}>
               <div className="text-left space-y-0.5">
                 {config.exibirValidade && (
                   <div>

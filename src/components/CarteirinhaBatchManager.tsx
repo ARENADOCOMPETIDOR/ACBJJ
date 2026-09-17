@@ -20,6 +20,7 @@ import {
   X,
   Check,
   Loader2,
+  Crown,
 } from 'lucide-react';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData, ClassUnit, stripTurmaFields } from '../types';
 import {
@@ -29,6 +30,8 @@ import {
   getPersonCandidateTurmas,
   CandidateTurmaItem,
   invalidateCarteirinhaCache,
+  isCarteirinhaGoldActive,
+  setCarteirinhaGoldActive,
 } from '../utils/carteirinhaUtils';
 import {
   openCarteirinhaInNewTab,
@@ -128,6 +131,20 @@ export default function CarteirinhaBatchManager({
   useEffect(() => {
     setLocalAlunos(alunos);
   }, [alunos]);
+
+  // Listen for credential and gold updates to trigger re-renders
+  const [goldVersionTick, setGoldVersionTick] = useState<number>(0);
+  useEffect(() => {
+    const handleCredUpdate = () => {
+      setGoldVersionTick((prev) => prev + 1);
+    };
+    window.addEventListener('arena_carteirinha_credentials_updated', handleCredUpdate);
+    window.addEventListener('arena_carteirinha_config_updated', handleCredUpdate);
+    return () => {
+      window.removeEventListener('arena_carteirinha_credentials_updated', handleCredUpdate);
+      window.removeEventListener('arena_carteirinha_config_updated', handleCredUpdate);
+    };
+  }, []);
 
   // Modal State for Fixing Turma
   const [fixingTurmaTarget, setFixingTurmaTarget] = useState<{
@@ -272,16 +289,31 @@ export default function CarteirinhaBatchManager({
     return allActiveUsers.filter((u) => isUserRegisteredInLastNDays(u, 30));
   }, [allActiveUsers]);
 
+  // Gold edition active users count
+  const goldUsersCount = useMemo(() => {
+    void goldVersionTick;
+    return allActiveUsers.filter((u) => {
+      const matched = findCanonicalStudentForUser(u, localAlunos);
+      return isCarteirinhaGoldActive(u, matched);
+    }).length;
+  }, [allActiveUsers, localAlunos, goldVersionTick]);
+
   // Filtered users for table
   const displayUsers = useMemo(() => {
+    void goldVersionTick;
     return allActiveUsers.filter((u) => {
       // Tab filter
       if (activeFilterTab === 'ultimos7dias' && !isUserRegisteredInLastNDays(u, 7)) return false;
       if (activeFilterTab === 'ultimos15dias' && !isUserRegisteredInLastNDays(u, 15)) return false;
       if (activeFilterTab === 'ultimos30dias' && !isUserRegisteredInLastNDays(u, 30)) return false;
 
-      // Role filter
-      if (filterRole !== 'todos' && u.tipo !== filterRole) return false;
+      // Role and Gold filter
+      if (filterRole === 'gold') {
+        const matched = findCanonicalStudentForUser(u, localAlunos);
+        if (!isCarteirinhaGoldActive(u, matched)) return false;
+      } else if (filterRole !== 'todos' && u.tipo !== filterRole) {
+        return false;
+      }
 
       // Search term
       if (searchTerm.trim()) {
@@ -294,7 +326,7 @@ export default function CarteirinhaBatchManager({
 
       return true;
     });
-  }, [allActiveUsers, activeFilterTab, filterRole, searchTerm]);
+  }, [allActiveUsers, activeFilterTab, filterRole, searchTerm, localAlunos, goldVersionTick]);
 
   // Selection handlers
   const handleToggleSelectUser = (id: number | string) => {
@@ -390,6 +422,25 @@ export default function CarteirinhaBatchManager({
     }
   };
 
+  const handleToggleGold = async (targetUser: User) => {
+    try {
+      const matchedStudent = findCanonicalStudentForUser(targetUser, localAlunos);
+      const isCurrentlyGold = isCarteirinhaGoldActive(targetUser, matchedStudent);
+      const nextGoldState = !isCurrentlyGold;
+      await setCarteirinhaGoldActive(targetUser, nextGoldState, matchedStudent);
+      setGoldVersionTick((v) => v + 1);
+      showNotification(
+        nextGoldState
+          ? `Edição Gold ativada para ${targetUser.nome}!`
+          : `Edição Gold desativada para ${targetUser.nome} (retornado para Edição Padrão).`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Erro ao alternar edição gold:', err);
+      showNotification('Erro ao atualizar edição da carteirinha.', 'error');
+    }
+  };
+
   const handleVerSelecionadas = () => {
     const selectedUsers = allActiveUsers.filter((u) => selectedUserIds.has(u.id));
     if (selectedUsers.length === 0) {
@@ -427,6 +478,13 @@ export default function CarteirinhaBatchManager({
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
             <span className="text-[11px] font-extrabold text-emerald-400">
               {allActiveUsers.length} <span className="font-medium text-neutral-400">ATIVAS</span>
+            </span>
+          </div>
+
+          <div className="bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-xl flex items-center gap-2">
+            <Crown className="w-4 h-4 text-amber-400" />
+            <span className="text-[11px] font-extrabold text-amber-400">
+              {goldUsersCount} <span className="font-medium text-amber-300/80">GOLD</span>
             </span>
           </div>
 
@@ -609,6 +667,7 @@ export default function CarteirinhaBatchManager({
             <option value="professor">Professor</option>
             <option value="instrutor">Instrutor</option>
             <option value="admin">Administrador</option>
+            <option value="gold">👑 Somente Edição Gold</option>
           </select>
         </div>
       </div>
@@ -637,6 +696,7 @@ export default function CarteirinhaBatchManager({
               <th className="py-3 px-3">Data Cadastro</th>
               <th className="py-3 px-3">Validade</th>
               <th className="py-3 px-3">Status</th>
+              <th className="py-3 px-3 text-center">Edição</th>
               <th className="py-3 px-3 text-right">Ações de Emissão</th>
             </tr>
           </thead>
@@ -759,6 +819,41 @@ export default function CarteirinhaBatchManager({
                       </span>
                     </td>
 
+                    {/* Edição Gold / Padrão Toggle */}
+                    <td className="py-3 px-3 text-center whitespace-nowrap">
+                      {(() => {
+                        const isGoldActive = isCarteirinhaGoldActive(u, matchedStudent);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleGold(u)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black tracking-wider transition cursor-pointer border shadow-sm active:scale-95 ${
+                              isGoldActive
+                                ? 'bg-gradient-to-r from-amber-500/20 via-yellow-500/30 to-amber-600/20 text-amber-300 border-amber-400/60 shadow-[0_0_10px_rgba(245,158,11,0.25)] hover:bg-amber-500/30'
+                                : 'bg-neutral-800/80 hover:bg-neutral-700 text-neutral-400 hover:text-white border-neutral-700'
+                            }`}
+                            title={
+                              isGoldActive
+                                ? 'Edição Gold ATIVADA. Clique para alternar para Edição Padrão.'
+                                : 'Edição Padrão. Clique para ATIVAR a Edição Gold para este atleta.'
+                            }
+                          >
+                            {isGoldActive ? (
+                              <>
+                                <Crown className="w-3 h-3 text-amber-300 fill-amber-300/60" />
+                                <span>GOLD</span>
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles className="w-3 h-3 text-neutral-500" />
+                                <span>PADRÃO</span>
+                              </>
+                            )}
+                          </button>
+                        );
+                      })()}
+                    </td>
+
                     {/* Actions */}
                     <td className="py-3 px-3 text-right">
                       <div className="flex items-center justify-end gap-1.5 flex-wrap">
@@ -815,7 +910,7 @@ export default function CarteirinhaBatchManager({
               })
             ) : (
               <tr>
-                <td colSpan={7} className="text-center py-10 opacity-60 text-neutral-400">
+                <td colSpan={8} className="text-center py-10 opacity-60 text-neutral-400">
                   Nenhum usuário encontrado para os critérios selecionados.
                 </td>
               </tr>

@@ -2466,16 +2466,14 @@ export function isUserAdminAccount(user?: User | null, student?: Student | null)
 }
 
 /**
- * Checks whether the Admin-exclusive Gold Edition carteirinha is active.
+ * Checks whether the Gold Edition carteirinha is active for any person (user, student or admin).
  * Reads from credential.rawCarteirinha?.versaoEspecialAtiva, isGoldEdition, or localStorage fallback.
  */
-export function isAdminCarteirinhaGoldActive(
+export function isCarteirinhaGoldActive(
   user?: User | null,
   student?: Student | null,
   credentialParam?: CarteirinhaCredential | null
 ): boolean {
-  if (!isUserAdminAccount(user, student)) return false;
-
   if (credentialParam?.rawCarteirinha) {
     if (
       credentialParam.rawCarteirinha.versaoEspecialAtiva === true ||
@@ -2493,42 +2491,60 @@ export function isAdminCarteirinhaGoldActive(
 
   const entityType: 'user' | 'student' = student ? 'student' : 'user';
   const entityId = String(student?.id || user?.id || '');
-  const cred = credentialParam || getUserCredential(entityType, entityId, user, student);
-  if (cred?.rawCarteirinha) {
-    if (cred.rawCarteirinha.versaoEspecialAtiva === true || cred.rawCarteirinha.isGoldEdition === true) {
-      return true;
-    }
-    if (cred.rawCarteirinha.versaoEspecialAtiva === false || cred.rawCarteirinha.isGoldEdition === false) {
-      return false;
+  if (entityId) {
+    const cred = credentialParam || getUserCredential(entityType, entityId, user, student);
+    if (cred?.rawCarteirinha) {
+      if (cred.rawCarteirinha.versaoEspecialAtiva === true || cred.rawCarteirinha.isGoldEdition === true) {
+        return true;
+      }
+      if (cred.rawCarteirinha.versaoEspecialAtiva === false || cred.rawCarteirinha.isGoldEdition === false) {
+        return false;
+      }
     }
   }
 
-  try {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('arena_carteirinha_admin_gold_active');
-      if (stored === 'true') return true;
-      if (stored === 'false') return false;
-    }
-  } catch (_) {}
+  // Fallback for Admin account if previously saved in localStorage
+  if (isUserAdminAccount(user, student)) {
+    try {
+      if (typeof window !== 'undefined') {
+        const stored = localStorage.getItem('arena_carteirinha_admin_gold_active');
+        if (stored === 'true') return true;
+        if (stored === 'false') return false;
+      }
+    } catch (_) {}
+  }
 
   return false;
 }
 
 /**
- * Toggles or sets the Admin-exclusive Gold Edition carteirinha state.
- * Supports both call signatures:
- *  - (active: boolean, user?: User | null, student?: Student | null)
- *  - (user: User | null, student: Student | null, active: boolean)
- * Persists the state into CarteirinhaCredential.rawCarteirinha and local storage / events.
+ * Backward compatibility wrapper for isCarteirinhaGoldActive
  */
-export async function setAdminCarteirinhaGoldActive(
+export function isAdminCarteirinhaGoldActive(
+  user?: User | null,
+  student?: Student | null,
+  credentialParam?: CarteirinhaCredential | null
+): boolean {
+  return isCarteirinhaGoldActive(user, student, credentialParam);
+}
+
+/**
+ * Toggles or sets the Gold Edition carteirinha state for any person (user or student).
+ * Supports call signatures:
+ *  - (active: boolean, user?: User | null, student?: Student | null, credentialParam?: CarteirinhaCredential | null)
+ *  - (user: User | null, student: Student | null, active: boolean)
+ * Persists the state into CarteirinhaCredential.rawCarteirinha, local credential map, and Cloud SQL.
+ */
+export async function setCarteirinhaGoldActive(
   param1: boolean | User | null | undefined,
   param2?: User | Student | boolean | null,
-  param3?: Student | boolean | null
+  param3?: Student | boolean | null,
+  param4?: CarteirinhaCredential | null
 ): Promise<CarteirinhaCredential> {
   let active = false;
   let user: User | null = null;
   let student: Student | null = null;
+  let credentialParam: CarteirinhaCredential | null = null;
 
   if (typeof param1 === 'boolean') {
     active = param1;
@@ -2536,20 +2552,23 @@ export async function setAdminCarteirinhaGoldActive(
     student = (param3 && typeof param3 === 'object'
       ? (param3 as Student)
       : (param2 && typeof param2 === 'object' && ('matricula' in param2) ? (param2 as Student) : null));
+    credentialParam = param4 || null;
   } else if (typeof param3 === 'boolean') {
     active = param3;
     user = (param1 && typeof param1 === 'object' ? (param1 as User) : null);
     student = (param2 && typeof param2 === 'object' ? (param2 as Student) : null);
+    credentialParam = param4 || null;
   } else if (typeof param2 === 'boolean') {
     active = param2;
     user = (param1 && typeof param1 === 'object' ? (param1 as User) : null);
     student = (param3 && typeof param3 === 'object' ? (param3 as Student) : null);
+    credentialParam = param4 || null;
   } else {
     active = Boolean(param1);
   }
 
   // Fallback to master admin profile if neither user nor student provided
-  if (!user && !student) {
+  if (!user && !student && !credentialParam) {
     user = {
       id: 1,
       nome: 'PROFESSOR YURI CRUZ',
@@ -2560,9 +2579,9 @@ export async function setAdminCarteirinhaGoldActive(
     } as User;
   }
 
-  const entityType: 'user' | 'student' = student ? 'student' : 'user';
-  const entityId = String(student?.id || user?.id || '1');
-  const cred = getUserCredential(entityType, entityId, user, student);
+  const entityType: 'user' | 'student' = student ? 'student' : (credentialParam?.entityType || 'user');
+  const entityId = String(student?.id || user?.id || credentialParam?.entityId || '1');
+  const cred = credentialParam || getUserCredential(entityType, entityId, user, student);
 
   const updatedRaw = {
     ...(cred.rawCarteirinha || {}),
@@ -2583,7 +2602,9 @@ export async function setAdminCarteirinhaGoldActive(
 
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem('arena_carteirinha_admin_gold_active', active ? 'true' : 'false');
+      if (isUserAdminAccount(user, student)) {
+        localStorage.setItem('arena_carteirinha_admin_gold_active', active ? 'true' : 'false');
+      }
       window.dispatchEvent(new Event('arena_carteirinha_credentials_updated'));
       window.dispatchEvent(new Event('arena_carteirinha_config_updated'));
     }
@@ -2597,6 +2618,17 @@ export async function setAdminCarteirinhaGoldActive(
   }
 
   return updatedCred;
+}
+
+/**
+ * Backward compatibility wrapper for setCarteirinhaGoldActive
+ */
+export async function setAdminCarteirinhaGoldActive(
+  param1: boolean | User | null | undefined,
+  param2?: User | Student | boolean | null,
+  param3?: Student | boolean | null
+): Promise<CarteirinhaCredential> {
+  return setCarteirinhaGoldActive(param1, param2, param3);
 }
 
 
