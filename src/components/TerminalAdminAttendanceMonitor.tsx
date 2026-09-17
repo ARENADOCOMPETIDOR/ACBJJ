@@ -8,7 +8,6 @@ import {
   Users,
   AlertTriangle,
   KeyRound,
-  X,
   GraduationCap,
   UserCheck,
 } from 'lucide-react';
@@ -21,8 +20,6 @@ export interface TerminalAdminAttendanceMonitorProps {
   lastUpdated: Date | null;
   notice: string | null;
   businessDateFormatted: string;
-  onRefresh: () => void;
-  onClose: () => void;
 }
 
 export const TerminalAdminAttendanceMonitor: React.FC<TerminalAdminAttendanceMonitorProps> = ({
@@ -32,8 +29,6 @@ export const TerminalAdminAttendanceMonitor: React.FC<TerminalAdminAttendanceMon
   lastUpdated,
   notice,
   businessDateFormatted,
-  onRefresh,
-  onClose,
 }) => {
   // Calculate summary counts directly from the loaded physical records
   const totalRegistrado = presencas.length;
@@ -79,14 +74,19 @@ export const TerminalAdminAttendanceMonitor: React.FC<TerminalAdminAttendanceMon
             </div>
           </div>
 
-          {/* Quick Status & Sync Info */}
+          {/* Quick Status & Sync Info (Purely Passive Visual Indicator) */}
           <div className="flex items-center gap-3">
-            <div className="text-right hidden sm:block">
-              <div className="text-xs font-bold text-neutral-300">
+            <div className="text-right">
+              <div className="text-xs font-bold">
                 {isLoading ? (
-                  <span className="text-amber-400 animate-pulse font-mono font-bold flex items-center gap-1.5 justify-end">
-                    <RotateCw className="w-3.5 h-3.5 animate-spin" />
-                    CARREGANDO REGISTROS DE PRESENÇA...
+                  <span className="text-amber-400 font-mono font-bold flex items-center gap-1.5 justify-end">
+                    <RotateCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                    ATUALIZANDO REGISTROS...
+                  </span>
+                ) : error ? (
+                  <span className="text-rose-400 font-mono font-bold flex items-center gap-1.5 justify-end">
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                    NÃO FOI POSSÍVEL ATUALIZAR OS REGISTROS
                   </span>
                 ) : (
                   <span className="text-emerald-400 font-bold font-mono">
@@ -95,34 +95,13 @@ export const TerminalAdminAttendanceMonitor: React.FC<TerminalAdminAttendanceMon
                 )}
               </div>
               <div className="text-[10px] text-neutral-500 font-mono mt-0.5">
-                {lastUpdated
+                {error
+                  ? 'Tentando novamente na próxima sincronização...'
+                  : lastUpdated
                   ? `Atualizado às ${lastUpdated.toLocaleTimeString('pt-BR')}`
-                  : 'Sincronização Cloud SQL ativa'}
+                  : 'Sincronização ativa'}
               </div>
             </div>
-
-            <button
-              onClick={onRefresh}
-              disabled={isLoading}
-              className={`p-2.5 rounded-xl border transition cursor-pointer flex items-center gap-1.5 text-xs font-bold uppercase ${
-                isLoading
-                  ? 'bg-orange-500/20 border-orange-500/40 text-orange-300'
-                  : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:text-white hover:bg-neutral-800'
-              }`}
-              title="Atualizar lista de presenças agora"
-            >
-              <RotateCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-orange-400' : 'text-neutral-400'}`} />
-              <span className="hidden md:inline">ATUALIZAR</span>
-            </button>
-
-            {/* Emergency fallback close button */}
-            <button
-              onClick={onClose}
-              className="p-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-400 hover:text-white hover:bg-neutral-800 transition cursor-pointer"
-              title="Sair do Modo de Monitoramento (Retornar ao Terminal)"
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
         </div>
 
@@ -335,15 +314,9 @@ export const TerminalAdminAttendanceMonitor: React.FC<TerminalAdminAttendanceMon
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest hidden md:inline">
-            POLING ATIVO A CADA 12S
+          <span className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest">
+            SINCRONIZAÇÃO AUTOMÁTICA A CADA 12S
           </span>
-          <button
-            onClick={onClose}
-            className="text-[10px] text-neutral-400 hover:text-white uppercase font-bold px-3 py-1.5 rounded-lg border border-neutral-800 hover:border-neutral-700 bg-neutral-900 transition"
-          >
-            VOLTAR AO TERMINAL
-          </button>
         </div>
       </div>
     </div>

@@ -369,11 +369,24 @@ export default function TerminalPresencaStandalone({
 
   // Admin Attendance Monitoring Mode (Toggled strictly by Master Admin Yuri Cruz physical card)
   const [isAdminAttendanceMonitorOpen, setIsAdminAttendanceMonitorOpen] = useState<boolean>(false);
+  const isAdminAttendanceMonitorOpenRef = useRef<boolean>(false);
+  isAdminAttendanceMonitorOpenRef.current = isAdminAttendanceMonitorOpen;
+
   const [monitorPresencas, setMonitorPresencas] = useState<PresencaRecord[]>([]);
   const [isMonitorLoading, setIsMonitorLoading] = useState<boolean>(false);
   const [monitorError, setMonitorError] = useState<string | null>(null);
   const [monitorLastUpdated, setMonitorLastUpdated] = useState<Date | null>(null);
   const [monitorNotice, setMonitorNotice] = useState<string | null>(null);
+
+  // Mouse Auto-Hide Idle State (Hides cursor after 2s of inactivity)
+  const [isMouseIdle, setIsMouseIdle] = useState<boolean>(false);
+  const mouseIdleTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Function and state refs for HID scanner listener to eliminate stale closures
+  const handleProcessScanRef = useRef<(code: string) => void>(() => {});
+  const handleResetToWaitingRef = useRef<() => void>(() => {});
+  const scanResultRef = useRef(scanResult);
+  scanResultRef.current = scanResult;
 
   // Fullscreen state
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -606,13 +619,42 @@ export default function TerminalPresencaStandalone({
 
   // Formatted date for Admin Attendance Monitor (e.g. 17 DE SETEMBRO DE 2026)
   const businessDateFormatted = useMemo(() => {
-    const spInfo = getSaoPauloDateInfo(new Date());
+    const spInfo = getSaoPauloDateInfo(clockTime);
     const meses = [
       'JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO',
       'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'
     ];
     const mesNome = meses[spInfo.month - 1] || 'SETEMBRO';
     return `${spInfo.day} DE ${mesNome} DE ${spInfo.year}`;
+  }, [clockTime]);
+
+  // Mouse Auto-Hide Idle Timer (Hides cursor after 2s of inactivity)
+  useEffect(() => {
+    const handleMouseMove = () => {
+      setIsMouseIdle(false);
+      if (mouseIdleTimerRef.current) {
+        clearTimeout(mouseIdleTimerRef.current);
+      }
+      mouseIdleTimerRef.current = setTimeout(() => {
+        setIsMouseIdle(true);
+      }, 2000);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener('pointermove', handleMouseMove, { passive: true });
+
+    // Initial timeout to hide cursor
+    mouseIdleTimerRef.current = setTimeout(() => {
+      setIsMouseIdle(true);
+    }, 2000);
+
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('pointermove', handleMouseMove);
+      if (mouseIdleTimerRef.current) {
+        clearTimeout(mouseIdleTimerRef.current);
+      }
+    };
   }, []);
 
   // Fetch Today's Physical Attendances for Admin Monitoring Mode
@@ -923,13 +965,13 @@ export default function TerminalPresencaStandalone({
       lastScannerKeyTimeRef.current = now;
 
       // Check for Escape or Space to manually reset screen immediately
-      if (e.key === 'Escape' || (e.key === ' ' && scanResult.status !== 'WAITING' && !target?.tagName.match(/INPUT|TEXTAREA/))) {
-        if (isAdminAttendanceMonitorOpen) {
+      if (e.key === 'Escape' || (e.key === ' ' && scanResultRef.current.status !== 'WAITING' && !target?.tagName.match(/INPUT|TEXTAREA/))) {
+        if (isAdminAttendanceMonitorOpenRef.current) {
           // Do not close the admin monitor via keyboard Escape/Space
           return;
         }
         e.preventDefault();
-        handleResetToWaiting();
+        handleResetToWaitingRef.current();
         return;
       }
 
@@ -964,7 +1006,7 @@ export default function TerminalPresencaStandalone({
           setScannedPreviewCode(codeToExecute);
 
           // Route directly to standard verification pipeline
-          handleProcessScan(codeToExecute);
+          handleProcessScanRef.current(codeToExecute);
           return;
         }
 
@@ -1016,7 +1058,7 @@ export default function TerminalPresencaStandalone({
                 scannerKeyTimestampsRef.current = [];
                 setIsScanningHid(false);
                 setScannedPreviewCode(trailingBuffer);
-                handleProcessScan(trailingBuffer);
+                handleProcessScanRef.current(trailingBuffer);
                 return;
               }
             }
@@ -1118,10 +1160,11 @@ export default function TerminalPresencaStandalone({
     // =========================================================================
     // CASE A: MONITOR IS CURRENTLY OPEN
     // =========================================================================
-    if (isAdminAttendanceMonitorOpen) {
+    if (isAdminAttendanceMonitorOpenRef.current) {
       if (isMasterAdminScan) {
         // Master Admin (Yuri Cruz) scanned again -> CLOSE MONITOR MODE!
         if (settings.soundEnabled) playAudioFeedback('success');
+        isAdminAttendanceMonitorOpenRef.current = false;
         setIsAdminAttendanceMonitorOpen(false);
         setScanResult({ status: 'WAITING' });
         setBarcodeInput('');
@@ -1158,8 +1201,9 @@ export default function TerminalPresencaStandalone({
       setBarcodeInput('');
       setManualCardValue('');
       setManualCardError(null);
+      isAdminAttendanceMonitorOpenRef.current = true;
       setIsAdminAttendanceMonitorOpen(true);
-      fetchTodayPhysicalPresencas();
+      // fetchTodayPhysicalPresencas is triggered immediately by useEffect on isOpen transition
       isProcessingScanRef.current = false;
       return;
     }
@@ -2291,16 +2335,21 @@ export default function TerminalPresencaStandalone({
       }
     } finally {
       isProcessingScanRef.current = false;
-      autoResetTimeoutRef.current = setTimeout(() => {
-        setScanResult({ status: 'WAITING' });
-        inputRef.current?.focus();
-      }, settings.autoResetSeconds * 1000);
+      if (!isAdminAttendanceMonitorOpenRef.current) {
+        autoResetTimeoutRef.current = setTimeout(() => {
+          if (!isAdminAttendanceMonitorOpenRef.current) {
+            setScanResult({ status: 'WAITING' });
+            inputRef.current?.focus();
+          }
+        }, settings.autoResetSeconds * 1000);
+      }
     }
   };
+  handleProcessScanRef.current = handleProcessScan;
 
   // Direct Reset to WAITING (Permite nova leitura imediata)
   const handleResetToWaiting = () => {
-    if (isAdminAttendanceMonitorOpen) {
+    if (isAdminAttendanceMonitorOpenRef.current) {
       return;
     }
     if (autoResetTimeoutRef.current) {
@@ -2315,6 +2364,7 @@ export default function TerminalPresencaStandalone({
       inputRef.current?.focus();
     }, 50);
   };
+  handleResetToWaitingRef.current = handleResetToWaiting;
 
   // Handle Real-Time Manual Card Mask Input
   const handleManualCardChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2435,7 +2485,7 @@ export default function TerminalPresencaStandalone({
       {/* STAGE CONTAINER WITH CALIBRATION OVERLAYS */}
       <div
         ref={standaloneContainerRef}
-        className="flex-1 w-full h-full min-h-[500px] bg-[#0a0a0a] text-white p-4 sm:p-8 flex flex-col justify-between relative overflow-visible select-none"
+        className={`flex-1 w-full h-full min-h-[500px] bg-[#0a0a0a] text-white p-4 sm:p-8 flex flex-col justify-between relative overflow-visible select-none ${isMouseIdle ? 'cursor-none' : ''}`}
       >
         {/* CALIBRATION OVERLAYS (FLOATING ON TOP OF CONTENT WITHOUT AFFECTING GEOMETRY) */}
         {showCalibrationTools && (
@@ -2481,25 +2531,27 @@ export default function TerminalPresencaStandalone({
                   </div>
                 </div>
 
-                {/* CLOCK CONTAINER BOX & TIME */}
-                <div
-                  style={getRenderStyle('header_clockBox')}
-                  className="text-center bg-[#141414] border border-neutral-800 py-2.5 px-6 rounded-2xl shadow-xl flex flex-col items-center justify-center"
-                >
+                {/* CLOCK CONTAINER BOX & TIME (HIDDEN IN ADMIN ATTENDANCE MONITOR MODE) */}
+                {!isAdminAttendanceMonitorOpen && (
                   <div
-                    style={getRenderStyle('header_clock')}
-                    className="text-2xl sm:text-3xl font-black font-mono text-orange-400 tracking-wider"
+                    style={getRenderStyle('header_clockBox')}
+                    className="text-center bg-[#141414] border border-neutral-800 py-2.5 px-6 rounded-2xl shadow-xl flex flex-col items-center justify-center"
                   >
-                    {currentTime}
-                  </div>
+                    <div
+                      style={getRenderStyle('header_clock')}
+                      className="text-2xl sm:text-3xl font-black font-mono text-orange-400 tracking-wider"
+                    >
+                      {currentTime}
+                    </div>
 
-                  <div
-                    style={getRenderStyle('header_date')}
-                    className="text-[10px] sm:text-xs text-neutral-400 font-extrabold tracking-widest uppercase mt-0.5"
-                  >
-                    {currentDate}
+                    <div
+                      style={getRenderStyle('header_date')}
+                      className="text-[10px] sm:text-xs text-neutral-400 font-extrabold tracking-widest uppercase mt-0.5"
+                    >
+                      {currentDate}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* SYSTEM CONTROLS */}
                 <div style={getRenderStyle('header_controls')} className="flex flex-wrap items-center gap-1.5 sm:gap-2 justify-end">
@@ -2558,28 +2610,8 @@ export default function TerminalPresencaStandalone({
                 </div>
               </div>
 
-              {/* MAIN CONTENT: ADMIN ATTENDANCE MONITOR OR NORMAL REGISTRATION STAGES */}
-              {isAdminAttendanceMonitorOpen ? (
-                <div className="flex-1 w-full flex flex-col justify-between my-2 overflow-hidden min-h-[500px]">
-                  <TerminalAdminAttendanceMonitor
-                    presencas={monitorPresencas}
-                    isLoading={isMonitorLoading}
-                    error={monitorError}
-                    lastUpdated={monitorLastUpdated}
-                    notice={monitorNotice}
-                    businessDateFormatted={businessDateFormatted}
-                    onRefresh={fetchTodayPhysicalPresencas}
-                    onClose={() => {
-                      setIsAdminAttendanceMonitorOpen(false);
-                      setScanResult({ status: 'WAITING' });
-                      setMonitorNotice(null);
-                      setTimeout(() => inputRef.current?.focus(), 50);
-                    }}
-                  />
-                </div>
-              ) : (
-                <>
-                  <div className="my-auto py-6 flex flex-col items-center justify-center text-center space-y-5">
+              {/* MAIN CONTENT: NORMAL REGISTRATION STAGES */}
+              <div className="my-auto py-6 flex flex-col items-center justify-center text-center space-y-5">
                     {/* MASTER STAGE CARD CONTAINER (SINGLE UNIFIED PARENT BOX) */}
                     <div
                   id="terminal-stage-card-parent"
@@ -3417,8 +3449,6 @@ export default function TerminalPresencaStandalone({
                   </span>
                 </div>
               </div>
-                </>
-              )}
       </div>
 
       {/* ------------------------------------------------------------------ */}
@@ -3572,6 +3602,37 @@ export default function TerminalPresencaStandalone({
               <span>Salvar & Voltar</span>
             </button>
           </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ------------------------------------------------------------------ */}
+      {/* EXCLUSIVE FULLSCREEN ADMIN MONITOR LAYER (PORTAL OVERLAY)          */}
+      {/* COVERS 100% OF SCREEN ABOVE CLOCK, LOGO, HEADER, CALIBRATION & UI */}
+      {/* ------------------------------------------------------------------ */}
+      {isAdminAttendanceMonitorOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          id="terminal-admin-monitor-portal-root"
+          className={`fixed inset-0 w-screen h-screen bg-[#0a0a0a] overflow-hidden flex flex-col select-none ${isMouseIdle ? 'cursor-none' : ''}`}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            width: '100vw',
+            height: '100vh',
+            zIndex: 99999999,
+          }}
+        >
+          <TerminalAdminAttendanceMonitor
+            presencas={monitorPresencas}
+            isLoading={isMonitorLoading}
+            error={monitorError}
+            lastUpdated={monitorLastUpdated}
+            notice={monitorNotice}
+            businessDateFormatted={businessDateFormatted}
+          />
         </div>,
         document.body
       )}
