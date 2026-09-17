@@ -37,6 +37,8 @@ import {
 } from './TerminalCalibrationOverlay';
 import { PresencaRecord, User as UserType, Student, Turma, TrainingSchedule, CheckinRequest, ProfessorCheckinRecord } from '../types';
 import { verifyCredentialQuery, formatFaixaDisplay } from '../utils/carteirinhaUtils';
+import { isMasterAdminCanonicalCredentialScan, MASTER_ADMIN_USER_ID, MASTER_ADMIN_UID, MASTER_ADMIN_NAME } from '../utils/masterAdminConstants';
+import { TerminalAdminAttendanceMonitor } from './TerminalAdminAttendanceMonitor';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { getContractLogoConfig } from '../utils/contractLogoUtils';
 import { getSaoPauloDateInfo, getStudentClassesForToday, validateStudentCheckinWindow, validateProfessorCheckinWindow } from '../utils/scheduleUtils';
@@ -335,7 +337,7 @@ export default function TerminalPresencaStandalone({
   const [manualCardError, setManualCardError] = useState<string | null>(null);
 
   const [scanResult, setScanResult] = useState<{
-    status: 'WAITING' | 'IDENTIFYING' | 'REGISTERING' | 'SUCCESS' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_CLASS' | 'ERROR';
+    status: 'WAITING' | 'IDENTIFYING' | 'REGISTERING' | 'SUCCESS' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_CLASS' | 'ERROR' | 'BEFORE_WINDOW' | 'AFTER_WINDOW';
     record?: PresencaRecord;
     message?: string;
     errorMessage?: string;
@@ -354,8 +356,24 @@ export default function TerminalPresencaStandalone({
       foto?: string;
       customSubMessage?: string;
       duplicateType?: 'pendente' | 'confirmada' | 'falta' | 'cooldown';
+      isProfessional?: boolean;
+      perfilLabel?: string;
+      aulaHorario?: string;
+      windowInfo?: any;
+      janelaPermitida?: string;
+      tentativaHorario?: string;
+      roleType?: string;
+      motivoRecusa?: string;
     };
   }>({ status: 'WAITING' });
+
+  // Admin Attendance Monitoring Mode (Toggled strictly by Master Admin Yuri Cruz physical card)
+  const [isAdminAttendanceMonitorOpen, setIsAdminAttendanceMonitorOpen] = useState<boolean>(false);
+  const [monitorPresencas, setMonitorPresencas] = useState<PresencaRecord[]>([]);
+  const [isMonitorLoading, setIsMonitorLoading] = useState<boolean>(false);
+  const [monitorError, setMonitorError] = useState<string | null>(null);
+  const [monitorLastUpdated, setMonitorLastUpdated] = useState<Date | null>(null);
+  const [monitorNotice, setMonitorNotice] = useState<string | null>(null);
 
   // Fullscreen state
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -585,6 +603,86 @@ export default function TerminalPresencaStandalone({
       })
       .toUpperCase();
   }, [clockTime]);
+
+  // Formatted date for Admin Attendance Monitor (e.g. 17 DE SETEMBRO DE 2026)
+  const businessDateFormatted = useMemo(() => {
+    const spInfo = getSaoPauloDateInfo(new Date());
+    const meses = [
+      'JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO',
+      'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'
+    ];
+    const mesNome = meses[spInfo.month - 1] || 'SETEMBRO';
+    return `${spInfo.day} DE ${mesNome} DE ${spInfo.year}`;
+  }, []);
+
+  // Fetch Today's Physical Attendances for Admin Monitoring Mode
+  const fetchTodayPhysicalPresencas = useCallback(async () => {
+    try {
+      const now = new Date();
+      const spInfo = getSaoPauloDateInfo(now);
+      const dataStr = spInfo.dateStr;
+
+      setIsMonitorLoading(true);
+      setMonitorError(null);
+
+      const res = await fetch(`/api/cloudsql/presencas?data=${encodeURIComponent(dataStr)}&limit=1000`, {
+        headers: getAuthHeaders(),
+      });
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (data && data.success && Array.isArray(data.presencas)) {
+        // Exclude portal entries and Yuri special admin card scans
+        const physicalRecords: PresencaRecord[] = data.presencas
+          .filter((p: any) => {
+            if (p.origem === 'portal') return false;
+            const isYuri =
+              p.userId === MASTER_ADMIN_USER_ID ||
+              p.uid === MASTER_ADMIN_UID ||
+              (p.nome && p.nome.trim().toUpperCase() === MASTER_ADMIN_NAME && p.tipo === 'admin');
+            return !isYuri;
+          })
+          .sort((a: PresencaRecord, b: PresencaRecord) => {
+            // Sort from most recent to oldest
+            const timeA = String(a.horario || '');
+            const timeB = String(b.horario || '');
+            if (timeA !== timeB) {
+              return timeB.localeCompare(timeA);
+            }
+            const dateA = a.createdAt || a.timestamp || '';
+            const dateB = b.createdAt || b.timestamp || '';
+            return String(dateB).localeCompare(String(dateA));
+          });
+
+        setMonitorPresencas(physicalRecords);
+        setMonitorLastUpdated(new Date());
+        setMonitorError(null);
+      } else {
+        throw new Error(data?.message || 'Falha ao processar lista de presenças.');
+      }
+    } catch (err: any) {
+      console.warn('Erro ao atualizar presenças do monitor:', err);
+      setMonitorError('NÃO FOI POSSÍVEL ATUALIZAR OS REGISTROS');
+    } finally {
+      setIsMonitorLoading(false);
+    }
+  }, []);
+
+  // Polling for Attendance Monitor: Every 12 seconds when open
+  useEffect(() => {
+    if (!isAdminAttendanceMonitorOpen) return;
+
+    fetchTodayPhysicalPresencas();
+
+    const interval = setInterval(() => {
+      fetchTodayPhysicalPresencas();
+    }, 12000);
+
+    return () => clearInterval(interval);
+  }, [isAdminAttendanceMonitorOpen, fetchTodayPhysicalPresencas]);
 
   // Settings State
   const [settings, setSettings] = useState<TerminalSettings>(() => {
@@ -826,6 +924,10 @@ export default function TerminalPresencaStandalone({
 
       // Check for Escape or Space to manually reset screen immediately
       if (e.key === 'Escape' || (e.key === ' ' && scanResult.status !== 'WAITING' && !target?.tagName.match(/INPUT|TEXTAREA/))) {
+        if (isAdminAttendanceMonitorOpen) {
+          // Do not close the admin monitor via keyboard Escape/Space
+          return;
+        }
         e.preventDefault();
         handleResetToWaiting();
         return;
@@ -993,6 +1095,76 @@ export default function TerminalPresencaStandalone({
     if (isProcessingScanRef.current) return;
     isProcessingScanRef.current = true;
 
+    // 1. Verify credential through carteirinhaUtils logic
+    const verification = verifyCredentialQuery(
+      rawCode,
+      'codigo_manual',
+      activeUser.nome || 'Terminal Portaria',
+      usuarios,
+      alunos,
+      activeUser
+    );
+
+    // Resolve target matched user for canonical Master Admin verification
+    const adminCheckCred = verification.credential;
+    const isStudentCred = adminCheckCred?.entityType === 'student' || String(adminCheckCred?.userTipo || '').toLowerCase() === 'aluno';
+    const adminCheckCpf = verification.holderCpf || (adminCheckCred as any)?.cpf || adminCheckCred?.rawCarteirinha?.student?.cpf || adminCheckCred?.rawCarteirinha?.user?.cpf || '';
+    const adminCheckMatchedUser = adminCheckCred && !isStudentCred
+      ? (usuarios.find((u) => String(u.id) === String(adminCheckCred.entityId || adminCheckCred.userId) || (adminCheckCpf && u.cpf?.replace(/\D/g, '') === adminCheckCpf.replace(/\D/g, ''))) || adminCheckCred.rawCarteirinha?.user || null)
+      : null;
+
+    const isMasterAdminScan = isMasterAdminCanonicalCredentialScan(verification, adminCheckMatchedUser, usuarios);
+
+    // =========================================================================
+    // CASE A: MONITOR IS CURRENTLY OPEN
+    // =========================================================================
+    if (isAdminAttendanceMonitorOpen) {
+      if (isMasterAdminScan) {
+        // Master Admin (Yuri Cruz) scanned again -> CLOSE MONITOR MODE!
+        if (settings.soundEnabled) playAudioFeedback('success');
+        setIsAdminAttendanceMonitorOpen(false);
+        setScanResult({ status: 'WAITING' });
+        setBarcodeInput('');
+        setManualCardValue('');
+        setManualCardError(null);
+        setMonitorNotice(null);
+        isProcessingScanRef.current = false;
+        setTimeout(() => {
+          inputRef.current?.focus();
+        }, 50);
+        return;
+      } else {
+        // Any other card scanned while monitor is open:
+        // Must NOT register attendance, must NOT close monitor, must NOT reset by timer.
+        if (settings.soundEnabled) playAudioFeedback('error');
+        setMonitorNotice('MODO ADMINISTRADOR ATIVO — APROXIME A CARTEIRINHA DO PROFESSOR YURI CRUZ PARA SAIR');
+        setTimeout(() => {
+          setMonitorNotice(null);
+        }, 3500);
+        isProcessingScanRef.current = false;
+        return;
+      }
+    }
+
+    // =========================================================================
+    // CASE B: MONITOR IS CLOSED & MASTER ADMIN SCANS -> OPEN MONITOR MODE!
+    // =========================================================================
+    if (isMasterAdminScan) {
+      if (autoResetTimeoutRef.current) {
+        clearTimeout(autoResetTimeoutRef.current);
+      }
+      if (settings.soundEnabled) playAudioFeedback('success');
+      setScanResult({ status: 'WAITING' });
+      setBarcodeInput('');
+      setManualCardValue('');
+      setManualCardError(null);
+      setIsAdminAttendanceMonitorOpen(true);
+      fetchTodayPhysicalPresencas();
+      isProcessingScanRef.current = false;
+      return;
+    }
+
+    // Normal attendance registration continues below:
     if (autoResetTimeoutRef.current) {
       clearTimeout(autoResetTimeoutRef.current);
     }
@@ -1019,16 +1191,6 @@ export default function TerminalPresencaStandalone({
 
     // Brief async delay for smooth visual state transition
     await new Promise((resolve) => setTimeout(resolve, 100));
-
-    // 1. Verify credential through carteirinhaUtils logic
-    const verification = verifyCredentialQuery(
-      rawCode,
-      'codigo_manual',
-      activeUser.nome || 'Terminal Portaria',
-      usuarios,
-      alunos,
-      activeUser
-    );
 
     if (!verification.success || !verification.credential) {
       if (settings.soundEnabled) playAudioFeedback('error');
@@ -2138,6 +2300,9 @@ export default function TerminalPresencaStandalone({
 
   // Direct Reset to WAITING (Permite nova leitura imediata)
   const handleResetToWaiting = () => {
+    if (isAdminAttendanceMonitorOpen) {
+      return;
+    }
     if (autoResetTimeoutRef.current) {
       clearTimeout(autoResetTimeoutRef.current);
     }
@@ -2393,10 +2558,30 @@ export default function TerminalPresencaStandalone({
                 </div>
               </div>
 
-              {/* MAIN CONTENT STAGES */}
-              <div className="my-auto py-6 flex flex-col items-center justify-center text-center space-y-5">
-                {/* MASTER STAGE CARD CONTAINER (SINGLE UNIFIED PARENT BOX) */}
-                <div
+              {/* MAIN CONTENT: ADMIN ATTENDANCE MONITOR OR NORMAL REGISTRATION STAGES */}
+              {isAdminAttendanceMonitorOpen ? (
+                <div className="flex-1 w-full flex flex-col justify-between my-2 overflow-hidden min-h-[500px]">
+                  <TerminalAdminAttendanceMonitor
+                    presencas={monitorPresencas}
+                    isLoading={isMonitorLoading}
+                    error={monitorError}
+                    lastUpdated={monitorLastUpdated}
+                    notice={monitorNotice}
+                    businessDateFormatted={businessDateFormatted}
+                    onRefresh={fetchTodayPhysicalPresencas}
+                    onClose={() => {
+                      setIsAdminAttendanceMonitorOpen(false);
+                      setScanResult({ status: 'WAITING' });
+                      setMonitorNotice(null);
+                      setTimeout(() => inputRef.current?.focus(), 50);
+                    }}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="my-auto py-6 flex flex-col items-center justify-center text-center space-y-5">
+                    {/* MASTER STAGE CARD CONTAINER (SINGLE UNIFIED PARENT BOX) */}
+                    <div
                   id="terminal-stage-card-parent"
                   style={getStageParentCardStyle(scanState.status)}
                   className="w-full flex flex-col items-center justify-center text-center transition-all"
@@ -3232,6 +3417,8 @@ export default function TerminalPresencaStandalone({
                   </span>
                 </div>
               </div>
+                </>
+              )}
       </div>
 
       {/* ------------------------------------------------------------------ */}

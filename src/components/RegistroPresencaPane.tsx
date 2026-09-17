@@ -180,7 +180,7 @@ export default function RegistroPresencaPane({
   // Terminal State
   const [barcodeInput, setBarcodeInput] = useState('');
   const [scanResult, setScanResult] = useState<{
-    status: 'WAITING' | 'IDENTIFYING' | 'REGISTERING' | 'SUCCESS' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_CLASS' | 'ERROR';
+    status: 'WAITING' | 'IDENTIFYING' | 'REGISTERING' | 'SUCCESS' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_CLASS' | 'ERROR' | 'BEFORE_WINDOW' | 'AFTER_WINDOW';
     record?: PresencaRecord;
     message?: string;
     errorMessage?: string;
@@ -199,6 +199,14 @@ export default function RegistroPresencaPane({
       foto?: string;
       customSubMessage?: string;
       duplicateType?: 'pendente' | 'confirmada' | 'falta' | 'cooldown';
+      windowInfo?: any;
+      janelaPermitida?: string;
+      tentativaHorario?: string;
+      isProfessional?: boolean;
+      perfilLabel?: string;
+      roleType?: string;
+      motivoRecusa?: string;
+      aulaHorario?: string;
     };
   }>({ status: 'WAITING' });
 
@@ -2550,8 +2558,8 @@ export default function RegistroPresencaPane({
                             nome: item.nome,
                             cpf: item.cpf,
                             carteirinhaCode: item.carteirinhaCode,
-                            alunoId: item.alunoId,
-                            userId: item.userId,
+                            alunoId: item.alunoId !== undefined && item.alunoId !== null ? String(item.alunoId) : undefined,
+                            userId: item.userId !== undefined && item.userId !== null ? String(item.userId) : undefined,
                           })}
                           className="hover:text-orange-400 cursor-pointer text-left transition underline decoration-orange-500/30 underline-offset-4"
                         >

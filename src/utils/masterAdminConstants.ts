@@ -259,3 +259,110 @@ export function isMasterAdminReservedCpf(candidate: any, cpf?: string | null): b
   return digits === '00000000000';
 }
 
+/**
+ * Validates whether a scanned credential belongs strictly to the canonical Master Administrator (Yuri Cruz).
+ * 
+ * Rules:
+ * 1. Verification must have succeeded and credential must be present.
+ * 2. Credential entityType must NOT be 'student' (must be 'user').
+ * 3. Credential entityId/userId must map directly to Master Admin (ID 349 / UID '1').
+ * 4. The candidate user must satisfy canonical Master Admin identity checks:
+ *    - ID 349, UID '1'
+ *    - Role must be 'admin' (not 'aluno')
+ *    - Name must be 'YURI CRUZ'
+ *    - Email must be 'admin@admin.com' (if present)
+ * 5. Credential code must match canonical deterministic pattern (e.g., CARD-0349-*, ACBJJ-*-*).
+ * 6. Cannot be triggered by general admins, users named Yuri who are students, or forged cards.
+ */
+export function isMasterAdminCanonicalCredentialScan(
+  verification: {
+    success: boolean;
+    credential?: any;
+    targetUser?: any;
+    targetStudent?: any;
+    holderNome?: string;
+    holderStatus?: string;
+  },
+  matchedUser?: any,
+  usuarios?: any[]
+): boolean {
+  if (!verification || !verification.success || !verification.credential) {
+    return false;
+  }
+  const cred = verification.credential;
+
+  // Credential status must not be revoked, inativo, or cancelado
+  if (verification.holderStatus && verification.holderStatus !== 'ativo') {
+    return false;
+  }
+  if (cred.status && cred.status !== 'ativo') {
+    return false;
+  }
+
+  // 1. Must be entityType 'user', NEVER a student
+  if (cred.entityType && cred.entityType !== 'user') {
+    return false;
+  }
+
+  // 2. Must match Master Admin ID (349 or '1')
+  const entityIdStr = String(cred.entityId || cred.userId || '').replace(/^user-/, '').trim();
+  const rawUserIdStr = String(cred.userId || '').trim();
+  const isMasterId =
+    entityIdStr === String(MASTER_ADMIN_USER_ID) ||
+    entityIdStr === MASTER_ADMIN_UID ||
+    rawUserIdStr === `user-${MASTER_ADMIN_USER_ID}` ||
+    rawUserIdStr === `user-${MASTER_ADMIN_UID}` ||
+    rawUserIdStr === String(MASTER_ADMIN_USER_ID);
+
+  if (!isMasterId) {
+    return false;
+  }
+
+  // 3. Resolve candidate user from targetUser, matchedUser, or usuarios list
+  let candidate = verification.targetUser || matchedUser || null;
+  if (!candidate && Array.isArray(usuarios) && usuarios.length > 0) {
+    candidate = usuarios.find((u) => {
+      if (!u) return false;
+      const uidMatch = String(u.uid || '').trim() === MASTER_ADMIN_UID;
+      const idMatch = Number(u.id) === MASTER_ADMIN_USER_ID || String(u.id) === String(MASTER_ADMIN_USER_ID);
+      return uidMatch || idMatch;
+    }) || null;
+  }
+
+  if (candidate) {
+    // Must pass the canonical master admin guard
+    if (!isCanonicalMasterAdminUser(candidate)) {
+      return false;
+    }
+    // Strict admin role verification (never aluno or regular staff)
+    const candidateRole = candidate.tipo || candidate.role || candidate.cargo;
+    if (candidateRole !== 'admin') {
+      return false;
+    }
+  } else {
+    // In standalone kiosk environments where users array might not yet be loaded,
+    // verify the credential's intrinsic canonical attributes:
+    const credName = String(cred.userNome || verification.holderNome || '').trim().toUpperCase();
+    if (credName !== MASTER_ADMIN_NAME) {
+      return false;
+    }
+    const credTipo = String(cred.userTipo || '').trim().toLowerCase();
+    if (credTipo !== 'admin') {
+      return false;
+    }
+  }
+
+  // 4. Deterministic credential code check (reference: CARD-0349-Y5U3, ACBJJ-Y5U3-XMA0)
+  const credentialId = String(cred.credentialId || '').toUpperCase().trim();
+  const authCode = String(cred.authCode || '').toUpperCase().trim();
+  if (credentialId && !credentialId.includes('0349') && !credentialId.startsWith('CARD-')) {
+    return false;
+  }
+  if (authCode && !authCode.startsWith('ACBJJ-')) {
+    return false;
+  }
+
+  return true;
+}
+
+

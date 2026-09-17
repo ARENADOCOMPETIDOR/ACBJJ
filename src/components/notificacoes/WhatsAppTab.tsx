@@ -111,7 +111,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
         nome: selectedStudent.nome,
         turma: selectedStudent.turma,
         faixa: selectedStudent.faixa,
-        diasSemTreino: selectedStudent.diasSemTreino || 0,
+        diasSemTreino: (selectedStudent as any).diasSemTreino || 0,
         professor: formatProfessorDisplayName(
           selectedStudent.professor || selectedStudent.professorResponsavelNome,
           'Professor Yuri Cruz'

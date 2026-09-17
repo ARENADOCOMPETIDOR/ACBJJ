@@ -82,7 +82,7 @@ export const HistoricoTab: React.FC<HistoricoTabProps> = ({
     });
 
     // Retention interaction logs
-    (registrosRetencao || []).forEach((r) => {
+    (registrosRetencao || []).forEach((r: any) => {
       (r?.historicoAcoes || []).forEach((act: any) => {
         const dataHoraStr = act?.dataHora || r?.data || r?.dataAlerta || '';
         const parts = dataHoraStr.split(' ');

@@ -329,7 +329,8 @@ export default function TurmasPane({
       const cargo = pUser?.tipo === 'instrutor' ? 'instrutor' : 'professor';
       const canonicalId = pUser ? pUser.id : pId;
       return {
-        id: canonicalId,
+        id: typeof canonicalId === 'number' ? canonicalId : Number(canonicalId) || undefined,
+        turmaId: turmaToEdit.id,
         professorId: canonicalId,
         uid: pUser?.uid,
         nome: pUser?.nome || '',

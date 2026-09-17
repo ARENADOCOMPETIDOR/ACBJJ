@@ -206,7 +206,7 @@ export default function VideosPane({
       categoriaTarget: stream.categoriaTarget || '',
       usuariosTargetIds: stream.usuariosTargetIds || [],
       isCampeonato: !!stream.isCampeonato,
-      campeonatoId: stream.campeonatoId || '',
+      campeonatoId: stream.campeonatoId ? String(stream.campeonatoId) : '',
       tipoProvedor: stream.tipoProvedor || 'google_meet',
       customMeetUrl: stream.meetUrl || '',
     });
