@@ -206,7 +206,7 @@ export async function syncCarteirinhaDataFromCloudSQL(force = false): Promise<vo
 
           // Always prefer the newest record (by updatedAt or viasEmitidas)
           if (!existingLocal || remoteUpdatedAt >= localUpdatedAt || remoteVias >= localVias) {
-            credMap[idKey] = {
+            const freshCred: CarteirinhaCredential = {
               id: idKey,
               credentialId: item.credentialId || raw.credentialId,
               authCode: item.authCode || raw.authCode,
@@ -224,9 +224,61 @@ export async function syncCarteirinhaDataFromCloudSQL(force = false): Promise<vo
               updatedAt: item.updatedAt || raw.updatedAt || new Date().toISOString(),
               viasEmitidas: remoteVias,
             };
+            credMap[idKey] = freshCred;
+            if (entityId) {
+              const aliasKey = `${entityType}-${entityId}`;
+              if (idKey !== aliasKey) {
+                credMap[aliasKey] = freshCred;
+              }
+              if (idKey !== String(entityId)) {
+                credMap[String(entityId)] = freshCred;
+              }
+            }
           } else {
             credMap[idKey] = existingLocal;
+            if (entityId) {
+              const aliasKey = `${entityType}-${entityId}`;
+              if (idKey !== aliasKey) {
+                credMap[aliasKey] = existingLocal;
+              }
+              if (idKey !== String(entityId)) {
+                credMap[String(entityId)] = existingLocal;
+              }
+            }
           }
+        }
+
+        // Sincronizar também o mapa de dados da carteirinha (userDataMap) com a validade e status autoritativos
+        try {
+          const userDataMap = getUserCarteirinhaDataMap();
+          let userDataChanged = false;
+          for (const item of credsJson.carteirinhas) {
+            const raw = item.rawCarteirinha || item;
+            const entityType = item.entityType || raw.entityType || (item.id?.startsWith('student-') ? 'student' : 'user');
+            const entityId = item.entityId || raw.entityId || item.userId;
+            const idKey = item.id || `${entityType}-${entityId}`;
+            const remoteVias = item.viasEmitidas || raw.viasEmitidas || 1;
+            const userCardEntry: UserCarteirinhaData = {
+              userId: idKey,
+              status: item.status || raw.status || 'ativo',
+              validade: item.validade || raw.validade || 'DEZ/2027',
+              dataEmissao: raw.dataEmissao || (item.createdAt ? String(item.createdAt).slice(0, 10) : getSaoPauloDateInfo().dateStr),
+              viasEmitidas: remoteVias,
+              historicoEmissoes: raw.historicoEmissoes || [],
+              motivoAtualizacao: raw.motivoAtualizacao,
+            };
+            userDataMap[idKey] = userCardEntry;
+            if (entityId) {
+              userDataMap[`${entityType}-${entityId}`] = userCardEntry;
+              userDataMap[String(entityId)] = userCardEntry;
+            }
+            userDataChanged = true;
+          }
+          if (userDataChanged) {
+            saveUserCarteirinhaDataMap(userDataMap);
+          }
+        } catch (syncUserDataErr) {
+          console.warn('[syncCarteirinhaDataFromCloudSQL] Erro ao sincronizar userDataMap:', syncUserDataErr);
         }
 
         if (Object.keys(credMap).length > 0) {
@@ -1455,10 +1507,10 @@ export function verifyCredentialQuery(
 export function getUserCarteirinhaData(holderKey: number | string, canonicalEntity?: Student | User | null): UserCarteirinhaData {
   const map = getUserCarteirinhaDataMap();
   const rawKey = String(holderKey);
-  const cleanId = rawKey.replace(/^(user-|student-)/, '');
+  const cleanId = rawKey.replace(/^(user-|student-|cart-admin-)/, '');
 
   // Look up across all potential alias keys
-  const directExisting = map[rawKey] || map[`user-${cleanId}`] || map[`student-${cleanId}`] || map[cleanId];
+  let directExisting = map[rawKey] || map[`user-${cleanId}`] || map[`student-${cleanId}`] || map[cleanId] || map[`cart-admin-${cleanId}`];
 
   // Resolve canonicalEntity if not passed
   let entity: any = canonicalEntity;
@@ -1508,6 +1560,33 @@ export function getUserCarteirinhaData(holderKey: number | string, canonicalEnti
   const defaultValidade = 'DEZ/' + (getSaoPauloDateInfo().year + 1);
   const dataEmissao = getSaoPauloDateInfo().dateStr;
 
+  // Se não existir no map local mas existir em memoryCredMap (sincronizado do Cloud SQL), recuperar a validade real
+  if (!directExisting) {
+    const credFallback = memoryCredMap[rawKey] || memoryCredMap[`cart-admin-${cleanId}`] || memoryCredMap[`user-${cleanId}`] || memoryCredMap[`student-${cleanId}`] || memoryCredMap[cleanId];
+    if (credFallback && credFallback.validade) {
+      directExisting = {
+        userId: rawKey,
+        status: credFallback.status || (isCanonicalRevoked ? 'revogado' : isCanonicalCancelled ? 'cancelado' : 'ativo'),
+        validade: credFallback.validade,
+        dataEmissao,
+        viasEmitidas: credFallback.viasEmitidas || 1,
+        historicoEmissoes: [
+          {
+            id: 'init-' + Date.now(),
+            data: dataEmissao,
+            acao: 'Emissão Inicial da Carteirinha Virtual',
+          },
+        ],
+      };
+      map[rawKey] = directExisting;
+      map[`user-${cleanId}`] = directExisting;
+      map[`cart-admin-${cleanId}`] = directExisting;
+      map[cleanId] = directExisting;
+      saveUserCarteirinhaDataMap(map);
+      return directExisting;
+    }
+  }
+
   if (directExisting) {
     let changed = false;
     if (isCanonicalRevoked && directExisting.status !== 'revogado') {
@@ -1518,6 +1597,7 @@ export function getUserCarteirinhaData(holderKey: number | string, canonicalEnti
     if (changed) {
       map[rawKey] = directExisting;
       map[`user-${cleanId}`] = directExisting;
+      map[`cart-admin-${cleanId}`] = directExisting;
       map[cleanId] = directExisting;
       saveUserCarteirinhaDataMap(map);
     }
@@ -1542,6 +1622,7 @@ export function getUserCarteirinhaData(holderKey: number | string, canonicalEnti
 
   map[rawKey] = newData;
   map[`user-${cleanId}`] = newData;
+  map[`cart-admin-${cleanId}`] = newData;
   map[cleanId] = newData;
   saveUserCarteirinhaDataMap(map);
   return newData;
@@ -1567,6 +1648,9 @@ export function parseHolderKey(
   } else if (key.startsWith('user-')) {
     eType = 'user';
     eId = key.slice('user-'.length);
+  } else if (key.startsWith('cart-admin-')) {
+    eType = 'user';
+    eId = key.slice('cart-admin-'.length);
   } else if (canonicalEntity && ('turma' in canonicalEntity || 'matricula' in canonicalEntity)) {
     eType = 'student';
     eId = String((canonicalEntity as any).id || key);
@@ -1650,12 +1734,13 @@ export async function updateUserCarteirinhaStatus(
     map[key] = updated;
     map[`${eType}-${cleanId}`] = updated;
     map[`user-${cleanId}`] = updated;
+    map[`cart-admin-${cleanId}`] = updated;
     map[cleanId] = updated;
     saveUserCarteirinhaDataMap(map);
 
     // Atualizar mapa de credenciais
     const credMap = getCarteirinhaCredentialsMap();
-    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`];
+    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`] || credMap[`cart-admin-${cleanId}`];
     if (directCred) {
       directCred.status = newStatus;
       directCred.updatedAt = nowIso;
@@ -1739,12 +1824,13 @@ export async function renewUserCarteirinhaValidade(
     map[key] = updated;
     map[`${eType}-${cleanId}`] = updated;
     map[`user-${cleanId}`] = updated;
+    map[`cart-admin-${cleanId}`] = updated;
     map[cleanId] = updated;
     saveUserCarteirinhaDataMap(map);
 
     // Atualizar mapa de credenciais e cache em memória
     const credMap = getCarteirinhaCredentialsMap();
-    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`];
+    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`] || credMap[`cart-admin-${cleanId}`];
     if (directCred) {
       directCred.validade = cleanValidade;
       directCred.status = 'ativo';
@@ -1827,12 +1913,13 @@ export async function issueNewViaUserCarteirinha(
     map[key] = updated;
     map[`${eType}-${cleanId}`] = updated;
     map[`user-${cleanId}`] = updated;
+    map[`cart-admin-${cleanId}`] = updated;
     map[cleanId] = updated;
     saveUserCarteirinhaDataMap(map);
 
     // Atualizar mapa de credenciais
     const credMap = getCarteirinhaCredentialsMap();
-    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`];
+    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`] || credMap[`cart-admin-${cleanId}`];
     if (directCred) {
       directCred.viasEmitidas = newVias;
       directCred.status = 'ativo';

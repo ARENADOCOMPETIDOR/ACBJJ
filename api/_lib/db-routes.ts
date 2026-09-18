@@ -5915,10 +5915,29 @@ router.all('/carteirinhas/diagnostic', async (req: Request, res: Response) => {
       };
     }
 
+    // 3.3: Carteirinhas duplicadas por user_id
+    const duplicatesResult = await db.execute(sql`
+      SELECT id, entity_type, entity_id, user_id, user_nome, validade, updated_at
+      FROM carteirinhas
+      WHERE user_id IN (
+        SELECT user_id FROM carteirinhas GROUP BY user_id HAVING COUNT(*) > 1
+      )
+      ORDER BY user_id, updated_at DESC;
+    `).catch((err) => ({ rows: [], error: String(err) }));
+
+    const adminCards = await db.execute(sql`
+      SELECT id, entity_type, entity_id, user_id, user_nome, validade, updated_at
+      FROM carteirinhas
+      WHERE user_id IN ('1', '349') OR entity_id IN ('1', '349') OR id LIKE '%349%' OR id LIKE '%admin%'
+      ORDER BY updated_at DESC;
+    `).catch((err) => ({ rows: [], error: String(err) }));
+
     res.json({
       success: true,
       foreignKeys: (fkResult as any)?.rows || [],
       orphansBeforeHeal: (orphanResultBefore as any)?.rows || [],
+      duplicates: (duplicatesResult as any)?.rows || [],
+      adminCards: (adminCards as any)?.rows || [],
       healApplied: shouldHeal,
       healStats,
       orphansAfterHeal: orphanResultAfter ? (orphanResultAfter as any)?.rows : (orphanResultBefore as any)?.rows || [],
@@ -5980,26 +5999,68 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
       updatedAt: new Date(),
     };
 
-    // Tolerate search by ID, credentialId, entityType+entityId, or userId
-    const existing = await db.select().from(schema.carteirinhas).where(
-      or(
-        eq(schema.carteirinhas.id, rawId),
-        eq(schema.carteirinhas.credentialId, cleanCredId),
-        and(
+    // 1. Buscar a carteirinha existente PRIORITARIAMENTE por carteirinhas.userId = cleanUserId
+    let existingList: any[] = [];
+    if (cleanUserId) {
+      existingList = await db.select().from(schema.carteirinhas)
+        .where(eq(schema.carteirinhas.userId, cleanUserId))
+        .orderBy(desc(schema.carteirinhas.updatedAt))
+        .limit(5)
+        .catch(() => []);
+    }
+
+    // 2. Fallback adicional por ID, credentialId, entityType+entityId, etc.
+    if (existingList.length === 0) {
+      const fallbackConds = [];
+      if (rawId) fallbackConds.push(eq(schema.carteirinhas.id, rawId));
+      if (cleanCredId) fallbackConds.push(eq(schema.carteirinhas.credentialId, cleanCredId));
+      if (entityId) {
+        fallbackConds.push(eq(schema.carteirinhas.id, entityId));
+        fallbackConds.push(eq(schema.carteirinhas.id, `user-${entityId}`));
+        fallbackConds.push(eq(schema.carteirinhas.id, `student-${entityId}`));
+        fallbackConds.push(eq(schema.carteirinhas.id, `cart-admin-${entityId}`));
+        fallbackConds.push(and(
           eq(schema.carteirinhas.entityType, entityType),
           eq(schema.carteirinhas.entityId, entityId)
-        ),
-        eq(schema.carteirinhas.userId, cleanUserId),
-        eq(schema.carteirinhas.userId, String(cred.userId || entityId))
-      )
-    ).limit(1).catch(() => []);
+        ));
+      }
+      if (cred.userId) {
+        fallbackConds.push(eq(schema.carteirinhas.userId, String(cred.userId)));
+      }
+      if (fallbackConds.length > 0) {
+        existingList = await db.select().from(schema.carteirinhas)
+          .where(or(...fallbackConds))
+          .orderBy(desc(schema.carteirinhas.updatedAt))
+          .limit(5)
+          .catch(() => []);
+      }
+    }
 
     let savedId = rawId;
-    if (existing.length > 0) {
-      savedId = existing[0].id;
+    if (existingList.length > 0) {
+      // Priorizar registros com id correspondente ou prefixo histórico especial (ex: cart-admin-*)
+      if (existingList.length > 1) {
+        existingList.sort((a, b) => {
+          if (a.id === rawId || a.id.startsWith('cart-admin-')) return -1;
+          if (b.id === rawId || b.id.startsWith('cart-admin-')) return 1;
+          return 0;
+        });
+      }
+      savedId = existingList[0].id;
       await db.update(schema.carteirinhas)
         .set({ ...recordPayload, id: savedId })
         .where(eq(schema.carteirinhas.id, savedId));
+
+      // Consolidar duplicatas espúrias se houverem
+      if (existingList.length > 1 && cleanUserId) {
+        for (let i = 1; i < existingList.length; i++) {
+          const dup = existingList[i];
+          if (dup.id !== savedId && dup.userId === cleanUserId) {
+            console.warn(`[Carteirinhas Credentials Save] Removendo duplicata espúria: ${dup.id}`);
+            await db.delete(schema.carteirinhas).where(eq(schema.carteirinhas.id, dup.id)).catch(() => {});
+          }
+        }
+      }
     } else {
       await db.insert(schema.carteirinhas)
         .values({ ...recordPayload, id: rawId })
@@ -6062,38 +6123,60 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       return res.status(400).json({ success: false, error: 'Identificador do titular ou credencial obrigatório.' });
     }
 
-    // Busca detalhada na tabela carteirinhas cobrindo todas as variações de IDs
-    const lookupConds = [];
-    if (targetId) lookupConds.push(eq(schema.carteirinhas.id, targetId));
-    if (rawId && rawId !== targetId) lookupConds.push(eq(schema.carteirinhas.id, rawId));
-    if (targetCredId) lookupConds.push(eq(schema.carteirinhas.credentialId, targetCredId));
-    if (cleanEntityId) {
-      lookupConds.push(eq(schema.carteirinhas.id, cleanEntityId));
-      lookupConds.push(eq(schema.carteirinhas.id, `user-${cleanEntityId}`));
-      lookupConds.push(eq(schema.carteirinhas.id, `student-${cleanEntityId}`));
-      lookupConds.push(eq(schema.carteirinhas.entityId, cleanEntityId));
-      lookupConds.push(eq(schema.carteirinhas.userId, cleanEntityId));
+    // 1. Resolver o UID canônico PRIMEIRO via resolveCanonicalUidForCarteirinha
+    const resolved = await resolveCanonicalUidForCarteirinha(cleanEntityType, cleanEntityId, userId);
+    const verifiedUid = resolved.uid || null;
+
+    // 2. Buscar a carteirinha existente PRIORITARIAMENTE por carteirinhas.userId = verifiedUid
+    let matchedList: any[] = [];
+    if (verifiedUid) {
+      matchedList = await db.select().from(schema.carteirinhas)
+        .where(eq(schema.carteirinhas.userId, verifiedUid))
+        .orderBy(desc(schema.carteirinhas.updatedAt))
+        .limit(5)
+        .catch(() => []);
     }
 
-    let matchedList: any[] = [];
-    if (lookupConds.length > 0) {
-      matchedList = await db.select().from(schema.carteirinhas).where(or(...lookupConds)).limit(5).catch(() => []);
+    // 3. Fallback adicional se não encontrar por verifiedUid: busca por id, entityId, credentialId
+    if (matchedList.length === 0) {
+      const lookupConds = [];
+      if (targetId) lookupConds.push(eq(schema.carteirinhas.id, targetId));
+      if (rawId && rawId !== targetId) lookupConds.push(eq(schema.carteirinhas.id, rawId));
+      if (targetCredId) lookupConds.push(eq(schema.carteirinhas.credentialId, targetCredId));
+      if (cleanEntityId) {
+        lookupConds.push(eq(schema.carteirinhas.id, cleanEntityId));
+        lookupConds.push(eq(schema.carteirinhas.id, `user-${cleanEntityId}`));
+        lookupConds.push(eq(schema.carteirinhas.id, `student-${cleanEntityId}`));
+        lookupConds.push(eq(schema.carteirinhas.id, `cart-admin-${cleanEntityId}`));
+        lookupConds.push(eq(schema.carteirinhas.entityId, cleanEntityId));
+        lookupConds.push(eq(schema.carteirinhas.userId, cleanEntityId));
+      }
+      if (lookupConds.length > 0) {
+        matchedList = await db.select().from(schema.carteirinhas)
+          .where(or(...lookupConds))
+          .orderBy(desc(schema.carteirinhas.updatedAt))
+          .limit(5)
+          .catch(() => []);
+      }
     }
 
     if (matchedList.length > 0) {
+      // Se houver mais de um registro para o mesmo titular (ex: cart-admin-349 e user-1), priorizar o registro canônico original
+      if (matchedList.length > 1) {
+        matchedList.sort((a, b) => {
+          if (a.id === rawId || a.id === targetId || a.id.startsWith('cart-admin-')) return -1;
+          if (b.id === rawId || b.id === targetId || b.id.startsWith('cart-admin-')) return 1;
+          return 0;
+        });
+      }
+
       const current = matchedList[0];
       const raw = (current.rawCarteirinha as any) || {};
       const newStatus = status || current.status || 'ativo';
       const newValidade = validade || current.validade || raw.validade || 'DEZ/2027';
       const newMotivo = motivo || raw.motivoAtualizacao || 'Atualização administrativa';
 
-      // Também normalizar o userId para users.uid se estiver com id numérico ou desatualizado
-      const resolved = await resolveCanonicalUidForCarteirinha(
-        current.entityType || cleanEntityType,
-        current.entityId || cleanEntityId,
-        current.userId || userId
-      );
-      const finalUserId = resolved.uid || current.userId;
+      const finalUserId = verifiedUid || current.userId;
 
       const updatedRaw = {
         ...raw,
@@ -6114,6 +6197,17 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
             updatedAt: new Date(),
           })
           .where(eq(schema.carteirinhas.id, current.id));
+
+        // Consolidar duplicatas espúrias se houverem
+        if (matchedList.length > 1 && verifiedUid) {
+          for (let i = 1; i < matchedList.length; i++) {
+            const dup = matchedList[i];
+            if (dup.id !== current.id && dup.userId === verifiedUid) {
+              console.warn(`[Carteirinhas Status Update] Removendo duplicata espúria gerada por bug anterior: ${dup.id}`);
+              await db.delete(schema.carteirinhas).where(eq(schema.carteirinhas.id, dup.id)).catch(() => {});
+            }
+          }
+        }
 
         return res.json({
           success: true,
@@ -6136,8 +6230,7 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       }
     } else {
       // Titular não encontrado na tabela de carteirinhas: localizar canonicamente para provisionar
-      const resolved = await resolveCanonicalUidForCarteirinha(cleanEntityType, cleanEntityId, userId);
-      if (!resolved.uid) {
+      if (!verifiedUid) {
         return res.status(400).json({
           success: false,
           error: resolved.error || `Titular não localizado no banco de dados (ID: ${cleanEntityId || targetId}) com UID válido para vincular ou renovar a carteirinha.`,

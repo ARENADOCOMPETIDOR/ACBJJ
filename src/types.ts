@@ -805,6 +805,7 @@ export interface UserCarteirinhaData {
   viasEmitidas: number;
   historicoEmissoes: { id: string; data: string; acao: string; motivo?: string }[];
   credentialId?: string;
+  motivoAtualizacao?: string;
 }
 
 export interface AuditLog {

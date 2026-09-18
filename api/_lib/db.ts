@@ -140,7 +140,7 @@ export async function ensureSchema(force = false) {
   if (force) {
     schemaPromise = null;
     lastSchemaErrorTime = 0;
-  } else if (lastSchemaErrorTime && now - lastSchemaErrorTime < 3000) {
+  } else if (lastSchemaErrorTime && now - lastSchemaErrorTime < 30000) {
     throw new Error('Database connection is currently unreachable.');
   }
 
