@@ -12,16 +12,53 @@ if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || 
 }
 
 export function getConnectionString(): string {
-  if (process.env.NEON_DATABASE_URL) {
-    return process.env.NEON_DATABASE_URL;
+  const neonUrl = process.env.NEON_DATABASE_URL ? process.env.NEON_DATABASE_URL.trim() : '';
+  if (neonUrl) {
+    return neonUrl;
   }
-  if (process.env.DATABASE_URL && process.env.DATABASE_URL.includes('neon.tech')) {
-    return process.env.DATABASE_URL;
+  const dbUrl = process.env.DATABASE_URL ? process.env.DATABASE_URL.trim() : '';
+  if (dbUrl) {
+    return dbUrl;
   }
-  return process.env.DATABASE_URL || '';
+  const postgresUrl = process.env.POSTGRES_URL ? process.env.POSTGRES_URL.trim() : '';
+  if (postgresUrl) {
+    return postgresUrl;
+  }
+  return '';
 }
 
-const connectionString = getConnectionString();
+export function isConnectionError(err: any): boolean {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  const code = String(err.code || '').toUpperCase();
+  
+  return (
+    code === 'ECONNREFUSED' ||
+    code === 'ETIMEDOUT' ||
+    code === 'ENETUNREACH' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'ENOTFOUND' ||
+    code === '28P01' ||
+    code === '28000' ||
+    code === '08001' ||
+    code === '08006' ||
+    code === '08003' ||
+    code === '08004' ||
+    code === '57P01' ||
+    code === '57P02' ||
+    code === '57P03' ||
+    code === 'CONNECTION_TIMEOUT' ||
+    msg.includes('connection timeout') ||
+    msg.includes('timeout') ||
+    msg.includes('connection terminated') ||
+    msg.includes('connection refused') ||
+    msg.includes('connection closed') ||
+    msg.includes('could not connect') ||
+    msg.includes('client has encountered a connection error') ||
+    msg.includes('database_url is not configured') ||
+    msg.includes('database is currently unreachable')
+  );
+}
 
 function checkIsDbConfigured(): boolean {
   const str = getConnectionString();
@@ -52,7 +89,15 @@ function createDummyPool(reason: string) {
   return dummy;
 }
 
+declare global {
+  var __arena_pg_pool__: any;
+}
+
 export const createPool = () => {
+  if (globalThis.__arena_pg_pool__) {
+    return globalThis.__arena_pg_pool__;
+  }
+
   try {
     const connStr = getConnectionString();
     if (connStr) {
@@ -94,7 +139,7 @@ export const createPool = () => {
 
       console.log(`[Database Pool] Initializing target database (host=${host}, port=${port}, database=${database}, provider=${isNeon ? 'Neon' : 'PostgreSQL'})`);
 
-      return new Pool({
+      const newPool = new Pool({
         host: host || undefined,
         port: port || 5432,
         database: database || undefined,
@@ -102,12 +147,15 @@ export const createPool = () => {
         password: password || undefined,
         connectionString: cleanConnectionString,
         ssl,
-        connectionTimeoutMillis: 10000,
+        connectionTimeoutMillis: 5000,
         idleTimeoutMillis: 15000,
         max: 10,
         keepAlive: true,
         allowExitOnIdle: true,
       });
+
+      globalThis.__arena_pg_pool__ = newPool;
+      return newPool;
     }
   } catch (err: any) {
     console.warn('[Database Pool Init Notice]:', err?.message || err);
@@ -130,31 +178,73 @@ try {
 
 let schemaPromise: Promise<void> | null = null;
 let lastSchemaErrorTime = 0;
+let isSchemaVerified = false;
+
+export function resetSchemaVerification() {
+  isSchemaVerified = false;
+  schemaPromise = null;
+  lastSchemaErrorTime = 0;
+}
+
+export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
+  try {
+    const res = await clientOrPool.query(
+      `SELECT EXISTS (
+        SELECT 1 FROM information_schema.tables 
+        WHERE table_schema = 'public' AND table_name = 'users'
+      ) AS has_users;`
+    );
+    return Boolean(res.rows?.[0]?.has_users);
+  } catch (err: any) {
+    if (isConnectionError(err)) {
+      throw err;
+    }
+    return false;
+  }
+}
 
 export async function ensureSchema(force = false) {
   if (!isDatabaseUrlConfigured) {
-    throw new Error('DATABASE_URL is not configured');
+    const err: any = new Error('DATABASE_URL is not configured');
+    err.code = 'MISSING_DATABASE_URL';
+    throw err;
   }
 
   const now = Date.now();
   if (force) {
-    schemaPromise = null;
-    lastSchemaErrorTime = 0;
-  } else if (lastSchemaErrorTime && now - lastSchemaErrorTime < 30000) {
-    throw new Error('Database connection is currently unreachable.');
+    resetSchemaVerification();
+  } else if (isSchemaVerified) {
+    return;
+  } else if (lastSchemaErrorTime && now - lastSchemaErrorTime < 10000) {
+    const err: any = new Error('Database connection is currently unreachable.');
+    err.code = 'CONNECTION_FAILED';
+    throw err;
   }
 
   if (!schemaPromise) {
-    schemaPromise = ensureTablesCreated(pool)
-      .then(() => {
+    schemaPromise = (async () => {
+      try {
+        const forceBootstrap = process.env.RUN_SCHEMA_BOOTSTRAP === 'true' || force;
+        if (!forceBootstrap) {
+          const exists = await checkSchemaExists(pool);
+          if (exists) {
+            isSchemaVerified = true;
+            lastSchemaErrorTime = 0;
+            return;
+          }
+        }
+
+        await ensureTablesCreated(pool);
+        isSchemaVerified = true;
         lastSchemaErrorTime = 0;
-      })
-      .catch((err) => {
+      } catch (err: any) {
         schemaPromise = null;
         lastSchemaErrorTime = Date.now();
         throw err;
-      });
+      }
+    })();
   }
+
   return schemaPromise;
 }
 

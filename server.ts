@@ -5,7 +5,7 @@ import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import dbRouter, { handleAvatarRequest } from './src/server/db-routes';
 import { migrateDataToCloudSQL } from './src/server/migration';
-import { db, ensureSchema } from './src/db/index';
+import { db, ensureSchema, isDatabaseUrlConfigured, checkSchemaExists, pool } from './src/db/index';
 import * as schema from './src/db/schema';
 
 const app = express();
@@ -62,8 +62,61 @@ app.use('/api', (req, res, next) => {
 });
 
 // Health check endpoints for proxy and container orchestrators
-app.get(['/api/health', '/healthz'], (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+app.get(['/api/health', '/healthz'], async (req, res) => {
+  const environment = process.env.VERCEL_ENV || process.env.NODE_ENV || 'development';
+
+  if (!isDatabaseUrlConfigured) {
+    return res.status(503).json({
+      ok: false,
+      code: 'MISSING_DATABASE_URL',
+      environment,
+      databaseConfigured: false,
+      databaseReachable: false,
+      schemaAvailable: false,
+      stateApi: false,
+    });
+  }
+
+  try {
+    const healthCheckPromise = (async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('SELECT 1;');
+        const schemaAvailable = await checkSchemaExists(client);
+        return {
+          ok: true,
+          environment,
+          databaseConfigured: true,
+          databaseReachable: true,
+          schemaAvailable,
+          stateApi: true,
+        };
+      } finally {
+        client.release();
+      }
+    })();
+
+    const timeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => {
+        const err: any = new Error('Database connection check timed out (4s).');
+        err.code = 'CONNECTION_TIMEOUT';
+        reject(err);
+      }, 4000);
+    });
+
+    const result: any = await Promise.race([healthCheckPromise, timeoutPromise]);
+    return res.status(200).json(result);
+  } catch (err: any) {
+    return res.status(503).json({
+      ok: false,
+      code: err?.code || 'CONNECTION_FAILED',
+      environment,
+      databaseConfigured: true,
+      databaseReachable: false,
+      schemaAvailable: false,
+      stateApi: false,
+    });
+  }
 });
 
 // Dedicated Avatar serving (bypasses router middleware to ensure fast response)
@@ -103,8 +156,26 @@ import crypto from 'crypto';
 })();
 
 app.get('/api/data', async (req, res) => {
+  if (!isDatabaseUrlConfigured) {
+    return res.status(503).json({
+      success: false,
+      code: 'MISSING_DATABASE_URL',
+      error: 'Banco de dados não configurado. Defina NEON_DATABASE_URL ou DATABASE_URL no ambiente.',
+    });
+  }
+
   try {
-    const state = await fetchStateFromCloudSQL();
+    const statePromise = fetchStateFromCloudSQL();
+    const timeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => {
+        const timeoutErr: any = new Error('Tempo limite de conexão ao banco de dados excedido.');
+        timeoutErr.code = 'DATABASE_TIMEOUT';
+        reject(timeoutErr);
+      }, 8500);
+    });
+
+    const state: any = await Promise.race([statePromise, timeoutPromise]);
+
     if (state && Array.isArray(state.usuarios)) {
       state.usuarios = state.usuarios.map((u: any) => {
         if (!u || typeof u !== 'object') return u;
@@ -130,8 +201,17 @@ app.get('/api/data', async (req, res) => {
 
     res.send(bodyStr);
   } catch (err: any) {
-    console.error('Error fetching Cloud SQL state in server.ts:', err?.message || String(err));
-    res.status(503).json({ error: 'Cloud SQL database connection failed or is unreachable', details: String(err?.message || err) });
+    const isTimeout = err?.code === 'DATABASE_TIMEOUT';
+    const errCode = isTimeout ? 'DATABASE_TIMEOUT' : (err?.code || 'DATABASE_UNAVAILABLE');
+    console.error(`[Express /api/data] Database error (${errCode}):`, err?.message || err);
+
+    return res.status(503).json({
+      success: false,
+      code: errCode,
+      error: isTimeout
+        ? 'Tempo limite de conexão ao banco de dados excedido.'
+        : 'Banco de dados temporariamente indisponível.',
+    });
   }
 });
 

@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
+import { db, ensureSchema, isDatabaseUrlConfigured, isConnectionError } from './db.js';
 import * as schema from './schema.js';
 import {
   INITIAL_USERS,
@@ -60,82 +60,127 @@ export const defaultState: Record<string, any> = {
   aulasCanceladas: [],
 };
 
+async function safeQuery<T>(
+  queryPromise: Promise<T[]>,
+  tableName: string,
+  isCritical = false
+): Promise<T[]> {
+  try {
+    return await queryPromise;
+  } catch (err: any) {
+    if (isConnectionError(err)) {
+      console.error(`[CloudSQL Query Error] Connection failure querying table "${tableName}":`, err?.message || err);
+      throw err;
+    }
+    const isTableMissing = err?.code === '42P01' || String(err?.message || '').includes('does not exist');
+    if (isTableMissing) {
+      console.warn(`[CloudSQL Query Notice] Table "${tableName}" does not exist yet.`);
+      return [];
+    }
+    if (isCritical) {
+      console.error(`[CloudSQL Query Error] Query on critical table "${tableName}" failed:`, err?.message || err);
+      throw err;
+    }
+    console.warn(`[CloudSQL Query Warning] Query on table "${tableName}" notice:`, err?.message || err);
+    return [];
+  }
+}
+
 export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
   if (!isDatabaseUrlConfigured) {
-    return { ...defaultState };
+    const err: any = new Error('DATABASE_URL is not configured');
+    err.code = 'MISSING_DATABASE_URL';
+    throw err;
   }
 
   try {
     await ensureSchema();
 
+    // Query in 4 structured batches to avoid connection pool starvation (pool max: 10)
+    // Batch 1: Primary Identity & System Config (Critical tables)
     const [
       usersRows,
       alunosRows,
       professoresRows,
       turmasRows,
+      configsRows,
+      carteirinhasRows,
+      usuarioTurmasRows,
+      turmaProfessoresRows,
+    ] = await Promise.all([
+      safeQuery(db.select().from(schema.users), 'users', true),
+      safeQuery(db.select().from(schema.alunos), 'alunos', true),
+      safeQuery(db.select().from(schema.professores), 'professores', false),
+      safeQuery(db.select().from(schema.turmas), 'turmas', false),
+      safeQuery(db.select().from(schema.systemConfigs), 'system_configs', true),
+      safeQuery(db.select().from(schema.carteirinhas), 'carteirinhas', false),
+      safeQuery(db.select().from(schema.usuarioTurmas), 'usuario_turmas', false),
+      safeQuery(db.select().from(schema.turmaProfessores), 'turma_professores', false),
+    ]);
+
+    // Batch 2: Schedules, Checkins, Presences & Financial/Contracts
+    const [
       schedulesRows,
       aulasRows,
       checkinsRows,
+      presencasRows,
       justificativasRows,
-      carteirinhasRows,
-      notificacoesRows,
-      publicidadesRows,
+      mensalidadesRows,
+      contratosRows,
+      aceitesRows,
+    ] = await Promise.all([
+      safeQuery(db.select().from(schema.trainingSchedules), 'training_schedules', false),
+      safeQuery(db.select().from(schema.aulasExperimentais), 'aulas_experimentais', false),
+      safeQuery(db.select().from(schema.checkins), 'checkins', false),
+      safeQuery(db.select().from(schema.presencas), 'presencas', false),
+      safeQuery(db.select().from(schema.justificativasFaltas), 'justificativas_faltas', false),
+      safeQuery(db.select().from(schema.mensalidadesAlunos), 'mensalidades_alunos', false),
+      safeQuery(db.select().from(schema.contratosOficiais), 'contratos_oficiais', false),
+      safeQuery(db.select().from(schema.contratoAceites), 'contrato_aceites', false),
+    ]);
+
+    // Batch 3: Documents, Evaluations, News & Notifications
+    const [
+      studentDocsRows,
+      cyclesRows,
+      evalsRows,
+      settingsRows,
       noticiasRows,
       videosRows,
+      notificacoesRows,
+      publicidadesRows,
+    ] = await Promise.all([
+      safeQuery(db.select().from(schema.studentDocuments), 'student_documents', false),
+      safeQuery(db.select().from(schema.evaluationCycles), 'evaluation_cycles', false),
+      safeQuery(db.select().from(schema.studentEvaluations), 'student_evaluations', false),
+      safeQuery(db.select().from(schema.evaluationSettings), 'evaluation_settings', false),
+      safeQuery(db.select().from(schema.noticias), 'noticias', false),
+      safeQuery(db.select().from(schema.videos), 'videos', false),
+      safeQuery(db.select().from(schema.notificacoes), 'notificacoes', false),
+      safeQuery(db.select().from(schema.publicidades), 'publicidades', false),
+    ]);
+
+    // Batch 4: Tournaments, Exams, Gamification & Live Streams
+    const [
       liveStreamsRows,
       campeonatosRows,
       inscricoesRows,
       certificadosRows,
       provasRows,
-      cyclesRows,
-      evalsRows,
-      settingsRows,
-      mensalidadesRows,
-      contratosRows,
-      aceitesRows,
-      studentDocsRows,
-      configsRows,
-      presencasRows,
       recompensasRows,
       resgatesRows,
       metasRows,
-      usuarioTurmasRows,
       aulasCanceladasRows,
-      turmaProfessoresRows,
     ] = await Promise.all([
-      db.select().from(schema.users).catch(() => []),
-      db.select().from(schema.alunos).catch(() => []),
-      db.select().from(schema.professores).catch(() => []),
-      db.select().from(schema.turmas).catch(() => []),
-      db.select().from(schema.trainingSchedules).catch(() => []),
-      db.select().from(schema.aulasExperimentais).catch(() => []),
-      db.select().from(schema.checkins).catch(() => []),
-      db.select().from(schema.justificativasFaltas).catch(() => []),
-      db.select().from(schema.carteirinhas).catch(() => []),
-      db.select().from(schema.notificacoes).catch(() => []),
-      db.select().from(schema.publicidades).catch(() => []),
-      db.select().from(schema.noticias).catch(() => []),
-      db.select().from(schema.videos).catch(() => []),
-      db.select().from(schema.liveStreams).catch(() => []),
-      db.select().from(schema.campeonatos).catch(() => []),
-      db.select().from(schema.campeonatoInscricoes).catch(() => []),
-      db.select().from(schema.certificados).catch(() => []),
-      db.select().from(schema.provasEnviadas).catch(() => []),
-      db.select().from(schema.evaluationCycles).catch(() => []),
-      db.select().from(schema.studentEvaluations).catch(() => []),
-      db.select().from(schema.evaluationSettings).catch(() => []),
-      db.select().from(schema.mensalidadesAlunos).catch(() => []),
-      db.select().from(schema.contratosOficiais).catch(() => []),
-      db.select().from(schema.contratoAceites).catch(() => []),
-      db.select().from(schema.studentDocuments).catch(() => []),
-      db.select().from(schema.systemConfigs).catch(() => []),
-      db.select().from(schema.presencas).catch(() => []),
-      db.select().from(schema.gratificacoesRecompensas).catch(() => []),
-      db.select().from(schema.resgatesRecompensas).catch(() => []),
-      db.select().from(schema.metasAlunos).catch(() => []),
-      db.select().from(schema.usuarioTurmas).catch(() => []),
-      db.select().from(schema.aulasCanceladas).catch(() => []),
-      db.select().from(schema.turmaProfessores).catch(() => []),
+      safeQuery(db.select().from(schema.liveStreams), 'live_streams', false),
+      safeQuery(db.select().from(schema.campeonatos), 'campeonatos', false),
+      safeQuery(db.select().from(schema.campeonatoInscricoes), 'campeonato_inscricoes', false),
+      safeQuery(db.select().from(schema.certificados), 'certificados', false),
+      safeQuery(db.select().from(schema.provasEnviadas), 'provas_enviadas', false),
+      safeQuery(db.select().from(schema.gratificacoesRecompensas), 'gratificacoes_recompensas', false),
+      safeQuery(db.select().from(schema.resgatesRecompensas), 'resgates_recompensas', false),
+      safeQuery(db.select().from(schema.metasAlunos), 'metas_alunos', false),
+      safeQuery(db.select().from(schema.aulasCanceladas), 'aulas_canceladas', false),
     ]);
 
 
@@ -323,39 +368,6 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             };
 
             state.alunos.push(newStudentObj);
-
-            if (isDatabaseUrlConfigured) {
-              const sId = String(syntheticStudentId);
-              const cleanCpf = u.cpf ? String(u.cpf).replace(/\D/g, '') : null;
-              db.insert(schema.alunos)
-                .values({
-                  id: sId,
-                  userId: uUid || String(syntheticStudentId),
-                  nome: u.nome || 'Aluno Arena',
-                  cpf: cleanCpf || u.cpf || null,
-                  email: u.email || null,
-                  telefone: u.whatsapp || u.telefone || null,
-                  faixa: u.faixa || 'Branca',
-                  status: isUserActive ? 'ativo' : 'pendente',
-                  professorResponsavel: u.professorResponsavelNome || null,
-                  rawStudent: newStudentObj,
-                })
-                .onConflictDoUpdate({
-                  target: schema.alunos.id,
-                  set: {
-                    nome: u.nome || 'Aluno Arena',
-                    cpf: cleanCpf || u.cpf || null,
-                    email: u.email || null,
-                    telefone: u.whatsapp || u.telefone || null,
-                    faixa: u.faixa || 'Branca',
-                    status: isUserActive ? 'ativo' : 'pendente',
-                    professorResponsavel: u.professorResponsavelNome || null,
-                    rawStudent: newStudentObj,
-                    updatedAt: new Date(),
-                  }
-                })
-                .catch((err) => console.warn('[CloudSQL Auto-Healing Alunos Insert Warning]:', err));
-            }
           }
 
           // Se houver registro em state.professores para este usuário aluno, neutralizar como histórico

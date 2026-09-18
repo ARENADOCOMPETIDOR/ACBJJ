@@ -3,8 +3,51 @@ const { Pool } = pkg;
 
 let isSchemaVerified = false;
 
+function isConnectionError(err: any): boolean {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  const code = String(err.code || '').toUpperCase();
+  return (
+    code === 'ECONNREFUSED' ||
+    code === 'ETIMEDOUT' ||
+    code === 'ENETUNREACH' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'ENOTFOUND' ||
+    code === '28P01' ||
+    code === '28000' ||
+    code === '08001' ||
+    code === '08006' ||
+    code === '08003' ||
+    code === '08004' ||
+    code === '57P01' ||
+    code === '57P02' ||
+    code === '57P03' ||
+    code === 'CONNECTION_TIMEOUT' ||
+    msg.includes('connection timeout') ||
+    msg.includes('timeout') ||
+    msg.includes('connection terminated') ||
+    msg.includes('connection refused') ||
+    msg.includes('connection closed') ||
+    msg.includes('could not connect') ||
+    msg.includes('client has encountered a connection error') ||
+    msg.includes('database_url is not configured') ||
+    msg.includes('database is currently unreachable')
+  );
+}
+
 export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
   if (isSchemaVerified) return;
+
+  // Lightweight connection verification before running any DDL
+  try {
+    const ping = await pool.query('SELECT 1 as ping;');
+    if (!ping.rows?.length) {
+      throw new Error('Database ping failed');
+    }
+  } catch (pingErr: any) {
+    console.error('[Schema Bootstrap] Database connection unreachable, aborting DDL:', pingErr?.message || pingErr);
+    throw pingErr;
+  }
 
   const ddlStatements = [
     `CREATE TABLE IF NOT EXISTS users (
@@ -932,16 +975,25 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
 
   try {
     await pool.query(ddlStatements.join('\n\n'));
+    isSchemaVerified = true;
   } catch (err: any) {
-    // If batch execution fails, fallback to sequential execution to capture individual statement errors
-    console.warn('Batch DDL notice, falling back to sequential statements:', err?.message || String(err));
+    if (isConnectionError(err)) {
+      console.error('[Schema Bootstrap] Connection failure during batch DDL, aborting:', err?.message || err);
+      throw err;
+    }
+    // If batch execution fails with SQL/DDL error, fallback to sequential execution only if connection is still healthy
+    console.warn('[Schema Bootstrap] Batch DDL notice, falling back to sequential statements:', err?.message || String(err));
     for (const statement of ddlStatements) {
       try {
         await pool.query(statement);
       } catch (innerErr: any) {
-        console.warn('DDL execution notice:', innerErr?.message || String(innerErr));
+        if (isConnectionError(innerErr)) {
+          console.error('[Schema Bootstrap] Connection failure during sequential DDL, aborting:', innerErr?.message || innerErr);
+          throw innerErr;
+        }
+        console.warn('[Schema Bootstrap] DDL statement notice:', innerErr?.message || String(innerErr));
       }
     }
+    isSchemaVerified = true;
   }
-  isSchemaVerified = true;
 }
