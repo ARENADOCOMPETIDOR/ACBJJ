@@ -5749,124 +5749,248 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
       savedId = existing[0].id;
       await db.update(schema.carteirinhas)
         .set({ ...recordPayload, id: savedId })
-        .where(eq(schema.carteirinhas.id, savedId))
-        .catch((err) => console.warn('[Carteirinhas Save Update Notice]:', err));
+        .where(eq(schema.carteirinhas.id, savedId));
     } else {
       await db.insert(schema.carteirinhas)
         .values({ ...recordPayload, id: rawId })
         .onConflictDoUpdate({
           target: schema.carteirinhas.id,
           set: { ...recordPayload, updatedAt: new Date() }
-        })
-        .catch((err) => console.warn('[Carteirinhas Save Insert Notice]:', err));
+        });
     }
 
     res.json({ success: true, id: savedId, credential: { ...recordPayload, id: savedId } });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to save credential', details: err instanceof Error ? err.message : String(err) });
+    res.status(500).json({ success: false, error: 'Failed to save credential', details: err instanceof Error ? err.message : String(err) });
   }
 });
 
 // POST /api/cloudsql/carteirinhas/status/update
 router.post('/carteirinhas/status/update', async (req: Request, res: Response) => {
   try {
+    try { await ensureSchema(); } catch {}
     const { id, entityType, entityId, userId, status, validade, motivo, credentialId } = req.body;
-    const targetId = id || (entityType && entityId ? `${entityType}-${entityId}` : (userId ? String(userId) : null));
-    const targetCredId = credentialId ? String(credentialId).trim() : null;
-    const targetEntityId = entityId ? String(entityId) : (userId ? String(userId) : null);
 
+    const rawId = id ? String(id).trim() : '';
+    let cleanEntityType = entityType ? String(entityType).trim().toLowerCase() : '';
+    let cleanEntityId = entityId ? String(entityId).trim() : (userId ? String(userId).trim() : '');
+
+    // Extrair entityType e entityId sem quebrar chaves com múltiplos traços (ex: usr-1788297406953-857690)
+    if (rawId.startsWith('student-')) {
+      if (!cleanEntityType) cleanEntityType = 'student';
+      if (!cleanEntityId) cleanEntityId = rawId.slice('student-'.length);
+    } else if (rawId.startsWith('user-')) {
+      if (!cleanEntityType) cleanEntityType = 'user';
+      if (!cleanEntityId) cleanEntityId = rawId.slice('user-'.length);
+    } else if (!cleanEntityId && rawId) {
+      const dashIndex = rawId.indexOf('-');
+      if (dashIndex >= 0) {
+        const prefix = rawId.slice(0, dashIndex);
+        if (prefix === 'student' || prefix === 'aluno') {
+          if (!cleanEntityType) cleanEntityType = 'student';
+          cleanEntityId = rawId.slice(dashIndex + 1);
+        } else if (prefix === 'user' || prefix === 'usr') {
+          if (!cleanEntityType) cleanEntityType = 'user';
+          cleanEntityId = rawId.slice(dashIndex + 1);
+        } else {
+          cleanEntityId = rawId;
+        }
+      } else {
+        cleanEntityId = rawId;
+      }
+    }
+
+    if (!cleanEntityType) {
+      cleanEntityType = 'user';
+    }
+
+    const targetCredId = credentialId ? String(credentialId).trim() : null;
+    const targetId = rawId || (cleanEntityType && cleanEntityId ? `${cleanEntityType}-${cleanEntityId}` : cleanEntityId);
+
+    if (!targetId && !cleanEntityId && !targetCredId) {
+      return res.status(400).json({ success: false, error: 'Identificador do titular ou credencial obrigatório.' });
+    }
+
+    // Busca detalhada na tabela carteirinhas cobrindo todas as variações de IDs
     const lookupConds = [];
     if (targetId) lookupConds.push(eq(schema.carteirinhas.id, targetId));
+    if (rawId && rawId !== targetId) lookupConds.push(eq(schema.carteirinhas.id, rawId));
     if (targetCredId) lookupConds.push(eq(schema.carteirinhas.credentialId, targetCredId));
-    if (targetEntityId) {
-      lookupConds.push(eq(schema.carteirinhas.entityId, targetEntityId));
-      lookupConds.push(eq(schema.carteirinhas.userId, targetEntityId));
+    if (cleanEntityId) {
+      lookupConds.push(eq(schema.carteirinhas.id, cleanEntityId));
+      lookupConds.push(eq(schema.carteirinhas.id, `user-${cleanEntityId}`));
+      lookupConds.push(eq(schema.carteirinhas.id, `student-${cleanEntityId}`));
+      lookupConds.push(eq(schema.carteirinhas.entityId, cleanEntityId));
+      lookupConds.push(eq(schema.carteirinhas.userId, cleanEntityId));
     }
 
     let matchedList: any[] = [];
     if (lookupConds.length > 0) {
-      matchedList = await db.select().from(schema.carteirinhas).where(or(...lookupConds)).limit(1).catch(() => []);
+      matchedList = await db.select().from(schema.carteirinhas).where(or(...lookupConds)).limit(5).catch(() => []);
     }
 
     if (matchedList.length > 0) {
       const current = matchedList[0];
       const raw = (current.rawCarteirinha as any) || {};
+      const newStatus = status || current.status || 'ativo';
+      const newValidade = validade || current.validade || raw.validade || 'DEZ/2027';
+      const newMotivo = motivo || raw.motivoAtualizacao || 'Atualização administrativa';
+
       const updatedRaw = {
         ...raw,
-        status: status || current.status || 'ativo',
-        validade: validade || current.validade || 'DEZ/2027',
-        motivoAtualizacao: motivo || raw.motivoAtualizacao,
+        status: newStatus,
+        validade: newValidade,
+        motivoAtualizacao: newMotivo,
         updatedAt: new Date().toISOString(),
       };
 
-      await db.update(schema.carteirinhas)
-        .set({
-          status: status || current.status || 'ativo',
-          validade: validade || current.validade || 'DEZ/2027',
-          rawCarteirinha: updatedRaw,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.carteirinhas.id, current.id))
-        .catch((err) => console.warn('[Carteirinhas Status Update Notice]:', err));
+      try {
+        await db.update(schema.carteirinhas)
+          .set({
+            status: newStatus,
+            validade: newValidade,
+            rawCarteirinha: updatedRaw,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.carteirinhas.id, current.id));
 
-      res.json({ success: true, message: 'Status atualizado no Cloud SQL.', carteirinha: updatedRaw });
+        return res.json({
+          success: true,
+          message: 'Status e validade atualizados com sucesso no Cloud SQL.',
+          carteirinha: {
+            ...current,
+            status: newStatus,
+            validade: newValidade,
+            rawCarteirinha: updatedRaw,
+          }
+        });
+      } catch (updateErr: any) {
+        console.error('[Carteirinhas Status Update Error]:', updateErr);
+        return res.status(500).json({
+          success: false,
+          error: 'Erro no banco de dados ao atualizar status/validade da carteirinha.',
+          details: updateErr?.message || String(updateErr),
+        });
+      }
     } else {
-      // Auto-create carteirinha entry if missing rather than returning 404
+      // Titular não encontrado na tabela de carteirinhas: localizar em users ou alunos para provisionar
       let verifiedUser: any = null;
-      if (targetEntityId) {
+      let verifiedAluno: any = null;
+
+      if (cleanEntityId) {
+        const numericId = parseInt(cleanEntityId, 10);
+        const isNum = !isNaN(numericId);
+
+        // 1. Busca em users
         const uMatches = await db.select().from(schema.users).where(
           or(
-            eq(schema.users.uid, targetEntityId),
-            eq(schema.users.id, parseInt(targetEntityId, 10) || -1)
+            eq(schema.users.uid, cleanEntityId),
+            isNum ? eq(schema.users.id, numericId) : eq(schema.users.uid, cleanEntityId),
+            eq(schema.users.cpf, cleanEntityId)
           )
         ).limit(1).catch(() => []);
         if (uMatches.length > 0) verifiedUser = uMatches[0];
+
+        // 2. Se for student ou se não achou em users, busca em alunos
+        if (!verifiedUser && cleanEntityType === 'student') {
+          const aMatches = await db.select().from(schema.alunos).where(
+            or(
+              isNum ? eq(schema.alunos.id, numericId) : eq(schema.alunos.nome, cleanEntityId),
+              eq(schema.alunos.cpf, cleanEntityId)
+            )
+          ).limit(1).catch(() => []);
+          if (aMatches.length > 0) {
+            verifiedAluno = aMatches[0];
+            const rawAluno = verifiedAluno.rawStudent ? (typeof verifiedAluno.rawStudent === 'string' ? JSON.parse(verifiedAluno.rawStudent) : verifiedAluno.rawStudent) : {};
+            const alunoCpf = verifiedAluno.cpf || rawAluno.cpf;
+            if (alunoCpf) {
+              const uByCpf = await db.select().from(schema.users).where(eq(schema.users.cpf, alunoCpf)).limit(1).catch(() => []);
+              if (uByCpf.length > 0) verifiedUser = uByCpf[0];
+            }
+          }
+        }
       }
 
-      const verifiedUid = verifiedUser ? verifiedUser.uid : (targetEntityId || targetId);
-      const fallbackId = targetId || `user-${verifiedUid}`;
+      // Se nenhum usuário ou aluno for localizado para vincular a carteirinha
+      if (!verifiedUser && !verifiedAluno) {
+        return res.status(404).json({
+          success: false,
+          error: `Titular não localizado no banco de dados (ID: ${cleanEntityId || targetId}) para vincular ou renovar a carteirinha.`,
+        });
+      }
+
+      const verifiedUid = verifiedUser ? verifiedUser.uid : (cleanEntityId || '1');
+      const fallbackId = targetId || `${cleanEntityType}-${verifiedUid}`;
+      const titularNome = verifiedUser ? (verifiedUser.name || verifiedUser.nome) : (verifiedAluno ? verifiedAluno.nome : 'Titular');
+      const titularTipo = verifiedUser ? (verifiedUser.tipo || 'aluno') : (cleanEntityType === 'student' ? 'aluno' : 'usuario');
+      const finalStatus = status || 'ativo';
+      const finalValidade = validade || 'DEZ/2027';
+      const finalMotivo = motivo || 'Aprovação / Atualização automática';
+      const canonicalCredId = targetCredId || `ACBJJ-${cleanEntityId || Date.now()}`;
+      const canonicalAuthCode = `AUTH-${Date.now()}`;
+
       const newRaw = {
         id: fallbackId,
-        entityType: entityType || 'user',
-        entityId: verifiedUid,
+        credentialId: canonicalCredId,
+        authCode: canonicalAuthCode,
+        entityType: cleanEntityType,
+        entityId: cleanEntityId,
         userId: verifiedUid,
-        status: status || 'ativo',
-        validade: validade || 'DEZ/2027',
-        motivoAtualizacao: motivo || 'Aprovação / Atualização automática',
+        userNome: titularNome,
+        userTipo: titularTipo,
+        status: finalStatus,
+        validade: finalValidade,
+        motivoAtualizacao: finalMotivo,
         updatedAt: new Date().toISOString(),
       };
 
-      if (verifiedUser) {
+      try {
         await db.insert(schema.carteirinhas)
           .values({
             id: fallbackId,
-            credentialId: targetCredId || `ACBJJ-${verifiedUid}`,
-            authCode: `AUTH-${Date.now()}`,
-            entityType: entityType || 'user',
-            entityId: verifiedUid,
+            credentialId: canonicalCredId,
+            authCode: canonicalAuthCode,
+            entityType: cleanEntityType,
+            entityId: cleanEntityId,
             userId: verifiedUid,
-            userNome: verifiedUser.name || 'Titular',
-            userTipo: verifiedUser.tipo || 'aluno',
-            status: status || 'ativo',
-            validade: validade || 'DEZ/2027',
+            userNome: titularNome,
+            userTipo: titularTipo,
+            status: finalStatus,
+            validade: finalValidade,
             rawCarteirinha: newRaw,
+            updatedAt: new Date(),
           })
           .onConflictDoUpdate({
             target: schema.carteirinhas.id,
             set: {
-              status: status || 'ativo',
-              validade: validade || 'DEZ/2027',
+              status: finalStatus,
+              validade: finalValidade,
               rawCarteirinha: newRaw,
               updatedAt: new Date(),
             }
-          })
-          .catch((err) => console.warn('[Carteirinhas Auto-create Notice]:', err));
-      }
+          });
 
-      res.json({ success: true, message: 'Carteirinha provisionada com sucesso.', carteirinha: newRaw });
+        return res.json({
+          success: true,
+          message: 'Carteirinha provisionada e dados salvos no Cloud SQL.',
+          carteirinha: newRaw,
+        });
+      } catch (insertErr: any) {
+        console.error('[Carteirinhas Auto-create Insert Error]:', insertErr);
+        return res.status(500).json({
+          success: false,
+          error: 'Erro no banco de dados ao provisionar nova carteirinha.',
+          details: insertErr?.message || String(insertErr),
+        });
+      }
     }
   } catch (err) {
-    res.status(500).json({ error: 'Failed to update carteirinha status', details: err instanceof Error ? err.message : String(err) });
+    console.error('[Carteirinhas Route Fatal Error]:', err);
+    res.status(500).json({
+      success: false,
+      error: 'Falha crítica ao atualizar status da carteirinha',
+      details: err instanceof Error ? err.message : String(err)
+    });
   }
 });
 

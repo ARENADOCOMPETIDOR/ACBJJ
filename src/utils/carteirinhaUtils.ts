@@ -1541,142 +1541,273 @@ export function getUserCarteirinhaData(holderKey: number | string, canonicalEnti
   return newData;
 }
 
-export function updateUserCarteirinhaStatus(
+export interface CarteirinhaActionResult {
+  success: boolean;
+  error?: string;
+  data?: UserCarteirinhaData;
+}
+
+export function parseHolderKey(
+  holderKey: number | string,
+  canonicalEntity?: Student | User | null
+): { eType: 'user' | 'student'; eId: string; cleanId: string; key: string } {
+  const key = String(holderKey).trim();
+  let eType: 'user' | 'student' = 'user';
+  let eId = key;
+
+  if (key.startsWith('student-')) {
+    eType = 'student';
+    eId = key.slice('student-'.length);
+  } else if (key.startsWith('user-')) {
+    eType = 'user';
+    eId = key.slice('user-'.length);
+  } else if (canonicalEntity && ('turma' in canonicalEntity || 'matricula' in canonicalEntity)) {
+    eType = 'student';
+    eId = String((canonicalEntity as any).id || key);
+  } else {
+    const dashIndex = key.indexOf('-');
+    if (dashIndex >= 0) {
+      const prefix = key.slice(0, dashIndex);
+      if (prefix === 'student' || prefix === 'aluno') {
+        eType = 'student';
+        eId = key.slice(dashIndex + 1);
+      } else if (prefix === 'user' || prefix === 'usr') {
+        eType = 'user';
+        eId = key.slice(dashIndex + 1);
+      }
+    }
+  }
+
+  const cleanId = eId;
+  return { eType, eId, cleanId, key };
+}
+
+export async function updateUserCarteirinhaStatus(
   holderKey: number | string,
   newStatus: 'ativo' | 'inativo' | 'cancelado' | 'revogado',
   motivo?: string,
   canonicalEntity?: Student | User | null
-): UserCarteirinhaData {
-  const map = getUserCarteirinhaDataMap();
-  const rawKey = String(holderKey);
-  const cleanId = rawKey.replace(/^(user-|student-)/, '');
+): Promise<CarteirinhaActionResult> {
+  const { eType, eId, cleanId, key } = parseHolderKey(holderKey, canonicalEntity);
   const current = getUserCarteirinhaData(holderKey, canonicalEntity);
-  const updated: UserCarteirinhaData = {
-    ...current,
-    status: newStatus,
-    historicoEmissoes: [
-      {
-        id: 'hist-' + Date.now(),
-        data: getSaoPauloDateInfo().dateStr,
-        acao: `Status alterado para ${newStatus.toUpperCase()}`,
-        motivo,
-      },
-      ...current.historicoEmissoes,
-    ],
-  };
+  const finalMotivo = motivo || `Status alterado para ${newStatus.toUpperCase()}`;
 
-  map[rawKey] = updated;
-  map[`user-${cleanId}`] = updated;
-  map[cleanId] = updated;
-  saveUserCarteirinhaDataMap(map);
+  // 1. Sincronizar com o Cloud SQL aguardando confirmação explícita
+  try {
+    const res = await fetch('/api/cloudsql/carteirinhas/status/update', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        id: key,
+        entityType: eType,
+        entityId: eId,
+        userId: eId,
+        status: newStatus,
+        motivo: finalMotivo,
+      }),
+    });
 
-  // Also update credentials map
-  const credMap = getCarteirinhaCredentialsMap();
-  const directCred = credMap[rawKey] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`];
-  if (directCred) {
-    directCred.status = newStatus;
-    directCred.updatedAt = new Date().toISOString();
-    credMap[directCred.id] = directCred;
-    saveCarteirinhaCredentialsMap(credMap);
-    saveSingleCredentialCloudSQL(directCred);
+    const resJson = await res.json().catch(() => null);
+
+    if (!res.ok || !resJson || resJson.success === false) {
+      const errMsg = resJson?.error || resJson?.details || `Erro HTTP ${res.status} ao atualizar status no servidor.`;
+      console.error('[updateUserCarteirinhaStatus Backend Error]:', errMsg);
+      return { success: false, error: errMsg };
+    }
+
+    // 2. Apenas após confirmação positiva do servidor, atualizar o estado local
+    const map = getUserCarteirinhaDataMap();
+    const nowIso = new Date().toISOString();
+    const updated: UserCarteirinhaData = {
+      ...current,
+      status: newStatus,
+      historicoEmissoes: [
+        {
+          id: 'hist-' + Date.now(),
+          data: getSaoPauloDateInfo().dateStr,
+          acao: `Status alterado para ${newStatus.toUpperCase()}`,
+          motivo: finalMotivo,
+        },
+        ...current.historicoEmissoes,
+      ],
+    };
+
+    map[key] = updated;
+    map[`${eType}-${cleanId}`] = updated;
+    map[`user-${cleanId}`] = updated;
+    map[cleanId] = updated;
+    saveUserCarteirinhaDataMap(map);
+
+    // Atualizar mapa de credenciais
+    const credMap = getCarteirinhaCredentialsMap();
+    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`];
+    if (directCred) {
+      directCred.status = newStatus;
+      directCred.updatedAt = nowIso;
+      credMap[directCred.id] = directCred;
+      saveCarteirinhaCredentialsMap(credMap);
+      saveSingleCredentialCloudSQL(directCred);
+    }
+
+    return { success: true, data: updated };
+  } catch (err: any) {
+    console.error('[updateUserCarteirinhaStatus Connection Error]:', err);
+    return { success: false, error: err?.message || 'Falha de conexão com o servidor.' };
   }
-
-  // Sync to Cloud SQL
-  const [eType, eId] = rawKey.includes('-') ? rawKey.split('-') : ['user', rawKey];
-  fetch('/api/cloudsql/carteirinhas/status/update', {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ id: rawKey, entityType: eType, entityId: eId, status: newStatus, motivo }),
-  }).catch((err) => console.warn('Failed to update status in Cloud SQL:', err));
-
-  return updated;
 }
 
-export function renewUserCarteirinhaValidade(
+export async function renewUserCarteirinhaValidade(
   holderKey: number | string,
   novaValidade: string,
-  motivo?: string
-): UserCarteirinhaData {
-  const map = getUserCarteirinhaDataMap();
-  const key = String(holderKey);
-  const current = getUserCarteirinhaData(holderKey);
-  const updated: UserCarteirinhaData = {
-    ...current,
-    validade: novaValidade,
-    status: 'ativo',
-    historicoEmissoes: [
-      {
-        id: 'hist-' + Date.now(),
-        data: getSaoPauloDateInfo().dateStr,
-        acao: `Renovação de Validade para ${novaValidade}`,
-        motivo,
-      },
-      ...current.historicoEmissoes,
-    ],
-  };
-  map[key] = updated;
-  saveUserCarteirinhaDataMap(map);
+  motivo?: string,
+  canonicalEntity?: Student | User | null
+): Promise<CarteirinhaActionResult> {
+  const { eType, eId, cleanId, key } = parseHolderKey(holderKey, canonicalEntity);
+  const current = getUserCarteirinhaData(holderKey, canonicalEntity);
+  const cleanValidade = (novaValidade || '').trim().toUpperCase();
+  const finalMotivo = motivo || `Renovação de Validade para ${cleanValidade}`;
 
-  // Sync to Cloud SQL
-  const [eType, eId] = key.includes('-') ? key.split('-') : ['user', key];
-  fetch('/api/cloudsql/carteirinhas/status/update', {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ id: key, entityType: eType, entityId: eId, validade: novaValidade, status: 'ativo', motivo }),
-  }).catch((err) => console.warn('Failed to renew validade in Cloud SQL:', err));
+  // 1. Sincronizar com o Cloud SQL aguardando confirmação explícita
+  try {
+    const res = await fetch('/api/cloudsql/carteirinhas/status/update', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        id: key,
+        entityType: eType,
+        entityId: eId,
+        userId: eId,
+        validade: cleanValidade,
+        status: 'ativo',
+        motivo: finalMotivo,
+      }),
+    });
 
-  return updated;
+    const resJson = await res.json().catch(() => null);
+
+    if (!res.ok || !resJson || resJson.success === false) {
+      const errMsg = resJson?.error || resJson?.details || `Erro HTTP ${res.status} ao salvar renovação no servidor.`;
+      console.error('[renewUserCarteirinhaValidade Backend Error]:', errMsg);
+      return { success: false, error: errMsg };
+    }
+
+    // 2. Apenas após confirmação positiva do servidor, atualizar o estado local
+    const map = getUserCarteirinhaDataMap();
+    const nowIso = new Date().toISOString();
+    const updated: UserCarteirinhaData = {
+      ...current,
+      validade: cleanValidade,
+      status: 'ativo',
+      historicoEmissoes: [
+        {
+          id: 'hist-' + Date.now(),
+          data: getSaoPauloDateInfo().dateStr,
+          acao: `Renovação de Validade para ${cleanValidade}`,
+          motivo: finalMotivo,
+        },
+        ...current.historicoEmissoes,
+      ],
+    };
+
+    map[key] = updated;
+    map[`${eType}-${cleanId}`] = updated;
+    map[`user-${cleanId}`] = updated;
+    map[cleanId] = updated;
+    saveUserCarteirinhaDataMap(map);
+
+    // Atualizar mapa de credenciais e cache em memória
+    const credMap = getCarteirinhaCredentialsMap();
+    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`];
+    if (directCred) {
+      directCred.validade = cleanValidade;
+      directCred.status = 'ativo';
+      directCred.updatedAt = nowIso;
+      credMap[directCred.id] = directCred;
+      saveCarteirinhaCredentialsMap(credMap);
+      saveSingleCredentialCloudSQL(directCred);
+    }
+
+    return { success: true, data: updated };
+  } catch (err: any) {
+    console.error('[renewUserCarteirinhaValidade Connection Error]:', err);
+    return { success: false, error: err?.message || 'Falha de conexão com o servidor.' };
+  }
 }
 
-export function issueNewViaUserCarteirinha(
+export async function issueNewViaUserCarteirinha(
   holderKey: number | string,
-  motivo?: string
-): UserCarteirinhaData {
-  const map = getUserCarteirinhaDataMap();
-  const rawKey = String(holderKey);
-  const cleanId = rawKey.replace(/^(user-|student-)/, '');
-  const current = getUserCarteirinhaData(holderKey);
+  motivo?: string,
+  canonicalEntity?: Student | User | null
+): Promise<CarteirinhaActionResult> {
+  const { eType, eId, cleanId, key } = parseHolderKey(holderKey, canonicalEntity);
+  const current = getUserCarteirinhaData(holderKey, canonicalEntity);
   const newVias = (current.viasEmitidas || 1) + 1;
-  const updated: UserCarteirinhaData = {
-    ...current,
-    viasEmitidas: newVias,
-    status: 'ativo',
-    historicoEmissoes: [
-      {
-        id: 'hist-' + Date.now(),
-        data: getSaoPauloDateInfo().dateStr,
-        acao: `Emissão de Nova Via (${newVias}ª Via)`,
-        motivo: motivo || 'Solicitação de 2ª via / Reemissão',
-      },
-      ...current.historicoEmissoes,
-    ],
-  };
-  map[rawKey] = updated;
-  map[`user-${cleanId}`] = updated;
-  map[cleanId] = updated;
-  saveUserCarteirinhaDataMap(map);
+  const finalMotivo = motivo || `Emissão de ${newVias}ª via`;
 
-  // Also update credentials map
-  const credMap = getCarteirinhaCredentialsMap();
-  const directCred = credMap[rawKey] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`];
-  if (directCred) {
-    directCred.viasEmitidas = newVias;
-    directCred.status = 'ativo';
-    directCred.updatedAt = new Date().toISOString();
-    credMap[directCred.id] = directCred;
-    saveCarteirinhaCredentialsMap(credMap);
-    saveSingleCredentialCloudSQL(directCred);
+  // 1. Sincronizar com o Cloud SQL aguardando confirmação explícita
+  try {
+    const res = await fetch('/api/cloudsql/carteirinhas/status/update', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        id: key,
+        entityType: eType,
+        entityId: eId,
+        userId: eId,
+        status: 'ativo',
+        motivo: finalMotivo,
+      }),
+    });
+
+    const resJson = await res.json().catch(() => null);
+
+    if (!res.ok || !resJson || resJson.success === false) {
+      const errMsg = resJson?.error || resJson?.details || `Erro HTTP ${res.status} ao emitir nova via no servidor.`;
+      console.error('[issueNewViaUserCarteirinha Backend Error]:', errMsg);
+      return { success: false, error: errMsg };
+    }
+
+    // 2. Apenas após confirmação positiva do servidor, atualizar o estado local
+    const map = getUserCarteirinhaDataMap();
+    const nowIso = new Date().toISOString();
+    const updated: UserCarteirinhaData = {
+      ...current,
+      viasEmitidas: newVias,
+      status: 'ativo',
+      historicoEmissoes: [
+        {
+          id: 'hist-' + Date.now(),
+          data: getSaoPauloDateInfo().dateStr,
+          acao: `Emissão de Nova Via (${newVias}ª Via)`,
+          motivo: finalMotivo,
+        },
+        ...current.historicoEmissoes,
+      ],
+    };
+
+    map[key] = updated;
+    map[`${eType}-${cleanId}`] = updated;
+    map[`user-${cleanId}`] = updated;
+    map[cleanId] = updated;
+    saveUserCarteirinhaDataMap(map);
+
+    // Atualizar mapa de credenciais
+    const credMap = getCarteirinhaCredentialsMap();
+    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`];
+    if (directCred) {
+      directCred.viasEmitidas = newVias;
+      directCred.status = 'ativo';
+      directCred.updatedAt = nowIso;
+      credMap[directCred.id] = directCred;
+      saveCarteirinhaCredentialsMap(credMap);
+      saveSingleCredentialCloudSQL(directCred);
+    }
+
+    return { success: true, data: updated };
+  } catch (err: any) {
+    console.error('[issueNewViaUserCarteirinha Connection Error]:', err);
+    return { success: false, error: err?.message || 'Falha de conexão com o servidor.' };
   }
-
-  // Sync to Cloud SQL
-  const [eType, eId] = rawKey.includes('-') ? rawKey.split('-') : ['user', rawKey];
-  fetch('/api/cloudsql/carteirinhas/status/update', {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ id: rawKey, entityType: eType, entityId: eId, status: 'ativo', motivo: `Emissão de ${newVias}ª via` }),
-  }).catch((err) => console.warn('Failed to save 2nd via to Cloud SQL:', err));
-
-  return updated;
 }
 
 export function getPerfilCarteirinhaLabel(tipo?: string, userPerfilLabel?: string): string {

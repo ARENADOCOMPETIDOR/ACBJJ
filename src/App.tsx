@@ -6218,7 +6218,7 @@ export default function App() {
         if (cardCred) {
           cardCred.status = 'ativo';
           saveSingleCredentialCloudSQL(cardCred);
-          updateUserCarteirinhaStatus(updatedUser.id, 'ativo', 'Aprovação oficial de cadastro');
+          await updateUserCarteirinhaStatus(updatedUser.id, 'ativo', 'Aprovação oficial de cadastro', updatedUser);
         }
       } catch (cardErr) {
         console.warn('Auto-sync carteirinha upon approval warning:', cardErr);

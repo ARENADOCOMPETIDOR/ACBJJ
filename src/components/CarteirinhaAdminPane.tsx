@@ -143,6 +143,8 @@ export default function CarteirinhaAdminPane({
   // Modal State for Custom Renewal
   const [selectedUserForRenewal, setSelectedUserForRenewal] = useState<User | null>(null);
   const [customValidade, setCustomValidade] = useState('DEZ/2027');
+  const [renewalError, setRenewalError] = useState<string | null>(null);
+  const [isSubmittingAction, setIsSubmittingAction] = useState(false);
 
   // Modal State for Confirmation (Inativar / Cancel / Reativar / Nova Via)
   const [confirmModal, setConfirmModal] = useState<{
@@ -398,38 +400,91 @@ export default function CarteirinhaAdminPane({
     });
   };
 
-  const handleRenewUser = (user: User, novaValidade: string) => {
-    renewUserCarteirinhaValidade(user.id, novaValidade, `Renovação efetuada no Painel Administrativo`);
-    setUserMapVersion((v) => v + 1);
-    setSelectedUserForRenewal(null);
-    showInlineFeedback('bottom', `Validade renovada com sucesso para ${user.nome}!`, 'success');
+  const handleRenewUser = async (user: User, novaValidade: string) => {
+    if (isSubmittingAction) return;
+    const cleanVal = (novaValidade || '').trim().toUpperCase();
+    if (!cleanVal) {
+      setRenewalError('Por favor, informe uma validade válida.');
+      return;
+    }
+    setRenewalError(null);
+    setIsSubmittingAction(true);
+    try {
+      const result = await renewUserCarteirinhaValidade(
+        user.id,
+        cleanVal,
+        `Renovação efetuada no Painel Administrativo`,
+        user
+      );
+
+      if (!result.success) {
+        const errorMsg = result.error || 'Falha ao gravar renovação no servidor.';
+        setRenewalError(errorMsg);
+        showInlineFeedback('bottom', `Não foi possível renovar a validade: ${errorMsg}`, 'error');
+        return;
+      }
+
+      setUserMapVersion((v) => v + 1);
+      setSelectedUserForRenewal(null);
+      setRenewalError(null);
+      showInlineFeedback('bottom', `Validade renovada com sucesso para ${user.nome}! (${cleanVal})`, 'success');
+    } catch (err: any) {
+      const errorMsg = err?.message || 'Falha de rede ao renovar validade.';
+      setRenewalError(errorMsg);
+      showInlineFeedback('bottom', `Erro ao salvar renovação: ${errorMsg}`, 'error');
+    } finally {
+      setIsSubmittingAction(false);
+    }
   };
 
-  const handleConfirmAction = () => {
-    if (!confirmModal) return;
+  const handleConfirmAction = async () => {
+    if (!confirmModal || isSubmittingAction) return;
     const { type, user } = confirmModal;
     const finalMotivo = modalMotivo.trim() || confirmModal.defaultMotivo || 'Ação executada pelo administrador';
 
-    if (type === 'inativar') {
-      updateUserCarteirinhaStatus(user.id, 'inativo', finalMotivo, user);
-      setUserMapVersion((v) => v + 1);
-      showInlineFeedback('bottom', `Carteirinha de ${user.nome} INATIVADA com sucesso!`, 'success');
-    } else if (type === 'reativar') {
-      updateUserCarteirinhaStatus(user.id, 'ativo', finalMotivo, user);
-      setUserMapVersion((v) => v + 1);
-      showInlineFeedback('bottom', `Carteirinha de ${user.nome} REATIVADA com sucesso!`, 'success');
-    } else if (type === 'cancel') {
-      updateUserCarteirinhaStatus(user.id, 'cancelado', finalMotivo, user);
-      setUserMapVersion((v) => v + 1);
-      showInlineFeedback('bottom', `Carteirinha de ${user.nome} CANCELADA com sucesso!`, 'success');
-    } else if (type === 'nova_via') {
-      issueNewViaUserCarteirinha(user.id, finalMotivo);
-      setUserMapVersion((v) => v + 1);
-      showInlineFeedback('bottom', `Nova via emitida com sucesso para ${user.nome}!`, 'success');
-    }
+    setIsSubmittingAction(true);
+    try {
+      if (type === 'inativar') {
+        const res = await updateUserCarteirinhaStatus(user.id, 'inativo', finalMotivo, user);
+        if (!res.success) {
+          showInlineFeedback('bottom', `Falha ao inativar carteirinha: ${res.error || 'Erro no servidor'}`, 'error');
+          return;
+        }
+        setUserMapVersion((v) => v + 1);
+        showInlineFeedback('bottom', `Carteirinha de ${user.nome} INATIVADA com sucesso!`, 'success');
+      } else if (type === 'reativar') {
+        const res = await updateUserCarteirinhaStatus(user.id, 'ativo', finalMotivo, user);
+        if (!res.success) {
+          showInlineFeedback('bottom', `Falha ao reativar carteirinha: ${res.error || 'Erro no servidor'}`, 'error');
+          return;
+        }
+        setUserMapVersion((v) => v + 1);
+        showInlineFeedback('bottom', `Carteirinha de ${user.nome} REATIVADA com sucesso!`, 'success');
+      } else if (type === 'cancel') {
+        const res = await updateUserCarteirinhaStatus(user.id, 'cancelado', finalMotivo, user);
+        if (!res.success) {
+          showInlineFeedback('bottom', `Falha ao cancelar carteirinha: ${res.error || 'Erro no servidor'}`, 'error');
+          return;
+        }
+        setUserMapVersion((v) => v + 1);
+        showInlineFeedback('bottom', `Carteirinha de ${user.nome} CANCELADA com sucesso!`, 'success');
+      } else if (type === 'nova_via') {
+        const res = await issueNewViaUserCarteirinha(user.id, finalMotivo, user);
+        if (!res.success) {
+          showInlineFeedback('bottom', `Falha ao emitir nova via: ${res.error || 'Erro no servidor'}`, 'error');
+          return;
+        }
+        setUserMapVersion((v) => v + 1);
+        showInlineFeedback('bottom', `Nova via emitida com sucesso para ${user.nome}!`, 'success');
+      }
 
-    setConfirmModal(null);
-    setModalMotivo('');
+      setConfirmModal(null);
+      setModalMotivo('');
+    } catch (err: any) {
+      showInlineFeedback('bottom', `Erro na operação: ${err?.message || 'Falha de conexão com o servidor.'}`, 'error');
+    } finally {
+      setIsSubmittingAction(false);
+    }
   };
 
   // Helper to identify administrative accounts (including hybrid URI CRUZ)
@@ -1786,24 +1841,49 @@ export default function CarteirinhaAdminPane({
               <input
                 type="text"
                 value={customValidade}
-                onChange={(e) => setCustomValidade(e.target.value)}
-                className="w-full bg-neutral-900 border border-neutral-800 text-white text-xs px-3 py-2.5 rounded-xl outline-none font-bold"
+                onChange={(e) => {
+                  setCustomValidade(e.target.value);
+                  setRenewalError(null);
+                }}
+                disabled={isSubmittingAction}
+                className="w-full bg-neutral-900 border border-neutral-800 text-white text-xs px-3 py-2.5 rounded-xl outline-none font-bold disabled:opacity-50"
                 placeholder="Ex: DEZ/2027"
               />
+
+              {renewalError && (
+                <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-2.5 rounded-xl text-xs flex items-start gap-2 animate-fade-in">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
+                  <span className="leading-snug">{renewalError}</span>
+                </div>
+              )}
             </div>
 
             <div className="flex gap-2 pt-2">
               <button
-                onClick={() => setSelectedUserForRenewal(null)}
-                className="flex-1 bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white font-bold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer"
+                type="button"
+                disabled={isSubmittingAction}
+                onClick={() => {
+                  setSelectedUserForRenewal(null);
+                  setRenewalError(null);
+                }}
+                className="flex-1 bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white font-bold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
               >
                 Cancelar
               </button>
               <button
+                type="button"
+                disabled={isSubmittingAction}
                 onClick={() => handleRenewUser(selectedUserForRenewal, customValidade)}
-                className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-extrabold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer shadow-lg"
+                className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-extrabold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
               >
-                Confirmar Renovação
+                {isSubmittingAction ? (
+                  <>
+                    <RotateCw className="w-4 h-4 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <span>Confirmar Renovação</span>
+                )}
               </button>
             </div>
           </div>
@@ -1915,17 +1995,21 @@ export default function CarteirinhaAdminPane({
 
             <div className="flex gap-3 pt-2">
               <button
+                type="button"
+                disabled={isSubmittingAction}
                 onClick={() => {
                   setConfirmModal(null);
                   setModalMotivo('');
                 }}
-                className="flex-1 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-white font-bold py-3 px-4 rounded-xl text-xs transition cursor-pointer"
+                className="flex-1 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-white font-bold py-3 px-4 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
               >
                 Não, Voltar
               </button>
               <button
+                type="button"
+                disabled={isSubmittingAction}
                 onClick={handleConfirmAction}
-                className={`flex-1 font-black py-3 px-4 rounded-xl text-xs transition cursor-pointer shadow-lg uppercase tracking-wider ${
+                className={`flex-1 font-black py-3 px-4 rounded-xl text-xs transition cursor-pointer shadow-lg uppercase tracking-wider disabled:opacity-50 flex items-center justify-center gap-2 ${
                   confirmModal.type === 'cancel'
                     ? 'bg-red-600 hover:bg-red-500 text-white shadow-red-900/30'
                     : confirmModal.type === 'inativar'
@@ -1935,13 +2019,20 @@ export default function CarteirinhaAdminPane({
                     : 'bg-orange-500 hover:bg-orange-400 text-black shadow-orange-950/30'
                 }`}
               >
-                {confirmModal.type === 'inativar'
-                  ? 'Confirmar Inativação'
-                  : confirmModal.type === 'cancel'
-                  ? 'Confirmar Cancelamento'
-                  : confirmModal.type === 'reativar'
-                  ? 'Confirmar Reativação'
-                  : 'Confirmar Nova Via'}
+                {isSubmittingAction ? (
+                  <>
+                    <RotateCw className="w-4 h-4 animate-spin" />
+                    <span>Processando...</span>
+                  </>
+                ) : (
+                  confirmModal.type === 'inativar'
+                    ? 'Confirmar Inativação'
+                    : confirmModal.type === 'cancel'
+                    ? 'Confirmar Cancelamento'
+                    : confirmModal.type === 'reativar'
+                    ? 'Confirmar Reativação'
+                    : 'Confirmar Nova Via'
+                )}
               </button>
             </div>
           </div>
