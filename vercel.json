@@ -77,6 +77,10 @@
       "destination": "/api/cloudsql/test-connection"
     },
     {
+      "source": "/api/cloudsql/avatar/:id",
+      "destination": "/api/avatar/:id"
+    },
+    {
       "source": "/api/cloudsql/:path*",
       "destination": "/api/cloudsql/[...path]"
     },

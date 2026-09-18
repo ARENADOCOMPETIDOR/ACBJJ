@@ -20,7 +20,7 @@ import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq, or, and, like, sql, ne, inArray, desc } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
-import { INITIAL_REWARDS } from './initial-data.js';
+import { INITIAL_USERS, INITIAL_STUDENTS, INITIAL_REWARDS } from './initial-data.js';
 import { validatePersonName, validateCPF } from './input-validation.js';
 import { runContaminatedStudentsScan } from './contaminated-students-service.js';
 import { checkNameStatus, checkCpfStatus } from './orphan-scan-service.js';
@@ -136,7 +136,112 @@ router.get('/test-connection', async (req: Request, res: Response) => {
   }
 });
 
+// --- DEDICATED AVATAR IMAGE SERVING WITH CACHING (BEFORE SCHEMA BLOCKING) ---
+export const handleAvatarRequest = async (req: Request, res: Response) => {
+  try {
+    const rawId = req.params.id || (req.query && req.query.id);
+    if (!rawId) return res.status(400).send('ID required');
+
+    const cleanId = String(rawId).trim();
+    let foto: string | null = null;
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        const parsedNumeric = parseInt(cleanId, 10);
+        const userConds = [eq(schema.users.uid, cleanId)];
+        if (!isNaN(parsedNumeric)) userConds.push(eq(schema.users.id, parsedNumeric));
+
+        // 1. Check in users table - ONLY fotoPerfil column (500ms timeout)
+        const userRows = await Promise.race([
+          db.select({ fotoPerfil: schema.users.fotoPerfil }).from(schema.users).where(or(...userConds)).limit(1),
+          new Promise<any[]>((_, reject) => setTimeout(() => reject(new Error('Timeout')), 500))
+        ]).catch(() => []);
+
+        if (userRows.length > 0 && userRows[0].fotoPerfil) {
+          foto = userRows[0].fotoPerfil;
+        }
+
+        // 2. Check in alunos table - ONLY fotoPerfil column (500ms timeout)
+        if (!foto) {
+          const alunoConds = [eq(schema.alunos.id, cleanId), eq(schema.alunos.userId, cleanId)];
+          const alunoRows = await Promise.race([
+            db.select({ fotoPerfil: schema.alunos.fotoPerfil }).from(schema.alunos).where(or(...alunoConds)).limit(1),
+            new Promise<any[]>((_, reject) => setTimeout(() => reject(new Error('Timeout')), 500))
+          ]).catch(() => []);
+
+          if (alunoRows.length > 0 && alunoRows[0].fotoPerfil) {
+            foto = alunoRows[0].fotoPerfil;
+          }
+        }
+
+        // 3. Check in carteirinhas table - ONLY fotoPerfil column (500ms timeout)
+        if (!foto) {
+          const cartConds = [
+            eq(schema.carteirinhas.entityId, cleanId),
+            eq(schema.carteirinhas.userId, cleanId),
+            eq(schema.carteirinhas.credentialId, cleanId)
+          ];
+          const cartRows = await Promise.race([
+            db.select({ fotoPerfil: schema.carteirinhas.fotoPerfil }).from(schema.carteirinhas).where(or(...cartConds)).limit(1),
+            new Promise<any[]>((_, reject) => setTimeout(() => reject(new Error('Timeout')), 500))
+          ]).catch(() => []);
+
+          if (cartRows.length > 0 && cartRows[0].fotoPerfil) {
+            foto = cartRows[0].fotoPerfil;
+          }
+        }
+      } catch (e) {
+        // Fallback gracefully
+      }
+    }
+
+    if (!foto) {
+      const initUser = INITIAL_USERS.find((u: any) => String(u.id) === cleanId || u.uid === cleanId);
+      if (initUser && initUser.fotoPerfil) {
+        foto = initUser.fotoPerfil;
+      }
+      if (!foto) {
+        const initStudent = INITIAL_STUDENTS.find((s: any) => String(s.id) === cleanId || s.userId === cleanId);
+        if (initStudent && initStudent.fotoPerfil) {
+          foto = initStudent.fotoPerfil;
+        }
+      }
+    }
+
+    if (foto) {
+      const match = foto.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        const mime = match[1];
+        const buffer = Buffer.from(match[2], 'base64');
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        res.setHeader('Content-Length', buffer.length);
+        return res.end(buffer);
+      }
+      if (foto.startsWith('http://') || foto.startsWith('https://')) {
+        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        return res.redirect(302, foto);
+      }
+    }
+
+    const defaultSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="#cbd5e1"><circle cx="50" cy="50" r="50" fill="#f1f5f9"/><circle cx="50" cy="40" r="20" fill="#94a3b8"/><path d="M 20 85 C 20 68 35 65 50 65 C 65 65 80 68 80 85 Z" fill="#94a3b8"/></svg>`;
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    return res.send(defaultSvg);
+  } catch (err: any) {
+    return res.status(500).send('Error serving avatar');
+  }
+};
+
+router.get('/avatar/:id', handleAvatarRequest);
+router.get('/avatar/:id/photo', handleAvatarRequest);
+router.get('/cloudsql/avatar/:id', handleAvatarRequest);
+router.get('/cloudsql/avatar/:id/photo', handleAvatarRequest);
+
 router.use(async (req: Request, res: Response, next) => {
+  if (req.path.includes('/avatar')) {
+    return next();
+  }
   try {
     if (isDatabaseUrlConfigured) {
       await ensureSchema().catch((err) => {
@@ -1341,7 +1446,6 @@ router.get('/users', async (req: Request, res: Response) => {
       tipo: schema.users.tipo,
       perfilLabel: schema.users.perfilLabel,
       status: schema.users.status,
-      fotoPerfil: schema.users.fotoPerfil,
       createdAt: schema.users.createdAt,
       updatedAt: schema.users.updatedAt,
     };
@@ -1362,14 +1466,11 @@ router.get('/users', async (req: Request, res: Response) => {
     }
 
     const sanitized = usersList.map((u: any) => {
-      let fotoUrl = u.fotoPerfil;
-      if (fotoUrl && fotoUrl.startsWith('data:')) {
-        fotoUrl = `/api/avatar/${u.id || u.uid}`;
-      }
+      const avatarUrl = `/api/avatar/${u.id || u.uid}`;
       return {
         ...u,
-        fotoPerfil: fotoUrl,
-        fotoUrl: fotoUrl,
+        fotoPerfil: avatarUrl,
+        fotoUrl: avatarUrl,
       };
     });
 
@@ -2919,7 +3020,6 @@ router.get('/students', async (req: Request, res: Response) => {
       status: schema.alunos.status,
       academias: schema.alunos.academias,
       professorResponsavel: schema.alunos.professorResponsavel,
-      fotoPerfil: schema.alunos.fotoPerfil,
       createdAt: schema.alunos.createdAt,
       updatedAt: schema.alunos.updatedAt,
     };
@@ -2941,14 +3041,11 @@ router.get('/students', async (req: Request, res: Response) => {
     }
 
     const sanitized = list.map((s: any) => {
-      let fotoUrl = s.fotoPerfil;
-      if (fotoUrl && fotoUrl.startsWith('data:')) {
-        fotoUrl = `/api/avatar/${s.id || s.userId}`;
-      }
+      const avatarUrl = `/api/avatar/${s.id || s.userId}`;
       return {
         ...s,
-        fotoPerfil: fotoUrl,
-        fotoUrl: fotoUrl,
+        fotoPerfil: avatarUrl,
+        fotoUrl: avatarUrl,
       };
     });
 
@@ -5848,9 +5945,34 @@ router.delete('/aulas-canceladas/:id', async (req: Request, res: Response) => {
 router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
-    const list = await db.select().from(schema.carteirinhas);
-    const usersList = await db.select().from(schema.users).catch(() => []);
-    const alunosList = await db.select().from(schema.alunos).catch(() => []);
+    const carteirinhasDto = {
+      id: schema.carteirinhas.id,
+      credentialId: schema.carteirinhas.credentialId,
+      authCode: schema.carteirinhas.authCode,
+      entityType: schema.carteirinhas.entityType,
+      entityId: schema.carteirinhas.entityId,
+      userId: schema.carteirinhas.userId,
+      userNome: schema.carteirinhas.userNome,
+      userTipo: schema.carteirinhas.userTipo,
+      status: schema.carteirinhas.status,
+      validade: schema.carteirinhas.validade,
+      registro: schema.carteirinhas.registro,
+      qrToken: schema.carteirinhas.qrToken,
+      updatedAt: schema.carteirinhas.updatedAt,
+    };
+    const list = await db.select(carteirinhasDto).from(schema.carteirinhas);
+    const usersList = await db.select({
+      id: schema.users.id,
+      uid: schema.users.uid,
+      status: schema.users.status,
+      aprovado: schema.users.aprovado,
+    }).from(schema.users).catch(() => []);
+    const alunosList = await db.select({
+      id: schema.alunos.id,
+      userId: schema.alunos.userId,
+      status: schema.alunos.status,
+      aprovado: schema.alunos.aprovado,
+    }).from(schema.alunos).catch(() => []);
 
     const enrichedList = list.map((item) => {
       const eType = item.entityType || (item.id?.startsWith('student-') ? 'student' : 'user');
@@ -5861,16 +5983,14 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
         if (eType === 'student') {
           const matchedAl = alunosList.find((a: any) => String(a.id) === eId);
           if (matchedAl) {
-            const rawS: any = matchedAl.rawStudent ? (typeof matchedAl.rawStudent === 'string' ? JSON.parse(matchedAl.rawStudent) : matchedAl.rawStudent) : {};
-            if (matchedAl.status !== 'inativo' && matchedAl.status !== 'cancelado' && rawS.ativo !== false && rawS.status !== 'inativo') {
+            if (matchedAl.status !== 'inativo' && matchedAl.status !== 'cancelado' && matchedAl.aprovado !== false) {
               status = 'ativo';
             }
           }
         } else {
           const matchedUsr = usersList.find((u: any) => String(u.id) === eId || u.uid === eId);
           if (matchedUsr) {
-            const rawU: any = matchedUsr.rawUser ? (typeof matchedUsr.rawUser === 'string' ? JSON.parse(matchedUsr.rawUser) : matchedUsr.rawUser) : {};
-            if (matchedUsr.status !== 'inativo' && matchedUsr.status !== 'cancelado' && rawU.aprovado !== false && rawU.status !== 'inativo') {
+            if (matchedUsr.status !== 'inativo' && matchedUsr.status !== 'cancelado' && matchedUsr.aprovado !== false) {
               status = 'ativo';
             }
           }
@@ -5879,6 +5999,7 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
       return {
         ...item,
         status,
+        fotoPerfil: `/api/avatar/${eId || item.userId || item.id}`,
       };
     });
 
@@ -7132,84 +7253,6 @@ router.post('/verify/card', handleVerification);
 router.get('/verify/card', handleVerification);
 router.post('/verify/card/:code', handleVerification);
 router.get('/verify/card/:code', handleVerification);
-
-// --- DEDICATED AVATAR IMAGE SERVING WITH CACHING ---
-router.get(['/avatar/:id', '/avatar/:id/photo'], async (req: Request, res: Response) => {
-  try {
-    const rawId = req.params.id;
-    if (!rawId) return res.status(400).send('ID required');
-
-    const cleanId = String(rawId).trim();
-    let foto: string | null = null;
-
-    if (isDatabaseUrlConfigured) {
-      const parsedNumeric = parseInt(cleanId, 10);
-      const userConds = [eq(schema.users.uid, cleanId)];
-      if (!isNaN(parsedNumeric)) userConds.push(eq(schema.users.id, parsedNumeric));
-
-      const userRows = await db.select({
-        fotoPerfil: schema.users.fotoPerfil,
-        rawUser: schema.users.rawUser,
-      }).from(schema.users).where(or(...userConds)).limit(1).catch(() => []);
-
-      if (userRows.length > 0) {
-        foto = userRows[0].fotoPerfil || (userRows[0].rawUser as any)?.fotoPerfil || null;
-      }
-
-      if (!foto) {
-        const alunoRows = await db.select({
-          fotoPerfil: schema.alunos.fotoPerfil,
-          rawStudent: schema.alunos.rawStudent,
-        }).from(schema.alunos).where(or(
-          eq(schema.alunos.id, cleanId),
-          eq(schema.alunos.userId, cleanId)
-        )).limit(1).catch(() => []);
-
-        if (alunoRows.length > 0) {
-          foto = alunoRows[0].fotoPerfil || (alunoRows[0].rawStudent as any)?.fotoPerfil || null;
-        }
-      }
-
-      if (!foto) {
-        const cartRows = await db.select({
-          fotoPerfil: schema.carteirinhas.fotoPerfil,
-          rawCarteirinha: schema.carteirinhas.rawCarteirinha,
-        }).from(schema.carteirinhas).where(or(
-          eq(schema.carteirinhas.alunoId, cleanId),
-          eq(schema.carteirinhas.userId, cleanId),
-          eq(schema.carteirinhas.codigo, cleanId)
-        )).limit(1).catch(() => []);
-
-        if (cartRows.length > 0) {
-          foto = cartRows[0].fotoPerfil || (cartRows[0].rawCarteirinha as any)?.fotoPerfil || null;
-        }
-      }
-    }
-
-    if (foto) {
-      const match = foto.match(/^data:([^;]+);base64,(.+)$/);
-      if (match) {
-        const mime = match[1];
-        const buffer = Buffer.from(match[2], 'base64');
-        res.setHeader('Content-Type', mime);
-        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-        res.setHeader('Content-Length', buffer.length);
-        return res.end(buffer);
-      }
-      if (foto.startsWith('http://') || foto.startsWith('https://') || foto.startsWith('/')) {
-        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-        return res.redirect(foto);
-      }
-    }
-
-    const defaultSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="#cbd5e1"><circle cx="50" cy="50" r="50" fill="#f1f5f9"/><circle cx="50" cy="40" r="20" fill="#94a3b8"/><path d="M 20 85 C 20 68 35 65 50 65 C 65 65 80 68 80 85 Z" fill="#94a3b8"/></svg>`;
-    res.setHeader('Content-Type', 'image/svg+xml');
-    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-    return res.send(defaultSvg);
-  } catch (err: any) {
-    return res.status(500).send('Error serving avatar');
-  }
-});
 
 // --- 5.1 REGISTRO DE PRESENÇAS ENDPOINTS (ENTRADA FÍSICA DAF ACADEMIA) ---
 router.get('/presencas', async (req: Request, res: Response) => {

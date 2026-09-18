@@ -158,6 +158,11 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         const canonicalAprovado = r.aprovado !== undefined && r.aprovado !== null ? Boolean(r.aprovado) : (raw.aprovado !== undefined ? Boolean(raw.aprovado) : true);
         const canonicalStatus = r.status || raw.status || (canonicalAprovado ? 'ativo' : 'pendente');
 
+        let uFoto = r.fotoPerfil || raw.fotoPerfil || null;
+        if (uFoto && typeof uFoto === 'string' && uFoto.startsWith('data:')) {
+          uFoto = `/api/avatar/${r.id || r.uid || raw.uid}`;
+        }
+
         return {
           ...raw,
           id: r.id,
@@ -165,7 +170,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           nome: r.name || raw.nome || 'Usuário Arena',
           email: r.email || raw.email || '',
           cpf: r.cpf || raw.cpf || null,
-          fotoPerfil: r.fotoPerfil || raw.fotoPerfil || null,
+          fotoPerfil: uFoto,
           tipo: canonicalTipo, // AUTORIDADE CANÔNICA
           aprovado: canonicalAprovado,
           status: canonicalStatus,
@@ -195,6 +200,11 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
         const canonicalUsuarioId = matchedUser ? Number(matchedUser.id) : (raw.usuarioId != null ? Number(raw.usuarioId) : null);
 
+        let aFoto = r.fotoPerfil || raw.fotoPerfil || (matchedUser ? matchedUser.fotoPerfil : null);
+        if (aFoto && typeof aFoto === 'string' && aFoto.startsWith('data:')) {
+          aFoto = `/api/avatar/${r.id || sUserId || raw.userId}`;
+        }
+
         return {
           ...raw,
           id: r.id,
@@ -204,6 +214,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           cpf: r.cpf || raw.cpf || (matchedUser ? matchedUser.cpf : null),
           email: r.email || raw.email || (matchedUser ? matchedUser.email : null),
           telefone: r.telefone || raw.telefone || (matchedUser ? matchedUser.whatsapp : null),
+          fotoPerfil: aFoto,
           faixa: r.faixa || raw.faixa || 'Branca',
           graus: r.graus !== undefined ? r.graus : (raw.graus !== undefined ? raw.graus : 0),
           aprovado: matchedUser ? (matchedUser.aprovado !== false) : (raw.aprovado !== undefined ? Boolean(raw.aprovado) : true),

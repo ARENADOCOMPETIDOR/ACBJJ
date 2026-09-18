@@ -3,7 +3,7 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
-import dbRouter from './src/server/db-routes';
+import dbRouter, { handleAvatarRequest } from './src/server/db-routes';
 import { migrateDataToCloudSQL } from './src/server/migration';
 import { db, ensureSchema } from './src/db/index';
 import * as schema from './src/db/schema';
@@ -55,7 +55,9 @@ app.get(['/ACBJJ.apk', '/Arena%20ACBJJ.apk', '/Arena ACBJJ.apk', '/download/apk'
 });
 
 app.use('/api', (req, res, next) => {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (!req.path.includes('/avatar') && !req.path.includes('/documents/file')) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  }
   next();
 });
 
@@ -63,6 +65,16 @@ app.use('/api', (req, res, next) => {
 app.get(['/api/health', '/healthz'], (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
+
+// Dedicated Avatar serving (bypasses router middleware to ensure fast response)
+app.get([
+  '/api/avatar/:id',
+  '/api/avatar/:id/photo',
+  '/api/cloudsql/avatar/:id',
+  '/api/cloudsql/avatar/:id/photo',
+  '/avatar/:id',
+  '/avatar/:id/photo',
+], handleAvatarRequest);
 
 app.use('/api/cloudsql', dbRouter);
 app.use('/api/documents', dbRouter);
