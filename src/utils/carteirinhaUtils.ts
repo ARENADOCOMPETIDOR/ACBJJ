@@ -1961,6 +1961,7 @@ export interface CarteirinhaResolvedDetails {
   turmaNome: string;
   turmaId?: string;
   carteirinhaTurmaFixadaId?: string;
+  carteirinhaTurmaTextoPersonalizado?: string;
   isTurmaFixada?: boolean;
   dataInicioTreino?: string;
 }
@@ -2356,12 +2357,23 @@ export function resolveCarteirinhaRelationship(
   let turmaNome = '';
   let turmaId: string | undefined = undefined;
 
+  // Prioridade máxima ainda maior, exclusiva do Administrador: texto totalmente livre
+  const isAccountAdmin = isAdmin || isUserAdminAccount(user, student);
+  const customTurmaText = isAccountAdmin
+    ? String(user?.carteirinhaTurmaTextoPersonalizado || (student as any)?.carteirinhaTurmaTextoPersonalizado || '').trim()
+    : '';
+
   // Prioridade Máxima: Turma Fixa para exibição na carteirinha
   const candidateTurmas = getPersonCandidateTurmas(user, student, turmas);
   const fixedTurmaId = String(student?.carteirinhaTurmaFixadaId || user?.carteirinhaTurmaFixadaId || '').trim();
 
   let hasFixedTurmaMatch = false;
-  if (fixedTurmaId) {
+
+  if (customTurmaText) {
+    turmaNome = customTurmaText.toUpperCase();
+    turmaId = undefined;
+    showTurmaField = true;
+  } else if (fixedTurmaId) {
     const match = candidateTurmas.find(
       (t) => String(t.id).trim() === fixedTurmaId || t.nome.trim().toUpperCase() === fixedTurmaId.toUpperCase()
     );
@@ -2373,8 +2385,8 @@ export function resolveCarteirinhaRelationship(
     }
   }
 
-  // Fallback caso não haja turma fixada válida: utiliza candidateTurmas (já devidamente sanitizadas e isoladas por perfil)
-  if (!hasFixedTurmaMatch) {
+  // Fallback caso não haja texto personalizado nem turma fixada válida: utiliza candidateTurmas (já devidamente sanitizadas e isoladas por perfil)
+  if (!customTurmaText && !hasFixedTurmaMatch) {
     if ((isAluno || isProfessor || isInstrutor || isAdmin) && candidateTurmas.length > 0) {
       turmaNome = candidateTurmas.map((c) => c.nome.toUpperCase()).join(' / ');
       turmaId = String(candidateTurmas[0].id);
@@ -2398,7 +2410,8 @@ export function resolveCarteirinhaRelationship(
     turmaNome,
     turmaId,
     carteirinhaTurmaFixadaId: fixedTurmaId || undefined,
-    isTurmaFixada: hasFixedTurmaMatch,
+    carteirinhaTurmaTextoPersonalizado: customTurmaText || undefined,
+    isTurmaFixada: hasFixedTurmaMatch || Boolean(customTurmaText),
     dataInicioTreino,
   };
 }
@@ -2582,7 +2595,11 @@ export function isUserAdminAccount(user?: User | null, student?: Student | null)
   if (user) {
     if (user.tipo === 'admin' || (user.tipo as string) === 'administrador') return true;
     const n = (user.nome || '').toLowerCase();
-    if (n.includes('yuri cruz') || n.includes('administrador') || (user.email || '').toLowerCase().includes('admin')) {
+    if (n.includes('yuri cruz') || n.includes('uri cruz') || n.includes('administrador') || (user.email || '').toLowerCase().includes('admin')) {
+      return true;
+    }
+    const email = (user.email || '').toLowerCase().trim();
+    if (['admin@admin.com', 'uricruz@gmail.com', 'smerelatorios@gmail.com', 'acbjj@acbjj.com.br', 'arenadocompetidorpro@gmail.com'].includes(email)) {
       return true;
     }
     const perfil = (user.perfilLabel || (user as any).funcao || '').toLowerCase();
@@ -2591,7 +2608,7 @@ export function isUserAdminAccount(user?: User | null, student?: Student | null)
   if (student) {
     if ((student as any).tipo === 'admin' || (student as any).tipo === 'administrador') return true;
     const n = (student.nome || '').toLowerCase();
-    if (n.includes('yuri cruz') || n.includes('administrador')) return true;
+    if (n.includes('yuri cruz') || n.includes('uri cruz') || n.includes('administrador')) return true;
   }
   return false;
 }

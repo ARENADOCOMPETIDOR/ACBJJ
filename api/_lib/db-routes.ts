@@ -1622,6 +1622,9 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
     if (user && user.carteirinhaTurmaFixadaId !== undefined) {
       updatedRawUser.carteirinhaTurmaFixadaId = user.carteirinhaTurmaFixadaId || null;
     }
+    if (user && user.carteirinhaTurmaTextoPersonalizado !== undefined) {
+      updatedRawUser.carteirinhaTurmaTextoPersonalizado = user.carteirinhaTurmaTextoPersonalizado || null;
+    }
 
     // Protection of immutable administrative fields for non-admin users (Meu Cadastro flow)
     if (!authenticatedUser?.isAdmin && existingRawUser && Object.keys(existingRawUser).length > 0) {
@@ -1633,6 +1636,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
       if (existingRawUser.professorResponsavelNome !== undefined) updatedRawUser.professorResponsavelNome = existingRawUser.professorResponsavelNome;
       if (existingRawUser.tipo) updatedRawUser.tipo = existingRawUser.tipo;
       if (existingRawUser.carteirinhaTurmaFixadaId !== undefined) updatedRawUser.carteirinhaTurmaFixadaId = existingRawUser.carteirinhaTurmaFixadaId;
+      if (existingRawUser.carteirinhaTurmaTextoPersonalizado !== undefined) updatedRawUser.carteirinhaTurmaTextoPersonalizado = existingRawUser.carteirinhaTurmaTextoPersonalizado;
     }
 
     if (!isDatabaseUrlConfigured) {
@@ -3032,6 +3036,9 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
     if (a && a.carteirinhaTurmaFixadaId !== undefined) {
       updatedRawStudent.carteirinhaTurmaFixadaId = a.carteirinhaTurmaFixadaId || null;
     }
+    if (a && a.carteirinhaTurmaTextoPersonalizado !== undefined) {
+      updatedRawStudent.carteirinhaTurmaTextoPersonalizado = a.carteirinhaTurmaTextoPersonalizado || null;
+    }
 
     // Protection of immutable administrative fields for non-admin users (Meu Cadastro flow)
     if (!authenticatedUser?.isAdmin && existingRawStudent && Object.keys(existingRawStudent).length > 0) {
@@ -3046,6 +3053,7 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       if (existingRawStudent.turma !== undefined) updatedRawStudent.turma = existingRawStudent.turma;
       if (existingRawStudent.horario !== undefined) updatedRawStudent.horario = existingRawStudent.horario;
       if (existingRawStudent.carteirinhaTurmaFixadaId !== undefined) updatedRawStudent.carteirinhaTurmaFixadaId = existingRawStudent.carteirinhaTurmaFixadaId;
+      if (existingRawStudent.carteirinhaTurmaTextoPersonalizado !== undefined) updatedRawStudent.carteirinhaTurmaTextoPersonalizado = existingRawStudent.carteirinhaTurmaTextoPersonalizado;
     }
 
     if (isDatabaseUrlConfigured) {

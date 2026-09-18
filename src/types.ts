@@ -95,6 +95,7 @@ export interface User {
   turmaIds?: string[];
   turmas?: string[];
   carteirinhaTurmaFixadaId?: string;
+  carteirinhaTurmaTextoPersonalizado?: string;
   isExplicitTurmaUpdate?: boolean;
   horario?: string;
   statusAnuidade?: string;
@@ -165,6 +166,7 @@ export interface Student {
   turmaIds?: string[];
   turmas?: string[];
   carteirinhaTurmaFixadaId?: string;
+  carteirinhaTurmaTextoPersonalizado?: string;
   isExplicitTurmaUpdate?: boolean;
   horario?: string;
   dataInicioTreino?: string;
