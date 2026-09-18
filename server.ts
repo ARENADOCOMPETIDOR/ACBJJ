@@ -56,9 +56,6 @@ app.get(['/ACBJJ.apk', '/Arena%20ACBJJ.apk', '/Arena ACBJJ.apk', '/download/apk'
 
 app.use('/api', (req, res, next) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
   next();
 });
 
@@ -69,9 +66,11 @@ app.get(['/api/health', '/healthz'], (req, res) => {
 
 app.use('/api/cloudsql', dbRouter);
 app.use('/api/documents', dbRouter);
+app.use('/api', dbRouter);
 
 import aiChatHandler from './api/ai-chat.js';
 import { fetchStateFromCloudSQL, defaultState } from './src/server/cloudsql-state';
+import crypto from 'crypto';
 
 // Trigger initial Cloud SQL data check/seeding ONLY if database is completely empty
 (async () => {
@@ -93,9 +92,31 @@ import { fetchStateFromCloudSQL, defaultState } from './src/server/cloudsql-stat
 
 app.get('/api/data', async (req, res) => {
   try {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     const state = await fetchStateFromCloudSQL();
-    res.json(state);
+    if (state && Array.isArray(state.usuarios)) {
+      state.usuarios = state.usuarios.map((u: any) => {
+        if (!u || typeof u !== 'object') return u;
+        const { password, senha, secret, token, ...safeUser } = u;
+        return safeUser;
+      });
+    }
+
+    const bodyStr = JSON.stringify(state);
+    const etag = `"${crypto.createHash('md5').update(bodyStr).digest('hex')}"`;
+
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.setHeader('ETag', etag);
+
+    const clientEtag = req.headers['if-none-match'];
+    if (clientEtag) {
+      const cleanClient = String(clientEtag).trim().replace(/^W\//, '');
+      const cleanServer = etag.replace(/^W\//, '');
+      if (cleanClient === cleanServer || cleanClient === '*') {
+        return res.status(304).end();
+      }
+    }
+
+    res.send(bodyStr);
   } catch (err: any) {
     console.error('Error fetching Cloud SQL state in server.ts:', err?.message || String(err));
     res.status(503).json({ error: 'Cloud SQL database connection failed or is unreachable', details: String(err?.message || err) });

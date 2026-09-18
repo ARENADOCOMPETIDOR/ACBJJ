@@ -957,7 +957,7 @@ export default function DashboardPane({
                 }`}
               >
                 <img 
-                  src={logoApp && (logoApp.startsWith('data:image/') || logoApp.startsWith('http://') || logoApp.startsWith('https://') || logoApp.startsWith('blob:')) ? logoApp : (themeKey === 'white' ? '/ARENADOCOMPETIDOR.png' : '/Logo%20branca.png')} 
+                  src={logoApp && (logoApp.startsWith('data:image/') || logoApp.startsWith('http://') || logoApp.startsWith('https://') || logoApp.startsWith('blob:')) ? logoApp : (themeKey === 'white' ? '/arenadocompetidor.webp' : '/logo-branca.webp')} 
                   alt="Logo" 
                   className="w-full h-full object-contain" 
                 />

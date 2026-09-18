@@ -15,7 +15,7 @@ export const subscribeToSystemState = (
 ) => {
   globalCallbacks.add(onUpdate);
 
-  // Emit cached state if present
+  // Emit cached state if present (populated by App.tsx fetchLatestData or realtime sync)
   if (Object.keys(activeSnapshotData).length > 0) {
     if (targetKeys && targetKeys.length > 0) {
       const filtered: Record<string, any> = {};
@@ -28,28 +28,24 @@ export const subscribeToSystemState = (
     }
   }
 
-  // Fetch initial state directly from Cloud SQL via /api/data
-  fetch('/api/data')
-    .then((res) => res.json())
-    .then((data) => {
-      if (data && Object.keys(data).length > 0) {
-        activeSnapshotData = { ...activeSnapshotData, ...data };
-        if (targetKeys && targetKeys.length > 0) {
-          const filtered: Record<string, any> = {};
-          targetKeys.forEach((k) => {
-            if (data[k] !== undefined) filtered[k] = data[k];
-          });
-          if (Object.keys(filtered).length > 0) onUpdate(filtered);
-        } else {
-          onUpdate(data);
-        }
-      }
-    })
-    .catch(() => {});
-
   return () => {
     globalCallbacks.delete(onUpdate);
   };
+};
+
+/**
+ * Sets or updates the active in-memory snapshot data without making redundant HTTP requests.
+ * Reuses the payload already loaded by fetchLatestData() in App.tsx.
+ */
+export const setCachedSystemSnapshot = (data: Record<string, any>) => {
+  if (data && typeof data === 'object' && Object.keys(data).length > 0) {
+    activeSnapshotData = { ...activeSnapshotData, ...data };
+    globalCallbacks.forEach((cb) => {
+      try {
+        cb(activeSnapshotData);
+      } catch (e) {}
+    });
+  }
 };
 
 /**

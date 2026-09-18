@@ -89,7 +89,7 @@ const DEFAULT_SETTINGS: TerminalSettings = {
   soundEnabled: true,
   modoRestritoTerminal: false,
   unitName: 'ARENA DO COMPETIDOR — MATRIZ',
-  autoSyncIntervalSeconds: 60,
+  autoSyncIntervalSeconds: 120,
 };
 
 // Mask CPF for privacy in public terminal displays
@@ -667,7 +667,7 @@ export default function TerminalPresencaStandalone({
       setIsMonitorLoading(true);
       setMonitorError(null);
 
-      const res = await fetch(`/api/cloudsql/presencas?data=${encodeURIComponent(dataStr)}&limit=1000`, {
+      const res = await fetch(`/api/cloudsql/presencas?data=${encodeURIComponent(dataStr)}&limit=150`, {
         headers: getAuthHeaders(),
       });
 
@@ -713,7 +713,7 @@ export default function TerminalPresencaStandalone({
     }
   }, []);
 
-  // Polling for Attendance Monitor: Every 12 seconds when open
+  // Polling for Attendance Monitor: Every 30 seconds when open (optimized to reduce origin transfer)
   useEffect(() => {
     if (!isAdminAttendanceMonitorOpen) return;
 
@@ -721,7 +721,7 @@ export default function TerminalPresencaStandalone({
 
     const interval = setInterval(() => {
       fetchTodayPhysicalPresencas();
-    }, 12000);
+    }, 30000);
 
     return () => clearInterval(interval);
   }, [isAdminAttendanceMonitorOpen, fetchTodayPhysicalPresencas]);
@@ -742,25 +742,36 @@ export default function TerminalPresencaStandalone({
     } catch (e) {}
   }, []);
 
-  // Silent Background Synchronization Engine
+  const lastTerminalSyncTimestampRef = useRef<number>(0);
+
+  // Lightweight Background Synchronization Engine via /api/terminal/sync (payload < 2KB)
   const syncTerminalData = useCallback(async (isManual: boolean = false) => {
     if (isSyncingRef.current) return;
     isSyncingRef.current = true;
     setIsSyncing(true);
 
     try {
-      const response = await fetch('/api/data', {
+      const lastSyncSince = lastTerminalSyncTimestampRef.current;
+      const queryParam = lastSyncSince > 0 && !isManual ? `?since=${lastSyncSince}` : '';
+
+      const response = await fetch(`/api/terminal/sync${queryParam}`, {
         headers: {
           'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-          Expires: '0',
           ...getAuthHeaders(),
         },
       });
 
       if (response.ok) {
         const data = await response.json();
+        if (data && data.updated === false) {
+          // Zero delta from server! Payload was ~40 bytes.
+          setLastSyncTime(new Date());
+          return;
+        }
+
         if (data && typeof data === 'object') {
+          lastTerminalSyncTimestampRef.current = Date.now();
+
           // 1. Update professorCheckins
           if (Array.isArray(data.professorCheckins)) {
             setLocalProfessorCheckins(data.professorCheckins);
@@ -789,39 +800,11 @@ export default function TerminalPresencaStandalone({
           }
 
           // 4. Update presencas
-          const presList = data.registroPresencas || data.presencas;
+          const presList = data.presencas || data.registroPresencas;
           if (Array.isArray(presList)) {
             setLocalPresencas(presList);
             try {
               localStorage.setItem(STORAGE_KEY_PRESENCAS, JSON.stringify(presList));
-            } catch (e) {}
-          }
-
-          // 5. Update usuarios
-          if (Array.isArray(data.usuarios) && data.usuarios.length > 0) {
-            setLocalUsuarios(data.usuarios);
-            persistLightweightUsersCache(data.usuarios);
-          }
-
-          // 6. Update alunos
-          if (Array.isArray(data.alunos) && data.alunos.length > 0) {
-            setLocalAlunos(data.alunos);
-            persistLightweightAlunosCache(data.alunos);
-          }
-
-          // 7. Update turmas
-          if (Array.isArray(data.turmas) && data.turmas.length > 0) {
-            setLocalTurmas(data.turmas);
-            try {
-              localStorage.setItem('turmas', JSON.stringify(data.turmas));
-            } catch (e) {}
-          }
-
-          // 8. Update trainingSchedules
-          if (Array.isArray(data.trainingSchedules) && data.trainingSchedules.length > 0) {
-            setLocalTrainingSchedules(data.trainingSchedules);
-            try {
-              localStorage.setItem('trainingSchedules', JSON.stringify(data.trainingSchedules));
             } catch (e) {}
           }
 
@@ -837,20 +820,20 @@ export default function TerminalPresencaStandalone({
         }
       }
     } catch (err) {
-      console.warn('[Terminal Silent Sync Notice]:', err);
+      console.warn('[Terminal Lightweight Sync Notice]:', err);
     } finally {
       isSyncingRef.current = false;
       setIsSyncing(false);
     }
   }, [onUpdateProfessorCheckins]);
 
-  // Periodic Silent Polling Hook
+  // Periodic Silent Polling Hook (120s interval default)
   useEffect(() => {
     // 1. Immediate sync on initial render
     syncTerminalData(false);
 
-    // 2. Set interval polling if enabled
-    const intervalSec = settings.autoSyncIntervalSeconds ?? 60;
+    // 2. Set interval polling if enabled (minimum 120s to preserve origin transfer bandwidth)
+    const intervalSec = settings.autoSyncIntervalSeconds ? Math.max(settings.autoSyncIntervalSeconds, 120) : 120;
     if (intervalSec <= 0) {
       return; // Sync desativada (apenas manual)
     }

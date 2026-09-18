@@ -1130,7 +1130,7 @@ export default function ConfrontoChaveamento({
     const savedLogo = localStorage.getItem('arena_logo');
     const logoSrc = (savedLogo && (savedLogo.startsWith('data:image/') || savedLogo.startsWith('http://') || savedLogo.startsWith('https://')))
       ? savedLogo
-      : (currentTheme === 'white' ? '/ARENADOCOMPETIDOR.png' : '/Logo%20branca.png');
+      : (currentTheme === 'white' ? '/arenadocompetidor.webp' : '/logo-branca.webp');
 
     const modalidadeVal = currentDiv?.modalidade || (championship.modalidades && championship.modalidades[0]) || 'Gi';
     const disputaVal = currentDiv?.disputa || championship.disputa || 'Geral';

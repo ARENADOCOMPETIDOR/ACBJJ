@@ -69,7 +69,7 @@ export default function CarteirinhaBack({
   const praticanteDesdeStr = formatPraticanteDesde(rawDataInicioTreino);
 
   // Logo URL: Dark background strictly requires white logo
-  const logoUrl = config.logoPrincipalUrl || '/Logo%20branca.png';
+  const logoUrl = config.logoPrincipalUrl || '/logo-branca.webp';
 
   useEffect(() => {
     let active = true;

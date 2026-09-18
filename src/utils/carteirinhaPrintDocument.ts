@@ -315,7 +315,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
     ? 'background: linear-gradient(135deg, #fbbf24 0%, #eab308 50%, #d97706 100%); box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35);'
     : 'background: linear-gradient(135deg, #f97316 0%, #dc2626 100%); box-shadow: 0 4px 10px rgba(249, 115, 22, 0.25);';
 
-  const logoSrc = config.logoPrincipalUrl || '/Logo%20branca.png';
+  const logoSrc = config.logoPrincipalUrl || '/logo-branca.webp';
   const logoHtmlFront = `<div style="display: flex; align-items: flex-start; gap: 10px;">
        <div style="width: 36px; height: 36px; border-radius: 10px; ${logoBgFront} display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 3px; box-sizing: border-box; flex-shrink: 0;">
          <img src="${logoSrc}" style="max-width: 100%; max-height: 100%; object-fit: contain;" />

@@ -1332,9 +1332,24 @@ router.get('/users', async (req: Request, res: Response) => {
     const limit = parseInt((req.query.limit as string) || '100', 10);
     const offset = (page - 1) * limit;
 
+    const selectDto = {
+      id: schema.users.id,
+      uid: schema.users.uid,
+      cpf: schema.users.cpf,
+      email: schema.users.email,
+      name: schema.users.name,
+      tipo: schema.users.tipo,
+      perfilLabel: schema.users.perfilLabel,
+      status: schema.users.status,
+      fotoPerfil: schema.users.fotoPerfil,
+      createdAt: schema.users.createdAt,
+      updatedAt: schema.users.updatedAt,
+    };
+
+    let usersList: any[] = [];
     if (search) {
       const cleanSearch = `%${search.toLowerCase()}%`;
-      const usersList = await db.select().from(schema.users)
+      usersList = await db.select(selectDto).from(schema.users)
         .where(or(
           like(sql`LOWER(${schema.users.name})`, cleanSearch),
           like(sql`LOWER(${schema.users.email})`, cleanSearch),
@@ -1342,13 +1357,42 @@ router.get('/users', async (req: Request, res: Response) => {
         ))
         .limit(limit)
         .offset(offset);
-      return res.json({ success: true, users: usersList });
+    } else {
+      usersList = await db.select(selectDto).from(schema.users).limit(limit).offset(offset);
     }
 
-    const usersList = await db.select().from(schema.users).limit(limit).offset(offset);
-    res.json({ success: true, users: usersList });
+    const sanitized = usersList.map((u: any) => {
+      let fotoUrl = u.fotoPerfil;
+      if (fotoUrl && fotoUrl.startsWith('data:')) {
+        fotoUrl = `/api/avatar/${u.id || u.uid}`;
+      }
+      return {
+        ...u,
+        fotoPerfil: fotoUrl,
+        fotoUrl: fotoUrl,
+      };
+    });
+
+    res.json({ success: true, users: sanitized });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch users', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.get('/users/:id', async (req: Request, res: Response) => {
+  try {
+    const rawId = req.params.id;
+    const numId = parseInt(rawId, 10);
+    const conds = [eq(schema.users.uid, rawId)];
+    if (!isNaN(numId)) conds.push(eq(schema.users.id, numId));
+
+    const found = await db.select().from(schema.users).where(or(...conds)).limit(1);
+    if (found.length === 0) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+    res.json({ success: true, user: found[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch user', details: err instanceof Error ? err.message : String(err) });
   }
 });
 
@@ -2861,9 +2905,29 @@ router.get('/students', async (req: Request, res: Response) => {
     const limit = parseInt((req.query.limit as string) || '200', 10);
     const offset = (page - 1) * limit;
 
+    const selectDto = {
+      id: schema.alunos.id,
+      userId: schema.alunos.userId,
+      nome: schema.alunos.nome,
+      cpf: schema.alunos.cpf,
+      rg: schema.alunos.rg,
+      email: schema.alunos.email,
+      telefone: schema.alunos.telefone,
+      dataNascimento: schema.alunos.dataNascimento,
+      faixa: schema.alunos.faixa,
+      graus: schema.alunos.graus,
+      status: schema.alunos.status,
+      academias: schema.alunos.academias,
+      professorResponsavel: schema.alunos.professorResponsavel,
+      fotoPerfil: schema.alunos.fotoPerfil,
+      createdAt: schema.alunos.createdAt,
+      updatedAt: schema.alunos.updatedAt,
+    };
+
+    let list: any[] = [];
     if (search) {
       const cleanSearch = `%${search.toLowerCase()}%`;
-      const list = await db.select().from(schema.alunos)
+      list = await db.select(selectDto).from(schema.alunos)
         .where(or(
           like(sql`LOWER(${schema.alunos.nome})`, cleanSearch),
           like(sql`LOWER(${schema.alunos.email})`, cleanSearch),
@@ -2872,13 +2936,39 @@ router.get('/students', async (req: Request, res: Response) => {
         ))
         .limit(limit)
         .offset(offset);
-      return res.json({ success: true, students: list });
+    } else {
+      list = await db.select(selectDto).from(schema.alunos).limit(limit).offset(offset);
     }
 
-    const list = await db.select().from(schema.alunos).limit(limit).offset(offset);
-    res.json({ success: true, students: list });
+    const sanitized = list.map((s: any) => {
+      let fotoUrl = s.fotoPerfil;
+      if (fotoUrl && fotoUrl.startsWith('data:')) {
+        fotoUrl = `/api/avatar/${s.id || s.userId}`;
+      }
+      return {
+        ...s,
+        fotoPerfil: fotoUrl,
+        fotoUrl: fotoUrl,
+      };
+    });
+
+    res.json({ success: true, students: sanitized });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch students', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.get('/students/:id', async (req: Request, res: Response) => {
+  try {
+    const rawId = req.params.id;
+    const conds = [eq(schema.alunos.id, rawId), eq(schema.alunos.userId, rawId)];
+    const found = await db.select().from(schema.alunos).where(or(...conds)).limit(1);
+    if (found.length === 0) {
+      return res.status(404).json({ success: false, error: 'Student not found' });
+    }
+    res.json({ success: true, student: found[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch student', details: err instanceof Error ? err.message : String(err) });
   }
 });
 
@@ -3646,19 +3736,117 @@ router.post('/professors/save', requireAuth, async (req: AuthRequest, res: Respo
 });
 
 // --- 4. CHECKINS ENDPOINTS ---
+router.get(['/terminal/sync', '/terminal-sync'], async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    if (!isDatabaseUrlConfigured) {
+      return res.json({ updated: false, timestamp: new Date().toISOString() });
+    }
+
+    const sinceParam = (req.query.since as string) || '';
+    let sinceDate: Date | null = null;
+    if (sinceParam) {
+      const parsed = isNaN(Number(sinceParam)) ? new Date(sinceParam) : new Date(Number(sinceParam));
+      if (!isNaN(parsed.getTime())) {
+        sinceDate = parsed;
+      }
+    }
+
+    const todayStr = new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date()).split('/').reverse().join('-');
+
+    if (sinceDate) {
+      const [recentCheckins, recentPresencas] = await Promise.all([
+        db.select({ id: schema.checkins.id }).from(schema.checkins).where(gte(schema.checkins.createdAt, sinceDate)).limit(1).catch(() => []),
+        db.select({ id: schema.presencas.id }).from(schema.presencas).where(gte(schema.presencas.createdAt, sinceDate)).limit(1).catch(() => []),
+      ]);
+
+      if (recentCheckins.length === 0 && recentPresencas.length === 0) {
+        return res.json({ updated: false, timestamp: new Date().toISOString() });
+      }
+    }
+
+    const [todayCheckins, todayPresencas] = await Promise.all([
+      db.select().from(schema.checkins).where(like(schema.checkins.dataHora, `${todayStr}%`)).catch(() => []),
+      db.select({
+        id: schema.presencas.id,
+        userId: schema.presencas.userId,
+        uid: schema.presencas.uid,
+        alunoId: schema.presencas.alunoId,
+        nome: schema.presencas.nome,
+        tipo: schema.presencas.tipo,
+        carteirinhaCode: schema.presencas.carteirinhaCode,
+        data: schema.presencas.data,
+        horario: schema.presencas.horario,
+        timestamp: schema.presencas.timestamp,
+        origem: schema.presencas.origem,
+        status: schema.presencas.status,
+        faixaCargo: schema.presencas.faixaCargo,
+        turma: schema.presencas.turma,
+      }).from(schema.presencas).where(eq(schema.presencas.data, todayStr)).limit(150).catch(() => []),
+    ]);
+
+    const checkinsPendentes: any[] = [];
+    const checkinsConfirmados: any[] = [];
+    const professorCheckins: any[] = [];
+
+    for (const c of todayCheckins) {
+      const raw = (c.rawCheckin as any) || c;
+      const isProf = c.tipoCheckin === 'professor' || c.tipoCheckin === 'instrutor' || c.status === 'professor';
+      if (isProf) {
+        professorCheckins.push({ ...raw, ...c });
+      } else if (c.status === 'pendente') {
+        checkinsPendentes.push({ ...raw, ...c });
+      } else if (c.status === 'confirmado') {
+        checkinsConfirmados.push({ ...raw, ...c });
+      }
+    }
+
+    return res.json({
+      updated: true,
+      timestamp: new Date().toISOString(),
+      checkinsPendentes,
+      checkinsConfirmados,
+      professorCheckins,
+      presencas: todayPresencas,
+    });
+  } catch (err: any) {
+    console.error('[Terminal Sync] Error:', err);
+    return res.status(500).json({ error: 'Failed to sync terminal', details: err?.message || String(err) });
+  }
+});
+
 router.get('/checkins', async (req: Request, res: Response) => {
   try {
     const userId = req.query.userId as string;
     const alunoId = req.query.alunoId as string;
     const limit = parseInt((req.query.limit as string) || '200', 10);
 
+    const selectDto = {
+      id: schema.checkins.id,
+      userId: schema.checkins.userId,
+      alunoId: schema.checkins.alunoId,
+      turmaId: schema.checkins.turmaId,
+      professorId: schema.checkins.professorId,
+      dataHora: schema.checkins.dataHora,
+      status: schema.checkins.status,
+      tipoCheckin: schema.checkins.tipoCheckin,
+      justificativa: schema.checkins.justificativa,
+      createdAt: schema.checkins.createdAt,
+    };
+
     let list;
     if (userId) {
-      list = await db.select().from(schema.checkins).where(eq(schema.checkins.userId, userId)).limit(limit);
+      list = await db.select(selectDto).from(schema.checkins).where(eq(schema.checkins.userId, userId)).limit(limit);
     } else if (alunoId) {
-      list = await db.select().from(schema.checkins).where(eq(schema.checkins.alunoId, alunoId)).limit(limit);
+      list = await db.select(selectDto).from(schema.checkins).where(eq(schema.checkins.alunoId, alunoId)).limit(limit);
     } else {
-      list = await db.select().from(schema.checkins).limit(limit);
+      list = await db.select(selectDto).from(schema.checkins).limit(limit);
     }
     res.json({ success: true, checkins: list });
   } catch (err) {
@@ -6945,6 +7133,84 @@ router.get('/verify/card', handleVerification);
 router.post('/verify/card/:code', handleVerification);
 router.get('/verify/card/:code', handleVerification);
 
+// --- DEDICATED AVATAR IMAGE SERVING WITH CACHING ---
+router.get(['/avatar/:id', '/avatar/:id/photo'], async (req: Request, res: Response) => {
+  try {
+    const rawId = req.params.id;
+    if (!rawId) return res.status(400).send('ID required');
+
+    const cleanId = String(rawId).trim();
+    let foto: string | null = null;
+
+    if (isDatabaseUrlConfigured) {
+      const parsedNumeric = parseInt(cleanId, 10);
+      const userConds = [eq(schema.users.uid, cleanId)];
+      if (!isNaN(parsedNumeric)) userConds.push(eq(schema.users.id, parsedNumeric));
+
+      const userRows = await db.select({
+        fotoPerfil: schema.users.fotoPerfil,
+        rawUser: schema.users.rawUser,
+      }).from(schema.users).where(or(...userConds)).limit(1).catch(() => []);
+
+      if (userRows.length > 0) {
+        foto = userRows[0].fotoPerfil || (userRows[0].rawUser as any)?.fotoPerfil || null;
+      }
+
+      if (!foto) {
+        const alunoRows = await db.select({
+          fotoPerfil: schema.alunos.fotoPerfil,
+          rawStudent: schema.alunos.rawStudent,
+        }).from(schema.alunos).where(or(
+          eq(schema.alunos.id, cleanId),
+          eq(schema.alunos.userId, cleanId)
+        )).limit(1).catch(() => []);
+
+        if (alunoRows.length > 0) {
+          foto = alunoRows[0].fotoPerfil || (alunoRows[0].rawStudent as any)?.fotoPerfil || null;
+        }
+      }
+
+      if (!foto) {
+        const cartRows = await db.select({
+          fotoPerfil: schema.carteirinhas.fotoPerfil,
+          rawCarteirinha: schema.carteirinhas.rawCarteirinha,
+        }).from(schema.carteirinhas).where(or(
+          eq(schema.carteirinhas.alunoId, cleanId),
+          eq(schema.carteirinhas.userId, cleanId),
+          eq(schema.carteirinhas.codigo, cleanId)
+        )).limit(1).catch(() => []);
+
+        if (cartRows.length > 0) {
+          foto = cartRows[0].fotoPerfil || (cartRows[0].rawCarteirinha as any)?.fotoPerfil || null;
+        }
+      }
+    }
+
+    if (foto) {
+      const match = foto.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        const mime = match[1];
+        const buffer = Buffer.from(match[2], 'base64');
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        res.setHeader('Content-Length', buffer.length);
+        return res.end(buffer);
+      }
+      if (foto.startsWith('http://') || foto.startsWith('https://') || foto.startsWith('/')) {
+        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        return res.redirect(foto);
+      }
+    }
+
+    const defaultSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="#cbd5e1"><circle cx="50" cy="50" r="50" fill="#f1f5f9"/><circle cx="50" cy="40" r="20" fill="#94a3b8"/><path d="M 20 85 C 20 68 35 65 50 65 C 65 65 80 68 80 85 Z" fill="#94a3b8"/></svg>`;
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    return res.send(defaultSvg);
+  } catch (err: any) {
+    return res.status(500).send('Error serving avatar');
+  }
+});
+
 // --- 5.1 REGISTRO DE PRESENÇAS ENDPOINTS (ENTRADA FÍSICA DAF ACADEMIA) ---
 router.get('/presencas', async (req: Request, res: Response) => {
   try {
@@ -6978,10 +7244,28 @@ router.get('/presencas', async (req: Request, res: Response) => {
       // Sempre filtrar registros de portal da rota de presenças físicas da portaria/terminal
       conditions.push(ne(schema.presencas.origem, 'portal'));
 
+      const presencaDto = {
+        id: schema.presencas.id,
+        userId: schema.presencas.userId,
+        uid: schema.presencas.uid,
+        alunoId: schema.presencas.alunoId,
+        nome: schema.presencas.nome,
+        tipo: schema.presencas.tipo,
+        carteirinhaCode: schema.presencas.carteirinhaCode,
+        data: schema.presencas.data,
+        horario: schema.presencas.horario,
+        timestamp: schema.presencas.timestamp,
+        origem: schema.presencas.origem,
+        status: schema.presencas.status,
+        faixaCargo: schema.presencas.faixaCargo,
+        turma: schema.presencas.turma,
+        createdAt: schema.presencas.createdAt,
+      };
+
       if (conditions.length > 0) {
-        list = await db.select().from(schema.presencas).where(and(...conditions)).limit(limit);
+        list = await db.select(presencaDto).from(schema.presencas).where(and(...conditions)).limit(limit);
       } else {
-        list = await db.select().from(schema.presencas).limit(limit);
+        list = await db.select(presencaDto).from(schema.presencas).limit(limit);
       }
 
       // Filter out any presence where the entity does not exist if both student and user tables are active

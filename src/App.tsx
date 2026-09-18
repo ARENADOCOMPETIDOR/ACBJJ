@@ -150,7 +150,7 @@ import {
   validateNotOverwritingMasterAdmin,
 } from './utils/masterAdminConstants';
 
-import { fetchSystemState, subscribeToSystemState, updateSystemStateKey } from './lib/systemState';
+import { fetchSystemState, subscribeToSystemState, updateSystemStateKey, setCachedSystemSnapshot } from './lib/systemState';
 import {
   getUserScopedNotifications,
   getUserUnreadCount,
@@ -919,18 +919,37 @@ export default function App() {
       }, 3000);
 
       try {
+        const fetchHeaders: Record<string, string> = {
+          'Cache-Control': 'no-cache',
+        };
+        const savedEtag = sessionStorage.getItem('arena_data_etag');
+        if (savedEtag) {
+          fetchHeaders['If-None-Match'] = savedEtag;
+        }
+
         const response = await fetch('/api/data', {
           signal: controller.signal,
-          headers: {
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-            'Pragma': 'no-cache',
-            'Expires': '0',
-          },
+          headers: fetchHeaders,
         });
         clearTimeout(timeoutId);
+
+        if (response.status === 304) {
+          // 304 Not Modified: Data is unchanged on server!
+          if (active) {
+            isHydratedRef.current = true;
+            setIsHydrated(true);
+          }
+          return;
+        }
+
         if (response.ok) {
+          const newEtag = response.headers.get('ETag');
+          if (newEtag) {
+            try { sessionStorage.setItem('arena_data_etag', newEtag); } catch {}
+          }
           const data = await response.json();
           if (active) {
+            setCachedSystemSnapshot(data);
             processDataUpdate(data, true);
           }
         } else {
@@ -1332,7 +1351,7 @@ export default function App() {
     if (logoApp && (logoApp.startsWith('data:image/') || logoApp.startsWith('http://') || logoApp.startsWith('https://') || logoApp.startsWith('blob:'))) {
       return logoApp;
     }
-    return theme === 'white' ? '/ARENADOCOMPETIDOR.png' : '/Logo%20branca.png';
+    return theme === 'white' ? '/arenadocompetidor.webp' : '/logo-branca.webp';
   };
 
   const getHeaderLogoContainerStyle = (theme: string) => {

@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { fetchStateFromCloudSQL, defaultState } from './_lib/cloudsql-state.js';
+import crypto from 'crypto';
+import { fetchStateFromCloudSQL } from './_lib/cloudsql-state.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
@@ -8,12 +9,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
+      'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, If-None-Match, Authorization'
     );
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
 
     if (req.method === 'OPTIONS') {
       return res.status(200).end();
@@ -27,7 +24,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return safeUser;
       });
     }
-    return res.status(200).json(state);
+
+    const bodyStr = JSON.stringify(state);
+    const etag = `"${crypto.createHash('md5').update(bodyStr).digest('hex')}"`;
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.setHeader('ETag', etag);
+
+    const clientEtag = req.headers['if-none-match'];
+    if (clientEtag) {
+      const cleanClient = String(clientEtag).trim().replace(/^W\//, '');
+      const cleanServer = etag.replace(/^W\//, '');
+      if (cleanClient === cleanServer || cleanClient === '*') {
+        return res.status(304).end();
+      }
+    }
+
+    return res.status(200).send(bodyStr);
   } catch (err: any) {
     console.error('Unhandled error in /api/data handler:', err?.message || err);
     return res.status(503).json({
