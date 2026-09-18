@@ -744,12 +744,18 @@ export function getUserCredential(
   const authCode = `ACBJJ-${hashPart1.substring(0, 4)}-${hashPart2.substring(0, 4)}`;
   const qrToken = getCarteirinhaVerifyUrl(credentialId);
 
+  const resolvedUid = (user as any)?.uid
+    ? String((user as any).uid)
+    : (isUserAdminAccount(user, student)
+        ? '1'
+        : (student?.userId ? String(student.userId).replace(/^(user-|student-)/, '') : key));
+
   const pureCredential: CarteirinhaCredential = {
     id: key,
     credentialId,
     entityType,
     entityId,
-    userId: key,
+    userId: resolvedUid,
     userNome: finalNome,
     userTipo,
     fotoPerfil: userFoto,
@@ -1592,6 +1598,15 @@ export async function updateUserCarteirinhaStatus(
   const current = getUserCarteirinhaData(holderKey, canonicalEntity);
   const finalMotivo = motivo || `Status alterado para ${newStatus.toUpperCase()}`;
 
+  let effectiveUserId = eId;
+  if (canonicalEntity && (canonicalEntity as any).uid) {
+    effectiveUserId = String((canonicalEntity as any).uid);
+  } else if (canonicalEntity && (canonicalEntity as any).userId) {
+    effectiveUserId = String((canonicalEntity as any).userId).replace(/^(user-|student-)/, '');
+  } else if (isUserAdminAccount(canonicalEntity as any, null) || cleanId === '349' || cleanId === '1') {
+    effectiveUserId = '1';
+  }
+
   // 1. Sincronizar com o Cloud SQL aguardando confirmação explícita
   try {
     const res = await fetch('/api/cloudsql/carteirinhas/status/update', {
@@ -1601,7 +1616,7 @@ export async function updateUserCarteirinhaStatus(
         id: key,
         entityType: eType,
         entityId: eId,
-        userId: eId,
+        userId: effectiveUserId,
         status: newStatus,
         motivo: finalMotivo,
       }),
@@ -1644,6 +1659,9 @@ export async function updateUserCarteirinhaStatus(
     if (directCred) {
       directCred.status = newStatus;
       directCred.updatedAt = nowIso;
+      if (effectiveUserId) {
+        directCred.userId = effectiveUserId;
+      }
       credMap[directCred.id] = directCred;
       saveCarteirinhaCredentialsMap(credMap);
       saveSingleCredentialCloudSQL(directCred);
@@ -1667,6 +1685,15 @@ export async function renewUserCarteirinhaValidade(
   const cleanValidade = (novaValidade || '').trim().toUpperCase();
   const finalMotivo = motivo || `Renovação de Validade para ${cleanValidade}`;
 
+  let effectiveUserId = eId;
+  if (canonicalEntity && (canonicalEntity as any).uid) {
+    effectiveUserId = String((canonicalEntity as any).uid);
+  } else if (canonicalEntity && (canonicalEntity as any).userId) {
+    effectiveUserId = String((canonicalEntity as any).userId).replace(/^(user-|student-)/, '');
+  } else if (isUserAdminAccount(canonicalEntity as any, null) || cleanId === '349' || cleanId === '1') {
+    effectiveUserId = '1';
+  }
+
   // 1. Sincronizar com o Cloud SQL aguardando confirmação explícita
   try {
     const res = await fetch('/api/cloudsql/carteirinhas/status/update', {
@@ -1676,7 +1703,7 @@ export async function renewUserCarteirinhaValidade(
         id: key,
         entityType: eType,
         entityId: eId,
-        userId: eId,
+        userId: effectiveUserId,
         validade: cleanValidade,
         status: 'ativo',
         motivo: finalMotivo,
@@ -1722,6 +1749,9 @@ export async function renewUserCarteirinhaValidade(
       directCred.validade = cleanValidade;
       directCred.status = 'ativo';
       directCred.updatedAt = nowIso;
+      if (effectiveUserId) {
+        directCred.userId = effectiveUserId;
+      }
       credMap[directCred.id] = directCred;
       saveCarteirinhaCredentialsMap(credMap);
       saveSingleCredentialCloudSQL(directCred);
@@ -1744,6 +1774,15 @@ export async function issueNewViaUserCarteirinha(
   const newVias = (current.viasEmitidas || 1) + 1;
   const finalMotivo = motivo || `Emissão de ${newVias}ª via`;
 
+  let effectiveUserId = eId;
+  if (canonicalEntity && (canonicalEntity as any).uid) {
+    effectiveUserId = String((canonicalEntity as any).uid);
+  } else if (canonicalEntity && (canonicalEntity as any).userId) {
+    effectiveUserId = String((canonicalEntity as any).userId).replace(/^(user-|student-)/, '');
+  } else if (isUserAdminAccount(canonicalEntity as any, null) || cleanId === '349' || cleanId === '1') {
+    effectiveUserId = '1';
+  }
+
   // 1. Sincronizar com o Cloud SQL aguardando confirmação explícita
   try {
     const res = await fetch('/api/cloudsql/carteirinhas/status/update', {
@@ -1753,7 +1792,7 @@ export async function issueNewViaUserCarteirinha(
         id: key,
         entityType: eType,
         entityId: eId,
-        userId: eId,
+        userId: effectiveUserId,
         status: 'ativo',
         motivo: finalMotivo,
       }),
@@ -1798,6 +1837,9 @@ export async function issueNewViaUserCarteirinha(
       directCred.viasEmitidas = newVias;
       directCred.status = 'ativo';
       directCred.updatedAt = nowIso;
+      if (effectiveUserId) {
+        directCred.userId = effectiveUserId;
+      }
       credMap[directCred.id] = directCred;
       saveCarteirinhaCredentialsMap(credMap);
       saveSingleCredentialCloudSQL(directCred);

@@ -5700,9 +5700,238 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
   }
 });
 
+/**
+ * Canonical resolution of users.uid for carteirinhas table.
+ * Ensures carteirinhas.user_id ALWAYS matches an existing users.uid (foreign key constraint).
+ */
+export async function resolveCanonicalUidForCarteirinha(
+  entityType?: string | null,
+  entityId?: string | number | null,
+  providedUserId?: string | number | null
+): Promise<{ uid: string | null; user?: any; aluno?: any; error?: string }> {
+  const rawProvided = String(providedUserId || '').trim();
+  const rawEntityId = String(entityId || '').trim();
+  const cleanType = (entityType || '').toLowerCase().trim();
+
+  // Limpar prefixos legacy como user- ou student-
+  const cleanProvided = rawProvided.replace(/^(user-|student-)/, '').trim();
+  const cleanEntityId = rawEntityId.replace(/^(user-|student-)/, '').trim();
+
+  // 1. Caso especial: Mestre / Administrador Master YURI CRUZ (id 349 -> uid '1')
+  if (
+    cleanProvided === String(MASTER_ADMIN_USER_ID) ||
+    cleanEntityId === String(MASTER_ADMIN_USER_ID) ||
+    cleanProvided === MASTER_ADMIN_UID ||
+    cleanEntityId === MASTER_ADMIN_UID ||
+    cleanProvided === 'admin' ||
+    cleanEntityId === 'admin'
+  ) {
+    const adminUser = await db.select().from(schema.users).where(
+      or(
+        eq(schema.users.uid, MASTER_ADMIN_UID),
+        eq(schema.users.id, MASTER_ADMIN_USER_ID)
+      )
+    ).limit(1).catch(() => []);
+    if (adminUser.length > 0 && adminUser[0].uid) {
+      return { uid: adminUser[0].uid, user: adminUser[0] };
+    }
+    return { uid: MASTER_ADMIN_UID };
+  }
+
+  // 2. Tentar buscar em users diretamente pelo providedUserId (se informado)
+  if (cleanProvided) {
+    // 2.1 Busca direta por users.uid
+    const byUid = await db.select().from(schema.users).where(eq(schema.users.uid, cleanProvided)).limit(1).catch(() => []);
+    if (byUid.length > 0 && byUid[0].uid) {
+      return { uid: byUid[0].uid, user: byUid[0] };
+    }
+
+    // 2.2 Se cleanProvided for número, busca por users.id
+    const numProvided = parseInt(cleanProvided, 10);
+    if (!isNaN(numProvided)) {
+      const byId = await db.select().from(schema.users).where(eq(schema.users.id, numProvided)).limit(1).catch(() => []);
+      if (byId.length > 0 && byId[0].uid) {
+        return { uid: byId[0].uid, user: byId[0] };
+      }
+    }
+  }
+
+  // 3. Se for entityType === 'student' ou se a entidade tiver ID de aluno
+  if (cleanType === 'student' || (!cleanType && rawEntityId.startsWith('student-')) || cleanEntityId) {
+    const studentCandidateId = cleanEntityId || cleanProvided;
+    if (studentCandidateId) {
+      const aMatches = await db.select().from(schema.alunos).where(
+        or(
+          eq(schema.alunos.id, studentCandidateId),
+          eq(schema.alunos.id, `student-${studentCandidateId}`)
+        )
+      ).limit(1).catch(() => []);
+
+      if (aMatches.length > 0) {
+        const aluno = aMatches[0];
+
+        // 3.1 Se aluno.userId estiver preenchido
+        if (aluno.userId) {
+          const alunoUserIdClean = String(aluno.userId).replace(/^(user-|student-)/, '').trim();
+          // Tentar por uid
+          const uByUid = await db.select().from(schema.users).where(eq(schema.users.uid, alunoUserIdClean)).limit(1).catch(() => []);
+          if (uByUid.length > 0 && uByUid[0].uid) {
+            return { uid: uByUid[0].uid, aluno, user: uByUid[0] };
+          }
+          // Tentar por id numérico
+          const numAlunoUserId = parseInt(alunoUserIdClean, 10);
+          if (!isNaN(numAlunoUserId)) {
+            const uById = await db.select().from(schema.users).where(eq(schema.users.id, numAlunoUserId)).limit(1).catch(() => []);
+            if (uById.length > 0 && uById[0].uid) {
+              return { uid: uById[0].uid, aluno, user: uById[0] };
+            }
+          }
+        }
+
+        // 3.2 Tentar cruzar por CPF do aluno
+        const rawAluno = aluno.rawStudent ? (typeof aluno.rawStudent === 'string' ? JSON.parse(aluno.rawStudent) : aluno.rawStudent) : {};
+        const alunoCpfDigits = (aluno.cpf || rawAluno.cpf || '').replace(/\D/g, '');
+        if (alunoCpfDigits && alunoCpfDigits.length === 11) {
+          const uByCpf = await db.select().from(schema.users).where(
+            or(
+              eq(schema.users.cpf, alunoCpfDigits),
+              eq(schema.users.cpf, aluno.cpf),
+              sql`REPLACE(REPLACE(${schema.users.cpf}, '.', ''), '-', '') = ${alunoCpfDigits}`
+            )
+          ).limit(1).catch(() => []);
+          if (uByCpf.length > 0 && uByCpf[0].uid) {
+            return { uid: uByCpf[0].uid, aluno, user: uByCpf[0] };
+          }
+        }
+
+        // 3.3 Se for especificamente aluno e não tem usuário com uid
+        if (cleanType === 'student') {
+          return {
+            uid: null,
+            aluno,
+            error: `O aluno "${aluno.nome}" (ID: ${aluno.id}) não possui usuário do sistema vinculado com UID válido. Vincule ou crie a conta de usuário antes de emitir/renovar a carteirinha.`
+          };
+        }
+      }
+    }
+  }
+
+  // 4. Se cleanEntityId for diferente de cleanProvided, tentar buscar em users pelo entityId
+  if (cleanEntityId && cleanEntityId !== cleanProvided) {
+    const byUid = await db.select().from(schema.users).where(eq(schema.users.uid, cleanEntityId)).limit(1).catch(() => []);
+    if (byUid.length > 0 && byUid[0].uid) {
+      return { uid: byUid[0].uid, user: byUid[0] };
+    }
+    const numEntityId = parseInt(cleanEntityId, 10);
+    if (!isNaN(numEntityId)) {
+      const byId = await db.select().from(schema.users).where(eq(schema.users.id, numEntityId)).limit(1).catch(() => []);
+      if (byId.length > 0 && byId[0].uid) {
+        return { uid: byId[0].uid, user: byId[0] };
+      }
+    }
+  }
+
+  return {
+    uid: null,
+    error: `Nenhum usuário correspondente foi localizado no banco com UID válido para registrar a carteirinha (Identificador: ${cleanProvided || cleanEntityId || 'não informado'}).`
+  };
+}
+
+// GET & POST /api/cloudsql/carteirinhas/diagnostic
+router.all('/carteirinhas/diagnostic', async (req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const shouldHeal = req.query.heal === '1' || req.query.heal === 'true' || req.method === 'POST';
+
+    // 3.1: Quais foreign keys existem hoje em carteirinhas
+    const fkResult = await db.execute(sql`
+      SELECT conname, pg_get_constraintdef(oid) AS definicao
+      FROM pg_constraint
+      WHERE conrelid = 'carteirinhas'::regclass AND contype = 'f';
+    `).catch((err) => ({ rows: [], error: String(err) }));
+
+    // 3.2: Carteirinhas apontando para um usuário inexistente por uid
+    const orphanResultBefore = await db.execute(sql`
+      SELECT c.id, c.user_id, c.entity_type, c.entity_id, c.user_nome
+      FROM carteirinhas c
+      LEFT JOIN users u ON u.uid = c.user_id
+      WHERE u.uid IS NULL;
+    `).catch((err) => ({ rows: [], error: String(err) }));
+
+    let healStats = null;
+    let orphanResultAfter = null;
+
+    if (shouldHeal) {
+      const update1 = await db.execute(sql`
+        UPDATE carteirinhas c
+        SET user_id = u.uid
+        FROM users u
+        WHERE c.user_id = u.id::text
+          AND u.uid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.uid = c.user_id);
+      `).catch(() => ({ rowCount: 0 }));
+
+      const update2 = await db.execute(sql`
+        UPDATE carteirinhas c
+        SET user_id = u.uid
+        FROM users u
+        WHERE c.entity_type = 'user'
+          AND c.entity_id = u.id::text
+          AND u.uid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.uid = c.user_id);
+      `).catch(() => ({ rowCount: 0 }));
+
+      const update3 = await db.execute(sql`
+        UPDATE carteirinhas c
+        SET user_id = a.user_id
+        FROM alunos a
+        WHERE c.entity_type = 'student'
+          AND (c.user_id = a.id OR c.user_id = ('student-' || a.id) OR c.entity_id = a.id)
+          AND a.user_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM users u WHERE u.uid = a.user_id)
+          AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.uid = c.user_id);
+      `).catch(() => ({ rowCount: 0 }));
+
+      const updateAdmin = await db.execute(sql`
+        UPDATE carteirinhas c
+        SET user_id = '1'
+        WHERE (c.user_id = '349' OR c.entity_id = '349' OR c.id = 'cart-admin-349' OR c.id = 'user-349')
+          AND NOT EXISTS (SELECT 1 FROM users u WHERE u.uid = c.user_id);
+      `).catch(() => ({ rowCount: 0 }));
+
+      orphanResultAfter = await db.execute(sql`
+        SELECT c.id, c.user_id, c.entity_type, c.entity_id, c.user_nome
+        FROM carteirinhas c
+        LEFT JOIN users u ON u.uid = c.user_id
+        WHERE u.uid IS NULL;
+      `).catch((err) => ({ rows: [], error: String(err) }));
+
+      healStats = {
+        updatedNumericUserIdCount: (update1 as any)?.rowCount || 0,
+        updatedUserEntityIdCount: (update2 as any)?.rowCount || 0,
+        updatedStudentUserIdCount: (update3 as any)?.rowCount || 0,
+        updatedAdminCount: (updateAdmin as any)?.rowCount || 0,
+        remainingOrphansCount: orphanResultAfter?.rows?.length || 0,
+      };
+    }
+
+    res.json({
+      success: true,
+      foreignKeys: (fkResult as any)?.rows || [],
+      orphansBeforeHeal: (orphanResultBefore as any)?.rows || [],
+      healApplied: shouldHeal,
+      healStats,
+      orphansAfterHeal: orphanResultAfter ? (orphanResultAfter as any)?.rows : (orphanResultBefore as any)?.rows || [],
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
 // POST /api/cloudsql/carteirinhas/credentials/save
 router.post('/carteirinhas/credentials/save', async (req: Request, res: Response) => {
   try {
+    try { await ensureSchema(); } catch {}
     const cred = req.body.credential || req.body;
     if (!cred || !cred.credentialId || !cred.authCode) {
       return res.status(400).json({ error: 'Credential data with credentialId and authCode required' });
@@ -5713,7 +5942,16 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
     const entityId = String(cred.entityId || cred.userId || rawId.replace(/^(user-|student-)/, ''));
     const cleanCredId = String(cred.credentialId).trim();
     const cleanAuthCode = String(cred.authCode).trim();
-    const cleanUserId = String(cred.userId || entityId);
+
+    // Resolução canônica estrita de users.uid para satisfazer a foreign key
+    const resolved = await resolveCanonicalUidForCarteirinha(entityType, entityId, cred.userId);
+    if (!resolved.uid) {
+      return res.status(400).json({
+        success: false,
+        error: resolved.error || 'Não foi possível salvar a credencial: Usuário não possui UID válido no banco de dados.',
+      });
+    }
+    const cleanUserId = resolved.uid;
 
     const host = req.headers.host || 'arenadocompetidor.com';
     const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
@@ -5728,18 +5966,21 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
       entityType,
       entityId,
       userId: cleanUserId,
-      userNome: String(cred.userNome || 'Titular'),
-      userTipo: cred.userTipo || (entityType === 'student' ? 'aluno' : 'usuario'),
-      fotoPerfil: cred.fotoPerfil || '',
+      userNome: String(cred.userNome || resolved.user?.name || resolved.aluno?.nome || 'Titular'),
+      userTipo: cred.userTipo || (entityType === 'student' ? 'aluno' : (resolved.user?.tipo || 'usuario')),
+      fotoPerfil: cred.fotoPerfil || resolved.user?.fotoPerfil || resolved.aluno?.fotoPerfil || '',
       status: cred.status || 'ativo',
       validade: cred.validade || 'DEZ/2027',
       registro: cred.registro || '',
       qrToken: dynamicQrToken,
-      rawCarteirinha: cred,
+      rawCarteirinha: {
+        ...cred,
+        userId: cleanUserId,
+      },
       updatedAt: new Date(),
     };
 
-    // Tolerate search by ID, credentialId, or userId to prevent duplicate key 500 error
+    // Tolerate search by ID, credentialId, entityType+entityId, or userId
     const existing = await db.select().from(schema.carteirinhas).where(
       or(
         eq(schema.carteirinhas.id, rawId),
@@ -5748,7 +5989,8 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
           eq(schema.carteirinhas.entityType, entityType),
           eq(schema.carteirinhas.entityId, entityId)
         ),
-        eq(schema.carteirinhas.userId, cleanUserId)
+        eq(schema.carteirinhas.userId, cleanUserId),
+        eq(schema.carteirinhas.userId, String(cred.userId || entityId))
       )
     ).limit(1).catch(() => []);
 
@@ -5769,6 +6011,7 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
 
     res.json({ success: true, id: savedId, credential: { ...recordPayload, id: savedId } });
   } catch (err) {
+    console.error('[Carteirinhas Credentials Save Error]:', err);
     res.status(500).json({ success: false, error: 'Failed to save credential', details: err instanceof Error ? err.message : String(err) });
   }
 });
@@ -5844,11 +6087,20 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       const newValidade = validade || current.validade || raw.validade || 'DEZ/2027';
       const newMotivo = motivo || raw.motivoAtualizacao || 'Atualização administrativa';
 
+      // Também normalizar o userId para users.uid se estiver com id numérico ou desatualizado
+      const resolved = await resolveCanonicalUidForCarteirinha(
+        current.entityType || cleanEntityType,
+        current.entityId || cleanEntityId,
+        current.userId || userId
+      );
+      const finalUserId = resolved.uid || current.userId;
+
       const updatedRaw = {
         ...raw,
         status: newStatus,
         validade: newValidade,
         motivoAtualizacao: newMotivo,
+        userId: finalUserId,
         updatedAt: new Date().toISOString(),
       };
 
@@ -5857,6 +6109,7 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
           .set({
             status: newStatus,
             validade: newValidade,
+            userId: finalUserId,
             rawCarteirinha: updatedRaw,
             updatedAt: new Date(),
           })
@@ -5869,6 +6122,7 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
             ...current,
             status: newStatus,
             validade: newValidade,
+            userId: finalUserId,
             rawCarteirinha: updatedRaw,
           }
         });
@@ -5881,53 +6135,19 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
         });
       }
     } else {
-      // Titular não encontrado na tabela de carteirinhas: localizar em users ou alunos para provisionar
-      let verifiedUser: any = null;
-      let verifiedAluno: any = null;
-
-      if (cleanEntityId) {
-        const numericId = parseInt(cleanEntityId, 10);
-        const isNum = !isNaN(numericId);
-
-        // 1. Busca em users
-        const uMatches = await db.select().from(schema.users).where(
-          or(
-            eq(schema.users.uid, cleanEntityId),
-            isNum ? eq(schema.users.id, numericId) : eq(schema.users.uid, cleanEntityId),
-            eq(schema.users.cpf, cleanEntityId)
-          )
-        ).limit(1).catch(() => []);
-        if (uMatches.length > 0) verifiedUser = uMatches[0];
-
-        // 2. Se for student ou se não achou em users, busca em alunos
-        if (!verifiedUser && cleanEntityType === 'student') {
-          const aMatches = await db.select().from(schema.alunos).where(
-            or(
-              isNum ? eq(schema.alunos.id, numericId) : eq(schema.alunos.nome, cleanEntityId),
-              eq(schema.alunos.cpf, cleanEntityId)
-            )
-          ).limit(1).catch(() => []);
-          if (aMatches.length > 0) {
-            verifiedAluno = aMatches[0];
-            const rawAluno = verifiedAluno.rawStudent ? (typeof verifiedAluno.rawStudent === 'string' ? JSON.parse(verifiedAluno.rawStudent) : verifiedAluno.rawStudent) : {};
-            const alunoCpf = verifiedAluno.cpf || rawAluno.cpf;
-            if (alunoCpf) {
-              const uByCpf = await db.select().from(schema.users).where(eq(schema.users.cpf, alunoCpf)).limit(1).catch(() => []);
-              if (uByCpf.length > 0) verifiedUser = uByCpf[0];
-            }
-          }
-        }
-      }
-
-      // Se nenhum usuário ou aluno for localizado para vincular a carteirinha
-      if (!verifiedUser && !verifiedAluno) {
-        return res.status(404).json({
+      // Titular não encontrado na tabela de carteirinhas: localizar canonicamente para provisionar
+      const resolved = await resolveCanonicalUidForCarteirinha(cleanEntityType, cleanEntityId, userId);
+      if (!resolved.uid) {
+        return res.status(400).json({
           success: false,
-          error: `Titular não localizado no banco de dados (ID: ${cleanEntityId || targetId}) para vincular ou renovar a carteirinha.`,
+          error: resolved.error || `Titular não localizado no banco de dados (ID: ${cleanEntityId || targetId}) com UID válido para vincular ou renovar a carteirinha.`,
         });
       }
 
-      const verifiedUid = verifiedUser ? verifiedUser.uid : (cleanEntityId || '1');
+      const verifiedUid = resolved.uid;
+      const verifiedUser = resolved.user;
+      const verifiedAluno = resolved.aluno;
+
       const fallbackId = targetId || `${cleanEntityType}-${verifiedUid}`;
       const titularNome = verifiedUser ? (verifiedUser.name || verifiedUser.nome) : (verifiedAluno ? verifiedAluno.nome : 'Titular');
       const titularTipo = verifiedUser ? (verifiedUser.tipo || 'aluno') : (cleanEntityType === 'student' ? 'aluno' : 'usuario');
@@ -5973,6 +6193,7 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
             set: {
               status: finalStatus,
               validade: finalValidade,
+              userId: verifiedUid,
               rawCarteirinha: newRaw,
               updatedAt: new Date(),
             }
@@ -5984,10 +6205,10 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
           carteirinha: newRaw,
         });
       } catch (insertErr: any) {
-        console.error('[Carteirinhas Auto-create Insert Error]:', insertErr);
+        console.error('[Carteirinhas Provision Error]:', insertErr);
         return res.status(500).json({
           success: false,
-          error: 'Erro no banco de dados ao provisionar nova carteirinha.',
+          error: 'Erro no banco de dados ao provisionar carteirinha.',
           details: insertErr?.message || String(insertErr),
         });
       }
@@ -6179,7 +6400,7 @@ const handleVerification = async (req: Request, res: Response) => {
             authCode: authC,
             entityType: 'user',
             entityId: String(u.id || u.uid),
-            userId: String(u.id || u.uid),
+            userId: String(u.uid || u.id),
             userNome: u.name || 'Titular',
             userTipo: u.tipo || 'usuario',
             fotoPerfil: u.fotoPerfil || '',
@@ -6213,13 +6434,15 @@ const handleVerification = async (req: Request, res: Response) => {
           const authC = `ACBJJ-${hash1}-${hash2}`;
           const qrToken = `${proto}://${host}/verify/card/${credId}`;
 
+          const resolvedStudentUid = a.userId ? String(a.userId).replace(/^(user-|student-)/, '').trim() : '';
+
           const autoRecord = {
             id,
             credentialId: credId,
             authCode: authC,
             entityType: 'student',
             entityId: String(a.id),
-            userId: String(a.id),
+            userId: resolvedStudentUid || String(a.id),
             userNome: a.nome || 'Atleta Arena',
             userTipo: 'aluno',
             fotoPerfil: a.fotoPerfil || '',
@@ -6231,7 +6454,9 @@ const handleVerification = async (req: Request, res: Response) => {
             updatedAt: new Date(),
           };
 
-          await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          if (resolvedStudentUid) {
+            await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          }
           candidatesMap.set(id, autoRecord);
         }
       }
@@ -6261,7 +6486,7 @@ const handleVerification = async (req: Request, res: Response) => {
             authCode: authC,
             entityType: 'user',
             entityId: String(u.id || u.uid),
-            userId: String(u.id || u.uid),
+            userId: String(u.uid || u.id),
             userNome: u.name || 'Titular',
             userTipo: u.tipo || 'usuario',
             fotoPerfil: u.fotoPerfil || '',
@@ -6293,13 +6518,15 @@ const handleVerification = async (req: Request, res: Response) => {
           const authC = `ACBJJ-${hash1}-${hash2}`;
           const qrToken = `${proto}://${host}/verify/card/${credId}`;
 
+          const resolvedStudentUid = a.userId ? String(a.userId).replace(/^(user-|student-)/, '').trim() : '';
+
           const autoRecord = {
             id,
             credentialId: credId,
             authCode: authC,
             entityType: 'student',
             entityId: String(a.id),
-            userId: String(a.id),
+            userId: resolvedStudentUid || String(a.id),
             userNome: a.nome || 'Atleta Arena',
             userTipo: 'aluno',
             fotoPerfil: a.fotoPerfil || '',
@@ -6311,7 +6538,9 @@ const handleVerification = async (req: Request, res: Response) => {
             updatedAt: new Date(),
           };
 
-          await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          if (resolvedStudentUid) {
+            await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          }
           candidatesMap.set(id, autoRecord);
         }
       }
@@ -6334,7 +6563,7 @@ const handleVerification = async (req: Request, res: Response) => {
             authCode: authC,
             entityType: 'user',
             entityId: String(u.id || u.uid),
-            userId: String(u.id || u.uid),
+            userId: String(u.uid || u.id),
             userNome: u.name || 'Titular',
             userTipo: u.tipo || 'usuario',
             fotoPerfil: u.fotoPerfil || '',
@@ -6360,13 +6589,15 @@ const handleVerification = async (req: Request, res: Response) => {
           const authC = `ACBJJ-${hash1}-${hash2}`;
           const qrToken = `${proto}://${host}/verify/card/${credId}`;
 
+          const resolvedStudentUid = a.userId ? String(a.userId).replace(/^(user-|student-)/, '').trim() : '';
+
           const autoRecord = {
             id,
             credentialId: credId,
             authCode: authC,
             entityType: 'student',
             entityId: String(a.id),
-            userId: String(a.id),
+            userId: resolvedStudentUid || String(a.id),
             userNome: a.nome || 'Atleta Arena',
             userTipo: 'aluno',
             fotoPerfil: a.fotoPerfil || '',
@@ -6378,7 +6609,9 @@ const handleVerification = async (req: Request, res: Response) => {
             updatedAt: new Date(),
           };
 
-          await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          if (resolvedStudentUid) {
+            await db.insert(schema.carteirinhas).values(autoRecord).onConflictDoNothing().catch(() => {});
+          }
           candidatesMap.set(id, autoRecord);
         }
       }

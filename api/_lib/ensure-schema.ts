@@ -777,6 +777,36 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
         END;
       END IF;
 
+      -- Auto-cura de integridade referencial em carteirinhas: converter user_id para users.uid
+      UPDATE carteirinhas c
+      SET user_id = u.uid
+      FROM users u
+      WHERE c.user_id = u.id::text
+        AND u.uid IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.uid = c.user_id);
+
+      UPDATE carteirinhas c
+      SET user_id = u.uid
+      FROM users u
+      WHERE c.entity_type = 'user'
+        AND c.entity_id = u.id::text
+        AND u.uid IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.uid = c.user_id);
+
+      UPDATE carteirinhas c
+      SET user_id = a.user_id
+      FROM alunos a
+      WHERE c.entity_type = 'student'
+        AND (c.user_id = a.id OR c.user_id = ('student-' || a.id) OR c.entity_id = a.id)
+        AND a.user_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM users u WHERE u.uid = a.user_id)
+        AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.uid = c.user_id);
+
+      UPDATE carteirinhas c
+      SET user_id = '1'
+      WHERE (c.user_id = '349' OR c.entity_id = '349' OR c.id = 'cart-admin-349' OR c.id = 'user-349')
+        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.uid = c.user_id);
+
       IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'carteirinhas_user_id_users_uid_fk') THEN
         BEGIN
           ALTER TABLE carteirinhas ADD CONSTRAINT carteirinhas_user_id_users_uid_fk FOREIGN KEY (user_id) REFERENCES users(uid) ON DELETE CASCADE;
