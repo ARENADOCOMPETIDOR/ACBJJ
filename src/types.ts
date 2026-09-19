@@ -57,6 +57,7 @@ export interface User {
   senha: string;
   nome: string;
   tipo: UserRole;
+  cargo?: string;
   aprovado: boolean;
   status?: string;
   fotoPerfil: string;
@@ -112,6 +113,7 @@ export interface User {
   dataInscricao?: string;
   token?: string;
   uid?: string;
+  alunoId?: number | string;
   primeiroLoginRealizado?: boolean;
   dataPrimeiroLogin?: string;
   dataUltimoLogin?: string;
@@ -180,6 +182,9 @@ export interface Student {
   historicoProvas?: any[];
   historicoGraduacoes?: any[];
   historicoMedalhas?: HistoricoMedalha[];
+  xpTotal?: number;
+  nivel?: number;
+  foto?: string;
   dataAprovacao?: string;
   dataCadastro?: string;
   createdAt?: string;
@@ -324,6 +329,8 @@ export interface NotificationReceipt {
 
 export interface Notification {
   id: string;
+  usuarioId?: number | string;
+  destinatarioId?: number | string;
   texto: string;
   data: string;
   para: string; // 'Todos os alunos', specific name, or category
@@ -759,6 +766,8 @@ export interface CarteirinhaConfig {
   versoExibirStatus?: boolean;
   versoExibirMensagem?: boolean;
   versoMensagemSeguranca?: string;
+  versoTextoMarcaDagua?: string;
+  versoTextoRegulamento?: string;
 }
 
 export interface CarteirinhaCredential {
@@ -853,6 +862,7 @@ export interface AntiEvasionAlert {
   dataAlerta: string;
   status: 'pendente' | 'em_atendimento' | 'resolvido';
   acoesAcompanhamento?: string[];
+  observacaoAcao?: string;
 }
 
 export interface TimelineEvent {
@@ -1485,11 +1495,14 @@ export interface GamificationProfile {
   xpNivelAtual: number;
   xpProximoNivel: number;
   progressoNivelPercent: number; // 0 to 100
+  progressoNivelPct?: number; // alias
   streakDias: number;
+  sequencia?: { dias?: number; semanas?: number; recorde?: number }; // alias
   streakSemanas: number;
   streakRecorde: number;
   totalTreinos: number;
   treinosMesAtual: number;
+  tituloNivel?: string; // alias
   totalMedalhas: number;
   medalhasOuro: number;
   medalhasPrata: number;

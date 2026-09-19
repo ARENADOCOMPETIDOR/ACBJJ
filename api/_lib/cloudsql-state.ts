@@ -443,7 +443,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
     if (professoresRows && professoresRows.length > 0) {
       for (const r of professoresRows) {
-        const raw = (r.rawProfessor && typeof r.rawProfessor === 'object') ? r.rawProfessor : {};
+        const raw = (r.rawProfessor && typeof r.rawProfessor === 'object') ? (r.rawProfessor as Record<string, any>) : {};
         const pId = r.id;
         const pUserId = r.userId || raw.userId;
         const pEmailClean = r.email ? String(r.email).trim().toLowerCase() : (raw.email ? String(raw.email).trim().toLowerCase() : '');
@@ -753,7 +753,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         // 1. Identificar chaves de busca para Usuário e Aluno
         const candidateUserId = r.userId || raw.usuarioId || raw.userId || r.professorId || raw.professorId;
         const candidateAlunoId = r.alunoId || raw.alunoId;
-        const candidateCpfClean = (raw.cpf || r.cpf) ? String(raw.cpf || r.cpf).replace(/\D/g, '') : '';
+        const candidateCpfClean = raw.cpf ? String(raw.cpf).replace(/\D/g, '') : '';
 
         let matchedUser: any = null;
         if (candidateUserId) {

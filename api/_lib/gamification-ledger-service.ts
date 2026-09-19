@@ -1,4 +1,4 @@
-import { eq, and, or, inArray, desc, sql, ilike } from 'drizzle-orm';
+import { eq, and, or, inArray, desc, sql, ilike, isNull, isNotNull } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 

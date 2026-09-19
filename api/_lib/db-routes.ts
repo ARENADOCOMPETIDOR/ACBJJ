@@ -18,7 +18,7 @@ import {
 } from './master-admin-guard.js';
 import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
-import { eq, or, and, like, sql, ne, inArray, desc } from 'drizzle-orm';
+import { eq, or, and, like, sql, ne, inArray, desc, gte, lte, gt, lt, isNull, isNotNull } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
 import { INITIAL_USERS, INITIAL_STUDENTS, INITIAL_REWARDS } from './initial-data.js';
 import { validatePersonName, validateCPF } from './input-validation.js';
@@ -5891,13 +5891,13 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
       id: schema.users.id,
       uid: schema.users.uid,
       status: schema.users.status,
-      aprovado: schema.users.aprovado,
+      rawUser: schema.users.rawUser,
     }).from(schema.users).catch(() => []);
     const alunosList = await db.select({
       id: schema.alunos.id,
       userId: schema.alunos.userId,
       status: schema.alunos.status,
-      aprovado: schema.alunos.aprovado,
+      rawStudent: schema.alunos.rawStudent,
     }).from(schema.alunos).catch(() => []);
 
     const enrichedList = deduplicatedList.map((item) => {
@@ -5909,14 +5909,16 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
         if (eType === 'student') {
           const matchedAl = alunosList.find((a: any) => String(a.id) === eId || String(a.userId) === eId);
           if (matchedAl) {
-            if (matchedAl.status !== 'inativo' && matchedAl.status !== 'cancelado' && matchedAl.aprovado !== false) {
+            const isAlunoAprovado = (matchedAl.rawStudent as any)?.aprovado !== false;
+            if (matchedAl.status !== 'inativo' && matchedAl.status !== 'cancelado' && isAlunoAprovado) {
               status = 'ativo';
             }
           }
         } else {
           const matchedUsr = usersList.find((u: any) => String(u.id) === eId || u.uid === eId);
           if (matchedUsr) {
-            if (matchedUsr.status !== 'inativo' && matchedUsr.status !== 'cancelado' && matchedUsr.aprovado !== false) {
+            const isUserAprovado = (matchedUsr.rawUser as any)?.aprovado !== false;
+            if (matchedUsr.status !== 'inativo' && matchedUsr.status !== 'cancelado' && isUserAprovado) {
               status = 'ativo';
             }
           }
@@ -6481,16 +6483,16 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       }
     } else {
       // Titular não encontrado na tabela de carteirinhas: localizar canonicamente para provisionar
+      const verifiedUid = resolved.uid;
+      const verifiedUser = resolved.user;
+      const verifiedAluno = resolved.aluno;
+
       if (!verifiedUid) {
         return res.status(400).json({
           success: false,
           error: resolved.error || `Titular não localizado no banco de dados (ID: ${cleanEntityId || targetId}) com UID válido para vincular ou renovar a carteirinha.`,
         });
       }
-
-      const verifiedUid = resolved.uid;
-      const verifiedUser = resolved.user;
-      const verifiedAluno = resolved.aluno;
 
       const fallbackId = targetId || `${cleanEntityType}-${verifiedUid}`;
       const titularNome = verifiedUser ? (verifiedUser.name || verifiedUser.nome) : (verifiedAluno ? verifiedAluno.nome : 'Titular');
@@ -12914,15 +12916,17 @@ router.post('/gamificacao/medalhas/ajustar-contadores', requireAdmin, async (req
       // 2. Se houver ajuste de pontos avulso (sem corresponder a medalhas inteiras)
       const medalPointsDelta = dOuro * 300 + dPrata * 200 + dBronze * 150;
       const isolatedPointsDelta = deltaPontos !== undefined ? (Number(deltaPontos) - medalPointsDelta) : 0;
+      const targetAlunoIdStr = String(alunoId).trim();
       if (isolatedPointsDelta !== 0) {
         // Registrar delta isolado de pontuação de competição sem afetar a progressão de XP
         try {
           await registerLedgerEntry({
-            alunoId: targetAlunoId,
+            alunoId: targetAlunoIdStr,
             tipoEvento: 'AJUSTE_PONTOS_COMPETICAO' as any,
             categoria: 'competicao',
             deltaXp: isolatedPointsDelta,
             natureza: 'AJUSTE_ADMINISTRATIVO',
+            idempotencyKey: `ajuste_comp:${targetAlunoIdStr}:${Date.now()}`,
             descricao: `Ajuste avulso de pontos de competição (${isolatedPointsDelta > 0 ? `+${isolatedPointsDelta}` : isolatedPointsDelta} pts)`,
             autorId: authorUid,
             autorNome: adminNome,
@@ -12958,7 +12962,7 @@ router.post('/gamificacao/medalhas/ajustar-contadores', requireAdmin, async (req
       const [studentRow] = await db
         .select()
         .from(schema.alunos)
-        .where(eq(schema.alunos.id, targetAlunoId))
+        .where(eq(schema.alunos.id, targetAlunoIdStr))
         .limit(1);
 
       if (studentRow) {
@@ -12975,7 +12979,7 @@ router.post('/gamificacao/medalhas/ajustar-contadores', requireAdmin, async (req
             rawStudent,
             updatedAt: new Date(),
           })
-          .where(eq(schema.alunos.id, targetAlunoId));
+          .where(eq(schema.alunos.id, targetAlunoIdStr));
       }
 
       return res.json({
@@ -14304,9 +14308,10 @@ const handleGetAlunoLedger = async (req: Request, res: Response) => {
       // Buscar dados do aluno para enriquecimento canônico
       let alunoRow: any = null;
       try {
-        const studentQuery = !isNaN(Number(cleanAid))
-          ? or(eq(schema.alunos.id, Number(cleanAid)), eq(schema.alunos.id, cleanAid as any))
-          : or(eq(schema.alunos.id, cleanAid as any), eq(schema.alunos.userId, cleanAid));
+        const studentQuery = or(
+          eq(schema.alunos.id, cleanAid),
+          eq(schema.alunos.userId, cleanAid)
+        );
         const [found] = await db.select().from(schema.alunos).where(studentQuery).limit(1);
         alunoRow = found;
       } catch (err) {

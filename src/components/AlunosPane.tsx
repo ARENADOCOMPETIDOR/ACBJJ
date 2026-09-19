@@ -1598,7 +1598,7 @@ export default function AlunosPane({
                 alunos.some((a) => {
                   if (Number(a.id) === Number(studentToEdit.id) || String(a.id) === String(studentToEdit.id)) return false;
                   if (studentToEdit.userId && a.userId && a.userId === studentToEdit.userId) return false;
-                  if (studentToEdit.uid && (a.id === studentToEdit.uid || a.userId === studentToEdit.uid)) return false;
+                  if (studentToEdit.uid && (String(a.id) === String(studentToEdit.uid) || String(a.userId) === String(studentToEdit.uid))) return false;
                   if (studentToEdit.email && a.email && studentToEdit.email.trim().toLowerCase() === a.email.trim().toLowerCase() && !a.email.toLowerCase().endsWith('@arena.com')) return false;
                   return isAdultPerson(a) && a.cpf && !isProvisionalCpf(a.cpf) && a.cpf.replace(/\D/g, '') === cleanedNewCpf;
                 }) ||
@@ -2128,7 +2128,7 @@ export default function AlunosPane({
                 alunos.some((a) => {
                   if (a.usuarioId != null && (Number(a.usuarioId) === Number(userToEdit.id) || String(a.usuarioId) === String(userToEdit.id))) return false;
                   if (Number(a.id) === Number(userToEdit.id) || String(a.id) === String(userToEdit.id)) return false;
-                  if (userToEdit.uid && (a.userId === userToEdit.uid || a.id === userToEdit.uid)) return false;
+                  if (userToEdit.uid && (a.userId === userToEdit.uid || String(a.id) === String(userToEdit.uid))) return false;
                   if (userToEdit.email && a.email && userToEdit.email.trim().toLowerCase() === a.email.trim().toLowerCase() && !isSyntheticEmail(a.email)) return false;
                   return isAdultPerson(a) && a.cpf && !isProvisionalCpf(a.cpf) && a.cpf.replace(/\D/g, '') === cleanedNewCpf;
                 });

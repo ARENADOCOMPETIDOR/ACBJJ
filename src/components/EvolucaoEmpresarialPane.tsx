@@ -3176,14 +3176,14 @@ export default function EvolucaoEmpresarialPane({
                     <>
                       Confirmar estorno do pagamento de{' '}
                       <strong className="text-white">{mensalidadeActionConfirm.mensalidade.alunoNome}</strong> (Competência{' '}
-                      {mensalidadeActionConfirm.mensalidade.mesCompetencia})?
+                      {mensalidadeActionConfirm.mensalidade.competencia})?
                     </>
                   )}
                   {mensalidadeActionConfirm.type === 'cancelar' && (
                     <>
                       Confirmar cancelamento da cobrança de{' '}
                       <strong className="text-white">{mensalidadeActionConfirm.mensalidade.alunoNome}</strong> (Competência{' '}
-                      {mensalidadeActionConfirm.mensalidade.mesCompetencia})?
+                      {mensalidadeActionConfirm.mensalidade.competencia})?
                     </>
                   )}
                   {mensalidadeActionConfirm.type === 'excluir' && (

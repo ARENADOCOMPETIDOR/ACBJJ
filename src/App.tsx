@@ -2215,13 +2215,13 @@ export default function App() {
         params.get('module') ||
         params.get('arena')
       ) {
-        return {
+        return ensureUserSchema({
           id: 349,
           nome: 'YURI CRUZ',
           email: 'admin@admin.com',
           tipo: 'admin',
           cpf: '00000000000',
-        };
+        }, [], []);
       }
     } catch (e) {
       console.warn('Notice reading URL params:', e);
@@ -4175,7 +4175,7 @@ export default function App() {
     });
 
     let matchedUserId: number | null = existingUser ? existingUser.id : (studentUsuarioId || null);
-    const newTipo = cleanedFields.tipo || targetStudent.tipo || 'aluno';
+    const newTipo: UserRole = (cleanedFields.tipo as UserRole) || (targetStudent.tipo as UserRole) || 'aluno';
     const isInstrutor = newTipo === 'instrutor';
     const isAluno = newTipo === 'aluno';
 
@@ -4482,6 +4482,7 @@ export default function App() {
     let resolvedProfNome = cleanedFields.professorResponsavelNome !== undefined ? cleanedFields.professorResponsavelNome : targetUser.professorResponsavelNome;
 
     const isExplicitUserTurmaUpdate = (cleanedFields as any).turmaIds !== undefined || (cleanedFields as any).isExplicitTurmaUpdate === true;
+    const existingTurmaIds = new Set(turmas.map((t) => String(t.id)));
     if (isAluno) {
       if (isExplicitUserTurmaUpdate) {
         resolvedTurmaIds = Array.isArray((cleanedFields as any).turmaIds)
@@ -9064,7 +9065,7 @@ export default function App() {
                         ...((usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' || usuarioLogado?.tipo === 'instrutor')
                           ? [{ id: 'agenda', label: 'AGENDA / AULAS EXPERIMENTAIS', icon: Calendar }]
                           : []),
-                        ...(usuarioLogado.tipo !== 'aluno' ? [{ id: 'professores', label: 'Mestres & Instrutores', icon: Users }] : []),
+                        ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor' || usuarioLogado?.tipo === 'instrutor' ? [{ id: 'professores', label: 'Mestres & Instrutores', icon: Users }] : []),
                         ...(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor'
                           ? [
                               { id: 'comunicacaoRetencao', label: 'Comunicação & Notificações', icon: Bell },

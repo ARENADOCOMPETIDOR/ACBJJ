@@ -766,7 +766,7 @@ export default function ProfessoresPane({
                   (a) =>
                     (a.usuarioId == null || Number(a.usuarioId) !== Number(userToEdit.id)) &&
                     Number(a.id) !== Number(userToEdit.id) &&
-                    !(userToEdit.uid && (a.userId === userToEdit.uid || a.id === userToEdit.uid)) &&
+                    !(userToEdit.uid && (a.userId === userToEdit.uid || String(a.id) === String(userToEdit.uid))) &&
                     !(userToEdit.email && a.email && userToEdit.email.trim().toLowerCase() === a.email.trim().toLowerCase() && !a.email.toLowerCase().endsWith('@arena.com')) &&
                     isAdultPerson(a) &&
                     a.cpf &&

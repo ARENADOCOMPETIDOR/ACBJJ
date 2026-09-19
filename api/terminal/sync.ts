@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { db, schema, isDatabaseUrlConfigured } from '../_lib/db.js';
+import { db, isDatabaseUrlConfigured } from '../_lib/db.js';
+import * as schema from '../_lib/schema.js';
 import { eq, gte, like } from 'drizzle-orm';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {

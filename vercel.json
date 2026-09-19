@@ -69,12 +69,20 @@
   ],
   "rewrites": [
     {
-      "source": "/api/cloudsql/login",
-      "destination": "/api/cloudsql/login"
+      "source": "/api/avatar/student/:id",
+      "destination": "/api/avatar/:id?type=student"
     },
     {
-      "source": "/api/cloudsql/test-connection",
-      "destination": "/api/cloudsql/test-connection"
+      "source": "/api/avatar/user/:id",
+      "destination": "/api/avatar/:id?type=user"
+    },
+    {
+      "source": "/api/cloudsql/avatar/student/:id",
+      "destination": "/api/avatar/:id?type=student"
+    },
+    {
+      "source": "/api/cloudsql/avatar/user/:id",
+      "destination": "/api/avatar/:id?type=user"
     },
     {
       "source": "/api/cloudsql/avatar/:id",

@@ -296,15 +296,22 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
   // Update a single element property
   const updateElementStyle = useCallback((key: string, updates: Partial<ElementStyle>) => {
     setConfig((prev) => {
-      const current = prev.elements[key] || DEFAULT_ELEMENT_STYLES[key] || {};
+      const current: ElementStyle = prev.elements[key] || DEFAULT_ELEMENT_STYLES[key] || {
+        visible: true,
+        x: 0,
+        y: 0,
+        unitX: '%',
+        unitY: '%',
+      };
+      const updatedElement: ElementStyle = {
+        ...current,
+        ...updates,
+      };
       return {
         ...prev,
         elements: {
           ...prev.elements,
-          [key]: {
-            ...current,
-            ...updates,
-          },
+          [key]: updatedElement,
         },
       };
     });
@@ -313,9 +320,15 @@ export default function EditorTerminalPresenca({ usuarioLogado, onBack, onClose 
   // Bulk update properties for all currently selected elements
   const updateSelectedElements = useCallback((updates: Partial<ElementStyle>) => {
     setConfig((prev) => {
-      const nextElements = { ...prev.elements };
+      const nextElements: Record<string, ElementStyle> = { ...prev.elements };
       selectedKeys.forEach((key) => {
-        const current = nextElements[key] || DEFAULT_ELEMENT_STYLES[key] || {};
+        const current: ElementStyle = nextElements[key] || DEFAULT_ELEMENT_STYLES[key] || {
+          visible: true,
+          x: 0,
+          y: 0,
+          unitX: '%',
+          unitY: '%',
+        };
         nextElements[key] = {
           ...current,
           ...updates,

@@ -1849,7 +1849,7 @@ export default function GamificacaoPane({
         if (!dryRun) {
           loadAdminLedger();
           // Atualizar ranking e dados dos alunos
-          fetchOfficialBalances();
+          fetchOfficialRanking();
           showSuccess('Reconciliação Concluída', `${data.report?.acoesExecutadas?.lancamentosInseridos || 0} lançamentos inseridos com sucesso.`);
         }
       } else {

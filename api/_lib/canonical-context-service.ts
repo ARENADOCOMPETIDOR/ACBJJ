@@ -345,8 +345,8 @@ export async function buildCanonicalContextFromToken(
             .from(schema.campeonatoInscricoes)
             .where(
               or(
-                eq(schema.campeonatoInscricoes.alunoId, alunoIdCan),
-                eq(schema.campeonatoInscricoes.userId, uid)
+                eq(schema.campeonatoInscricoes.atletaId, alunoIdCan),
+                eq(schema.campeonatoInscricoes.atletaId, uid)
               )
             )
             .limit(1);

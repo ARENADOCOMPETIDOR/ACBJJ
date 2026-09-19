@@ -15,14 +15,18 @@ interface ModalAulaCanceladaProps {
   cancelledClasses: StudentCancelledClassItem[];
   onClose: () => void;
   alunoNome?: string;
+  studentName?: string;
+  isOpen?: boolean;
 }
 
 export default function ModalAulaCancelada({
   cancelledClasses,
   onClose,
   alunoNome,
+  studentName,
+  isOpen = true,
 }: ModalAulaCanceladaProps) {
-  if (!cancelledClasses || cancelledClasses.length === 0) return null;
+  if (!isOpen || !cancelledClasses || cancelledClasses.length === 0) return null;
 
   // Format date display (e.g. 08/09/2026)
   const firstDate = cancelledClasses[0]?.dateStr || '';

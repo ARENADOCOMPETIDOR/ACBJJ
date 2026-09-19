@@ -160,6 +160,10 @@ export default function AdminSupportPane({ notificacoes, onUpdateNotificacoes, o
     scope: 'item' | 'table' | 'global';
     tableName?: string;
     itemId?: string;
+    source?: string;
+    item?: any;
+    items?: any[];
+    key?: string;
   } | null>(null);
   const [copiedPromptKey, setCopiedPromptKey] = useState<string | null>(null);
   const [promptError, setPromptError] = useState<string | null>(null);

@@ -22,7 +22,7 @@ export const PublicCardVerificationModal: React.FC<PublicCardVerificationModalPr
 }) => {
   const [loading, setLoading] = useState<boolean>(true);
   const [credential, setCredential] = useState<CarteirinhaCredential | null>(null);
-  const [statusReason, setStatusReason] = useState<'VALID' | 'REVOKED' | 'CANCELLED' | 'NOT_FOUND'>('NOT_FOUND');
+  const [statusReason, setStatusReason] = useState<'VALID' | 'REVOKED' | 'CANCELLED' | 'EXPIRED' | 'NOT_FOUND'>('NOT_FOUND');
   const [message, setMessage] = useState<string>('');
 
   useEffect(() => {

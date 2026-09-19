@@ -100,6 +100,7 @@ export default function CertificadosPane({
       return {
         doc,
         acceptance: matchedAcceptance || {
+          id: `acceptance-${user.id}-${doc.id}`,
           usuarioId: user.id,
           usuarioNome: user.nome,
           usuarioCpf: user.cpf || '000.000.000-00',
@@ -111,7 +112,7 @@ export default function CertificadosPane({
           dispositivo: 'Navegador Web Autenticado',
           navegador: 'Navegador Web Autenticado',
           hashAssinatura: doc.hashSHA256 || 'a7b8c9d0e1f234567890abcdef1234567890abcdef1234567890abcdef123456',
-          origem: 'cadastro',
+          origem: 'cadastro' as const,
         },
       };
     });

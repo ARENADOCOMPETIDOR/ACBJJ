@@ -73,7 +73,7 @@ export default function ProfessoresCheckinPane({
 
   // Modals States
   const [selectedDetails, setSelectedDetails] = useState<ProfessorCheckinRecord | null>(null);
-  const [selectedUserHistory, setSelectedUserHistory] = useState<{ userId: number; nome: string } | null>(null);
+  const [selectedUserHistory, setSelectedUserHistory] = useState<{ userId: string | number; nome: string } | null>(null);
   const [rejectingCheckinId, setRejectingCheckinId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [deletingRecord, setDeletingRecord] = useState<ProfessorCheckinRecord | null>(null);

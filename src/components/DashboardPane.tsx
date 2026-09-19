@@ -13,7 +13,9 @@ import {
   OperationalTask,
   CalendarEventItem,
   AchievementItem,
+  StudentAchievement,
   StudentGoalItem,
+  StudentGoal,
   RenewalRecord,
   RetentionRecord,
   SentExam,
@@ -108,8 +110,8 @@ interface DashboardPaneProps {
   studentDocuments?: StudentDocumentItem[];
   operationalTasks?: OperationalTask[];
   calendarEvents?: CalendarEventItem[];
-  studentAchievements?: AchievementItem[];
-  studentGoals?: StudentGoalItem[];
+  studentAchievements?: (AchievementItem | StudentAchievement)[];
+  studentGoals?: (StudentGoalItem | StudentGoal)[];
   renewalRecords?: RenewalRecord[];
   retentionRecords?: RetentionRecord[];
   sentExams?: SentExam[];
@@ -207,8 +209,36 @@ export default function DashboardPane({
       studentDocuments,
       operationalTasks,
       calendarEvents,
-      studentAchievements,
-      studentGoals,
+      studentAchievements: studentAchievements.map((a): AchievementItem => ({
+        id: a.id,
+        alunoId: a.alunoId,
+        titulo: a.titulo,
+        descricao: a.descricao,
+        icone: a.icone || 'trophy',
+        categoria: (a as any).categoria === 'frequencia' || (a as any).categoria === 'competicao' || (a as any).categoria === 'graduacao' || (a as any).categoria === 'avaliacao' || (a as any).categoria === 'metas' || (a as any).categoria === 'especial' ? (a as any).categoria : 'especial',
+        pontosXP: (a as any).pontosXP || 50,
+        desbloqueado: (a as any).desbloqueado !== undefined ? (a as any).desbloqueado : true,
+        dataDesbloqueio: (a as any).dataDesbloqueio || (a as any).dataConquista,
+        progressoAtual: (a as any).progressoAtual || 1,
+        progressoTotal: (a as any).progressoTotal || 1,
+        raridade: (a as any).raridade || 'comum',
+      })),
+      studentGoals: studentGoals.map((g): StudentGoalItem => ({
+        id: g.id,
+        alunoId: g.alunoId,
+        titulo: g.titulo,
+        descricao: g.descricao,
+        tipo: (g as any).tipo || 'personalizada',
+        metaAlvo: (g as any).metaAlvo || 100,
+        progressoAtual: (g as any).progressoAtual || (g as any).progressoPercent || 0,
+        unidade: (g as any).unidade || 'treinos',
+        dataInicio: (g as any).dataInicio || (g as any).dataCriacao || '',
+        dataLimite: (g as any).dataLimite || (g as any).dataAlvo || '',
+        status: (g as any).status || ((g as any).concluido ? 'concluida' : 'em_andamento'),
+        recompensaXP: (g as any).recompensaXP || 50,
+        automatica: false,
+        criadoPor: 'sistema',
+      })),
       renewalRecords,
       retentionRecords,
       sentExams,

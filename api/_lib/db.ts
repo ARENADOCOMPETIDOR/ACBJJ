@@ -249,4 +249,5 @@ export async function ensureSchema(force = false) {
 }
 
 export const db = drizzle(pool, { schema });
+export { schema };
 

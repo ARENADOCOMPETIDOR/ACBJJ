@@ -60,6 +60,10 @@ export default function CarteirinhaAuthenticator({
     verifiedAt?: string;
     scannedPayload?: string;
     diagnostic?: any;
+    holderFoto?: string;
+    holderNome?: string;
+    holderPerfilLabel?: string;
+    holderStatus?: string;
   } | null>(null);
 
   // History state
@@ -538,7 +542,7 @@ export default function CarteirinhaAuthenticator({
                 )}
 
                 <button
-                  onClick={startCamera}
+                  onClick={() => startCamera()}
                   className="bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white font-black py-3.5 px-8 rounded-2xl shadow-lg shadow-orange-500/20 hover:shadow-orange-500/30 transition-all uppercase tracking-wider text-xs flex items-center justify-center gap-2.5 mx-auto cursor-pointer"
                 >
                   <Camera className="w-5 h-5" />

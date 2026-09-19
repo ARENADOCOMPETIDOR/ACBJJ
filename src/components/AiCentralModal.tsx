@@ -63,6 +63,7 @@ interface ProtocolItem {
   respostas: ProtocolResponse[];
   isPublic?: boolean;
   solicitanteId?: string;
+  csat?: any;
 }
 
 interface Message {
