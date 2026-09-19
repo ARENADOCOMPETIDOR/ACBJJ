@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { eq, or, desc, sql } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
-import { MASTER_ADMIN_USER_ID, MASTER_ADMIN_UID } from './constants.js';
+import { MASTER_ADMIN_USER_ID, MASTER_ADMIN_UID } from './master-admin-guard.js';
 
 export const DEFAULT_AVATAR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
   <rect width="100" height="100" fill="#f1f5f9"/>

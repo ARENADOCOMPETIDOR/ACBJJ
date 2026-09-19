@@ -203,9 +203,15 @@ export async function syncCarteirinhaDataFromCloudSQL(force = false): Promise<vo
           const localUpdatedAt = existingLocal ? new Date(existingLocal.updatedAt || existingLocal.createdAt || 0).getTime() : 0;
           const remoteVias = item.viasEmitidas || raw.viasEmitidas || 1;
           const localVias = existingLocal?.viasEmitidas || 1;
+          const remoteValidade = item.validade || raw.validade;
 
-          // Always prefer the newest record (by updatedAt or viasEmitidas)
-          if (!existingLocal || remoteUpdatedAt >= localUpdatedAt || remoteVias >= localVias) {
+          // Always prefer the newest record from Cloud SQL (by updatedAt, viasEmitidas or non-default validity)
+          const isRemoteFresher = !existingLocal ||
+            remoteUpdatedAt >= (localUpdatedAt - 5000) ||
+            remoteVias >= localVias ||
+            (remoteValidade && remoteValidade !== 'DEZ/2027' && (!existingLocal.validade || existingLocal.validade === 'DEZ/2027'));
+
+          if (isRemoteFresher) {
             const freshCred: CarteirinhaCredential = {
               id: idKey,
               credentialId: item.credentialId || raw.credentialId,
@@ -217,12 +223,12 @@ export async function syncCarteirinhaDataFromCloudSQL(force = false): Promise<vo
               userTipo: item.userTipo || raw.userTipo,
               fotoPerfil: item.fotoPerfil || raw.fotoPerfil || (existingLocal?.fotoPerfil || ''),
               status: item.status || raw.status || 'ativo',
-              validade: item.validade || raw.validade || 'DEZ/2027',
+              validade: remoteValidade || existingLocal?.validade || 'DEZ/2027',
               registro: item.registro || raw.registro,
               qrToken: item.qrToken || raw.qrToken || getCarteirinhaVerifyUrl(item.credentialId),
               createdAt: item.createdAt || raw.createdAt || new Date().toISOString(),
               updatedAt: item.updatedAt || raw.updatedAt || new Date().toISOString(),
-              viasEmitidas: remoteVias,
+              viasEmitidas: Math.max(remoteVias, localVias),
             };
             credMap[idKey] = freshCred;
             if (entityId) {
@@ -1767,7 +1773,18 @@ export async function renewUserCarteirinhaValidade(
 ): Promise<CarteirinhaActionResult> {
   const { eType, eId, cleanId, key } = parseHolderKey(holderKey, canonicalEntity);
   const current = getUserCarteirinhaData(holderKey, canonicalEntity);
-  const cleanValidade = (novaValidade || '').trim().toUpperCase();
+  
+  // Normalizar validade rigorosamente: ex '12/2060' -> 'DEZ/2060', 'dez/2060' -> 'DEZ/2060'
+  let cleanValidade = (novaValidade || '').trim().toUpperCase();
+  const slashMatch = cleanValidade.match(/^(\d{1,2})\/(\d{4})$/);
+  if (slashMatch) {
+    const mNum = parseInt(slashMatch[1], 10);
+    const months = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+    if (mNum >= 1 && mNum <= 12) {
+      cleanValidade = `${months[mNum - 1]}/${slashMatch[2]}`;
+    }
+  }
+
   const finalMotivo = motivo || `Renovação de Validade para ${cleanValidade}`;
 
   let effectiveUserId = eId;
@@ -1803,18 +1820,21 @@ export async function renewUserCarteirinhaValidade(
       return { success: false, error: errMsg };
     }
 
+    // Validade canônica confirmada pelo servidor
+    const confirmedValidade = resJson.carteirinha?.validade ? String(resJson.carteirinha.validade).trim().toUpperCase() : cleanValidade;
+
     // 2. Apenas após confirmação positiva do servidor, atualizar o estado local
     const map = getUserCarteirinhaDataMap();
     const nowIso = new Date().toISOString();
     const updated: UserCarteirinhaData = {
       ...current,
-      validade: cleanValidade,
+      validade: confirmedValidade,
       status: 'ativo',
       historicoEmissoes: [
         {
           id: 'hist-' + Date.now(),
           data: getSaoPauloDateInfo().dateStr,
-          acao: `Renovação de Validade para ${cleanValidade}`,
+          acao: `Renovação de Validade para ${confirmedValidade}`,
           motivo: finalMotivo,
         },
         ...current.historicoEmissoes,
@@ -1828,19 +1848,59 @@ export async function renewUserCarteirinhaValidade(
     map[cleanId] = updated;
     saveUserCarteirinhaDataMap(map);
 
-    // Atualizar mapa de credenciais e cache em memória
+    // Atualizar mapa de credenciais e cache em memória (SEM chamar saveSingleCredentialCloudSQL que causaria race-condition)
     const credMap = getCarteirinhaCredentialsMap();
-    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`] || credMap[`cart-admin-${cleanId}`];
+    const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`] || credMap[`cart-admin-${cleanId}`] || credMap[cleanId];
     if (directCred) {
-      directCred.validade = cleanValidade;
+      directCred.validade = confirmedValidade;
       directCred.status = 'ativo';
       directCred.updatedAt = nowIso;
       if (effectiveUserId) {
         directCred.userId = effectiveUserId;
       }
+      if (directCred.rawCarteirinha) {
+        directCred.rawCarteirinha = {
+          ...(typeof directCred.rawCarteirinha === 'object' ? directCred.rawCarteirinha : {}),
+          validade: confirmedValidade,
+          status: 'ativo',
+          updatedAt: nowIso,
+        };
+      }
       credMap[directCred.id] = directCred;
+      credMap[key] = directCred;
+      credMap[`${eType}-${cleanId}`] = directCred;
+      credMap[cleanId] = directCred;
       saveCarteirinhaCredentialsMap(credMap);
-      saveSingleCredentialCloudSQL(directCred);
+    } else if (resJson.carteirinha) {
+      const c = resJson.carteirinha;
+      const newCred: CarteirinhaCredential = {
+        id: c.id || key,
+        credentialId: c.credentialId || `ACBJJ-${cleanId}`,
+        authCode: c.authCode || `AUTH-${Date.now()}`,
+        entityType: eType,
+        entityId: cleanId,
+        userId: c.userId || effectiveUserId,
+        userNome: c.userNome || (canonicalEntity as any)?.nome || 'Titular',
+        userTipo: c.userTipo || (eType === 'student' ? 'aluno' : 'usuario'),
+        fotoPerfil: `/api/avatar/${cleanId}?v=${Date.now()}`,
+        status: 'ativo',
+        validade: confirmedValidade,
+        registro: c.registro || '',
+        qrToken: c.qrToken || getCarteirinhaVerifyUrl(c.credentialId || `ACBJJ-${cleanId}`),
+        createdAt: c.createdAt || nowIso,
+        updatedAt: nowIso,
+        viasEmitidas: 1,
+      };
+      credMap[newCred.id] = newCred;
+      credMap[key] = newCred;
+      credMap[`${eType}-${cleanId}`] = newCred;
+      credMap[cleanId] = newCred;
+      saveCarteirinhaCredentialsMap(credMap);
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('arena_carteirinha_credentials_updated'));
+      window.dispatchEvent(new Event('arena_carteirinha_usuarios_updated'));
     }
 
     return { success: true, data: updated };

@@ -5880,7 +5880,13 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
       qrToken: schema.carteirinhas.qrToken,
       updatedAt: schema.carteirinhas.updatedAt,
     };
-    const list = await db.select(carteirinhasDto).from(schema.carteirinhas);
+    const list = await db.select(carteirinhasDto)
+      .from(schema.carteirinhas)
+      .orderBy(desc(schema.carteirinhas.updatedAt), desc(schema.carteirinhas.id))
+      .catch(() => []);
+
+    const deduplicatedList = deduplicateCarteirinhasList(list);
+
     const usersList = await db.select({
       id: schema.users.id,
       uid: schema.users.uid,
@@ -5894,14 +5900,14 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
       aprovado: schema.alunos.aprovado,
     }).from(schema.alunos).catch(() => []);
 
-    const enrichedList = list.map((item) => {
+    const enrichedList = deduplicatedList.map((item) => {
       const eType = item.entityType || (item.id?.startsWith('student-') ? 'student' : 'user');
       const eId = String(item.entityId || item.userId || item.id.replace(/^(user-|student-)/, ''));
       let status = item.status || 'ativo';
 
       if (status !== 'revogado' && status !== 'cancelado') {
         if (eType === 'student') {
-          const matchedAl = alunosList.find((a: any) => String(a.id) === eId);
+          const matchedAl = alunosList.find((a: any) => String(a.id) === eId || String(a.userId) === eId);
           if (matchedAl) {
             if (matchedAl.status !== 'inativo' && matchedAl.status !== 'cancelado' && matchedAl.aprovado !== false) {
               status = 'ativo';
@@ -5916,10 +5922,13 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
           }
         }
       }
+
+      const version = item.updatedAt ? new Date(item.updatedAt).getTime() : Date.now();
       return {
         ...item,
         status,
-        fotoPerfil: `/api/avatar/${eId || item.userId || item.id}`,
+        validade: normalizeValidadeString(item.validade),
+        fotoPerfil: `/api/avatar/${eId || item.userId || item.id}?v=${version}`,
       };
     });
 
@@ -6208,26 +6217,6 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
       ? cred.qrToken
       : `${defaultOrigin}/verify/card/${cleanCredId}`;
 
-    const recordPayload = {
-      credentialId: cleanCredId,
-      authCode: cleanAuthCode,
-      entityType,
-      entityId,
-      userId: cleanUserId,
-      userNome: String(cred.userNome || resolved.user?.name || resolved.aluno?.nome || 'Titular'),
-      userTipo: cred.userTipo || (entityType === 'student' ? 'aluno' : (resolved.user?.tipo || 'usuario')),
-      fotoPerfil: cred.fotoPerfil || resolved.user?.fotoPerfil || resolved.aluno?.fotoPerfil || '',
-      status: cred.status || 'ativo',
-      validade: cred.validade || 'DEZ/2027',
-      registro: cred.registro || '',
-      qrToken: dynamicQrToken,
-      rawCarteirinha: {
-        ...cred,
-        userId: cleanUserId,
-      },
-      updatedAt: new Date(),
-    };
-
     // 1. Buscar a carteirinha existente PRIORITARIAMENTE por carteirinhas.userId = cleanUserId
     let existingList: any[] = [];
     if (cleanUserId) {
@@ -6264,6 +6253,38 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
           .catch(() => []);
       }
     }
+
+    const existingItem = existingList.length > 0 ? existingList[0] : null;
+
+    // Preservar validade existente se a recebida for padrão/indefinida e o registro já tiver validade estendida
+    const incomingValidade = cred.validade ? normalizeValidadeString(cred.validade) : null;
+    const existingValidade = existingItem?.validade ? normalizeValidadeString(existingItem.validade) : null;
+    const finalValidade = incomingValidade || existingValidade || 'DEZ/2027';
+
+    // Preservar foto de perfil existente se a recebida for vazia
+    const finalFoto = cred.fotoPerfil || existingItem?.fotoPerfil || resolved.user?.fotoPerfil || resolved.aluno?.fotoPerfil || '';
+
+    const recordPayload = {
+      credentialId: cleanCredId,
+      authCode: cleanAuthCode,
+      entityType,
+      entityId,
+      userId: cleanUserId,
+      userNome: String(cred.userNome || resolved.user?.name || resolved.aluno?.nome || existingItem?.userNome || 'Titular'),
+      userTipo: cred.userTipo || (entityType === 'student' ? 'aluno' : (resolved.user?.tipo || existingItem?.userTipo || 'usuario')),
+      fotoPerfil: finalFoto,
+      status: cred.status || existingItem?.status || 'ativo',
+      validade: finalValidade,
+      registro: cred.registro || existingItem?.registro || '',
+      qrToken: dynamicQrToken,
+      rawCarteirinha: {
+        ...(existingItem?.rawCarteirinha as any || {}),
+        ...cred,
+        validade: finalValidade,
+        userId: cleanUserId,
+      },
+      updatedAt: new Date(),
+    };
 
     let savedId = rawId;
     if (existingList.length > 0) {
@@ -6402,7 +6423,7 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       const current = matchedList[0];
       const raw = (current.rawCarteirinha as any) || {};
       const newStatus = status || current.status || 'ativo';
-      const newValidade = validade || current.validade || raw.validade || 'DEZ/2027';
+      const newValidade = normalizeValidadeString(validade || current.validade || raw.validade || 'DEZ/2027');
       const newMotivo = motivo || raw.motivoAtualizacao || 'Atualização administrativa';
 
       const finalUserId = verifiedUid || current.userId;
@@ -6443,6 +6464,7 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
           message: 'Status e validade atualizados com sucesso no Cloud SQL.',
           carteirinha: {
             ...current,
+            id: current.id,
             status: newStatus,
             validade: newValidade,
             userId: finalUserId,
@@ -6474,7 +6496,7 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       const titularNome = verifiedUser ? (verifiedUser.name || verifiedUser.nome) : (verifiedAluno ? verifiedAluno.nome : 'Titular');
       const titularTipo = verifiedUser ? (verifiedUser.tipo || 'aluno') : (cleanEntityType === 'student' ? 'aluno' : 'usuario');
       const finalStatus = status || 'ativo';
-      const finalValidade = validade || 'DEZ/2027';
+      const finalValidade = normalizeValidadeString(validade || 'DEZ/2027');
       const finalMotivo = motivo || 'Aprovação / Atualização automática';
       const canonicalCredId = targetCredId || `ACBJJ-${cleanEntityId || Date.now()}`;
       const canonicalAuthCode = `AUTH-${Date.now()}`;

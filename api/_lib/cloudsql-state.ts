@@ -204,8 +204,13 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         const canonicalStatus = r.status || raw.status || (canonicalAprovado ? 'ativo' : 'pendente');
 
         let uFoto = r.fotoPerfil || raw.fotoPerfil || null;
-        if (uFoto && typeof uFoto === 'string' && uFoto.startsWith('data:')) {
-          uFoto = `/api/avatar/${r.id || r.uid || raw.uid}`;
+        const uVersion = new Date(r.updatedAt || r.createdAt || Date.now()).getTime();
+        if (uFoto && typeof uFoto === 'string') {
+          if (uFoto.startsWith('data:')) {
+            uFoto = `/api/avatar/${r.id || r.uid || raw.uid}?v=${uVersion}`;
+          } else if (uFoto.startsWith('/api/avatar/') && !uFoto.includes('?v=')) {
+            uFoto = `${uFoto}?v=${uVersion}`;
+          }
         }
 
         return {
@@ -246,8 +251,13 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         const canonicalUsuarioId = matchedUser ? Number(matchedUser.id) : (raw.usuarioId != null ? Number(raw.usuarioId) : null);
 
         let aFoto = r.fotoPerfil || raw.fotoPerfil || (matchedUser ? matchedUser.fotoPerfil : null);
-        if (aFoto && typeof aFoto === 'string' && aFoto.startsWith('data:')) {
-          aFoto = `/api/avatar/${r.id || sUserId || raw.userId}`;
+        const aVersion = new Date(r.updatedAt || r.createdAt || (matchedUser?.updatedAt) || Date.now()).getTime();
+        if (aFoto && typeof aFoto === 'string') {
+          if (aFoto.startsWith('data:')) {
+            aFoto = `/api/avatar/${r.id || sUserId || raw.userId}?v=${aVersion}`;
+          } else if (aFoto.startsWith('/api/avatar/') && !aFoto.includes('?v=')) {
+            aFoto = `${aFoto}?v=${aVersion}`;
+          }
         }
 
         return {
@@ -409,6 +419,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             nome: u.nome || 'Professor Arena',
             email: u.email || null,
             telefone: u.whatsapp || u.telefone || null,
+            fotoPerfil: u.fotoPerfil || null,
             faixa: u.faixa || 'Preta',
             grau: u.grau || 1,
             tipo: u.tipo,
@@ -455,6 +466,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           nome: canonicalUser?.nome || r.nome || raw.nome || 'Professor Arena',
           email: canonicalUser?.email || r.email || raw.email || null,
           telefone: canonicalUser?.whatsapp || r.telefone || raw.telefone || null,
+          fotoPerfil: canonicalUser?.fotoPerfil || r.fotoPerfil || raw.fotoPerfil || null,
           faixa: canonicalUser?.faixa || r.faixa || raw.faixa || 'Preta',
           grau: typeof r.grau === 'number' ? r.grau : (raw.grau || 0),
           tipo: canonicalUser?.tipo || raw.tipo || 'professor',
@@ -906,17 +918,27 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
     if (carteirinhasRows && carteirinhasRows.length > 0) {
       const carteirinhasMap: Record<string, any> = {};
-      for (const r of carteirinhasRows) {
-        const item = r.rawCarteirinha || {
-          id: r.id,
-          credentialId: r.credentialId,
-          authCode: r.authCode,
-          userId: r.userId,
-          userNome: r.userNome,
-          status: r.status,
-          validade: r.validade,
-        };
-        carteirinhasMap[r.userId || r.id] = item;
+      const sortedRows = [...carteirinhasRows].sort((a: any, b: any) => {
+        const timeA = new Date(a.updatedAt || a.createdAt || 0).getTime();
+        const timeB = new Date(b.updatedAt || b.createdAt || 0).getTime();
+        return timeB - timeA;
+      });
+      for (const r of sortedRows) {
+        const key = r.userId || r.id;
+        if (!carteirinhasMap[key]) {
+          const item = r.rawCarteirinha || {
+            id: r.id,
+            credentialId: r.credentialId,
+            authCode: r.authCode,
+            userId: r.userId,
+            userNome: r.userNome,
+            status: r.status,
+            validade: r.validade,
+          };
+          carteirinhasMap[key] = item;
+          if (r.entityId) carteirinhasMap[`${r.entityType || 'user'}-${r.entityId}`] = item;
+          if (r.id) carteirinhasMap[r.id] = item;
+        }
       }
       state.carteirinhasMap = carteirinhasMap;
     }
