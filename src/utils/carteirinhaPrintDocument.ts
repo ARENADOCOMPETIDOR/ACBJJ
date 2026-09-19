@@ -1057,7 +1057,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
             }
             <!-- Institutional Watermark for Verso -->
             <div class="watermark-verso">
-              ${logoSrc ? `<img src="${logoSrc}" style="width: 110px; height: 110px; object-fit: contain; transform: rotate(-10deg); filter: brightness(0) invert(1);" />` : ''}
+              ${logoSrc ? `<img src="${logoSrc}" style="width: 240px; height: 240px; object-fit: contain; transform: rotate(-10deg); filter: brightness(0) invert(1);" />` : ''}
             </div>
 
             <div class="header">

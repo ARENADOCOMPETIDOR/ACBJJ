@@ -57,7 +57,7 @@ export const DEFAULT_CARTEIRINHA_CONFIG: CarteirinhaConfig = {
   versoMarcaDaguaExibir: true,
   versoMarcaDaguaPosicao: 'centro',
   versoMarcaDaguaOpacidade: 0.08,
-  versoMarcaDaguaTamanho: 100,
+  versoMarcaDaguaTamanho: 240,
   versoMarcaDaguaOffsetX: 0,
   versoMarcaDaguaOffsetY: 0,
   versoMarcaDaguaRotacao: -10,

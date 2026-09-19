@@ -144,7 +144,7 @@ export default function CarteirinhaBack({
               src={logoUrl}
               alt="Watermark Logo"
               style={{
-                width: `${config.versoMarcaDaguaTamanho ?? 100}px`,
+                width: `${config.versoMarcaDaguaTamanho && config.versoMarcaDaguaTamanho !== 100 ? config.versoMarcaDaguaTamanho : 240}px`,
                 transform: `translate(${config.versoMarcaDaguaOffsetX ?? 0}px, ${config.versoMarcaDaguaOffsetY ?? 0}px) rotate(${config.versoMarcaDaguaRotacao ?? -10}deg)`,
                 filter: config.logoUsarBranca ? 'brightness(0) invert(1)' : 'none',
               }}
@@ -156,7 +156,7 @@ export default function CarteirinhaBack({
               }`}
               style={{
                 fontFamily: `'${config.fonteMarcaDagua || 'JetBrains Mono'}', monospace, sans-serif`,
-                fontSize: `${config.versoMarcaDaguaTamanho ?? 100}px`,
+                fontSize: `${config.versoMarcaDaguaTamanho && config.versoMarcaDaguaTamanho !== 100 ? config.versoMarcaDaguaTamanho : 240}px`,
                 transform: `translate(${config.versoMarcaDaguaOffsetX ?? 0}px, ${config.versoMarcaDaguaOffsetY ?? 0}px) rotate(${config.versoMarcaDaguaRotacao ?? -10}deg)`,
                 whiteSpace: 'nowrap',
               }}
