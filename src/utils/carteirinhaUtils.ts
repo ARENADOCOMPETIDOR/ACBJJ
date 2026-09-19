@@ -2151,6 +2151,9 @@ export interface CarteirinhaResolvedDetails {
   turmaId?: string;
   carteirinhaTurmaFixadaId?: string;
   carteirinhaTurmaTextoPersonalizado?: string;
+  carteirinhaCargoTexto?: string;
+  cargoTexto?: string;
+  showCargoField?: boolean;
   isTurmaFixada?: boolean;
   dataInicioTreino?: string;
 }
@@ -2551,6 +2554,10 @@ export function resolveCarteirinhaRelationship(
   const customTurmaText = isAccountAdmin
     ? String(user?.carteirinhaTurmaTextoPersonalizado || (student as any)?.carteirinhaTurmaTextoPersonalizado || '').trim()
     : '';
+  const cargoTexto = isAccountAdmin
+    ? String(user?.carteirinhaCargoTexto || (student as any)?.carteirinhaCargoTexto || '').trim()
+    : '';
+  const showCargoField = isAccountAdmin && Boolean(cargoTexto);
 
   // Prioridade Máxima: Turma Fixa para exibição na carteirinha
   const candidateTurmas = getPersonCandidateTurmas(user, student, turmas);
@@ -2600,6 +2607,9 @@ export function resolveCarteirinhaRelationship(
     turmaId,
     carteirinhaTurmaFixadaId: fixedTurmaId || undefined,
     carteirinhaTurmaTextoPersonalizado: customTurmaText || undefined,
+    carteirinhaCargoTexto: cargoTexto || undefined,
+    cargoTexto: cargoTexto || undefined,
+    showCargoField,
     isTurmaFixada: hasFixedTurmaMatch || Boolean(customTurmaText),
     dataInicioTreino,
   };

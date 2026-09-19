@@ -103,6 +103,8 @@ export default function CarteirinhaCard({
   const showProfessorField = resolved.showProfessorField;
   const turmaNome = resolved.turmaNome;
   const showTurmaField = resolved.showTurmaField;
+  const cargoTexto = resolved.cargoTexto || resolved.carteirinhaCargoTexto || '';
+  const showCargoField = Boolean(resolved.showCargoField);
 
   const turmaLines = React.useMemo(() => {
     return formatCarteirinhaTurmaLines(turmaNome);
@@ -502,6 +504,24 @@ export default function CarteirinhaCard({
                       </span>
                       <span className="text-neutral-200 text-[10px] font-bold block truncate">
                         {professorNome}
+                      </span>
+                    </div>
+                  ) : showCargoField && cargoTexto ? (
+                    <div>
+                      <span className="text-[7px] text-neutral-400 font-bold uppercase tracking-wider block">
+                        Cargo
+                      </span>
+                      <span
+                        className={`text-neutral-200 font-bold block truncate ${
+                          cargoTexto.length > 28
+                            ? 'text-[8.5px] leading-tight'
+                            : cargoTexto.length > 20
+                            ? 'text-[9.5px] leading-tight'
+                            : 'text-[10px]'
+                        }`}
+                        title={cargoTexto}
+                      >
+                        {cargoTexto}
                       </span>
                     </div>
                   ) : (

@@ -115,6 +115,8 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
   const foto = student?.fotoPerfil || user.fotoPerfil || '';
   const professorNome = resolved.professorNome;
   const showProfessorField = resolved.showProfessorField;
+  const cargoTexto = resolved.cargoTexto || resolved.carteirinhaCargoTexto || '';
+  const showCargoField = Boolean(resolved.showCargoField);
   const turmaNome = resolved.turmaNome;
   const showTurmaField = resolved.showTurmaField;
   const turmaLines = formatCarteirinhaTurmaLines(turmaNome);
@@ -938,6 +940,13 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                     <div class="meta-col">
                       <span class="meta-label">Professor</span>
                       <span class="meta-val prof">${professorNome}</span>
+                    </div>
+                  `
+                      : showCargoField && cargoTexto
+                      ? `
+                    <div class="meta-col">
+                      <span class="meta-label">Cargo</span>
+                      <span class="meta-val prof ${cargoTexto.length > 25 ? 'compact' : ''}">${escapeHtml(cargoTexto)}</span>
                     </div>
                   `
                       : '<div class="meta-col"></div>'

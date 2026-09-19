@@ -21,6 +21,7 @@ import {
   Check,
   Loader2,
   Crown,
+  Briefcase,
 } from 'lucide-react';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData, ClassUnit, stripTurmaFields } from '../types';
 import {
@@ -155,11 +156,13 @@ export default function CarteirinhaBatchManager({
     currentFixedId: string;
     isTargetAdmin: boolean;
     currentCustomText: string;
+    currentCargoText: string;
   } | null>(null);
 
   const [modalOptionMode, setModalOptionMode] = useState<'turma' | 'default' | 'custom'>('default');
   const [selectedModalTurmaId, setSelectedModalTurmaId] = useState<string>('');
   const [customTurmaInput, setCustomTurmaInput] = useState<string>('');
+  const [cargoInput, setCargoInput] = useState<string>('');
   const [customTextError, setCustomTextError] = useState<string | null>(null);
   const [isSavingFixedTurma, setIsSavingFixedTurma] = useState<boolean>(false);
 
@@ -174,6 +177,9 @@ export default function CarteirinhaBatchManager({
     const currentCustomText = String(
       u.carteirinhaTurmaTextoPersonalizado || matchedStudent?.carteirinhaTurmaTextoPersonalizado || ''
     ).trim();
+    const currentCargoText = String(
+      u.carteirinhaCargoTexto || matchedStudent?.carteirinhaCargoTexto || ''
+    ).trim();
 
     setFixingTurmaTarget({
       user: u,
@@ -182,11 +188,13 @@ export default function CarteirinhaBatchManager({
       currentFixedId: currentFixedTurmaId,
       isTargetAdmin,
       currentCustomText,
+      currentCargoText,
     });
 
     setCustomTextError(null);
+    setCargoInput(currentCargoText);
 
-    if (isTargetAdmin && currentCustomText) {
+    if (isTargetAdmin && (currentCustomText || currentCargoText)) {
       setModalOptionMode('custom');
       setCustomTurmaInput(currentCustomText);
       setSelectedModalTurmaId('');
@@ -194,6 +202,10 @@ export default function CarteirinhaBatchManager({
       setModalOptionMode('turma');
       setSelectedModalTurmaId(currentFixedTurmaId);
       setCustomTurmaInput('');
+    } else if (isTargetAdmin) {
+      setModalOptionMode('custom');
+      setCustomTurmaInput('');
+      setSelectedModalTurmaId('');
     } else {
       setModalOptionMode('default');
       setSelectedModalTurmaId('');
@@ -231,17 +243,25 @@ export default function CarteirinhaBatchManager({
     let newFixedTurmaIdForPayload: string | null = null;
     let newCustomTextForState: string | undefined = undefined;
     let newCustomTextForPayload: string | null = null;
+    let newCargoTextForState: string | undefined = undefined;
+    let newCargoTextForPayload: string | null = null;
+
+    if (isTargetAdmin) {
+      const cleanCargo = cargoInput.trim();
+      newCargoTextForState = cleanCargo || undefined;
+      newCargoTextForPayload = cleanCargo || null;
+    }
 
     if (modalOptionMode === 'custom' && isTargetAdmin) {
       const cleanCustomText = customTurmaInput.trim();
-      if (!cleanCustomText) {
-        setCustomTextError('Por favor, digite o texto personalizado que aparecerá na carteirinha.');
+      if (!cleanCustomText && !newCargoTextForState) {
+        setCustomTextError('Por favor, digite o texto de Turma personalizada ou Cargo para a carteirinha.');
         return;
       }
       newFixedTurmaIdForState = undefined;
       newFixedTurmaIdForPayload = null;
-      newCustomTextForState = cleanCustomText;
-      newCustomTextForPayload = cleanCustomText;
+      newCustomTextForState = cleanCustomText || undefined;
+      newCustomTextForPayload = cleanCustomText || null;
     } else if (modalOptionMode === 'turma') {
       const chosenFixedTurmaId = selectedModalTurmaId.trim();
       if (!chosenFixedTurmaId) {
@@ -271,11 +291,13 @@ export default function CarteirinhaBatchManager({
           ...matchedStudent,
           carteirinhaTurmaFixadaId: newFixedTurmaIdForState,
           carteirinhaTurmaTextoPersonalizado: newCustomTextForState,
+          carteirinhaCargoTexto: newCargoTextForState,
         };
         const studentPayload = {
           ...stripTurmaFields(updatedStudent),
           carteirinhaTurmaFixadaId: newFixedTurmaIdForPayload,
           carteirinhaTurmaTextoPersonalizado: newCustomTextForPayload,
+          carteirinhaCargoTexto: newCargoTextForPayload,
         };
         const resStudent = await fetch('/api/cloudsql/students/save', {
           method: 'POST',
@@ -284,7 +306,7 @@ export default function CarteirinhaBatchManager({
         });
         const dataStudent = await resStudent.json().catch(() => ({}));
         if (!resStudent.ok || dataStudent.success === false) {
-          throw new Error(dataStudent.message || dataStudent.error || 'Falha ao salvar turma fixa do aluno');
+          throw new Error(dataStudent.message || dataStudent.error || 'Falha ao salvar dados da carteirinha do aluno');
         }
       }
 
@@ -293,11 +315,13 @@ export default function CarteirinhaBatchManager({
         ...targetUser,
         carteirinhaTurmaFixadaId: newFixedTurmaIdForState,
         carteirinhaTurmaTextoPersonalizado: newCustomTextForState,
+        carteirinhaCargoTexto: newCargoTextForState,
       };
       const userPayload = {
         ...stripTurmaFields(updatedUser),
         carteirinhaTurmaFixadaId: newFixedTurmaIdForPayload,
         carteirinhaTurmaTextoPersonalizado: newCustomTextForPayload,
+        carteirinhaCargoTexto: newCargoTextForPayload,
       };
       const resUser = await fetch('/api/cloudsql/users/save', {
         method: 'POST',
@@ -306,7 +330,7 @@ export default function CarteirinhaBatchManager({
       });
       const dataUser = await resUser.json().catch(() => ({}));
       if (!resUser.ok || dataUser.success === false) {
-        throw new Error(dataUser.message || dataUser.error || 'Falha ao salvar turma fixa do usuário');
+        throw new Error(dataUser.message || dataUser.error || 'Falha ao salvar dados da carteirinha do usuário');
       }
 
       // 3. Confirmar persistência no backend antes de atualizar estado local (Regra 7)
@@ -325,7 +349,13 @@ export default function CarteirinhaBatchManager({
 
       showNotification(
         modalOptionMode === 'custom'
-          ? `Texto personalizado "${newCustomTextForState}" fixado na carteirinha com sucesso!`
+          ? (newCustomTextForState && newCargoTextForState
+              ? `Turma "${newCustomTextForState}" e Cargo "${newCargoTextForState}" salvos com sucesso!`
+              : newCustomTextForState
+              ? `Texto personalizado "${newCustomTextForState}" fixado na carteirinha com sucesso!`
+              : newCargoTextForState
+              ? `Cargo "${newCargoTextForState}" salvo na carteirinha com sucesso!`
+              : 'Configurações da carteirinha atualizadas com sucesso!')
           : newFixedTurmaIdForState
           ? 'Turma fixada na carteirinha com sucesso!'
           : 'Fixação de turma removida. A carteirinha exibirá todas as turmas vinculadas.',
@@ -800,6 +830,7 @@ export default function CarteirinhaBatchManager({
                 const isTargetAdmin = isUserAdminAccount(u, matchedStudent);
                 const currentFixedTurmaId = String(matchedStudent?.carteirinhaTurmaFixadaId || u.carteirinhaTurmaFixadaId || '').trim();
                 const currentCustomTurmaTexto = String(u.carteirinhaTurmaTextoPersonalizado || matchedStudent?.carteirinhaTurmaTextoPersonalizado || '').trim();
+                const currentCargoTexto = String(u.carteirinhaCargoTexto || matchedStudent?.carteirinhaCargoTexto || '').trim();
 
                 const fixedTurmaObj = currentFixedTurmaId
                   ? candidateTurmas.find(
@@ -877,6 +908,14 @@ export default function CarteirinhaBatchManager({
                               <span>Turma: {candidateTurmas[0].nome}</span>
                             </div>
                           ) : null}
+
+                          {/* Cargo do Administrador para Carteirinha */}
+                          {isTargetAdmin && currentCargoTexto && (
+                            <div className="flex items-center gap-1 mt-0.5 text-[10px] text-amber-400 font-medium">
+                              <Briefcase className="w-3 h-3 text-amber-400 shrink-0" />
+                              <span>Cargo: <strong className="text-amber-300 font-semibold">{currentCargoTexto}</strong></span>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -959,20 +998,30 @@ export default function CarteirinhaBatchManager({
                               handleOpenFixTurma(u, matchedStudent || null, candidateTurmas, currentFixedTurmaId);
                             }}
                             className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer flex items-center gap-1 shadow active:scale-95 border ${
-                              fixedTurmaObj || (isTargetAdmin && currentCustomTurmaTexto)
+                              fixedTurmaObj || (isTargetAdmin && (currentCustomTurmaTexto || currentCargoTexto))
                                 ? 'bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-300 border-emerald-500/40'
                                 : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white border-neutral-700'
                             }`}
                             title={
-                              isTargetAdmin && currentCustomTurmaTexto
-                                ? `Texto personalizado na carteirinha: "${currentCustomTurmaTexto}". Clique para alterar.`
+                              isTargetAdmin && (currentCustomTurmaTexto || currentCargoTexto)
+                                ? `Personalização na carteirinha: ${[currentCustomTurmaTexto ? `Turma "${currentCustomTurmaTexto}"` : '', currentCargoTexto ? `Cargo "${currentCargoTexto}"` : ''].filter(Boolean).join(', ')}. Clique para alterar.`
                                 : fixedTurmaObj
                                 ? `Turma fixa na carteirinha: ${fixedTurmaObj.nome}. Clique para alterar.`
+                                : isTargetAdmin
+                                ? 'Personalizar Turma e Cargo na carteirinha do administrador'
                                 : 'Fixar uma única turma para impressão/exibição na carteirinha'
                             }
                           >
-                            <Pin className={`w-3.5 h-3.5 ${fixedTurmaObj || (isTargetAdmin && currentCustomTurmaTexto) ? 'text-emerald-400' : 'text-orange-400'}`} />
-                            <span>{fixedTurmaObj || (isTargetAdmin && currentCustomTurmaTexto) ? 'Alterar Turma Fixa' : 'Fixar Turma'}</span>
+                            <Pin className={`w-3.5 h-3.5 ${fixedTurmaObj || (isTargetAdmin && (currentCustomTurmaTexto || currentCargoTexto)) ? 'text-emerald-400' : 'text-orange-400'}`} />
+                            <span>
+                              {fixedTurmaObj || (isTargetAdmin && (currentCustomTurmaTexto || currentCargoTexto))
+                                ? isTargetAdmin
+                                  ? 'Alterar Turma / Cargo'
+                                  : 'Alterar Turma Fixa'
+                                : isTargetAdmin
+                                ? 'Personalizar Turma / Cargo'
+                                : 'Fixar Turma'}
+                            </span>
                           </button>
                         )}
 
@@ -1163,39 +1212,78 @@ export default function CarteirinhaBatchManager({
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-bold text-xs flex items-center gap-1.5">
-                              Texto Personalizado
+                              Personalização da Carteirinha
                               <span className="text-[9px] bg-orange-500/20 text-orange-400 border border-orange-500/30 px-1.5 py-0.2 rounded font-black tracking-wider uppercase">
                                 Exclusivo Admin
                               </span>
                             </span>
-                            {fixingTurmaTarget.currentCustomText && (
+                            {(fixingTurmaTarget.currentCustomText || fixingTurmaTarget.currentCargoText) && (
                               <span className="text-[9px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded font-bold shrink-0">
                                 Personalizado Atual
                               </span>
                             )}
                           </div>
                           <div className="text-[11px] text-neutral-400 mt-0.5">
-                            Escreva livremente o que aparecerá no campo de turma da carteirinha (ex.: Fundador & Head Coach, Mestre Geral, etc.).
+                            Defina livremente a Turma e/ou o Cargo que aparecerão na carteirinha do administrador.
                           </div>
                         </div>
                       </div>
 
                       {modalOptionMode === 'custom' && (
-                        <div className="mt-2 pl-7 space-y-1.5" onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="text"
-                            value={customTurmaInput}
-                            onChange={(e) => {
-                              setCustomTurmaInput(e.target.value);
-                              if (customTextError) setCustomTextError(null);
-                            }}
-                            placeholder="Ex: Fundador & Head Coach"
-                            maxLength={60}
-                            autoFocus
-                            className="w-full bg-neutral-950 border border-neutral-700 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 text-white rounded-lg px-3 py-2 text-xs placeholder:text-neutral-600 transition"
-                          />
+                        <div className="mt-3 pl-7 space-y-3" onClick={(e) => e.stopPropagation()}>
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="block text-[11px] font-semibold text-neutral-300">
+                                Turma personalizada
+                              </label>
+                              <span className="text-[10px] text-neutral-500 font-normal">
+                                Opcional
+                              </span>
+                            </div>
+                            <input
+                              type="text"
+                              value={customTurmaInput}
+                              onChange={(e) => {
+                                setCustomTurmaInput(e.target.value);
+                                if (customTextError) setCustomTextError(null);
+                              }}
+                              placeholder="Ex: EXECUTIVA"
+                              maxLength={60}
+                              autoFocus
+                              className="w-full bg-neutral-950 border border-neutral-700 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 text-white rounded-lg px-3 py-2 text-xs placeholder:text-neutral-600 transition"
+                            />
+                            <div className="text-[10px] text-neutral-400 mt-0.5">
+                              Texto livre que substitui a turma na carteirinha.
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="block text-[11px] font-semibold text-neutral-300">
+                                Cargo (aparecerá na carteirinha)
+                              </label>
+                              <span className="text-[10px] text-neutral-500 font-normal">
+                                Opcional
+                              </span>
+                            </div>
+                            <input
+                              type="text"
+                              value={cargoInput}
+                              onChange={(e) => {
+                                setCargoInput(e.target.value);
+                                if (customTextError) setCustomTextError(null);
+                              }}
+                              placeholder="Ex: Fundador & Head Coach"
+                              maxLength={60}
+                              className="w-full bg-neutral-950 border border-neutral-700 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 text-white rounded-lg px-3 py-2 text-xs placeholder:text-neutral-600 transition"
+                            />
+                            <div className="text-[10px] text-neutral-400 mt-0.5">
+                              Exibido no espaço acima da Graduação na carteirinha (onde ficaria o professor).
+                            </div>
+                          </div>
+
                           {customTextError && (
-                            <p className="text-[11px] text-red-400 font-medium flex items-center gap-1">
+                            <p className="text-[11px] text-red-400 font-medium flex items-center gap-1 mt-1">
                               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                               {customTextError}
                             </p>
