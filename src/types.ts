@@ -218,6 +218,7 @@ export interface Professor {
   email: string;
   aprovado: boolean;
   cpf?: string;
+  fotoPerfil?: string;
   whatsapp?: string;
   faixa?: string;
   grau?: string;

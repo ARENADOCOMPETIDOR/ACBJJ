@@ -563,8 +563,8 @@ export default function CarteirinhaCard({
                       <span className="text-[7px] text-neutral-400 font-bold uppercase tracking-wider block">
                         Graduação
                       </span>
-                      <span className="text-neutral-200 text-[10px] font-bold block truncate">
-                        {beltName}
+                      <span className="text-neutral-200 text-[10px] font-bold block truncate uppercase">
+                        {beltName.toUpperCase()}
                       </span>
                     </div>
                   )}

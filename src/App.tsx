@@ -349,6 +349,22 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
     u.email === 'yuricruz@gmail.com' ||
     (u.nome && (u.nome.toUpperCase().includes('ADMINISTRADOR') || u.nome.toUpperCase().includes('URI CRUZ') || u.nome.toUpperCase().includes('YURI CRUZ')));
 
+  // Cross-reference fotoPerfil from linked student if user object doesn't have it
+  let resolvedFoto = u.fotoPerfil || '';
+  if (!resolvedFoto && Array.isArray(alunos) && alunos.length > 0) {
+    const matchingStudentForPhoto = alunos.find((a) => {
+      if (!a || !a.fotoPerfil) return false;
+      if (u.id != null && a.usuarioId != null && (Number(a.usuarioId) === Number(u.id) || String(a.usuarioId) === String(u.id))) return true;
+      if (Number(a.id) === Number(u.id) || String(a.id) === String(u.id)) return true;
+      if (u.uid && a.uid && String(a.uid) === String(u.uid)) return true;
+      if (isMasterAdmin && (Number(a.id) === MASTER_ADMIN_USER_ID || (a.nome && (a.nome.toUpperCase().includes('YURI CRUZ') || a.nome.toUpperCase().includes('URI CRUZ'))))) return true;
+      return false;
+    });
+    if (matchingStudentForPhoto?.fotoPerfil) {
+      resolvedFoto = matchingStudentForPhoto.fotoPerfil;
+    }
+  }
+
   if (isMasterAdmin) {
     return {
       ...u,
@@ -361,7 +377,7 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
       tipo: 'admin' as UserRole,
       aprovado: true,
       status: 'ativo',
-      fotoPerfil: u.fotoPerfil || '',
+      fotoPerfil: resolvedFoto,
       whatsapp: u.whatsapp || '(11) 99999-9999',
       endereco: u.endereco || '',
       tipoSangue: u.tipoSangue || '',
@@ -426,7 +442,7 @@ export function ensureUserSchema(u: any, alunos: Student[] = [], turmas: ClassUn
     senha: u.senha || '123456',
     tipo,
     aprovado,
-    fotoPerfil: u.fotoPerfil || '',
+    fotoPerfil: resolvedFoto,
     whatsapp: userWhatsapp,
     endereco: u.endereco || '',
     tipoSangue: u.tipoSangue || '',
@@ -2310,6 +2326,7 @@ export default function App() {
         matchingUser.cpf !== usuarioLogado.cpf ||
         matchingUser.faixa !== usuarioLogado.faixa ||
         matchingUser.turma !== usuarioLogado.turma ||
+        matchingUser.fotoPerfil !== usuarioLogado.fotoPerfil ||
         matchingUser.status !== usuarioLogado.status;
 
       if (hasMeaningfulChange) {
@@ -2317,6 +2334,37 @@ export default function App() {
       }
     }
   }, [usuarios]);
+
+  // If active user lacks a profile photo but a linked student entity has one, synchronize automatically
+  useEffect(() => {
+    if (!usuarioLogado || usuarioLogado.fotoPerfil) return;
+    const isMasterAdmin =
+      usuarioLogado.tipo === 'admin' ||
+      usuarioLogado.id === MASTER_ADMIN_USER_ID ||
+      isProtectedMasterAdminUser(usuarioLogado) ||
+      (usuarioLogado.nome && (usuarioLogado.nome.toUpperCase().includes('YURI CRUZ') || usuarioLogado.nome.toUpperCase().includes('URI CRUZ')));
+
+    const linkedStudent = alunos.find(
+      (a) =>
+        a.fotoPerfil &&
+        ((a.usuarioId != null && Number(a.usuarioId) === Number(usuarioLogado.id)) ||
+          Number(a.id) === Number(usuarioLogado.id) ||
+          (usuarioLogado.uid && a.uid && String(a.uid) === String(usuarioLogado.uid)) ||
+          (isMasterAdmin && (Number(a.id) === MASTER_ADMIN_USER_ID || (a.nome && (a.nome.toUpperCase().includes('YURI CRUZ') || a.nome.toUpperCase().includes('URI CRUZ'))))))
+    );
+
+    if (linkedStudent?.fotoPerfil) {
+      setUsuarioLogado((prev) => {
+        if (!prev || prev.fotoPerfil) return prev;
+        const updated = { ...prev, fotoPerfil: linkedStudent.fotoPerfil };
+        persistSessionUser(updated);
+        return updated;
+      });
+      setUsuarios((prev) =>
+        prev.map((u) => (Number(u.id) === Number(usuarioLogado.id) && !u.fotoPerfil ? { ...u, fotoPerfil: linkedStudent.fotoPerfil } : u))
+      );
+    }
+  }, [alunos, usuarioLogado?.id]);
 
   // --- UI CONTROLS ---
   const [activeAdminTab, setActiveAdminTab] = useState<string>(() => {
@@ -2767,7 +2815,11 @@ export default function App() {
     setEditEndereco(usuarioLogado.endereco || '');
     setEditTipoSangue(usuarioLogado.tipoSangue || '');
     setEditAlergico(usuarioLogado.alergico || '');
-    setEditFotoBase64(usuarioLogado.fotoPerfil || '');
+    const initialPhoto =
+      usuarioLogado.fotoPerfil ||
+      alunos.find((a) => (a.usuarioId != null && Number(a.usuarioId) === Number(usuarioLogado.id)) || Number(a.id) === Number(usuarioLogado.id) || (usuarioLogado.tipo === 'admin' && Number(a.id) === MASTER_ADMIN_USER_ID))?.fotoPerfil ||
+      '';
+    setEditFotoBase64(initialPhoto);
     setEditCpf(usuarioLogado.cpf || '');
     setEditDataNascimento(usuarioLogado.dataNascimento || '');
     setEditFaixa(usuarioLogado.faixa || '');
@@ -2889,9 +2941,52 @@ export default function App() {
 
       setUsuarios((prev) => prev.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
 
+      // Synchronize linked student in backend and state
+      const isMasterAdminUser =
+        usuarioLogado.tipo === 'admin' ||
+        usuarioLogado.id === MASTER_ADMIN_USER_ID ||
+        isProtectedMasterAdminUser(usuarioLogado) ||
+        (usuarioLogado.nome && (usuarioLogado.nome.toUpperCase().includes('YURI CRUZ') || usuarioLogado.nome.toUpperCase().includes('URI CRUZ')));
+
+      const linkedStudent = alunos.find(
+        (a) =>
+          (a.usuarioId != null && (Number(a.usuarioId) === Number(updatedUser.id) || String(a.usuarioId) === String(updatedUser.id))) ||
+          Number(a.id) === Number(updatedUser.id) ||
+          String(a.id) === String(updatedUser.id) ||
+          (updatedUser.uid && a.uid && String(a.uid) === String(updatedUser.uid)) ||
+          (isMasterAdminUser && (Number(a.id) === MASTER_ADMIN_USER_ID || (a.nome && (a.nome.toUpperCase().includes('YURI CRUZ') || a.nome.toUpperCase().includes('URI CRUZ')))))
+      );
+
+      if (linkedStudent) {
+        const studentPayload: Student = {
+          ...linkedStudent,
+          usuarioId: updatedUser.id,
+          nome: updatedUser.nome,
+          email: updatedUser.email,
+          naoPossuiEmail: updatedUser.naoPossuiEmail,
+          whatsapp: updatedUser.whatsapp,
+          fotoPerfil: updatedUser.fotoPerfil || linkedStudent.fotoPerfil,
+          faixa: updatedUser.faixa || linkedStudent.faixa,
+          cpf: updatedUser.cpf || linkedStudent.cpf,
+          dataNascimento: updatedUser.dataNascimento || linkedStudent.dataNascimento,
+          contatoEmergenciaNome: updatedUser.contatoEmergenciaNome || linkedStudent.contatoEmergenciaNome,
+          contatoEmergenciaTelefone: updatedUser.contatoEmergenciaTelefone || linkedStudent.contatoEmergenciaTelefone,
+        };
+        await fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(stripTurmaFields(studentPayload)),
+        }).catch((err) => console.warn('Aviso ao sincronizar perfil com tabela de alunos:', err));
+      }
+
       setAlunos((prev) =>
         prev.map((a) => {
-          const matches = a.usuarioId === updatedUser.id;
+          const matches =
+            (a.usuarioId != null && (Number(a.usuarioId) === Number(updatedUser.id) || String(a.usuarioId) === String(updatedUser.id))) ||
+            Number(a.id) === Number(updatedUser.id) ||
+            String(a.id) === String(updatedUser.id) ||
+            (updatedUser.uid && a.uid && String(a.uid) === String(updatedUser.uid)) ||
+            (isMasterAdminUser && (Number(a.id) === MASTER_ADMIN_USER_ID || (a.nome && (a.nome.toUpperCase().includes('YURI CRUZ') || a.nome.toUpperCase().includes('URI CRUZ')))));
 
           if (matches) {
             return {
@@ -2915,11 +3010,13 @@ export default function App() {
 
       setProfessores((prev) =>
         prev.map((p) =>
-          p.id === updatedUser.id
+          Number(p.id) === Number(updatedUser.id)
             ? {
                 ...p,
                 nome: updatedUser.nome,
                 email: updatedUser.email,
+                fotoPerfil: updatedUser.fotoPerfil || p.fotoPerfil,
+                faixa: updatedUser.faixa || p.faixa,
               }
             : p
         )
@@ -4155,26 +4252,46 @@ export default function App() {
       return false;
     }
 
-    const studentUsuarioId = targetStudent.usuarioId && Number(targetStudent.usuarioId) !== MASTER_ADMIN_USER_ID ? targetStudent.usuarioId : null;
     const oldCpfClean = targetStudent.cpf ? targetStudent.cpf.replace(/\D/g, '') : '';
     const newCpfClean = cleanedFields.cpf ? cleanedFields.cpf.replace(/\D/g, '') : oldCpfClean;
     const oldEmailClean = targetStudent.email ? targetStudent.email.trim().toLowerCase() : '';
     const newEmailClean = cleanedFields.email ? cleanedFields.email.trim().toLowerCase() : oldEmailClean;
 
-    // Find if a user already exists for this student using strict canonical matching
-    const existingUser = usuarios.find((u) => {
-      if (isProtectedMasterAdminUser(u) || u.id === MASTER_ADMIN_USER_ID || u.uid === MASTER_ADMIN_UID || u.tipo === 'admin') {
-        return false;
-      }
-      if (studentUsuarioId != null && Number(u.id) === Number(studentUsuarioId)) return true;
-      if (oldCpfClean && oldCpfClean.length === 11 && oldCpfClean !== '00000000000' && u.cpf && u.cpf.replace(/\D/g, '') === oldCpfClean) return true;
-      if (newCpfClean && newCpfClean.length === 11 && newCpfClean !== '00000000000' && u.cpf && u.cpf.replace(/\D/g, '') === newCpfClean) return true;
-      if (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && oldEmailClean !== MASTER_ADMIN_EMAIL.toLowerCase() && u.email && u.email.trim().toLowerCase() === oldEmailClean) return true;
-      if (newEmailClean && !newEmailClean.endsWith('@arena.com') && newEmailClean !== MASTER_ADMIN_EMAIL.toLowerCase() && u.email && u.email.trim().toLowerCase() === newEmailClean) return true;
-      return false;
-    });
+    // Step 1: Find if a direct canonical user link already exists for this student
+    const directLinkedUserId = targetStudent.usuarioId ? Number(targetStudent.usuarioId) : null;
+    let existingUser: User | null = null;
 
-    let matchedUserId: number | null = existingUser ? existingUser.id : (studentUsuarioId || null);
+    if (directLinkedUserId != null) {
+      existingUser = usuarios.find((u) => Number(u.id) === directLinkedUserId) || null;
+    }
+
+    // If targetStudent is Yuri Cruz / Master Admin, associate with Master Admin user
+    const isTargetMasterAdmin =
+      (directLinkedUserId != null && directLinkedUserId === MASTER_ADMIN_USER_ID) ||
+      Number(targetStudent.id) === MASTER_ADMIN_USER_ID ||
+      targetStudent.uid === MASTER_ADMIN_UID ||
+      (targetStudent.nome && (targetStudent.nome.toUpperCase().includes('YURI CRUZ') || targetStudent.nome.toUpperCase().includes('URI CRUZ')) && Boolean(usuarioLogado && (usuarioLogado.id === MASTER_ADMIN_USER_ID || usuarioLogado.tipo === 'admin')));
+
+    if (!existingUser && isTargetMasterAdmin) {
+      existingUser = usuarios.find((u) => Number(u.id) === MASTER_ADMIN_USER_ID || u.uid === MASTER_ADMIN_UID || isProtectedMasterAdminUser(u)) || null;
+    }
+
+    // Step 2: If no direct link exists yet, find regular user by CPF or Email
+    // CRITICAL SECURITY RULE: NEVER match or link an admin/Master Admin user via loose CPF/Email!
+    if (!existingUser) {
+      existingUser = usuarios.find((u) => {
+        if (isProtectedMasterAdminUser(u) || u.id === MASTER_ADMIN_USER_ID || u.uid === MASTER_ADMIN_UID || u.tipo === 'admin') {
+          return false;
+        }
+        if (oldCpfClean && oldCpfClean.length === 11 && oldCpfClean !== '00000000000' && u.cpf && u.cpf.replace(/\D/g, '') === oldCpfClean) return true;
+        if (newCpfClean && newCpfClean.length === 11 && newCpfClean !== '00000000000' && u.cpf && u.cpf.replace(/\D/g, '') === newCpfClean) return true;
+        if (oldEmailClean && !oldEmailClean.endsWith('@arena.com') && oldEmailClean !== MASTER_ADMIN_EMAIL.toLowerCase() && u.email && u.email.trim().toLowerCase() === oldEmailClean) return true;
+        if (newEmailClean && !newEmailClean.endsWith('@arena.com') && newEmailClean !== MASTER_ADMIN_EMAIL.toLowerCase() && u.email && u.email.trim().toLowerCase() === newEmailClean) return true;
+        return false;
+      }) || null;
+    }
+
+    let matchedUserId: number | null = existingUser ? existingUser.id : (directLinkedUserId || null);
     const newTipo: UserRole = (cleanedFields.tipo as UserRole) || (targetStudent.tipo as UserRole) || 'aluno';
     const isInstrutor = newTipo === 'instrutor';
     const isAluno = newTipo === 'aluno';
@@ -4279,13 +4396,17 @@ export default function App() {
       }
 
       // Also save corresponding user
-      if (existingUser && !isProtectedMasterAdminUser(existingUser) && existingUser.id !== MASTER_ADMIN_USER_ID) {
+      if (existingUser) {
+        const isMaster = isProtectedMasterAdminUser(existingUser) || existingUser.id === MASTER_ADMIN_USER_ID || existingUser.uid === MASTER_ADMIN_UID;
+        const isAdminUser = isMaster || existingUser.tipo === 'admin';
+
         const updatedUser: User = {
           ...existingUser,
-          nome: cleanedFields.nome !== undefined ? cleanedFields.nome : existingUser.nome,
-          email: cleanedFields.email !== undefined ? cleanedFields.email : existingUser.email,
-          cpf: cleanedFields.cpf !== undefined ? cleanedFields.cpf : existingUser.cpf,
-          isCpfProvisorio: cleanedFields.isCpfProvisorio !== undefined ? cleanedFields.isCpfProvisorio : existingUser.isCpfProvisorio,
+          nome: isMaster ? (existingUser.nome || MASTER_ADMIN_NAME) : (cleanedFields.nome !== undefined ? cleanedFields.nome : existingUser.nome),
+          email: isMaster ? (existingUser.email || MASTER_ADMIN_EMAIL) : (cleanedFields.email !== undefined ? cleanedFields.email : existingUser.email),
+          cpf: isMaster ? (existingUser.cpf || '00000000000') : (cleanedFields.cpf !== undefined ? cleanedFields.cpf : existingUser.cpf),
+          fotoPerfil: cleanedFields.fotoPerfil !== undefined ? cleanedFields.fotoPerfil : existingUser.fotoPerfil,
+          isCpfProvisorio: isMaster ? false : (cleanedFields.isCpfProvisorio !== undefined ? cleanedFields.isCpfProvisorio : existingUser.isCpfProvisorio),
           cpfProvisorioSubstituidoEm: cleanedFields.cpfProvisorioSubstituidoEm !== undefined ? cleanedFields.cpfProvisorioSubstituidoEm : existingUser.cpfProvisorioSubstituidoEm,
           cpfProvisorioSubstituidoPor: cleanedFields.cpfProvisorioSubstituidoPor !== undefined ? cleanedFields.cpfProvisorioSubstituidoPor : existingUser.cpfProvisorioSubstituidoPor,
           cpfProvisorioAnterior: cleanedFields.cpfProvisorioAnterior !== undefined ? cleanedFields.cpfProvisorioAnterior : existingUser.cpfProvisorioAnterior,
@@ -4293,20 +4414,20 @@ export default function App() {
           whatsapp: cleanedFields.whatsapp !== undefined ? cleanedFields.whatsapp : existingUser.whatsapp,
           naoPossuiWhatsapp: cleanedFields.naoPossuiWhatsapp !== undefined ? cleanedFields.naoPossuiWhatsapp : (existingUser.naoPossuiWhatsapp ?? (!existingUser.whatsapp)),
           faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : existingUser.faixa,
-          tipo: newTipo,
-          turma: resolvedTurmaNome,
-          turmaId: resolvedTurmaId,
-          turmas: resolvedTurmas,
-          turmaIds: resolvedTurmaIds,
+          tipo: isAdminUser ? existingUser.tipo : newTipo,
+          turma: isAdminUser ? existingUser.turma : resolvedTurmaNome,
+          turmaId: isAdminUser ? existingUser.turmaId : resolvedTurmaId,
+          turmas: isAdminUser ? existingUser.turmas : resolvedTurmas,
+          turmaIds: isAdminUser ? existingUser.turmaIds : resolvedTurmaIds,
           contatoEmergenciaNome: cleanedFields.contatoEmergenciaNome !== undefined ? cleanedFields.contatoEmergenciaNome : existingUser.contatoEmergenciaNome,
           contatoEmergenciaTelefone: cleanedFields.contatoEmergenciaTelefone !== undefined ? cleanedFields.contatoEmergenciaTelefone : existingUser.contatoEmergenciaTelefone,
-          professorResponsavelId: resolvedProfId,
-          professorResponsavelNome: resolvedProfNome,
+          professorResponsavelId: isAdminUser ? existingUser.professorResponsavelId : resolvedProfId,
+          professorResponsavelNome: isAdminUser ? existingUser.professorResponsavelNome : resolvedProfNome,
           aprovado: true,
           status: 'ativo' as const,
         };
 
-        const userPayload = isExplicitTurmaUpdate
+        const userPayload = isExplicitTurmaUpdate && !isAdminUser
           ? { ...updatedUser, isExplicitTurmaUpdate: true }
           : stripTurmaFields(updatedUser);
 
@@ -4356,6 +4477,7 @@ export default function App() {
               ...p,
               nome: cleanedFields.nome !== undefined ? cleanedFields.nome : p.nome,
               email: cleanedFields.email !== undefined ? cleanedFields.email : p.email,
+              fotoPerfil: cleanedFields.fotoPerfil !== undefined ? cleanedFields.fotoPerfil : p.fotoPerfil,
               tipo: newTipo,
               faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : p.faixa,
             };
@@ -4624,6 +4746,7 @@ export default function App() {
             nome: cleanedFields.nome !== undefined ? cleanedFields.nome : currentA.nome,
             email: cleanedFields.email !== undefined ? cleanedFields.email : currentA.email,
             cpf: cleanedFields.cpf !== undefined ? cleanedFields.cpf : currentA.cpf,
+            fotoPerfil: cleanedFields.fotoPerfil !== undefined ? cleanedFields.fotoPerfil : currentA.fotoPerfil,
             dataNascimento: cleanedFields.dataNascimento !== undefined ? cleanedFields.dataNascimento : currentA.dataNascimento,
             whatsapp: cleanedFields.whatsapp !== undefined ? cleanedFields.whatsapp : currentA.whatsapp,
             naoPossuiWhatsapp: cleanedFields.naoPossuiWhatsapp !== undefined ? cleanedFields.naoPossuiWhatsapp : (currentA.naoPossuiWhatsapp ?? (!currentA.whatsapp)),
@@ -4689,6 +4812,11 @@ export default function App() {
         studentToSave = {
           ...currentA,
           usuarioId: id,
+          nome: cleanedFields.nome !== undefined ? cleanedFields.nome : currentA.nome,
+          email: cleanedFields.email !== undefined ? cleanedFields.email : currentA.email,
+          cpf: cleanedFields.cpf !== undefined ? cleanedFields.cpf : currentA.cpf,
+          fotoPerfil: cleanedFields.fotoPerfil !== undefined ? cleanedFields.fotoPerfil : currentA.fotoPerfil,
+          faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : currentA.faixa,
           tipo: newTipo,
           isHistorico: true,
           turma: '',
@@ -4745,6 +4873,7 @@ export default function App() {
               ...p,
               nome: cleanedFields.nome !== undefined ? cleanedFields.nome : p.nome,
               email: cleanedFields.email !== undefined ? cleanedFields.email : p.email,
+              fotoPerfil: cleanedFields.fotoPerfil !== undefined ? cleanedFields.fotoPerfil : p.fotoPerfil,
               tipo: newTipo,
               faixa: cleanedFields.faixa !== undefined ? cleanedFields.faixa : p.faixa,
               aprovado: cleanedFields.aprovado !== undefined ? cleanedFields.aprovado : p.aprovado,
@@ -10104,7 +10233,12 @@ export default function App() {
       <ModalEditarFotoPerfil
         isOpen={modalAdminFotoDashboardOpen}
         onClose={() => setModalAdminFotoDashboardOpen(false)}
-        currentPhoto={usuarioLogado?.fotoPerfil || editFotoBase64}
+        currentPhoto={
+          usuarioLogado?.fotoPerfil ||
+          editFotoBase64 ||
+          alunos.find((a) => (a.usuarioId != null && Number(a.usuarioId) === Number(usuarioLogado?.id)) || Number(a.id) === Number(usuarioLogado?.id) || (usuarioLogado?.tipo === 'admin' && Number(a.id) === MASTER_ADMIN_USER_ID))?.fotoPerfil ||
+          ''
+        }
         userName={usuarioLogado?.nome || 'Usuário'}
         onSave={handleSaveAdminDashboardPhoto}
         title="Atualizar Foto de Perfil"
@@ -10115,7 +10249,12 @@ export default function App() {
       <ModalEditarFotoPerfil
         isOpen={modalAdminFotoCadastroOpen}
         onClose={() => setModalAdminFotoCadastroOpen(false)}
-        currentPhoto={editFotoBase64 || usuarioLogado?.fotoPerfil}
+        currentPhoto={
+          editFotoBase64 ||
+          usuarioLogado?.fotoPerfil ||
+          alunos.find((a) => (a.usuarioId != null && Number(a.usuarioId) === Number(usuarioLogado?.id)) || Number(a.id) === Number(usuarioLogado?.id) || (usuarioLogado?.tipo === 'admin' && Number(a.id) === MASTER_ADMIN_USER_ID))?.fotoPerfil ||
+          ''
+        }
         userName={usuarioLogado?.nome || 'Usuário'}
         onSave={handleSaveAdminCadastroPhoto}
         title="Foto de Perfil - Cadastro"

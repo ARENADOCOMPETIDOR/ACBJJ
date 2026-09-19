@@ -972,7 +972,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                       ? `
                     <div class="meta-col">
                       <span class="meta-label">Graduação</span>
-                      <span class="meta-val prof">${beltName}</span>
+                      <span class="meta-val prof">${beltName.toUpperCase()}</span>
                     </div>
                   `
                       : '<div class="meta-col"></div>'
