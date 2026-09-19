@@ -182,6 +182,7 @@ export interface SessionUser {
   aprovado: boolean;
   turma?: string;
   faixa?: string;
+  fotoPerfil?: string;
 }
 
 // Helper to ensure an ID is never displayed as a class name
@@ -229,9 +230,24 @@ export function sanitizeSessionUser(u: any): SessionUser | null {
 
   const tipo: UserRole = isMasterAdmin ? 'admin' : (u.tipo || 'aluno');
   const cleanUid = uid || (isMasterAdmin ? '349' : String(u.id || '1'));
+  const cleanId = isMasterAdmin ? 349 : (u.id || cleanUid);
+
+  // Preserve lightweight photo reference (URL, never heavy base64 to protect storage)
+  let resolvedFoto = '';
+  if (u.fotoPerfil && typeof u.fotoPerfil === 'string') {
+    if (u.fotoPerfil.startsWith('/api/avatar/') || u.fotoPerfil.startsWith('http://') || u.fotoPerfil.startsWith('https://')) {
+      resolvedFoto = u.fotoPerfil;
+    } else {
+      resolvedFoto = isMasterAdmin ? '/api/avatar/349' : `/api/avatar/${cleanId}`;
+    }
+  } else if (isMasterAdmin) {
+    resolvedFoto = '/api/avatar/349';
+  } else if (cleanId) {
+    resolvedFoto = `/api/avatar/${cleanId}`;
+  }
 
   return {
-    id: isMasterAdmin ? 349 : (u.id || cleanUid),
+    id: cleanId,
     uid: cleanUid,
     nome: isMasterAdmin ? (u.nome || 'YURI CRUZ') : (u.nome || 'Usuário'),
     email: u.email || (isMasterAdmin ? 'admin@admin.com' : ''),
@@ -241,6 +257,7 @@ export function sanitizeSessionUser(u: any): SessionUser | null {
     aprovado: isMasterAdmin ? true : (u.aprovado !== undefined && u.aprovado !== null ? Boolean(u.aprovado) : true),
     turma: resolveCleanTurmaName(u.turma, u.turmaId),
     faixa: u.faixa || u.graduacao || (isMasterAdmin ? 'Faixa Preta' : ''),
+    fotoPerfil: resolvedFoto,
   };
 }
 
@@ -852,7 +869,28 @@ export default function App() {
         });
       };
 
-      if (data.usuarios) safeSync('usuarios', data.usuarios, setUsuarios);
+      if (data.usuarios) {
+        safeSync('usuarios', data.usuarios, setUsuarios);
+        if (Array.isArray(data.usuarios)) {
+          setUsuarioLogado((prev) => {
+            if (!prev) return prev;
+            const freshUser = data.usuarios.find((u: any) =>
+              (prev.id != null && (Number(u.id) === Number(prev.id) || String(u.id) === String(prev.id))) ||
+              (prev.uid && u.uid && String(u.uid) === String(prev.uid)) ||
+              (prev.tipo === 'admin' && (Number(u.id) === 349 || String(u.id) === '349' || u.uid === '1' || u.uid === '349'))
+            );
+            if (freshUser) {
+              const canonicalFoto = freshUser.fotoPerfil || (prev.tipo === 'admin' ? '/api/avatar/349' : (freshUser.id ? `/api/avatar/${freshUser.id}` : ''));
+              if (canonicalFoto && prev.fotoPerfil !== canonicalFoto) {
+                const updated = { ...prev, ...freshUser, fotoPerfil: canonicalFoto };
+                persistSessionUser(updated);
+                return updated;
+              }
+            }
+            return prev;
+          });
+        }
+      }
       if (data.alunos) safeSync('alunos', data.alunos, setAlunos);
       if (data.professores) safeSync('professores', data.professores, setProfessores);
       if (data.checkinsPendentes) safeSync('checkinsPendentes', data.checkinsPendentes, setCheckinsPendentes);
@@ -8385,9 +8423,11 @@ export default function App() {
                 className="group relative w-12 h-12 rounded-full border-2 border-orange-500 bg-neutral-900 flex items-center justify-center shrink-0 shadow-lg focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 focus:ring-offset-neutral-950 transition cursor-pointer hover:border-orange-400 active:scale-95"
               >
                 <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
-                  {usuarioLogado?.fotoPerfil ? (
+                  {!isHydrated && !usuarioLogado?.fotoPerfil ? (
+                    <Loader2 className="w-5 h-5 animate-spin text-orange-400" />
+                  ) : (usuarioLogado?.fotoPerfil || (usuarioLogado?.tipo === 'admin' ? '/api/avatar/349' : (usuarioLogado?.id ? `/api/avatar/${usuarioLogado.id}` : ''))) ? (
                     <img
-                      src={usuarioLogado.fotoPerfil}
+                      src={usuarioLogado?.fotoPerfil || (usuarioLogado?.tipo === 'admin' ? '/api/avatar/349' : `/api/avatar/${usuarioLogado?.id}`)}
                       alt="Perfil"
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       referrerPolicy="no-referrer"
@@ -10233,11 +10273,12 @@ export default function App() {
       <ModalEditarFotoPerfil
         isOpen={modalAdminFotoDashboardOpen}
         onClose={() => setModalAdminFotoDashboardOpen(false)}
+        isLoadingPhoto={!isHydrated && !usuarioLogado?.fotoPerfil}
         currentPhoto={
           usuarioLogado?.fotoPerfil ||
           editFotoBase64 ||
           alunos.find((a) => (a.usuarioId != null && Number(a.usuarioId) === Number(usuarioLogado?.id)) || Number(a.id) === Number(usuarioLogado?.id) || (usuarioLogado?.tipo === 'admin' && Number(a.id) === MASTER_ADMIN_USER_ID))?.fotoPerfil ||
-          ''
+          (usuarioLogado?.tipo === 'admin' ? `/api/avatar/${MASTER_ADMIN_USER_ID}` : (usuarioLogado?.id ? `/api/avatar/${usuarioLogado.id}` : ''))
         }
         userName={usuarioLogado?.nome || 'Usuário'}
         onSave={handleSaveAdminDashboardPhoto}
@@ -10249,11 +10290,12 @@ export default function App() {
       <ModalEditarFotoPerfil
         isOpen={modalAdminFotoCadastroOpen}
         onClose={() => setModalAdminFotoCadastroOpen(false)}
+        isLoadingPhoto={!isHydrated && !usuarioLogado?.fotoPerfil}
         currentPhoto={
           editFotoBase64 ||
           usuarioLogado?.fotoPerfil ||
           alunos.find((a) => (a.usuarioId != null && Number(a.usuarioId) === Number(usuarioLogado?.id)) || Number(a.id) === Number(usuarioLogado?.id) || (usuarioLogado?.tipo === 'admin' && Number(a.id) === MASTER_ADMIN_USER_ID))?.fotoPerfil ||
-          ''
+          (usuarioLogado?.tipo === 'admin' ? `/api/avatar/${MASTER_ADMIN_USER_ID}` : (usuarioLogado?.id ? `/api/avatar/${usuarioLogado.id}` : ''))
         }
         userName={usuarioLogado?.nome || 'Usuário'}
         onSave={handleSaveAdminCadastroPhoto}

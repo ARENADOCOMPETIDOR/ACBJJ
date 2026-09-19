@@ -22,6 +22,7 @@ interface ModalEditarFotoPerfilProps {
   onSave: (croppedDataUrl: string) => Promise<void> | void;
   title?: string;
   mode?: 'dashboard' | 'form';
+  isLoadingPhoto?: boolean;
 }
 
 const VIEWPORT_SIZE = 300;
@@ -37,6 +38,7 @@ export default function ModalEditarFotoPerfil({
   onSave,
   title = 'Foto do Perfil',
   mode = 'dashboard',
+  isLoadingPhoto = false,
 }: ModalEditarFotoPerfilProps) {
   // Step: 'select' (choose image) | 'edit' (crop/zoom)
   const [step, setStep] = useState<'select' | 'edit'>('select');
@@ -329,8 +331,13 @@ export default function ModalEditarFotoPerfil({
             <div className="space-y-5">
               {/* CURRENT PHOTO PREVIEW (IF AVAILABLE) */}
               <div className="flex flex-col items-center justify-center text-center py-2">
-                <div className="w-24 h-24 rounded-full border-4 border-neutral-800 overflow-hidden bg-neutral-900 shadow-xl mb-3 relative group">
-                  {currentPhoto ? (
+                <div className="w-24 h-24 rounded-full border-4 border-neutral-800 overflow-hidden bg-neutral-900 shadow-xl mb-3 relative group flex items-center justify-center">
+                  {isLoadingPhoto ? (
+                    <div className="flex flex-col items-center justify-center gap-1.5 p-2 text-center text-orange-400">
+                      <Loader2 className="w-6 h-6 animate-spin text-orange-500" />
+                      <span className="text-[9px] text-neutral-400 font-medium">Carregando...</span>
+                    </div>
+                  ) : currentPhoto ? (
                     <img
                       src={currentPhoto}
                       alt="Foto atual"
@@ -345,7 +352,7 @@ export default function ModalEditarFotoPerfil({
                 </div>
                 <p className="text-xs font-semibold text-white">{userName}</p>
                 <span className="text-[10px] text-neutral-400">
-                  {currentPhoto ? 'Foto de perfil atual' : 'Nenhuma foto definida'}
+                  {isLoadingPhoto ? 'Sincronizando foto com o servidor...' : currentPhoto ? 'Foto de perfil atual' : 'Nenhuma foto definida'}
                 </span>
               </div>
 
@@ -411,10 +418,13 @@ export default function ModalEditarFotoPerfil({
                   <button
                     type="button"
                     onClick={handleAdjustCurrentPhoto}
-                    className="w-full py-2.5 px-4 bg-neutral-850 hover:bg-neutral-800 border border-neutral-750 text-neutral-200 hover:text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                    disabled={isLoadingPhoto}
+                    className={`w-full py-2.5 px-4 bg-neutral-850 hover:bg-neutral-800 border border-neutral-750 text-neutral-200 hover:text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 active:scale-95 ${
+                      isLoadingPhoto ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                    }`}
                   >
                     <Move className="w-3.5 h-3.5 text-orange-500" />
-                    <span>Ajustar Enquadramento da Foto Atual</span>
+                    <span>{isLoadingPhoto ? 'Aguardando foto...' : 'Ajustar Enquadramento da Foto Atual'}</span>
                   </button>
                 )}
               </div>

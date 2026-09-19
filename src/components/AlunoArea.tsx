@@ -5375,7 +5375,7 @@ export default function AlunoArea({
       <ModalEditarFotoPerfil
         isOpen={modalFotoDashboardOpen}
         onClose={() => setModalFotoDashboardOpen(false)}
-        currentPhoto={user.fotoPerfil || foto}
+        currentPhoto={user.fotoPerfil || foto || (user.id ? `/api/avatar/${user.id}` : '')}
         userName={user.nome || 'Aluno'}
         onSave={handleSaveDashboardPhoto}
         title="Atualizar Foto de Perfil"
@@ -5386,7 +5386,7 @@ export default function AlunoArea({
       <ModalEditarFotoPerfil
         isOpen={modalFotoCadastroOpen}
         onClose={() => setModalFotoCadastroOpen(false)}
-        currentPhoto={foto || user.fotoPerfil}
+        currentPhoto={foto || user.fotoPerfil || (user.id ? `/api/avatar/${user.id}` : '')}
         userName={user.nome || 'Aluno'}
         onSave={handleSaveCadastroPhoto}
         title="Foto de Perfil - Cadastro"

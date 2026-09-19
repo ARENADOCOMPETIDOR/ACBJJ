@@ -783,6 +783,7 @@ router.post('/login', async (req: Request, res: Response) => {
     const userFinalDigits = userFinalCpf.replace(/\D/g, '');
     const isActuallyOfficial = userFinalDigits.length === 11 && !userFinalCpf.toUpperCase().startsWith('INF-') && !userFinalCpf.toUpperCase().startsWith('IIP-');
 
+    const userAvatarUrl = `/api/avatar/${matchedUserRow.id || matchedUserRow.uid}?v=${new Date(matchedUserRow.updatedAt || Date.now()).getTime()}`;
     const safeUser = {
       ...safeRawUser,
       id: matchedUserRow.id || safeRawUser.id,
@@ -791,6 +792,8 @@ router.post('/login', async (req: Request, res: Response) => {
       nome: matchedUserRow.name || safeRawUser.nome || safeRawUser.name || 'Usuário',
       tipo: matchedUserRow.tipo || safeRawUser.tipo || 'aluno',
       status: matchedUserRow.status || safeRawUser.status || 'ativo',
+      fotoPerfil: (matchedUserRow.fotoPerfil || safeRawUser.fotoPerfil) ? userAvatarUrl : '',
+      fotoUrl: (matchedUserRow.fotoPerfil || safeRawUser.fotoPerfil) ? userAvatarUrl : '',
       ...(isActuallyOfficial ? { isCpfProvisorio: false } : {}),
       token,
     };
@@ -2035,6 +2038,24 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
 
       let resultUser: any = null;
 
+      // Preservação de foto real (Base64) se o cliente enviar URL relativa de avatar (/api/avatar/...)
+      let effectiveFotoPerfil = existingUserRecord?.fotoPerfil || existingRawUser?.fotoPerfil || null;
+      const incomingFoto = user.fotoPerfil !== undefined ? user.fotoPerfil : user.foto;
+      if (incomingFoto !== undefined && incomingFoto !== null) {
+        const incFotoStr = String(incomingFoto).trim();
+        if (incFotoStr.startsWith('data:image/') || incFotoStr.startsWith('/9j/') || incFotoStr.startsWith('iVBOR') || incFotoStr.startsWith('http://') || incFotoStr.startsWith('https://')) {
+          effectiveFotoPerfil = incFotoStr;
+        } else if (incFotoStr === '' && user.removerFoto === true) {
+          effectiveFotoPerfil = null;
+        } else if (!incFotoStr.startsWith('/api/avatar/')) {
+          effectiveFotoPerfil = incFotoStr;
+        }
+      }
+      if (updatedRawUser && typeof updatedRawUser === 'object') {
+        updatedRawUser.fotoPerfil = effectiveFotoPerfil;
+        if (updatedRawUser.foto !== undefined) updatedRawUser.foto = effectiveFotoPerfil;
+      }
+
       if (existingUserRecord?.id) {
         // Update existing user row by ID
         const updatedRows = await db.update(schema.users)
@@ -2045,7 +2066,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             name: user.nome || user.name || existingUserRecord.name || 'Usuário Arena',
             tipo: user.tipo || existingUserRecord.tipo || 'aluno',
             perfilLabel: user.perfilLabel || existingUserRecord.perfilLabel || null,
-            fotoPerfil: user.fotoPerfil || user.foto || existingUserRecord.fotoPerfil || null,
+            fotoPerfil: effectiveFotoPerfil,
             status: userStatus,
             rawUser: updatedRawUser,
             updatedAt: new Date(),
@@ -2064,7 +2085,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
             name: user.nome || user.name || 'Usuário Arena',
             tipo: user.tipo || 'aluno',
             perfilLabel: user.perfilLabel || null,
-            fotoPerfil: user.fotoPerfil || user.foto || null,
+            fotoPerfil: effectiveFotoPerfil,
             status: userStatus,
             rawUser: updatedRawUser,
           })
@@ -2076,7 +2097,7 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
               name: user.nome || user.name || 'Usuário Arena',
               tipo: user.tipo || 'aluno',
               perfilLabel: user.perfilLabel || null,
-              fotoPerfil: user.fotoPerfil || user.foto || null,
+              fotoPerfil: effectiveFotoPerfil,
               status: userStatus,
               rawUser: updatedRawUser,
               updatedAt: new Date(),
@@ -3373,6 +3394,31 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
         }
       }
 
+      // Preservar foto real (Base64) se o payload contiver URL relativa de avatar (/api/avatar/...)
+      let existingAlunoDbRecord: any = null;
+      if (isDatabaseUrlConfigured && id) {
+        try {
+          const found = await db.select().from(schema.alunos).where(eq(schema.alunos.id, id)).limit(1);
+          if (found && found.length > 0) existingAlunoDbRecord = found[0];
+        } catch (e) {}
+      }
+      let effectiveStudentFoto = existingAlunoDbRecord?.fotoPerfil || (existingAlunoDbRecord?.rawStudent as any)?.fotoPerfil || null;
+      const incomingStudentFoto = a.fotoPerfil !== undefined ? a.fotoPerfil : a.foto;
+      if (incomingStudentFoto !== undefined && incomingStudentFoto !== null) {
+        const incStr = String(incomingStudentFoto).trim();
+        if (incStr.startsWith('data:image/') || incStr.startsWith('/9j/') || incStr.startsWith('iVBOR') || incStr.startsWith('http://') || incStr.startsWith('https://')) {
+          effectiveStudentFoto = incStr;
+        } else if (incStr === '' && a.removerFoto === true) {
+          effectiveStudentFoto = null;
+        } else if (!incStr.startsWith('/api/avatar/')) {
+          effectiveStudentFoto = incStr;
+        }
+      }
+      if (updatedRawStudent && typeof updatedRawStudent === 'object') {
+        updatedRawStudent.fotoPerfil = effectiveStudentFoto;
+        if (updatedRawStudent.foto !== undefined) updatedRawStudent.foto = effectiveStudentFoto;
+      }
+
       const result = await db.insert(schema.alunos)
         .values({
           id,
@@ -3388,7 +3434,7 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
           status: studentStatus,
           academias: a.academias || a.academia || null,
           professorResponsavel: a.professorResponsavel || null,
-          fotoPerfil: a.fotoPerfil || a.foto || null,
+          fotoPerfil: effectiveStudentFoto,
           rawStudent: updatedRawStudent,
         })
         .onConflictDoUpdate({
@@ -3406,7 +3452,7 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
             status: studentStatus,
             academias: a.academias || a.academia || null,
             professorResponsavel: a.professorResponsavel || null,
-            fotoPerfil: a.fotoPerfil || a.foto || null,
+            fotoPerfil: effectiveStudentFoto,
             rawStudent: updatedRawStudent,
             updatedAt: new Date(),
           }
