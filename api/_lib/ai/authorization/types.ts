@@ -75,6 +75,8 @@ export interface AuthorizationTarget {
   campeonatoId?: string | number | null;
   /** ID da inscrição em campeonato */
   inscricaoId?: string | number | null;
+  /** ID do checkin alvo */
+  checkinId?: string | number | null;
   /** ID do ticket/chamado */
   ticketId?: string | number | null;
   /** UID ou ID do proprietário do ticket */

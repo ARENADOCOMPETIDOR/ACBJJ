@@ -255,7 +255,7 @@ export const PERMISSIONS_CATALOG: Record<string, PermissionDefinition> = {
     resource: 'financial',
     action: 'read',
     description: 'Consultar mensalidades, faturas e relatórios financeiros',
-    allowedRoles: ['administrador', 'financeiro'],
+    allowedRoles: ['administrador', 'financeiro', 'aluno', 'competidor'],
     requiresTarget: false,
   },
   'financial.update': {
