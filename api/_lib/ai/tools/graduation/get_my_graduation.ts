@@ -27,8 +27,6 @@ export const getMyGraduationTool: ToolContract<GetMyGraduationParams> = {
     return {
       isSelf: true,
       alunoId: context.identity.alunoId,
-      userId: context.userId,
-      userUid: context.uid,
     };
   },
 
@@ -36,31 +34,30 @@ export const getMyGraduationTool: ToolContract<GetMyGraduationParams> = {
     return runToolPipeline(this, params, context, async (_p, ctx) => {
       const alunoId = ctx.identity.alunoId;
 
-      let alunoRecord: any = null;
-      if (alunoId) {
-        const al = await db
+      if (!alunoId) {
+        return {
+          data: {
+            graduation: null,
+            message: 'Usuário não possui registro de aluno associado para consulta de graduação.',
+          },
+        };
+      }
+
+      const [alunoResult, ledgerList] = await Promise.all([
+        db
           .select()
           .from(schema.alunos)
           .where(eq(schema.alunos.id, alunoId))
-          .limit(1);
-        if (al.length > 0) alunoRecord = al[0];
-      }
-
-      // Busca promoções registradas no xpLedger
-      let ledgerList: any[] = [];
-      if (alunoId || ctx.userId) {
-        const conditions = [];
-        if (alunoId) conditions.push(eq(schema.xpLedger.alunoId, alunoId));
-        if (ctx.userId) conditions.push(eq(schema.xpLedger.alunoId, String(ctx.userId)));
-
-        ledgerList = await db
+          .limit(1),
+        db
           .select()
           .from(schema.xpLedger)
-          .where(or(...conditions))
+          .where(eq(schema.xpLedger.alunoId, alunoId))
           .orderBy(desc(schema.xpLedger.createdAt))
-          .limit(20);
-      }
+          .limit(20),
+      ]);
 
+      const alunoRecord = alunoResult[0] as any;
       const raw = (alunoRecord?.rawStudent as any) || {};
       const faixaAtual = alunoRecord?.faixa || raw.faixa || 'Branca';
       const grausAtual = Number(alunoRecord?.graus ?? raw.graus ?? 0);
@@ -84,7 +81,7 @@ export const getMyGraduationTool: ToolContract<GetMyGraduationParams> = {
       const mergedHistorico = rawHistorico.length > 0 ? rawHistorico : ledgerGrads;
 
       const sanitized = sanitizeGraduationRecord({
-        alunoId: alunoId || String(ctx.userId || ''),
+        alunoId,
         alunoNome: ctx.displayName || alunoRecord?.nome || '',
         faixaAtual,
         grausAtual,

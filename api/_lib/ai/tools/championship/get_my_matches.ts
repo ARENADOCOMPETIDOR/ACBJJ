@@ -45,25 +45,24 @@ export const getMyMatchesTool: ToolContract<GetMyMatchesParams> = {
     return {
       isSelf: true,
       alunoId: context.identity.alunoId,
-      userId: context.userId,
     };
   },
 
   async execute(params, context) {
     return runToolPipeline(this, params, context, async (p, ctx) => {
       const { limit, offset } = clampPagination(p.limit, p.offset);
-      const athleteId = ctx.identity.alunoId || String(ctx.userId || '');
-      const athleteName = (ctx.displayName || '').toLowerCase().trim();
 
-      if (!athleteId && !athleteName) {
+      if (!ctx.identity.alunoId) {
         return {
           data: {
             matches: [],
             total: 0,
-            message: 'Nenhum identificador de atleta associado ao usuário.',
+            message: 'Usuário não possui registro de aluno associado para consulta de lutas.',
           },
         };
       }
+
+      const athleteId = String(ctx.identity.alunoId).trim();
 
       // Busca campeonatos para inspecionar lutas
       let campeonatosList: any[] = [];
@@ -93,14 +92,10 @@ export const getMyMatchesTool: ToolContract<GetMyMatchesParams> = {
           : [];
 
         for (const m of matches) {
-          const mAtleta1Id = String(m.atleta1Id || m.atletaId1 || '');
-          const mAtleta2Id = String(m.atleta2Id || m.atletaId2 || '');
-          const mAtleta1Nome = String(m.atleta1Nome || m.atleta1 || '').toLowerCase();
-          const mAtleta2Nome = String(m.atleta2Nome || m.atleta2 || '').toLowerCase();
+          const mAtleta1Id = String(m.atleta1Id || m.atletaId1 || m.aluno1Id || m.alunoId1 || '').trim();
+          const mAtleta2Id = String(m.atleta2Id || m.atletaId2 || m.aluno2Id || m.alunoId2 || '').trim();
 
-          const isMatchForUser =
-            (athleteId && (mAtleta1Id === athleteId || mAtleta2Id === athleteId)) ||
-            (athleteName && athleteName.length > 2 && (mAtleta1Nome.includes(athleteName) || mAtleta2Nome.includes(athleteName)));
+          const isMatchForUser = athleteId && (mAtleta1Id === athleteId || mAtleta2Id === athleteId);
 
           if (isMatchForUser) {
             allFoundMatches.push({

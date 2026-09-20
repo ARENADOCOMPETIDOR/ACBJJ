@@ -11,12 +11,14 @@
 
 import { eq } from 'drizzle-orm';
 import { db, schema } from '../../../db.js';
+import { authorize } from '../../authorization/engine.js';
 import { runToolPipeline } from '../base.js';
 import { sanitizeAttendanceRecord } from '../sanitizer.js';
 import type { ToolContract } from '../types.js';
 
 export interface ApproveCheckinParams {
   checkinId: string;
+  alunoId?: string;
 }
 
 export const approveCheckinTool: ToolContract<ApproveCheckinParams> = {
@@ -32,6 +34,10 @@ export const approveCheckinTool: ToolContract<ApproveCheckinParams> = {
         type: 'string',
         description: 'ID do registro de check-in a ser aprovado. Obrigatório.',
       },
+      alunoId: {
+        type: 'string',
+        description: 'ID canônico do aluno correspondente ao check-in (opcional, para resolução prévia de escopo).',
+      },
     },
     required: ['checkinId'],
   },
@@ -46,6 +52,7 @@ export const approveCheckinTool: ToolContract<ApproveCheckinParams> = {
   resolveTarget(params) {
     return {
       checkinId: String(params.checkinId).trim(),
+      alunoId: params.alunoId ? String(params.alunoId).trim() : undefined,
     };
   },
 
@@ -71,8 +78,29 @@ export const approveCheckinTool: ToolContract<ApproveCheckinParams> = {
 
       const checkin = existing[0];
       const tipoCheckin = String(checkin.tipoCheckin || 'aluno').toLowerCase();
+      const resolvedAlunoId = checkin.alunoId ? String(checkin.alunoId).trim() : '';
 
-      // 2. Proteção de Regra Permanente: Isolamento Alunos x Professores
+      // 2. Re-autorização com o alvo canônico real antes de qualquer mutação
+      const targetCheck = {
+        checkinId: targetId,
+        alunoId: resolvedAlunoId || undefined,
+      };
+      const authResult = authorize({
+        context: ctx,
+        resource: 'attendance',
+        action: 'execute',
+        target: targetCheck,
+      });
+      if (!authResult.allowed) {
+        return {
+          data: {
+            approved: false,
+            message: authResult.reason || 'Acesso negado para aprovar este check-in.',
+          },
+        };
+      }
+
+      // 3. Proteção de Regra Permanente: Isolamento Alunos x Professores
       if (tipoCheckin === 'professor' || tipoCheckin === 'instrutor') {
         if (!ctx.permissions.isAdmin) {
           return {
@@ -84,12 +112,10 @@ export const approveCheckinTool: ToolContract<ApproveCheckinParams> = {
         }
       }
 
-      // 3. Validação de Escopo para Professores (deve ser aluno da sua turma)
+      // 4. Validação estrita de Escopo para Professores (deve ser aluno da sua turma)
       if (!ctx.permissions.isAdmin && tipoCheckin === 'aluno') {
-        const alunoId = checkin.alunoId ? String(checkin.alunoId) : '';
         const turmaId = checkin.turmaId ? String(checkin.turmaId) : '';
-
-        const isAuthorizedStudent = alunoId && ctx.scope.alunoIds.includes(alunoId);
+        const isAuthorizedStudent = resolvedAlunoId && ctx.scope.alunoIds.includes(resolvedAlunoId);
         const isAuthorizedTurma = turmaId && ctx.scope.turmaIds.includes(turmaId);
 
         if (!isAuthorizedStudent && !isAuthorizedTurma) {
@@ -102,7 +128,7 @@ export const approveCheckinTool: ToolContract<ApproveCheckinParams> = {
         }
       }
 
-      // 4. Executa a Atualização Atômica
+      // 5. Executa a Atualização Atômica
       const rawObj = (checkin.rawCheckin as any) || {};
       const updated = await db
         .update(schema.checkins)

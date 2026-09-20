@@ -115,8 +115,7 @@ export async function runToolPipeline<TParams = any, TResult = any>(
       success: false,
       error: {
         code: 'EXECUTION_ERROR',
-        message: err?.message || 'Falha interna durante a execução da ferramenta.',
-        details: String(err),
+        message: 'Falha interna durante a execução da ferramenta.',
       },
       metadata: {
         toolName: tool.name,

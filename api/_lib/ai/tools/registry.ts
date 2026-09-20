@@ -67,7 +67,9 @@ export class ToolRegistry {
     this.register(getMyAttendanceTool);
     this.register(getStudentAttendanceTool);
     this.register(getClassAttendanceTool);
-    this.register(approveCheckinTool);
+    // BLOQUEADO POR ESCOPO — operação mutável exige resolução segura do alvo antes da autorização
+    // approveCheckinTool desativada temporariamente do registro público da Central de IA.
+    // this.register(approveCheckinTool);
 
     // 5. Graduação
     this.register(getMyGraduationTool);

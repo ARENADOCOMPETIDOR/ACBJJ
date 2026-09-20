@@ -41,8 +41,6 @@ export const getMyCertificatesTool: ToolContract<GetMyCertificatesParams> = {
     return {
       isSelf: true,
       alunoId: context.identity.alunoId,
-      userId: context.userId,
-      userUid: context.uid,
     };
   },
 
@@ -50,20 +48,12 @@ export const getMyCertificatesTool: ToolContract<GetMyCertificatesParams> = {
     return runToolPipeline(this, params, context, async (p, ctx) => {
       const { limit, offset } = clampPagination(p.limit, p.offset);
 
-      const conditions = [];
-      if (ctx.identity.alunoId) {
-        conditions.push(eq(schema.certificados.alunoId, ctx.identity.alunoId));
-      }
-      if (ctx.userId) {
-        conditions.push(eq(schema.certificados.alunoId, String(ctx.userId)));
-      }
-
-      if (conditions.length === 0) {
+      if (!ctx.identity.alunoId) {
         return {
           data: {
             certificates: [],
             total: 0,
-            message: 'Nenhum identificador de aluno associado para consulta de certificados.',
+            message: 'Usuário não possui registro de aluno associado para consulta de certificados.',
           },
         };
       }
@@ -71,7 +61,7 @@ export const getMyCertificatesTool: ToolContract<GetMyCertificatesParams> = {
       const records = await db
         .select()
         .from(schema.certificados)
-        .where(or(...conditions))
+        .where(eq(schema.certificados.alunoId, ctx.identity.alunoId))
         .orderBy(desc(schema.certificados.dataEmissao))
         .limit(limit)
         .offset(offset);

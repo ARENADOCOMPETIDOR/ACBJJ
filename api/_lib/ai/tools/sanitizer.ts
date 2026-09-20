@@ -67,7 +67,7 @@ export function stripSensitiveKeys<T = any>(obj: any): T {
 }
 
 /** Sanitiza registro de Usuário para consumo de IA */
-export function sanitizeUserProfile(user: any, isSelfOrAdmin = false): any {
+export function sanitizeUserProfile(user: any, isSelf = false): any {
   if (!user) return null;
   const raw = user.rawUser || {};
 
@@ -75,35 +75,35 @@ export function sanitizeUserProfile(user: any, isSelfOrAdmin = false): any {
     id: String(user.id || user.uid || ''),
     uid: String(user.uid || ''),
     nome: String(user.nome || user.name || ''),
-    email: isSelfOrAdmin ? String(user.email || '') : undefined,
-    cpf: isSelfOrAdmin ? String(user.cpf || '') : maskCpf(user.cpf),
+    email: isSelf ? String(user.email || '') : undefined,
+    cpf: isSelf ? String(user.cpf || '') : maskCpf(user.cpf),
     tipo: String(user.tipo || user.role || 'aluno'),
     status: String(user.status || 'ativo'),
     faixa: String(user.faixa || raw.faixa || 'Branca'),
     graus: Number(user.graus ?? raw.graus ?? 0),
     academia: String(user.academia || raw.academia || 'Arena do Competidor'),
-    contato: isSelfOrAdmin ? String(user.contato || raw.contato || '') : undefined,
+    contato: isSelf ? String(user.contato || raw.contato || '') : undefined,
     dataInicio: String(user.dataInicio || raw.dataInicio || ''),
     createdAt: user.createdAt || raw.createdAt || null,
   };
 }
 
 /** Sanitiza registro de Aluno para consumo de IA */
-export function sanitizeStudent(student: any, isSelfOrAuthorizedStaff = false): any {
+export function sanitizeStudent(student: any, isSelf = false): any {
   if (!student) return null;
   const raw = student.rawStudent || {};
 
   return {
     id: String(student.id || ''),
     nome: String(student.nome || ''),
-    cpf: isSelfOrAuthorizedStaff ? String(student.cpf || '') : maskCpf(student.cpf),
+    cpf: isSelf ? String(student.cpf || '') : maskCpf(student.cpf),
     tipo: 'aluno',
     status: String(student.status || 'Ativo'),
     faixa: String(student.faixa || raw.faixa || 'Branca'),
     graus: Number(student.graus ?? raw.graus ?? 0),
     turma: String(student.turma || raw.turma || ''),
     turmaIds: Array.isArray(student.turmaIds) ? student.turmaIds : Array.isArray(raw.turmaIds) ? raw.turmaIds : [],
-    dataNascimento: isSelfOrAuthorizedStaff ? student.dataNascimento || raw.dataNascimento : undefined,
+    dataNascimento: isSelf ? student.dataNascimento || raw.dataNascimento : undefined,
     professorResponsavel: student.professorResponsavel || raw.professorResponsavel || null,
     totalPresencas: Array.isArray(raw.checkins) ? raw.checkins.length : Number(student.totalPresencas || 0),
     createdAt: student.createdAt || raw.createdAt || null,

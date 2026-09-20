@@ -66,9 +66,8 @@ export const getStudentTool: ToolContract<GetStudentParams> = {
         };
       }
 
-      const isPrivilegedStaff = ctx.permissions.isAdmin || ctx.permissions.isProfessor || ctx.permissions.isInstrutor;
-      const isSelf = ctx.identity.alunoId === targetId;
-      const sanitized = sanitizeStudent(studentList[0], isPrivilegedStaff || isSelf);
+      const isSelf = Boolean(ctx.identity.alunoId && ctx.identity.alunoId === targetId);
+      const sanitized = sanitizeStudent(studentList[0], isSelf);
 
       return {
         data: {

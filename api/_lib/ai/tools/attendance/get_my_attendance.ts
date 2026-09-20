@@ -42,7 +42,6 @@ export const getMyAttendanceTool: ToolContract<GetMyAttendanceParams> = {
       isSelf: true,
       alunoId: context.identity.alunoId,
       userId: context.userId,
-      userUid: context.uid,
     };
   },
 
@@ -50,29 +49,38 @@ export const getMyAttendanceTool: ToolContract<GetMyAttendanceParams> = {
     return runToolPipeline(this, params, context, async (p, ctx) => {
       const { limit, offset } = clampPagination(p.limit, p.offset);
 
-      const conditions = [];
-      if (ctx.identity.alunoId) {
-        conditions.push(eq(schema.checkins.alunoId, ctx.identity.alunoId));
-      }
-      if (ctx.userId) {
-        conditions.push(eq(schema.checkins.userId, String(ctx.userId)));
-      }
-      if (ctx.uid) {
-        conditions.push(eq(schema.checkins.userId, ctx.uid));
-      }
+      let whereClause;
+      const isStaff = ctx.permissions.isAdmin || ctx.permissions.isProfessor || ctx.permissions.isInstrutor;
 
-      if (conditions.length === 0) {
-        return {
-          data: {
-            totalConfirmed: 0,
-            totalPending: 0,
-            recentCheckins: [],
-            message: 'Usuário não possui identificador de aluno ou presença registrado.',
-          },
-        };
+      if (!isStaff || ctx.role === 'aluno' || ctx.role === 'competidor') {
+        if (!ctx.identity.alunoId) {
+          return {
+            data: {
+              totalConfirmed: 0,
+              totalPending: 0,
+              recentCheckins: [],
+              message: 'Usuário não possui registro de aluno associado para consulta de presença.',
+            },
+          };
+        }
+        whereClause = eq(schema.checkins.alunoId, ctx.identity.alunoId);
+      } else {
+        const uidOrId = String(ctx.userId || '');
+        if (!uidOrId) {
+          return {
+            data: {
+              totalConfirmed: 0,
+              totalPending: 0,
+              recentCheckins: [],
+              message: 'Usuário não identificado para consulta de presença.',
+            },
+          };
+        }
+        whereClause = and(
+          eq(schema.checkins.userId, uidOrId),
+          or(eq(schema.checkins.tipoCheckin, 'professor'), eq(schema.checkins.tipoCheckin, 'instrutor'))
+        );
       }
-
-      const whereClause = or(...conditions);
 
       // Consulta os registros de checkin
       const [records, countResult] = await Promise.all([

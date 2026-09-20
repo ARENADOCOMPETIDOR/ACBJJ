@@ -41,8 +41,6 @@ export const getMyFinancialStatusTool: ToolContract<GetMyFinancialStatusParams> 
     return {
       isSelf: true,
       alunoId: context.identity.alunoId,
-      userId: context.userId,
-      userUid: context.uid,
     };
   },
 
@@ -50,30 +48,19 @@ export const getMyFinancialStatusTool: ToolContract<GetMyFinancialStatusParams> 
     return runToolPipeline(this, params, context, async (p, ctx) => {
       const { limit, offset } = clampPagination(p.limit, p.offset);
 
-      const conditions = [];
-      if (ctx.identity.alunoId) {
-        conditions.push(eq(schema.mensalidadesAlunos.alunoId, ctx.identity.alunoId));
-      }
-      if (ctx.userId) {
-        conditions.push(eq(schema.mensalidadesAlunos.alunoId, String(ctx.userId)));
-      }
-      if (ctx.uid) {
-        conditions.push(eq(schema.mensalidadesAlunos.alunoId, ctx.uid));
-      }
-
-      if (conditions.length === 0) {
+      if (!ctx.identity.alunoId) {
         return {
           data: {
             total: 0,
             pendingCount: 0,
             paidCount: 0,
             records: [],
-            message: 'Nenhum identificador de aluno associado para consulta financeira.',
+            message: 'Usuário não possui registro de aluno associado para consulta financeira.',
           },
         };
       }
 
-      const whereClause = or(...conditions);
+      const whereClause = eq(schema.mensalidadesAlunos.alunoId, ctx.identity.alunoId);
 
       const [records, summary] = await Promise.all([
         db

@@ -50,14 +50,14 @@ export const getTicketTool: ToolContract<GetTicketParams> = {
 
   async execute(params, context) {
     return runToolPipeline(this, params, context, async (p, ctx) => {
-      const conditions = [];
+      const identifierConditions = [];
 
       if (p.ticketId && typeof p.ticketId === 'string' && p.ticketId.trim()) {
-        conditions.push(eq(schema.notificacoes.id, p.ticketId.trim()));
+        identifierConditions.push(eq(schema.notificacoes.id, p.ticketId.trim()));
       }
       if (p.protocolo && typeof p.protocolo === 'string' && p.protocolo.trim()) {
         const cleanProt = p.protocolo.trim();
-        conditions.push(
+        identifierConditions.push(
           or(
             sql`${schema.notificacoes.rawNotificacao}->>'protocol' = ${cleanProt}`,
             sql`${schema.notificacoes.rawNotificacao}->>'protocolo' = ${cleanProt}`
@@ -65,10 +65,46 @@ export const getTicketTool: ToolContract<GetTicketParams> = {
         );
       }
 
+      if (identifierConditions.length === 0) {
+        return {
+          data: {
+            found: false,
+            message: 'Chamado / protocolo não foi localizado.',
+          },
+        };
+      }
+
+      const idClause = or(...identifierConditions);
+
+      let finalWhere = idClause;
+      if (!ctx.permissions.isAdmin) {
+        const ownerConditions = [];
+        if (ctx.userId) {
+          const strUserId = String(ctx.userId);
+          ownerConditions.push(eq(schema.notificacoes.autorId, strUserId));
+          ownerConditions.push(eq(schema.notificacoes.createdById, strUserId));
+          ownerConditions.push(sql`${schema.notificacoes.rawNotificacao}->>'solicitanteId' = ${strUserId}`);
+        }
+        if (ctx.uid) {
+          ownerConditions.push(sql`${schema.notificacoes.rawNotificacao}->>'solicitanteUid' = ${ctx.uid}`);
+        }
+
+        if (ownerConditions.length === 0) {
+          return {
+            data: {
+              found: false,
+              message: 'Chamado / protocolo não foi localizado.',
+            },
+          };
+        }
+
+        finalWhere = and(idClause, or(...ownerConditions));
+      }
+
       const list = await db
         .select()
         .from(schema.notificacoes)
-        .where(or(...conditions))
+        .where(finalWhere)
         .limit(1);
 
       if (list.length === 0) {
@@ -81,23 +117,6 @@ export const getTicketTool: ToolContract<GetTicketParams> = {
       }
 
       const ticket = list[0];
-      const raw = (ticket.rawNotificacao as any) || {};
-
-      // Validação de segurança: Não permitir ver ticket de outro usuário a menos que seja admin/suporte
-      const isOwner =
-        ticket.autorId === String(ctx.userId) ||
-        ticket.createdById === String(ctx.userId) ||
-        raw.solicitanteId === String(ctx.userId) ||
-        raw.solicitanteUid === ctx.uid;
-
-      if (!isOwner && !ctx.permissions.isAdmin) {
-        return {
-          data: {
-            found: false,
-            message: 'Acesso negado: Este chamado pertence a outro usuário.',
-          },
-        };
-      }
 
       return {
         data: {

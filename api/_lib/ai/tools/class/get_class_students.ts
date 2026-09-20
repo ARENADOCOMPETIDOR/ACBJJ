@@ -82,8 +82,10 @@ export const getClassStudentsTool: ToolContract<GetClassStudentsParams> = {
       ]);
 
       const total = Number(countResult[0]?.count || 0);
-      const isPrivileged = ctx.permissions.isAdmin || ctx.permissions.isProfessor || ctx.permissions.isInstrutor;
-      const sanitized = records.map((r) => sanitizeStudent(r, isPrivileged));
+      const sanitized = records.map((r) => {
+        const isSelf = Boolean(ctx.identity.alunoId && ctx.identity.alunoId === String(r.id));
+        return sanitizeStudent(r, isSelf);
+      });
 
       return {
         data: {

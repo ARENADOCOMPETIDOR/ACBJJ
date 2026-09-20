@@ -40,8 +40,6 @@ export const getMyChampionshipsTool: ToolContract<GetMyChampionshipsParams> = {
     return {
       isSelf: true,
       alunoId: context.identity.alunoId,
-      userId: context.userId,
-      userUid: context.uid,
     };
   },
 
@@ -49,20 +47,12 @@ export const getMyChampionshipsTool: ToolContract<GetMyChampionshipsParams> = {
     return runToolPipeline(this, params, context, async (p, ctx) => {
       const { limit, offset } = clampPagination(p.limit, p.offset);
 
-      const conditions = [];
-      if (ctx.identity.alunoId) {
-        conditions.push(eq(schema.campeonatoInscricoes.atletaId, ctx.identity.alunoId));
-      }
-      if (ctx.userId) {
-        conditions.push(eq(schema.campeonatoInscricoes.atletaId, String(ctx.userId)));
-      }
-
-      if (conditions.length === 0) {
+      if (!ctx.identity.alunoId) {
         return {
           data: {
             total: 0,
             registrations: [],
-            message: 'Usuário não possui identificador de atleta associado.',
+            message: 'Usuário não possui registro de aluno associado para consulta de campeonatos.',
           },
         };
       }
@@ -70,7 +60,7 @@ export const getMyChampionshipsTool: ToolContract<GetMyChampionshipsParams> = {
       const records = await db
         .select()
         .from(schema.campeonatoInscricoes)
-        .where(or(...conditions))
+        .where(eq(schema.campeonatoInscricoes.atletaId, ctx.identity.alunoId))
         .limit(limit)
         .offset(offset);
 
