@@ -68,5 +68,20 @@ O sistema utiliza uma tabela `checkins` compartilhada (`tipo_checkin = 'aluno' |
 - NUNCA permitir que um elemento visual (ex.: cards do Top 5, pódio ou mensagens de posição) utilize métricas de frequência histórica geral quando a aba ativa for "Mês Atual" (`frequencia_mes`) ou quando um filtro específico de mês estiver selecionado na "Frequência Geral" (`frequencia_total`).
 - A posição relativa de um atleta nos cards de incentivo e no Top 5 deve ser extraída da mesma ordenação oficial que define a tabela principal.
 
+## 13. NUNCA REINTRODUZIR FOTOS EM BASE64 NO PAYLOAD DE ESTADO GLOBAL (FAST ORIGIN TRANSFER)
+- O sistema resolveu o problema de consumo excessivo de "Fast Origin Transfer" na Vercel causado por fotos de perfil em base64 embutidas no payload de `GET /api/data`. A arquitetura atual é definitiva e NÃO DEVE ser revertida nem contornada em nenhuma implementação futura.
+- Está terminantemente PROIBIDO:
+  - Incluir qualquer imagem em base64 ou `data:` URI dentro do objeto de estado global retornado por `api/_lib/cloudsql-state.ts` / `GET /api/data` (`usuarios`, `alunos`, `professores`, `carteirinhasMap`, `checkinsPendentes`, `checkinsConfirmados` ou qualquer array/objeto novo no estado).
+  - Fazer qualquer componente do frontend ler `fotoPerfil` do estado global esperando receber a imagem em si — o campo `fotoPerfil` no estado global é SEMPRE uma URL relativa (ex.: `/api/avatar/user/{uid}?v={timestamp}`, `/api/avatar/student/{id}?v={timestamp}`) ou `null`/`temFoto: boolean`, nunca o conteúdo da imagem.
+  - Criar rotas ou funções que devolvam imagens embutidas em vez de referências aos endpoints de avatar.
+- Sempre que uma funcionalidade precisar exibir foto de perfil:
+  1. Usar tag `<img>` apontando para o endpoint de avatar correspondente (`/api/avatar/user/:uid`, `/api/avatar/student/:id`, ou `/api/avatar/:id`), nunca renderizar a partir de base64 vindo do estado global.
+  2. Se for necessário buscar a imagem no backend (geração de PDF, exportação, e-mail), buscar sob demanda através de `api/_lib/avatar-service.ts`, nunca duplicando a lógica de resolução de foto.
+  3. Ao salvar nova foto (`ModalEditarFotoPerfil` ou qualquer fluxo de upload), SEMPRE atualizar o parâmetro de versão (`?v=timestamp`) da URL do avatar para invalidar o cache de CDN/navegador corretamente — nunca reaproveitar a mesma URL sem versionamento após trocar a imagem.
+  4. Manter os cabeçalhos de cache de longa duração (`Cache-Control: public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800`) e suporte a `ETag`/`If-None-Match` (retornando HTTP 304 com 0 bytes quando a imagem não mudou) em qualquer endpoint de avatar novo ou alterado.
+- Exceção documentada: `src/utils/carteirinhaPrintDocument.ts` (gerador de HTML para "Ver Carteirinha"/"Imprimir") pode precisar embutir a imagem por ser renderizado fora do ciclo normal do React — qualquer tratamento especial feito ali deve continuar estritamente isolado nesse arquivo e NUNCA servir de justificativa para reintroduzir base64 em `cloudsql-state.ts` ou no estado global.
+- Se uma tarefa parecer exigir voltar a embutir imagens no estado global, a solução correta é ajustar o endpoint de avatar ou a forma como o consumidor o requisita — NUNCA reverter para base64 no payload principal.
+
+
 
 
