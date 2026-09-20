@@ -9040,50 +9040,66 @@ export default function App() {
                     <div className="pt-2 pb-1 space-y-3">
                       {/* BOTÃO CENTRAL DE TOGGLE DOS ATALHOS */}
                       <div className="flex flex-col items-center justify-center">
-                        <button
-                          id="btn-toggle-admin-shortcuts"
-                          onClick={() => setShowAdminShortcuts((prev) => !prev)}
-                          aria-expanded={showAdminShortcuts}
-                          className={`group relative w-full sm:w-auto min-w-[280px] sm:min-w-[340px] py-3 px-5 sm:px-7 rounded-2xl font-bold text-xs sm:text-sm tracking-wide flex items-center justify-between gap-3 sm:gap-4 transition-all duration-300 transform active:scale-[0.98] cursor-pointer border ${
+                        <div
+                          className={`p-[1.5px] rounded-2xl transition-all duration-300 w-full sm:w-auto ${
                             showAdminShortcuts
-                              ? 'bg-[#181818] hover:bg-[#202020] text-neutral-200 border-neutral-700 shadow-md'
-                              : 'bg-gradient-to-r from-neutral-900 via-[#1b1b1b] to-neutral-900 hover:from-neutral-850 hover:to-neutral-850 text-white border-neutral-700/80 hover:border-orange-500/60 shadow-[0_4px_20px_rgba(0,0,0,0.4)]'
+                              ? 'bg-gradient-to-r from-neutral-700 via-neutral-600 to-neutral-700 shadow-md'
+                              : 'bg-gradient-to-r from-[#C9A227] via-orange-500 to-[#E8C766] shadow-[0_4px_20px_rgba(201,162,39,0.18),0_0_12px_rgba(249,115,22,0.15)] hover:shadow-[0_4px_24px_rgba(201,162,39,0.28),0_0_16px_rgba(249,115,22,0.25)]'
                           }`}
-                          title={showAdminShortcuts ? 'Ocultar painel de atalhos e centrais' : 'Exibir painel de atalhos e centrais'}
                         >
-                          <div className="flex items-center gap-3">
-                            <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
-                              showAdminShortcuts ? 'bg-orange-500/15 text-orange-400' : 'bg-orange-500/20 text-orange-400 group-hover:bg-orange-500/30'
-                            }`}>
+                          <button
+                            id="btn-toggle-admin-shortcuts"
+                            onClick={() => setShowAdminShortcuts((prev) => !prev)}
+                            aria-expanded={showAdminShortcuts}
+                            className={`group relative w-full sm:w-auto min-w-[280px] sm:min-w-[340px] py-2.5 sm:py-3 px-4 sm:px-6 rounded-[14.5px] flex items-center justify-between gap-3 sm:gap-4 transition-all duration-300 transform active:scale-[0.99] cursor-pointer ${
+                              showAdminShortcuts
+                                ? 'bg-[#121212] hover:bg-[#181818] text-neutral-200'
+                                : 'bg-gradient-to-b from-[#14120e] via-[#0d0d0d] to-[#0a0a0a] hover:from-[#1a1712] hover:to-[#0f0f0f] text-white'
+                            }`}
+                            title={showAdminShortcuts ? 'Ocultar painel de atalhos' : 'Exibir painel de atalhos rápidos'}
+                          >
+                            <div className="flex items-center gap-3">
+                              {/* Medalhão cunhado circular com baixo-relevo */}
+                              <div
+                                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-all duration-300 shadow-[inset_0_2px_4px_rgba(0,0,0,0.8),0_1px_2px_rgba(255,255,255,0.05)] border ${
+                                  showAdminShortcuts
+                                    ? 'bg-gradient-to-b from-[#1a1a1a] to-[#0f0f0f] border-neutral-700/80 text-orange-400'
+                                    : 'bg-gradient-to-b from-[#241c10] to-[#120e06] border-[#C9A227]/50 text-[#E8C766] group-hover:border-[#E8C766]/70 group-hover:text-amber-300'
+                                }`}
+                              >
+                                {showAdminShortcuts ? (
+                                  <SlidersHorizontal className="w-4 h-4" />
+                                ) : (
+                                  <Sparkles className="w-4 h-4 animate-pulse" />
+                                )}
+                              </div>
+
+                              {/* Tipografia de Placa Gravada (Oswald) */}
+                              <span className="font-['Oswald'] font-bold uppercase tracking-[0.1em] text-sm sm:text-base text-neutral-100 group-hover:text-white transition-colors">
+                                {showAdminShortcuts ? 'Ocultar Atalhos' : 'Atalhos Rápidos'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                              {/* Selo esmaltado de formato reto com cantos levemente arredondados */}
+                              <span
+                                className={`text-[10px] sm:text-xs px-2.5 py-1 rounded-[5px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap border shadow-sm ${
+                                  showAdminShortcuts
+                                    ? 'bg-neutral-800/90 text-neutral-400 border-neutral-700/80'
+                                    : 'bg-gradient-to-r from-orange-500/25 via-amber-500/20 to-orange-500/25 text-amber-200 border-amber-500/40 shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)]'
+                                }`}
+                              >
+                                {totalCount} {totalCount === 1 ? 'Ação Rápida' : 'Ações Rápidas'}
+                              </span>
+
                               {showAdminShortcuts ? (
-                                <SlidersHorizontal className="w-4 h-4" />
+                                <ChevronUp className="w-4 h-4 text-neutral-400 group-hover:-translate-y-0.5 transition-transform" />
                               ) : (
-                                <Sparkles className="w-4 h-4 animate-pulse" />
+                                <ChevronDown className="w-4 h-4 text-[#E8C766] group-hover:translate-y-0.5 transition-transform" />
                               )}
                             </div>
-                            <span className="font-extrabold uppercase tracking-wider text-xs sm:text-sm">
-                              {showAdminShortcuts ? 'Ocultar Atalhos & Centrais' : 'Exibir Atalhos & Centrais de Gestão'}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`text-[10px] sm:text-xs px-2.5 py-0.5 rounded-full font-black uppercase tracking-wider transition-colors whitespace-nowrap ${
-                                showAdminShortcuts
-                                  ? 'bg-neutral-800 text-neutral-400 border border-neutral-700'
-                                  : 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
-                              }`}
-                            >
-                              {totalCount} {totalCount === 1 ? 'Ação Rápida' : 'Ações Rápidas'}
-                            </span>
-
-                            {showAdminShortcuts ? (
-                              <ChevronUp className="w-4 h-4 text-neutral-400 group-hover:-translate-y-0.5 transition-transform" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4 text-orange-400 group-hover:translate-y-0.5 transition-transform" />
-                            )}
-                          </div>
-                        </button>
+                          </button>
+                        </div>
                       </div>
 
                       {/* BLOCO DE ATALHOS EM GRADE MODERNA E RESPONSIVA */}
@@ -9176,58 +9192,6 @@ export default function App() {
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-w-lg mx-auto w-full pt-4 pb-12">
-                      {usuarioLogado?.tipo === 'admin' && (
-                        <>
-                          <button
-                            onClick={() => {
-                              setActiveAdminTab('centralAtendimento');
-                              setMobileMenuOpen(false);
-                            }}
-                            className="col-span-2 sm:col-span-3 flex items-center justify-center p-4 rounded-2xl border border-orange-500/40 bg-gradient-to-r from-orange-500/10 to-red-500/10 hover:bg-orange-500/20 text-orange-400 font-extrabold text-xs uppercase tracking-wider gap-2 shadow-lg transition active:scale-95 cursor-pointer"
-                          >
-                            <Bot className="w-5 h-5 text-orange-500 animate-pulse" />
-                            <span>Central de Atendimento (Suporte IA & Protocolos)</span>
-                          </button>
-
-                          <button
-                            onClick={() => {
-                              setActiveAdminTab('centralPublicidade');
-                              setMobileMenuOpen(false);
-                            }}
-                            className="col-span-2 sm:col-span-3 flex items-center justify-center p-4 rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-500/10 to-orange-500/10 hover:bg-amber-500/20 text-amber-400 font-extrabold text-xs uppercase tracking-wider gap-2 shadow-lg transition active:scale-95 cursor-pointer"
-                          >
-                            <Megaphone className="w-5 h-5 text-amber-500" />
-                            <span>Central de Publicidade Patrocinada</span>
-                          </button>
-                        </>
-                      )}
-
-                      {(usuarioLogado?.tipo === 'admin' || usuarioLogado?.tipo === 'professor') && (
-                        <button
-                          onClick={() => {
-                            setActiveAdminTab('registroPresenca');
-                            setMobileMenuOpen(false);
-                          }}
-                          className="col-span-2 sm:col-span-3 flex items-center justify-center p-4 rounded-2xl border border-emerald-500/40 bg-gradient-to-r from-emerald-500/10 to-teal-500/10 hover:bg-emerald-500/20 text-emerald-400 font-extrabold text-xs uppercase tracking-wider gap-2 shadow-lg transition active:scale-95 cursor-pointer"
-                        >
-                          <ScanLine className="w-5 h-5 text-emerald-400 animate-pulse" />
-                          <span>REGISTRO DE PRESENÇA</span>
-                        </button>
-                      )}
-
-                      {usuarioLogado?.tipo === 'admin' && (
-                        <button
-                          onClick={() => {
-                            setActiveAdminTab('checkinLocations');
-                            setMobileMenuOpen(false);
-                          }}
-                          className="col-span-2 sm:col-span-3 flex items-center justify-center p-4 rounded-2xl border border-teal-500/40 bg-gradient-to-r from-teal-500/10 to-emerald-500/10 hover:bg-teal-500/20 text-teal-400 font-extrabold text-xs uppercase tracking-wider gap-2 shadow-lg transition active:scale-95 cursor-pointer"
-                        >
-                          <MapPin className="w-5 h-5 text-teal-400 animate-pulse" />
-                          <span>LOCAIS DE CHECK-IN (GPS / RAIO)</span>
-                        </button>
-                      )}
-
                       {[
                         { id: 'dashboard', label: 'Dashboard', icon: Grid },
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'gamificacao', label: 'Gamificação, Metas & Conquistas', icon: Zap }] : []),
