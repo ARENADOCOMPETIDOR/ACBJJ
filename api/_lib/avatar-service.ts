@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import crypto from 'crypto';
 import { eq, or, desc, sql } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
@@ -241,6 +242,7 @@ export async function resolveCanonicalAvatarPhoto(
         fotoPerfil: schema.alunos.fotoPerfil,
         updatedAt: schema.alunos.updatedAt,
         id: schema.alunos.id,
+        userId: schema.alunos.userId,
       })
       .from(schema.alunos)
       .where(or(
@@ -250,13 +252,73 @@ export async function resolveCanonicalAvatarPhoto(
       .limit(1)
       .catch(() => []);
 
-      if (studentRows.length > 0 && studentRows[0].fotoPerfil) {
-        return {
-          foto: studentRows[0].fotoPerfil,
-          updatedAt: studentRows[0].updatedAt,
-          entityType: 'student',
-          resolvedId: studentRows[0].id,
-        };
+      if (studentRows.length > 0) {
+        const rawPhoto = studentRows[0].fotoPerfil;
+        const isPointer = typeof rawPhoto === 'string' && rawPhoto.startsWith('/api/avatar/');
+        
+        // Se a foto for binária/base64 real e não um mero ponteiro de URL
+        if (rawPhoto && !isPointer) {
+          return {
+            foto: rawPhoto,
+            updatedAt: studentRows[0].updatedAt,
+            entityType: 'student',
+            resolvedId: studentRows[0].id,
+          };
+        }
+
+        // Se for ponteiro ou estiver vazia, tentar buscar do usuário associado (users.uid = student.userId)
+        if (studentRows[0].userId) {
+          const userRows = await db.select({
+            fotoPerfil: schema.users.fotoPerfil,
+            updatedAt: schema.users.updatedAt,
+            uid: schema.users.uid,
+          })
+          .from(schema.users)
+          .where(eq(schema.users.uid, studentRows[0].userId))
+          .limit(1)
+          .catch(() => []);
+
+          if (userRows.length > 0 && userRows[0].fotoPerfil && !userRows[0].fotoPerfil.startsWith('/api/avatar/')) {
+            return {
+              foto: userRows[0].fotoPerfil,
+              updatedAt: userRows[0].updatedAt,
+              entityType: 'user',
+              resolvedId: userRows[0].uid || studentRows[0].userId,
+            };
+          }
+        }
+
+        // Se o ponteiro apontava para um ID específico (ex: /api/avatar/397)
+        if (isPointer && typeof rawPhoto === 'string') {
+          const pointerMatch = rawPhoto.match(/\/api\/avatar\/(?:user\/|student\/)?([^?&/]+)/);
+          if (pointerMatch && pointerMatch[1] && pointerMatch[1] !== lookupId) {
+            const targetId = pointerMatch[1];
+            const parsedTargetNum = parseInt(targetId, 10);
+            const isTargetNum = !isNaN(parsedTargetNum) && String(parsedTargetNum) === targetId;
+
+            const targetUser = await db.select({
+              fotoPerfil: schema.users.fotoPerfil,
+              updatedAt: schema.users.updatedAt,
+              uid: schema.users.uid,
+            })
+            .from(schema.users)
+            .where(or(
+              eq(schema.users.uid, targetId),
+              isTargetNum ? eq(schema.users.id, parsedTargetNum) : undefined
+            ))
+            .limit(1)
+            .catch(() => []);
+
+            if (targetUser.length > 0 && targetUser[0].fotoPerfil && !targetUser[0].fotoPerfil.startsWith('/api/avatar/')) {
+              return {
+                foto: targetUser[0].fotoPerfil,
+                updatedAt: targetUser[0].updatedAt,
+                entityType: 'user',
+                resolvedId: targetUser[0].uid || targetId,
+              };
+            }
+          }
+        }
       }
     } catch {}
   }
@@ -393,6 +455,13 @@ export async function serveAvatar(
   const cleanId = typeof rawId === 'string' ? rawId.trim() : String(rawId || '').trim();
   const hasVersionParam = Boolean(req.query?.v || req.query?.t || req.query?.version);
 
+  const pathType: 'user' | 'student' | undefined = req.path?.includes('/user/')
+    ? 'user'
+    : req.path?.includes('/student/')
+      ? 'student'
+      : undefined;
+  const effectiveType = explicitType || pathType;
+
   // Se não houver ID, servir SVG padrão imediatamente
   if (!cleanId) {
     res.setHeader('Content-Type', 'image/svg+xml');
@@ -402,7 +471,7 @@ export async function serveAvatar(
   }
 
   try {
-    const resolved = await resolveCanonicalAvatarPhoto(cleanId, explicitType);
+    const resolved = await resolveCanonicalAvatarPhoto(cleanId, effectiveType);
 
     if (resolved && resolved.foto) {
       const normalized = normalizeAvatarData(resolved.foto);
@@ -414,13 +483,22 @@ export async function serveAvatar(
         }
 
         if (normalized.kind === 'buffer' && normalized.buffer) {
+          const etag = `"${crypto.createHash('md5').update(normalized.buffer).digest('hex')}"`;
+          res.setHeader('ETag', etag);
+
+          const ifNoneMatch = req.headers ? req.headers['if-none-match'] : undefined;
+          if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === `W/${etag}`)) {
+            res.status(304).end();
+            return;
+          }
+
           res.setHeader('Content-Type', normalized.mime || 'image/jpeg');
           if (hasVersionParam) {
-            // Versioned avatar: cache aggressively
-            res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+            // Versioned avatar: cache aggressively on CDN and browser
+            res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
           } else {
-            // Non-versioned avatar: short cache to prevent stale photos
-            res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=1800');
+            // Non-versioned avatar: allow CDN and browser caching with revalidation
+            res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
           }
           res.status(200).send(normalized.buffer);
           return;

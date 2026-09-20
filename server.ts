@@ -121,10 +121,19 @@ app.get(['/api/health', '/healthz'], async (req, res) => {
 
 // Dedicated Avatar serving (bypasses router middleware to ensure fast response)
 app.get([
+  '/api/avatar/user/:uid',
+  '/api/avatar/user/:id',
+  '/api/avatar/student/:id',
   '/api/avatar/:id',
   '/api/avatar/:id/photo',
+  '/api/cloudsql/avatar/user/:uid',
+  '/api/cloudsql/avatar/user/:id',
+  '/api/cloudsql/avatar/student/:id',
   '/api/cloudsql/avatar/:id',
   '/api/cloudsql/avatar/:id/photo',
+  '/avatar/user/:uid',
+  '/avatar/user/:id',
+  '/avatar/student/:id',
   '/avatar/:id',
   '/avatar/:id/photo',
 ], handleAvatarRequest);

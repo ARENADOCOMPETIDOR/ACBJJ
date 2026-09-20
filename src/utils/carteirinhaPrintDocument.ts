@@ -293,8 +293,12 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
     cssBarBg = 'background-color: #000000;';
   }
 
-  const photoHtml = foto
-    ? `<img src="${foto}" style="width: 100%; height: 100%; object-fit: cover;" />`
+  const resolvedPhotoSrc = foto && typeof foto === 'string' && foto.startsWith('/api/avatar/')
+    ? `${typeof window !== 'undefined' ? window.location.origin : ''}${foto}`
+    : foto;
+
+  const photoHtml = resolvedPhotoSrc
+    ? `<img src="${resolvedPhotoSrc}" style="width: 100%; height: 100%; object-fit: cover;" />`
     : `<div style="width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background-color: #1a1a1a;">${userAvatarSvg}</div>`;
 
   const bgStyleFront = isGoldEdition

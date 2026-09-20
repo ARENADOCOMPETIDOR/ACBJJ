@@ -86,6 +86,29 @@ async function safeQuery<T>(
   }
 }
 
+function hasValidPhotoContent(photo: any): boolean {
+  if (!photo) return false;
+  if (typeof photo === 'string') {
+    const trimmed = photo.trim();
+    if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return false;
+    return true;
+  }
+  if (Buffer.isBuffer(photo) && photo.length > 0) return true;
+  if (typeof photo === 'object' && (photo.fotoPerfil || photo.url || photo.foto || photo.base64)) return true;
+  return false;
+}
+
+function cleanRawEntity(rawInput: any): Record<string, any> {
+  const clean = (rawInput && typeof rawInput === 'object') ? { ...rawInput } : {};
+  delete clean.foto;
+  delete clean.photo;
+  delete clean.avatar;
+  delete clean.fotoPerfil;
+  delete clean.base64;
+  delete clean.fotoUrl;
+  return clean;
+}
+
 export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
   if (!isDatabaseUrlConfigured) {
     const err: any = new Error('DATABASE_URL is not configured');
@@ -197,30 +220,28 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
     if (usersRows && usersRows.length > 0) {
       state.usuarios = usersRows.map((r: any) => {
-        const raw = (r.rawUser && typeof r.rawUser === 'object') ? r.rawUser : {};
+        const raw = cleanRawEntity(r.rawUser);
         // CANÔNICO: As colunas relacionais do banco têm prioridade máxima sobre o JSON bruto
         const canonicalTipo = r.tipo || raw.tipo || 'aluno';
         const canonicalAprovado = r.aprovado !== undefined && r.aprovado !== null ? Boolean(r.aprovado) : (raw.aprovado !== undefined ? Boolean(raw.aprovado) : true);
         const canonicalStatus = r.status || raw.status || (canonicalAprovado ? 'ativo' : 'pendente');
 
-        let uFoto = r.fotoPerfil || raw.fotoPerfil || null;
+        const targetUid = r.uid || raw.uid || String(r.id);
+        const hasPhoto = hasValidPhotoContent(r.fotoPerfil) ||
+          hasValidPhotoContent(r.rawUser?.fotoPerfil) ||
+          hasValidPhotoContent(r.rawUser?.foto);
         const uVersion = new Date(r.updatedAt || r.createdAt || Date.now()).getTime();
-        if (uFoto && typeof uFoto === 'string') {
-          if (uFoto.startsWith('data:')) {
-            uFoto = `/api/avatar/${r.id || r.uid || raw.uid}?v=${uVersion}`;
-          } else if (uFoto.startsWith('/api/avatar/') && !uFoto.includes('?v=')) {
-            uFoto = `${uFoto}?v=${uVersion}`;
-          }
-        }
+        const uFoto = hasPhoto ? `/api/avatar/user/${targetUid}?v=${uVersion}` : null;
 
         return {
           ...raw,
           id: r.id,
-          uid: r.uid || raw.uid || String(r.id),
+          uid: targetUid,
           nome: r.name || raw.nome || 'Usuário Arena',
           email: r.email || raw.email || '',
           cpf: r.cpf || raw.cpf || null,
           fotoPerfil: uFoto,
+          temFoto: hasPhoto,
           tipo: canonicalTipo, // AUTORIDADE CANÔNICA
           aprovado: canonicalAprovado,
           status: canonicalStatus,
@@ -234,7 +255,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
     if (alunosRows && alunosRows.length > 0) {
       state.alunos = alunosRows.map((r: any) => {
-        const raw = (r.rawStudent && typeof r.rawStudent === 'object') ? r.rawStudent : {};
+        const raw = cleanRawEntity(r.rawStudent);
         const sCpf = (r.cpf || raw.cpf || '').replace(/\D/g, '');
         const sUserId = r.userId || raw.userId;
         const sEmail = (r.email || raw.email || '').trim().toLowerCase();
@@ -250,15 +271,15 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
         const canonicalUsuarioId = matchedUser ? Number(matchedUser.id) : (raw.usuarioId != null ? Number(raw.usuarioId) : null);
 
-        let aFoto = r.fotoPerfil || raw.fotoPerfil || (matchedUser ? matchedUser.fotoPerfil : null);
-        const aVersion = new Date(r.updatedAt || r.createdAt || (matchedUser?.updatedAt) || Date.now()).getTime();
-        if (aFoto && typeof aFoto === 'string') {
-          if (aFoto.startsWith('data:')) {
-            aFoto = `/api/avatar/${r.id || sUserId || raw.userId}?v=${aVersion}`;
-          } else if (aFoto.startsWith('/api/avatar/') && !aFoto.includes('?v=')) {
-            aFoto = `${aFoto}?v=${aVersion}`;
-          }
-        }
+        const hasStudentPhoto = hasValidPhotoContent(r.fotoPerfil) ||
+          hasValidPhotoContent(r.rawStudent?.fotoPerfil) ||
+          hasValidPhotoContent(r.rawStudent?.foto) ||
+          Boolean(matchedUser?.temFoto);
+
+        const aVersion = new Date(r.updatedAt || r.createdAt || matchedUser?.updatedAt || Date.now()).getTime();
+        const aFoto = hasStudentPhoto
+          ? `/api/avatar/student/${r.id}?v=${aVersion}`
+          : (matchedUser?.fotoPerfil || null);
 
         return {
           ...raw,
@@ -270,6 +291,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           email: r.email || raw.email || (matchedUser ? matchedUser.email : null),
           telefone: r.telefone || raw.telefone || (matchedUser ? matchedUser.whatsapp : null),
           fotoPerfil: aFoto,
+          temFoto: Boolean(hasStudentPhoto),
           faixa: r.faixa || raw.faixa || 'Branca',
           graus: r.graus !== undefined ? r.graus : (raw.graus !== undefined ? raw.graus : 0),
           aprovado: matchedUser ? (matchedUser.aprovado !== false) : (raw.aprovado !== undefined ? Boolean(raw.aprovado) : true),
@@ -355,7 +377,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
               endereco: u.endereco || '',
               tipoSangue: u.tipoSangue || '',
               alergico: u.alergico || 'Nenhum',
-              fotoPerfil: u.fotoPerfil || u.foto || '',
+              fotoPerfil: u.fotoPerfil || null,
+              temFoto: Boolean(u.temFoto || u.fotoPerfil),
               ativo: isUserActive,
               status: isUserActive ? 'ativo' : 'pendente',
               checkins: [],
@@ -420,6 +443,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             email: u.email || null,
             telefone: u.whatsapp || u.telefone || null,
             fotoPerfil: u.fotoPerfil || null,
+            temFoto: Boolean(u.temFoto || u.fotoPerfil),
             faixa: u.faixa || 'Preta',
             grau: u.grau || 1,
             tipo: u.tipo,
@@ -443,7 +467,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
     if (professoresRows && professoresRows.length > 0) {
       for (const r of professoresRows) {
-        const raw = (r.rawProfessor && typeof r.rawProfessor === 'object') ? (r.rawProfessor as Record<string, any>) : {};
+        const raw = cleanRawEntity(r.rawProfessor);
         const pId = r.id;
         const pUserId = r.userId || raw.userId;
         const pEmailClean = r.email ? String(r.email).trim().toLowerCase() : (raw.email ? String(raw.email).trim().toLowerCase() : '');
@@ -459,6 +483,14 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         // Se o usuário correspondente mudou para aluno ou admin, marcar este registro docente como histórico
         const isHistorico = canonicalUser ? (canonicalUser.tipo !== 'professor' && canonicalUser.tipo !== 'instrutor') : false;
 
+        const hasProfPhoto = hasValidPhotoContent(r.fotoPerfil) ||
+          hasValidPhotoContent((r.rawProfessor as any)?.fotoPerfil) ||
+          hasValidPhotoContent((r.rawProfessor as any)?.foto) ||
+          Boolean(canonicalUser?.temFoto);
+
+        const pVersion = new Date((r as any).updatedAt || (r as any).createdAt || Date.now()).getTime();
+        const pFoto = canonicalUser?.fotoPerfil || (hasProfPhoto ? `/api/avatar/${pId}?v=${pVersion}` : null);
+
         const profItem = {
           ...raw,
           id: pId,
@@ -466,7 +498,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           nome: canonicalUser?.nome || r.nome || raw.nome || 'Professor Arena',
           email: canonicalUser?.email || r.email || raw.email || null,
           telefone: canonicalUser?.whatsapp || r.telefone || raw.telefone || null,
-          fotoPerfil: canonicalUser?.fotoPerfil || r.fotoPerfil || raw.fotoPerfil || null,
+          fotoPerfil: pFoto,
+          temFoto: Boolean(hasProfPhoto),
           faixa: canonicalUser?.faixa || r.faixa || raw.faixa || 'Preta',
           grau: typeof r.grau === 'number' ? r.grau : (raw.grau || 0),
           tipo: canonicalUser?.tipo || raw.tipo || 'professor',
@@ -811,8 +844,9 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
 
         const currentStatus = r.status || raw.status || (isProfOrInstr ? 'PENDENTE' : 'pendente');
 
+        const cleanRawCheckin = cleanRawEntity(raw);
         const item = {
-          ...raw,
+          ...cleanRawCheckin,
           id: r.id,
           userId: r.userId || raw.userId,
           usuarioId: r.userId || raw.usuarioId || raw.userId,
@@ -926,7 +960,15 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       for (const r of sortedRows) {
         const key = r.userId || r.id;
         if (!carteirinhasMap[key]) {
-          const item = r.rawCarteirinha || {
+          const rawC = cleanRawEntity(r.rawCarteirinha);
+          const cVersion = new Date((r as any).updatedAt || (r as any).createdAt || 0).getTime();
+          const hasPhoto = hasValidPhotoContent(r.fotoPerfil) ||
+            hasValidPhotoContent((r.rawCarteirinha as any)?.fotoPerfil) ||
+            hasValidPhotoContent((r.rawCarteirinha as any)?.foto);
+          const cFoto = hasPhoto ? `/api/avatar/${r.entityId || r.userId || r.id}?v=${cVersion}` : null;
+
+          const item = {
+            ...rawC,
             id: r.id,
             credentialId: r.credentialId,
             authCode: r.authCode,
@@ -934,6 +976,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             userNome: r.userNome,
             status: r.status,
             validade: r.validade,
+            fotoPerfil: cFoto,
+            temFoto: hasPhoto,
           };
           carteirinhasMap[key] = item;
           if (r.entityId) carteirinhasMap[`${r.entityType || 'user'}-${r.entityId}`] = item;
@@ -1300,10 +1344,107 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       });
     }
 
-    return state;
+    return sanitizeStateForFastOriginTransfer(state);
 
   } catch (err) {
     console.error('Error in fetchStateFromCloudSQL:', err);
     return { ...defaultState };
   }
+}
+
+/**
+ * Sanitiza rigorosamente o payload de estado antes do envio ao cliente.
+ * Remove quaisquer buffers/strings Base64 de imagens e substitui por URLs de avatar dedicadas,
+ * eliminando desperdício massivo de "Fast Origin Transfer" na Vercel.
+ */
+function sanitizeStateForFastOriginTransfer(state: Record<string, any>): Record<string, any> {
+  const isBase64OrHuge = (val: any): boolean => {
+    if (typeof val !== 'string') return false;
+    return val.startsWith('data:image') || val.length > 512;
+  };
+
+  // 1. Sanitizar usuários
+  if (Array.isArray(state.usuarios)) {
+    for (const u of state.usuarios) {
+      if (u && typeof u === 'object') {
+        delete u.foto;
+        delete u.photo;
+        delete u.avatar;
+        delete u.base64;
+        if (isBase64OrHuge(u.fotoPerfil)) {
+          u.fotoPerfil = `/api/avatar/user/${u.uid || u.id}?v=${Date.now()}`;
+          u.temFoto = true;
+        }
+      }
+    }
+  }
+
+  // 2. Sanitizar alunos
+  if (Array.isArray(state.alunos)) {
+    for (const a of state.alunos) {
+      if (a && typeof a === 'object') {
+        delete a.foto;
+        delete a.photo;
+        delete a.avatar;
+        delete a.base64;
+        if (isBase64OrHuge(a.fotoPerfil)) {
+          a.fotoPerfil = `/api/avatar/student/${a.id || a.userId}?v=${Date.now()}`;
+          a.temFoto = true;
+        }
+      }
+    }
+  }
+
+  // 3. Sanitizar professores
+  if (Array.isArray(state.professores)) {
+    for (const p of state.professores) {
+      if (p && typeof p === 'object') {
+        delete p.foto;
+        delete p.photo;
+        delete p.avatar;
+        delete p.base64;
+        if (isBase64OrHuge(p.fotoPerfil)) {
+          p.fotoPerfil = `/api/avatar/${p.userId || p.id}?v=${Date.now()}`;
+          p.temFoto = true;
+        }
+      }
+    }
+  }
+
+  // 4. Sanitizar carteirinhasMap
+  if (state.carteirinhasMap && typeof state.carteirinhasMap === 'object') {
+    for (const key of Object.keys(state.carteirinhasMap)) {
+      const item = state.carteirinhasMap[key];
+      if (item && typeof item === 'object') {
+        delete item.foto;
+        delete item.photo;
+        delete item.avatar;
+        delete item.base64;
+        if (isBase64OrHuge(item.fotoPerfil)) {
+          item.fotoPerfil = `/api/avatar/${item.entityId || item.userId || item.id}?v=${Date.now()}`;
+          item.temFoto = true;
+        }
+      }
+    }
+  }
+
+  // 5. Sanitizar checkins
+  const checkinArrays = [state.checkinsPendentes, state.checkinsConfirmados, state.professorCheckins];
+  for (const arr of checkinArrays) {
+    if (Array.isArray(arr)) {
+      for (const chk of arr) {
+        if (chk && typeof chk === 'object') {
+          delete chk.foto;
+          delete chk.photo;
+          delete chk.avatar;
+          delete chk.base64;
+          if (isBase64OrHuge(chk.fotoPerfil)) {
+            delete chk.fotoPerfil;
+          }
+        }
+      }
+    }
+  }
+
+  return state;
 }
