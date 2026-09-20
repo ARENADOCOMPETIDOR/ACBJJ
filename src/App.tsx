@@ -107,7 +107,7 @@ import ModalEditarFotoPerfil from './components/ModalEditarFotoPerfil';
 import { FeedbackItem } from './types/feedback';
 import { classifyAlertMessage } from './utils/feedbackClassifier';
 import { feedbackManager } from './utils/feedbackManager';
-import { getCarteirinhaConfig, getUserCarteirinhaData, removeCarteirinhaFromLocalCache, updateUserCarteirinhaStatus, getOrCreateUserCredential, saveSingleCredentialCloudSQL } from './utils/carteirinhaUtils';
+import { getCarteirinhaConfig, getUserCarteirinhaData, removeCarteirinhaFromLocalCache, updateUserCarteirinhaStatus, getOrCreateUserCredential, saveSingleCredentialCloudSQL, updateInMemoryCarteirinhaPhoto } from './utils/carteirinhaUtils';
 import {
   persistLightweightUsersCache,
   persistLightweightAlunosCache,
@@ -2832,6 +2832,9 @@ export default function App() {
         )
       );
     }
+
+    // Purgar cache de carteirinhas em memória para o titular
+    updateInMemoryCarteirinhaPhoto(updatedUser.id, newPhotoDataUrl);
   };
 
   const handleSaveAdminCadastroPhoto = (newPhotoDataUrl: string) => {
@@ -3003,7 +3006,7 @@ export default function App() {
           email: updatedUser.email,
           naoPossuiEmail: updatedUser.naoPossuiEmail,
           whatsapp: updatedUser.whatsapp,
-          fotoPerfil: updatedUser.fotoPerfil || linkedStudent.fotoPerfil,
+          fotoPerfil: updatedUser.fotoPerfil !== undefined ? updatedUser.fotoPerfil : linkedStudent.fotoPerfil,
           faixa: updatedUser.faixa || linkedStudent.faixa,
           cpf: updatedUser.cpf || linkedStudent.cpf,
           dataNascimento: updatedUser.dataNascimento || linkedStudent.dataNascimento,
@@ -3034,7 +3037,7 @@ export default function App() {
               email: updatedUser.email,
               naoPossuiEmail: updatedUser.naoPossuiEmail,
               whatsapp: updatedUser.whatsapp,
-              fotoPerfil: updatedUser.fotoPerfil || a.fotoPerfil,
+              fotoPerfil: updatedUser.fotoPerfil !== undefined ? updatedUser.fotoPerfil : a.fotoPerfil,
               faixa: updatedUser.faixa || a.faixa,
               cpf: updatedUser.cpf || a.cpf,
               dataNascimento: updatedUser.dataNascimento || a.dataNascimento,
@@ -3053,12 +3056,15 @@ export default function App() {
                 ...p,
                 nome: updatedUser.nome,
                 email: updatedUser.email,
-                fotoPerfil: updatedUser.fotoPerfil || p.fotoPerfil,
+                fotoPerfil: updatedUser.fotoPerfil !== undefined ? updatedUser.fotoPerfil : p.fotoPerfil,
                 faixa: updatedUser.faixa || p.faixa,
               }
             : p
         )
       );
+
+      // Purgar cache de carteirinhas em memória para o titular
+      updateInMemoryCarteirinhaPhoto(updatedUser.id, updatedUser.fotoPerfil || null);
 
       setShowProfileModal(false);
       alert('✓ Cadastro pessoal atualizado com sucesso!');
@@ -6591,6 +6597,9 @@ export default function App() {
             : a
         )
       );
+
+      // Purgar cache de carteirinhas em memória para o titular
+      updateInMemoryCarteirinhaPhoto(u.id, u.fotoPerfil || null);
     } catch (saveErr: any) {
       console.error('Erro ao persistir perfil no Cloud SQL:', saveErr);
       alert(`⚠️ Erro ao salvar perfil: ${saveErr?.message || String(saveErr)}`);

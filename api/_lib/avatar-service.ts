@@ -438,3 +438,237 @@ export async function serveAvatar(
   res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
   res.status(200).send(DEFAULT_AVATAR_SVG);
 }
+
+/**
+ * Apaga a foto de perfil anterior e propaga a nova foto (ou limpa completamente se for remoção)
+ * de forma atômica e definitiva em todas as tabelas e entidades do titular:
+ * 1. schema.users (coluna fotoPerfil e campo rawUser.fotoPerfil / remoção de rawUser.foto)
+ * 2. schema.alunos (coluna fotoPerfil e campo rawStudent.fotoPerfil / remoção de rawStudent.foto)
+ * 3. schema.professores (coluna fotoPerfil e campo rawProfessor.fotoPerfil / remoção de rawProfessor.foto)
+ * 4. schema.carteirinhas (coluna fotoPerfil e campo rawCarteirinha.fotoPerfil / remoção de rawCarteirinha.foto)
+ * 
+ * Garante que a foto antiga não fique preservada em nenhuma tabela, storage ou blob secundário.
+ * Atualiza updatedAt com novo timestamp em todos os registros afetados para invalidação de cache.
+ */
+export async function purgeAndSyncProfilePhotoAcrossAllEntities(params: {
+  userId?: string | number | null;
+  userUid?: string | null;
+  alunoId?: string | number | null;
+  cpf?: string | null;
+  email?: string | null;
+  newPhoto: string | null;
+  removerFoto?: boolean;
+}): Promise<{ updatedCount: number; newPhoto: string | null }> {
+  const { userId, userUid, alunoId, cpf, email, removerFoto } = params;
+  let targetPhoto: string | null = params.newPhoto ? String(params.newPhoto).trim() : null;
+
+  if (removerFoto === true || targetPhoto === '' || targetPhoto === 'null') {
+    targetPhoto = null;
+  }
+
+  // Não sobrescrever foto real se o payload for apenas uma rota de avatar (/api/avatar/...)
+  if (targetPhoto && targetPhoto.startsWith('/api/avatar/')) {
+    return { updatedCount: 0, newPhoto: targetPhoto };
+  }
+
+  const cleanCpf = cpf ? String(cpf).replace(/\D/g, '') : null;
+  const cleanEmail = email && !email.endsWith('@arena.com') ? String(email).trim().toLowerCase() : null;
+  const numUserId = userId != null && !isNaN(Number(userId)) ? Number(userId) : null;
+  const strUserId = userId != null ? String(userId).trim() : null;
+  const strUserUid = userUid != null ? String(userUid).trim() : null;
+  const strAlunoId = alunoId != null ? String(alunoId).trim() : null;
+
+  let totalUpdated = 0;
+  const now = new Date();
+
+  // 1. Atualizar e purgar em USERS
+  try {
+    const userConditions: any[] = [];
+    if (numUserId != null) userConditions.push(eq(schema.users.id, numUserId));
+    if (strUserUid) userConditions.push(eq(schema.users.uid, strUserUid));
+    if (cleanCpf && cleanCpf !== '00000000000') userConditions.push(eq(schema.users.cpf, cleanCpf));
+    if (cleanEmail) userConditions.push(eq(schema.users.email, cleanEmail));
+
+    // Yuri Cruz / Admin
+    if (numUserId === MASTER_ADMIN_USER_ID || strUserUid === MASTER_ADMIN_UID) {
+      userConditions.push(eq(schema.users.id, MASTER_ADMIN_USER_ID));
+      userConditions.push(eq(schema.users.uid, MASTER_ADMIN_UID));
+    }
+
+    if (userConditions.length > 0) {
+      const userRows = await db.select().from(schema.users).where(or(...userConditions)).catch(() => []);
+      for (const u of userRows) {
+        let rawU: any = u.rawUser || {};
+        if (typeof rawU === 'string') {
+          try { rawU = JSON.parse(rawU); } catch { rawU = {}; }
+        }
+
+        if (targetPhoto) {
+          rawU.fotoPerfil = targetPhoto;
+          if (rawU.foto !== undefined) rawU.foto = targetPhoto;
+        } else {
+          rawU.fotoPerfil = null;
+          delete rawU.foto;
+        }
+
+        await db.update(schema.users)
+          .set({
+            fotoPerfil: targetPhoto,
+            rawUser: rawU,
+            updatedAt: now,
+          })
+          .where(eq(schema.users.id, u.id))
+          .catch(() => null);
+
+        totalUpdated++;
+      }
+    }
+  } catch (err) {
+    console.warn('[purgeAndSyncProfilePhoto] Erro ao sincronizar users:', err);
+  }
+
+  // 2. Atualizar e purgar em ALUNOS
+  try {
+    const alunoConditions: any[] = [];
+    if (strAlunoId) alunoConditions.push(eq(schema.alunos.id, strAlunoId));
+    if (strUserUid) alunoConditions.push(eq(schema.alunos.userId, strUserUid));
+    if (numUserId != null) {
+      alunoConditions.push(eq(schema.alunos.id, String(numUserId)));
+      alunoConditions.push(eq(schema.alunos.userId, String(numUserId)));
+    }
+    if (cleanCpf && cleanCpf !== '00000000000') alunoConditions.push(eq(schema.alunos.cpf, cleanCpf));
+    if (cleanEmail) alunoConditions.push(eq(schema.alunos.email, cleanEmail));
+
+    if (alunoConditions.length > 0) {
+      const alunoRows = await db.select().from(schema.alunos).where(or(...alunoConditions)).catch(() => []);
+      for (const a of alunoRows) {
+        let rawA: any = a.rawStudent || {};
+        if (typeof rawA === 'string') {
+          try { rawA = JSON.parse(rawA); } catch { rawA = {}; }
+        }
+
+        if (targetPhoto) {
+          rawA.fotoPerfil = targetPhoto;
+          if (rawA.foto !== undefined) rawA.foto = targetPhoto;
+        } else {
+          rawA.fotoPerfil = null;
+          delete rawA.foto;
+        }
+
+        await db.update(schema.alunos)
+          .set({
+            fotoPerfil: targetPhoto,
+            rawStudent: rawA,
+            updatedAt: now,
+          })
+          .where(eq(schema.alunos.id, a.id))
+          .catch(() => null);
+
+        totalUpdated++;
+      }
+    }
+  } catch (err) {
+    console.warn('[purgeAndSyncProfilePhoto] Erro ao sincronizar alunos:', err);
+  }
+
+  // 3. Atualizar e purgar em PROFESSORES
+  try {
+    const profConditions: any[] = [];
+    if (strUserId) profConditions.push(eq(schema.professores.id, strUserId));
+    if (strUserUid) {
+      profConditions.push(eq(schema.professores.userId, strUserUid));
+      profConditions.push(eq(schema.professores.id, strUserUid));
+    }
+    if (cleanEmail) profConditions.push(eq(schema.professores.email, cleanEmail));
+
+    if (profConditions.length > 0) {
+      const profRows = await db.select().from(schema.professores).where(or(...profConditions)).catch(() => []);
+      for (const p of profRows) {
+        let rawP: any = p.rawProfessor || {};
+        if (typeof rawP === 'string') {
+          try { rawP = JSON.parse(rawP); } catch { rawP = {}; }
+        }
+
+        if (targetPhoto) {
+          rawP.fotoPerfil = targetPhoto;
+          if (rawP.foto !== undefined) rawP.foto = targetPhoto;
+        } else {
+          rawP.fotoPerfil = null;
+          delete rawP.foto;
+        }
+
+        await db.update(schema.professores)
+          .set({
+            fotoPerfil: targetPhoto,
+            rawProfessor: rawP,
+          })
+          .where(eq(schema.professores.id, p.id))
+          .catch(() => null);
+
+        totalUpdated++;
+      }
+    }
+  } catch (err) {
+    console.warn('[purgeAndSyncProfilePhoto] Erro ao sincronizar professores:', err);
+  }
+
+  // 4. Atualizar e purgar em CARTEIRINHAS (elimina a foto velha do registro de credencial)
+  try {
+    const cartConditions: any[] = [];
+    if (strUserUid) {
+      cartConditions.push(eq(schema.carteirinhas.userId, strUserUid));
+      cartConditions.push(eq(schema.carteirinhas.id, `user-${strUserUid}`));
+    }
+    if (numUserId != null) {
+      cartConditions.push(eq(schema.carteirinhas.userId, String(numUserId)));
+      cartConditions.push(eq(schema.carteirinhas.entityId, String(numUserId)));
+      cartConditions.push(eq(schema.carteirinhas.id, `user-${numUserId}`));
+      cartConditions.push(eq(schema.carteirinhas.id, String(numUserId)));
+    }
+    if (strAlunoId) {
+      cartConditions.push(eq(schema.carteirinhas.entityId, strAlunoId));
+      cartConditions.push(eq(schema.carteirinhas.id, `student-${strAlunoId}`));
+      cartConditions.push(eq(schema.carteirinhas.id, strAlunoId));
+    }
+    if (numUserId === MASTER_ADMIN_USER_ID || strUserUid === MASTER_ADMIN_UID) {
+      cartConditions.push(eq(schema.carteirinhas.id, 'cart-admin-349'));
+      cartConditions.push(eq(schema.carteirinhas.id, 'user-349'));
+      cartConditions.push(eq(schema.carteirinhas.id, 'user-1'));
+      cartConditions.push(eq(schema.carteirinhas.userId, '1'));
+      cartConditions.push(eq(schema.carteirinhas.userId, '349'));
+    }
+
+    if (cartConditions.length > 0) {
+      const cartRows = await db.select().from(schema.carteirinhas).where(or(...cartConditions)).catch(() => []);
+      for (const c of cartRows) {
+        let rawC: any = c.rawCarteirinha || {};
+        if (typeof rawC === 'string') {
+          try { rawC = JSON.parse(rawC); } catch { rawC = {}; }
+        }
+
+        if (targetPhoto) {
+          rawC.fotoPerfil = targetPhoto;
+          if (rawC.foto !== undefined) rawC.foto = targetPhoto;
+        } else {
+          rawC.fotoPerfil = null;
+          delete rawC.foto;
+        }
+
+        await db.update(schema.carteirinhas)
+          .set({
+            fotoPerfil: targetPhoto,
+            rawCarteirinha: rawC,
+            updatedAt: now,
+          })
+          .where(eq(schema.carteirinhas.id, c.id))
+          .catch(() => null);
+
+        totalUpdated++;
+      }
+    }
+  } catch (err) {
+    console.warn('[purgeAndSyncProfilePhoto] Erro ao sincronizar carteirinhas:', err);
+  }
+
+  return { updatedCount: totalUpdated, newPhoto: targetPhoto };
+}

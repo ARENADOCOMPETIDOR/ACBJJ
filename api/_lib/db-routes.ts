@@ -51,7 +51,7 @@ import {
   revokeAchievement,
   ensureStudentAchievementsList,
 } from './conquistas-service.js';
-import { serveAvatar } from './avatar-service.js';
+import { serveAvatar, purgeAndSyncProfilePhotoAcrossAllEntities } from './avatar-service.js';
 import {
   normalizeValidadeString,
   deduplicateCarteirinhasList,
@@ -2108,6 +2108,19 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
         resultUser = insertedRows[0];
       }
 
+      // Purgação definitiva da foto de perfil anterior em todas as tabelas e carteirinhas
+      if (incomingFoto !== undefined || user.removerFoto === true) {
+        await purgeAndSyncProfilePhotoAcrossAllEntities({
+          userId: existingUserRecord?.id || resultUser?.id || (typeof user.id === 'number' ? user.id : null),
+          userUid: targetUid,
+          alunoId: user.alunoId || null,
+          cpf: cleanCpf || user.cpf || null,
+          email: user.email || null,
+          newPhoto: effectiveFotoPerfil,
+          removerFoto: user.removerFoto === true,
+        }).catch((err) => console.warn('[Photo Purge Warning in users/save]:', err));
+      }
+
       // --- SINCRONIZAÇÃO AUTOMÁTICA USERS × ALUNOS (GARANTIA DE CONSISTÊNCIA TOTAL) ---
       try {
         const studentUserId = targetUid;
@@ -2540,6 +2553,30 @@ router.post('/users/save', requireAuth, async (req: AuthRequest, res: Response) 
     }
 
     res.status(500).json({ error: 'Failed to save user', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+router.post('/users/photo/update', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { userId, userUid, alunoId, cpf, email, fotoPerfil, removerFoto } = req.body || {};
+    const authenticatedUser = req.user;
+    const targetUserId = userId || (authenticatedUser?.id ? authenticatedUser.id : null);
+    const targetUserUid = userUid || authenticatedUser?.uid || null;
+
+    const result = await purgeAndSyncProfilePhotoAcrossAllEntities({
+      userId: targetUserId,
+      userUid: targetUserUid,
+      alunoId,
+      cpf,
+      email,
+      newPhoto: fotoPerfil,
+      removerFoto: Boolean(removerFoto),
+    });
+
+    return res.json({ success: true, ...result, timestamp: Date.now() });
+  } catch (err: any) {
+    console.error('[Error /users/photo/update]:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Erro ao atualizar foto' });
   }
 });
 
@@ -3458,6 +3495,19 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
           }
         })
         .returning();
+
+      // Purgação definitiva da foto de perfil anterior em todas as tabelas e carteirinhas
+      if (incomingStudentFoto !== undefined || a.removerFoto === true) {
+        await purgeAndSyncProfilePhotoAcrossAllEntities({
+          userId: a.usuarioId != null && !isNaN(Number(a.usuarioId)) ? Number(a.usuarioId) : null,
+          userUid: a.userId ? String(a.userId).trim() : null,
+          alunoId: id,
+          cpf: cleanCpf || a.cpf || null,
+          email: a.email || null,
+          newPhoto: effectiveStudentFoto,
+          removerFoto: a.removerFoto === true,
+        }).catch((err) => console.warn('[Photo Purge Warning in students/save]:', err));
+      }
 
       // --- SINCRONIZAR USUÁRIO CORRESPONDENTE EM schema.users ---
       try {

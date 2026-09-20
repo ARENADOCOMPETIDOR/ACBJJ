@@ -1910,6 +1910,38 @@ export async function renewUserCarteirinhaValidade(
   }
 }
 
+/**
+ * Purgar a foto anterior e atualizar o avatar em cache de carteirinhas do titular no cliente
+ */
+export function updateInMemoryCarteirinhaPhoto(cleanId: string | number, newPhoto: string | null): void {
+  try {
+    const credMap = getCarteirinhaCredentialsMap();
+    const idStr = String(cleanId);
+    const keys = [idStr, `user-${idStr}`, `student-${idStr}`, `cart-admin-${idStr}`, 'cart-admin-349', 'user-349', '349'];
+    let changed = false;
+    const nowIso = new Date().toISOString();
+
+    for (const k of keys) {
+      if (credMap[k]) {
+        credMap[k] = {
+          ...credMap[k],
+          fotoPerfil: newPhoto ? `/api/avatar/${idStr}?v=${Date.now()}` : '',
+          updatedAt: nowIso,
+        };
+        changed = true;
+      }
+    }
+    if (changed) {
+      saveCarteirinhaCredentialsMap(credMap);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('arena_carteirinha_credentials_updated'));
+      }
+    }
+  } catch (e) {
+    console.warn('[updateInMemoryCarteirinhaPhoto Warning]:', e);
+  }
+}
+
 export async function issueNewViaUserCarteirinha(
   holderKey: number | string,
   motivo?: string,
