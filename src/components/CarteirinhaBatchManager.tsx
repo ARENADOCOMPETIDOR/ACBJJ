@@ -39,6 +39,7 @@ import {
   openCarteirinhaInNewTab,
   printCarteirinhaInNewTab,
 } from '../utils/carteirinhaPrintDocument';
+import { CarteirinhaBatchViewerModal } from './CarteirinhaBatchViewerModal';
 import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { getAuthHeaders } from '../utils/authHeaders';
 
@@ -215,6 +216,7 @@ export default function CarteirinhaBatchManager({
 
   // Selection state
   const [selectedUserIds, setSelectedUserIds] = useState<Set<number | string>>(new Set());
+  const [isBatchViewerOpen, setIsBatchViewerOpen] = useState<boolean>(false);
 
   // Filter states
   const [activeFilterTab, setActiveFilterTab] = useState<'ativos' | 'ultimos7dias' | 'ultimos15dias' | 'ultimos30dias'>('ativos');
@@ -563,10 +565,7 @@ export default function CarteirinhaBatchManager({
       showNotification('Selecione ao menos uma carteirinha para visualizar.', 'error');
       return;
     }
-    selectedUsers.forEach((u) => {
-      handleVerCarteirinhaIndividual(u);
-    });
-    showNotification(`Abrindo ${selectedUsers.length} carteirinha(s) selecionada(s)...`, 'info');
+    setIsBatchViewerOpen(true);
   };
 
   const isAllVisibleSelected =
@@ -1328,6 +1327,16 @@ export default function CarteirinhaBatchManager({
           </div>
         </div>
       )}
+
+      {/* MODAL DE VISUALIZAÇÃO EM LOTE */}
+      <CarteirinhaBatchViewerModal
+        isOpen={isBatchViewerOpen}
+        onClose={() => setIsBatchViewerOpen(false)}
+        selectedUsers={allActiveUsers.filter((u) => selectedUserIds.has(u.id))}
+        alunos={localAlunos}
+        turmas={turmas}
+        config={config}
+      />
     </div>
   );
 }

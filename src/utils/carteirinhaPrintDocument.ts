@@ -847,8 +847,9 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
         </div>
 
         <div class="print-page">
+          <!-- CARTEIRINHA_FRENTE_START -->
           <!-- FRENTE DA CARTEIRINHA -->
-          <div class="card frente ${isGoldEdition ? 'gold-edition' : ''}">
+          <div class="card frente ${isGoldEdition ? 'gold-edition' : ''}" style="${bgStyleFront}">
             ${
               isGoldEdition
                 ? `
@@ -1016,9 +1017,9 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
               ${
                 config.exibirGraduacao
                   ? `
-                <div class="belt">
+                <div class="belt" style="${cssBeltBg}">
                   <span>${beltName.replace(/^faixa\s+/i, '').toUpperCase()}</span>
-                  <div class="belt-bar">
+                  <div class="belt-bar" style="${cssBarBg}">
                     <div class="belt-stripe">
                       <div class="stripe"></div>
                       <div class="stripe"></div>
@@ -1042,14 +1043,18 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                 : ''
             }
           </div>
+          <!-- CARTEIRINHA_FRENTE_END -->
 
+          <!-- CARTEIRINHA_CUT_START -->
           <!-- LINHA DE CORTE / DOBRA -->
           <div class="cut-line">
             <span class="cut-label">✂ LINHA DE CORTE E DOBRA PARA ENCADERNAÇÃO</span>
           </div>
+          <!-- CARTEIRINHA_CUT_END -->
 
+          <!-- CARTEIRINHA_VERSO_START -->
           <!-- VERSO DA CARTEIRINHA -->
-          <div class="card verso ${isGoldEdition ? 'gold-edition' : ''}">
+          <div class="card verso ${isGoldEdition ? 'gold-edition' : ''}" style="${bgStyleBack}">
             ${
               isGoldEdition
                 ? `
@@ -1139,6 +1144,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
               <span style="line-height: 9.5px; font-size: 6.8px; white-space: normal;">${config.versoMensagemSeguranca || 'Carteirinha oficial. Autentique esta identificação através do QR Code ou código de autenticação no sistema Arena do Competidor.'}</span>
             </div>
           </div>
+          <!-- CARTEIRINHA_VERSO_END -->
         </div>
 
         ${
@@ -1201,4 +1207,40 @@ export async function printCarteirinhaInNewTab(options: CarteirinhaPrintOptions)
   printWindow.document.open();
   printWindow.document.write(html);
   printWindow.document.close();
+}
+
+export interface ExtractedCarteirinhaCard {
+  css: string;
+  frenteHtml: string;
+  cutLineHtml: string;
+  versoHtml: string;
+}
+
+/**
+ * Extracts the exact isolated HTML pieces (Frente, Cut Line, Verso) and CSS
+ * from a generated carteirinha HTML document, ensuring 100% fidelity without code duplication.
+ */
+export function extractCarteirinhaCardElements(html: string): ExtractedCarteirinhaCard {
+  const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/);
+  const css = styleMatch ? styleMatch[1] : '';
+
+  const fStart = html.indexOf('<!-- CARTEIRINHA_FRENTE_START -->');
+  const fEnd = html.indexOf('<!-- CARTEIRINHA_FRENTE_END -->');
+  const frenteHtml = (fStart !== -1 && fEnd !== -1)
+    ? html.substring(fStart + '<!-- CARTEIRINHA_FRENTE_START -->'.length, fEnd).trim()
+    : '';
+
+  const cStart = html.indexOf('<!-- CARTEIRINHA_CUT_START -->');
+  const cEnd = html.indexOf('<!-- CARTEIRINHA_CUT_END -->');
+  const cutLineHtml = (cStart !== -1 && cEnd !== -1)
+    ? html.substring(cStart + '<!-- CARTEIRINHA_CUT_START -->'.length, cEnd).trim()
+    : '<div class="cut-line"><span class="cut-label">✂ LINHA DE CORTE E DOBRA PARA ENCADERNAÇÃO</span></div>';
+
+  const vStart = html.indexOf('<!-- CARTEIRINHA_VERSO_START -->');
+  const vEnd = html.indexOf('<!-- CARTEIRINHA_VERSO_END -->');
+  const versoHtml = (vStart !== -1 && vEnd !== -1)
+    ? html.substring(vStart + '<!-- CARTEIRINHA_VERSO_START -->'.length, vEnd).trim()
+    : '';
+
+  return { css, frenteHtml, cutLineHtml, versoHtml };
 }
