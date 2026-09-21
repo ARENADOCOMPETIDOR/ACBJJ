@@ -15,6 +15,7 @@ import {
   isUserAdminAccount,
   isCarteirinhaGoldActive,
   isAdminCarteirinhaGoldActive,
+  CARTEIRINHA_ASPECT_RATIO,
 } from '../utils/carteirinhaUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
 import {
@@ -287,15 +288,16 @@ export default function CarteirinhaCard({
         {/* FRONT CARD */}
         {(activeSide === 'frente' || activeSide === 'ambos') && (
           <div
-            style={
-              isGoldEdition
+            style={{
+              ...(isGoldEdition
                 ? {
                     background: 'linear-gradient(135deg, #18150f 0%, #0d0c0a 50%, #1f1a10 100%)',
                     borderColor: 'rgba(245, 158, 11, 0.7)',
                   }
-                : bgStyle
-            }
-            className={`relative w-full aspect-[1.58/1] rounded-2xl p-5 flex flex-col justify-between overflow-hidden group transition-all duration-300 ${
+                : bgStyle),
+              aspectRatio: `${CARTEIRINHA_ASPECT_RATIO}`,
+            }}
+            className={`relative w-full rounded-2xl p-5 flex flex-col justify-between overflow-hidden group transition-all duration-300 ${
               isGoldEdition
                 ? 'border-2 border-amber-500/70 shadow-[0_0_30px_rgba(245,158,11,0.22)]'
                 : 'border border-neutral-800 shadow-2xl'

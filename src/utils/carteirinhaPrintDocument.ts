@@ -35,6 +35,9 @@ import {
   isUserAdminAccount,
   isCarteirinhaGoldActive,
   isAdminCarteirinhaGoldActive,
+  CARTEIRINHA_LARGURA_MM,
+  CARTEIRINHA_ALTURA_MM,
+  CARTEIRINHA_ASPECT_RATIO,
 } from './carteirinhaUtils';
 import { formatProfessorDisplayName } from './professorUtils';
 
@@ -404,7 +407,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
 
           .card {
             width: 500px;
-            height: 315px;
+            height: ${(500 / CARTEIRINHA_ASPECT_RATIO).toFixed(2)}px;
             border: 1px solid #222222;
             border-radius: 18px;
             padding: 16px 20px 14px 20px;
@@ -821,11 +824,21 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
               align-items: center;
               min-height: 100vh;
             }
+            .print-page {
+              width: ${CARTEIRINHA_LARGURA_MM}mm;
+              margin: 0 auto;
+              gap: 8px;
+            }
             .card {
+              width: ${CARTEIRINHA_LARGURA_MM}mm;
+              height: ${CARTEIRINHA_ALTURA_MM}mm;
               box-shadow: none;
               border: 1px solid #111111;
               -webkit-print-color-adjust: exact;
               print-color-adjust: exact;
+            }
+            .cut-line {
+              width: ${CARTEIRINHA_LARGURA_MM}mm;
             }
             .cut-label {
               background-color: #ffffff;
