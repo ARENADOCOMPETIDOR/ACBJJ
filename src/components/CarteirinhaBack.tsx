@@ -9,6 +9,9 @@ import {
   formatPraticanteDesde,
   isCarteirinhaGoldActive,
   isAdminCarteirinhaGoldActive,
+  isValidCredentialId,
+  isValidAuthCode,
+  isValidRegistro,
 } from '../utils/carteirinhaUtils';
 import BarcodeSvg from './BarcodeSvg';
 
@@ -56,12 +59,21 @@ export default function CarteirinhaBack({
 
   const config = currentConfig;
   const credential = useMemo(() => {
-    return initialCredential || getUserCredential(
+    const raw = initialCredential;
+    const computed = getUserCredential(
       student ? 'student' : 'user',
-      student ? student.id : user.id,
+      student ? student.id : user?.id,
       user,
       student
     );
+
+    if (raw && isValidCredentialId(raw.credentialId) && isValidAuthCode(raw.authCode)) {
+      return {
+        ...raw,
+        registro: isValidRegistro(raw.registro) ? raw.registro : computed.registro,
+      };
+    }
+    return computed;
   }, [initialCredential, student, user]);
   const status = userCardData?.status || credential.status || 'ativo';
   const validadeStr = userCardData?.validade || credential.validade || 'DEZ/2027';

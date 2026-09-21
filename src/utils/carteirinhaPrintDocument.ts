@@ -122,10 +122,11 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
   const turmaLines = formatCarteirinhaTurmaLines(turmaNome);
 
   const regNumber =
-    credential.registro ||
-    (student?.id
-      ? `ACBJJ2026${String(student.id).padStart(3, '0')}`
-      : `ACBJJ2026${String(user.id).padStart(3, '0')}`);
+    (credential.registro && credential.registro !== 'null' && credential.registro !== 'undefined' && String(credential.registro).trim() !== '')
+      ? credential.registro
+      : (student?.id
+        ? `ACBJJ2026${String(student.id).padStart(3, '0')}`
+        : `ACBJJ2026${String(user?.id || credential.entityId || '1').padStart(3, '0')}`);
 
   const status = userCardData?.status || credential.status || 'ativo';
   const viasEmitidas = userCardData?.viasEmitidas || credential.viasEmitidas || 1;
@@ -1093,7 +1094,7 @@ export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions
                     <div style="text-align: right; padding-left: 8px; flex-shrink: 0;">
                       <span style="font-size: 7px; color: #888888; font-weight: 800; text-transform: uppercase; display: block; line-height: 9px; height: 9px;">REGISTRO</span>
                       <div style="font-size: 10px; font-weight: 900; color: #ffffff; font-family: 'JetBrains Mono', 'Courier New', monospace; line-height: 16px; height: 16px;">
-                        ${credential.registro}
+                        ${regNumber}
                       </div>
                     </div>
                   `

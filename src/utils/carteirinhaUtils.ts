@@ -91,6 +91,25 @@ function simpleHash(str: string): number {
   return Math.abs(hash);
 }
 
+export function isValidCredentialId(id: string | null | undefined): boolean {
+  if (!id || typeof id !== 'string') return false;
+  return /^CARD-[0-9]{4}-[A-Z0-9]{4}$/i.test(id.trim());
+}
+
+export function isValidAuthCode(code: string | null | undefined): boolean {
+  if (!code || typeof code !== 'string') return false;
+  const trimmed = code.trim();
+  if (trimmed.startsWith('AUTH-')) return false;
+  return /^ACBJJ-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(trimmed);
+}
+
+export function isValidRegistro(reg: string | null | undefined): boolean {
+  if (!reg || typeof reg !== 'string') return false;
+  const trimmed = reg.trim();
+  if (trimmed === 'null' || trimmed === 'undefined' || trimmed === '') return false;
+  return /^ACBJJ2026\d+$/i.test(trimmed);
+}
+
 export const CARTEIRINHA_CACHE_TTL_MS = 90 * 1000; // 90-second TTL for memory & storage credential cache
 let lastCacheSyncTimestamp = 0;
 
@@ -643,11 +662,15 @@ export function auditAndDeduplicateCredentials(): AuditCredentialsResult {
     let currentAuthCode = cred.authCode ? cred.authCode.trim() : '';
     let currentCredentialId = cred.credentialId ? cred.credentialId.trim() : '';
 
-    if (!currentAuthCode || !currentCredentialId) {
+    const isCredValid = isValidCredentialId(currentCredentialId);
+    const isAuthValid = isValidAuthCode(currentAuthCode);
+    const isRegValid = isValidRegistro(cred.registro);
+
+    if (!currentAuthCode || !currentCredentialId || !isCredValid || !isAuthValid || !isRegValid) {
       needsUpdate = true;
     }
 
-    if (currentAuthCode) {
+    if (currentAuthCode && isAuthValid) {
       const existingOwner = usedAuthCodes.get(currentAuthCode);
       if (existingOwner && String(existingOwner) !== String(key)) {
         authCodeDuplicatesFixed++;
@@ -655,7 +678,7 @@ export function auditAndDeduplicateCredentials(): AuditCredentialsResult {
       }
     }
 
-    if (currentCredentialId) {
+    if (currentCredentialId && isCredValid) {
       const existingOwner = usedCredentialIds.get(currentCredentialId);
       if (existingOwner && String(existingOwner) !== String(key)) {
         credentialIdDuplicatesFixed++;
@@ -666,34 +689,46 @@ export function auditAndDeduplicateCredentials(): AuditCredentialsResult {
     if (!needsUpdate) {
       usedAuthCodes.set(currentAuthCode, key);
       usedCredentialIds.set(currentCredentialId, key);
+      const safeRegistro = isValidRegistro(cred.registro) ? cred.registro : `ACBJJ2026${String(cred.entityId || key).replace(/\D/g, '').padStart(3, '0')}`;
       cleanedMap[key] = {
         ...cred,
         id: key,
+        registro: safeRegistro,
         qrToken: getCarteirinhaVerifyUrl(currentCredentialId),
       };
       preservedIntact++;
     } else {
+      incorrectBindingsFixed++;
       let attempt = 0;
+      const cleanKey = String(cred.entityId || key).replace(/\D/g, '') || String(key).replace(/[^a-zA-Z0-9]/g, '');
+      const entityDigits = cleanKey.replace(/\D/g, '') || '0';
+      const entityType = cred.entityType || (String(key).startsWith('student-') ? 'student' : 'user');
+      const hashSeedKey = `${entityType}-${entityDigits}`;
+
       while (
         !currentAuthCode ||
         !currentCredentialId ||
+        !isValidCredentialId(currentCredentialId) ||
+        !isValidAuthCode(currentAuthCode) ||
         (usedAuthCodes.has(currentAuthCode) && String(usedAuthCodes.get(currentAuthCode)) !== String(key)) ||
         (usedCredentialIds.has(currentCredentialId) && String(usedCredentialIds.get(currentCredentialId)) !== String(key))
       ) {
         attempt++;
-        const h1 = simpleHash(`audit1-key-${key}-att-${attempt}`).toString(36).toUpperCase().padStart(4, '7');
-        const h2 = simpleHash(`audit2-key-${key}-att-${attempt}`).toString(36).toUpperCase().padStart(4, '9');
-        const cleanKey = String(key).replace(/\D/g, '') || String(key).replace(/[^a-zA-Z0-9]/g, '');
-        const entityDigits = cleanKey.replace(/\D/g, '') || '0';
-        currentCredentialId = `CARD-${entityDigits.padStart(4, '0').slice(-4)}-${h1.substring(0, 4)}`;
-        currentAuthCode = `ACBJJ-${h1.substring(0, 4)}-${h2.substring(0, 4)}`;
+        const salt = attempt === 1 ? '' : `-att-${attempt}`;
+        const h1 = simpleHash(`seed1-${hashSeedKey}${salt}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+        const h2 = simpleHash(`seed2-${hashSeedKey}${salt}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+        currentCredentialId = `CARD-${entityDigits.padStart(4, '0').slice(-4)}-${h1}`;
+        currentAuthCode = `ACBJJ-${h1}-${h2}`;
       }
+
+      const safeRegistro = isValidRegistro(cred.registro) ? cred.registro : `ACBJJ2026${entityDigits.padStart(3, '0')}`;
 
       const fixedCred: CarteirinhaCredential = {
         ...cred,
         id: key,
         credentialId: currentCredentialId,
         authCode: currentAuthCode,
+        registro: safeRegistro,
         qrToken: getCarteirinhaVerifyUrl(currentCredentialId),
         updatedAt: new Date().toISOString(),
       };
@@ -771,15 +806,23 @@ export function getUserCredential(
   const isUserActive = user ? (user.aprovado === true && user.status !== 'inativo' && user.status !== 'cancelado' && user.status !== 'pendente' && user.status !== 'aguardando_aprovacao') : true;
   const canonicalActive = entityType === 'student' ? isStudentActive : isUserActive;
 
+  const regNumber = entityType === 'student' && student?.id
+    ? `ACBJJ2026${String(student.id).padStart(3, '0')}`
+    : `ACBJJ2026${String(entityId).padStart(3, '0')}`;
+
+  const existing = map[key];
   if (
-    map[key] &&
-    map[key].status !== 'revogado' &&
-    map[key].authCode &&
-    map[key].credentialId
+    existing &&
+    existing.status !== 'revogado' &&
+    existing.authCode &&
+    existing.credentialId &&
+    isValidCredentialId(existing.credentialId) &&
+    isValidAuthCode(existing.authCode)
   ) {
-    const existing = map[key];
+    const safeRegistro = isValidRegistro(existing.registro) ? existing.registro : regNumber;
     return {
       ...existing,
+      registro: safeRegistro,
       userNome: userNome || existing.userNome,
       userTipo: userTipo || existing.userTipo,
       fotoPerfil: userFoto || existing.fotoPerfil || '',
@@ -791,15 +834,26 @@ export function getUserCredential(
   const userCardData = getUserCarteirinhaData(key, student || user);
   const finalNome = userNome || (entityType === 'student' ? 'Atleta Arena' : 'Usuário Arena');
 
-  const regNumber = entityType === 'student' && student?.id
-    ? `ACBJJ2026${String(student.id).padStart(3, '0')}`
-    : `ACBJJ2026${String(entityId).padStart(3, '0')}`;
+  const cleanEntityId = entityId.replace(/\D/g, '') || '1';
+  let hashPart1 = simpleHash(`seed1-${key}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+  let hashPart2 = simpleHash(`seed2-${key}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+  let credentialId = `CARD-${cleanEntityId.padStart(4, '0').slice(-4)}-${hashPart1}`;
+  let authCode = `ACBJJ-${hashPart1}-${hashPart2}`;
 
-  const hashPart1 = simpleHash(`seed1-${key}`).toString(36).toUpperCase().padStart(4, '7');
-  const hashPart2 = simpleHash(`seed2-${key}`).toString(36).toUpperCase().padStart(4, '9');
-  const cleanEntityId = entityId.replace(/\D/g, '');
-  const credentialId = `CARD-${cleanEntityId.padStart(4, '0').slice(-4)}-${hashPart1.substring(0, 4)}`;
-  const authCode = `ACBJJ-${hashPart1.substring(0, 4)}-${hashPart2.substring(0, 4)}`;
+  let attempt = 0;
+  while (
+    (map[authCode] && map[authCode].id !== key) ||
+    Object.values(map).some(x => x && x.id !== key && (x.authCode === authCode || x.credentialId === credentialId))
+  ) {
+    attempt++;
+    const salt = `-att-${attempt}`;
+    hashPart1 = simpleHash(`seed1-${key}${salt}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+    hashPart2 = simpleHash(`seed2-${key}${salt}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+    credentialId = `CARD-${cleanEntityId.padStart(4, '0').slice(-4)}-${hashPart1}`;
+    authCode = `ACBJJ-${hashPart1}-${hashPart2}`;
+    if (attempt > 10) break;
+  }
+
   const qrToken = getCarteirinhaVerifyUrl(credentialId);
 
   const resolvedUid = (user as any)?.uid
@@ -813,18 +867,19 @@ export function getUserCredential(
     credentialId,
     entityType,
     entityId,
-    userId: resolvedUid,
+    userId: existing?.userId || resolvedUid,
     userNome: finalNome,
     userTipo,
-    fotoPerfil: userFoto,
+    fotoPerfil: userFoto || existing?.fotoPerfil || '',
     authCode,
     qrToken,
     registro: regNumber,
-    status: canonicalActive ? 'ativo' : (userCardData.status === 'cancelado' ? 'cancelado' : 'ativo'),
-    validade: userCardData.validade || 'DEZ/2027',
-    createdAt: new Date().toISOString(),
+    status: existing?.status || (canonicalActive ? 'ativo' : (userCardData.status === 'cancelado' ? 'cancelado' : 'ativo')),
+    validade: existing?.validade || userCardData.validade || 'DEZ/2027',
+    createdAt: existing?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
-    viasEmitidas: userCardData.viasEmitidas || 1,
+    viasEmitidas: existing?.viasEmitidas || userCardData.viasEmitidas || 1,
+    rawCarteirinha: existing?.rawCarteirinha,
   };
 
   // Pure memory cache only — NO localStorage writes and NO dispatchEvent during read!
@@ -1796,6 +1851,9 @@ export async function renewUserCarteirinhaValidade(
     effectiveUserId = '1';
   }
 
+  // Obter credencial oficial canônica antes de enviar ao servidor
+  const officialCred = getUserCredential(eType, cleanId, canonicalEntity as any);
+
   // 1. Sincronizar com o Cloud SQL aguardando confirmação explícita
   try {
     const res = await fetch('/api/cloudsql/carteirinhas/status/update', {
@@ -1809,6 +1867,10 @@ export async function renewUserCarteirinhaValidade(
         validade: cleanValidade,
         status: 'ativo',
         motivo: finalMotivo,
+        credentialId: officialCred.credentialId,
+        authCode: officialCred.authCode,
+        registro: officialCred.registro,
+        qrToken: officialCred.qrToken,
       }),
     });
 
@@ -1851,10 +1913,13 @@ export async function renewUserCarteirinhaValidade(
     // Atualizar mapa de credenciais e cache em memória (SEM chamar saveSingleCredentialCloudSQL que causaria race-condition)
     const credMap = getCarteirinhaCredentialsMap();
     const directCred = credMap[key] || credMap[`${eType}-${cleanId}`] || credMap[`user-${cleanId}`] || credMap[`student-${cleanId}`] || credMap[`cart-admin-${cleanId}`] || credMap[cleanId];
-    if (directCred) {
+    if (directCred && isValidCredentialId(directCred.credentialId) && isValidAuthCode(directCred.authCode)) {
       directCred.validade = confirmedValidade;
       directCred.status = 'ativo';
       directCred.updatedAt = nowIso;
+      if (!isValidRegistro(directCred.registro)) {
+        directCred.registro = officialCred.registro;
+      }
       if (effectiveUserId) {
         directCred.userId = effectiveUserId;
       }
@@ -1863,6 +1928,7 @@ export async function renewUserCarteirinhaValidade(
           ...(typeof directCred.rawCarteirinha === 'object' ? directCred.rawCarteirinha : {}),
           validade: confirmedValidade,
           status: 'ativo',
+          registro: directCred.registro,
           updatedAt: nowIso,
         };
       }
@@ -1871,30 +1937,37 @@ export async function renewUserCarteirinhaValidade(
       credMap[`${eType}-${cleanId}`] = directCred;
       credMap[cleanId] = directCred;
       saveCarteirinhaCredentialsMap(credMap);
-    } else if (resJson.carteirinha) {
-      const c = resJson.carteirinha;
+    } else {
+      const c = resJson.carteirinha || {};
+      const newCredId = isValidCredentialId(c.credentialId) ? c.credentialId : officialCred.credentialId;
+      const newAuthCode = isValidAuthCode(c.authCode) ? c.authCode : officialCred.authCode;
+      const newReg = isValidRegistro(c.registro) ? c.registro : officialCred.registro;
+      const newQrToken = getCarteirinhaVerifyUrl(newCredId);
+
       const newCred: CarteirinhaCredential = {
         id: c.id || key,
-        credentialId: c.credentialId || `ACBJJ-${cleanId}`,
-        authCode: c.authCode || `AUTH-${Date.now()}`,
+        credentialId: newCredId,
+        authCode: newAuthCode,
         entityType: eType,
         entityId: cleanId,
         userId: c.userId || effectiveUserId,
-        userNome: c.userNome || (canonicalEntity as any)?.nome || 'Titular',
+        userNome: c.userNome || (canonicalEntity as any)?.nome || officialCred.userNome,
         userTipo: c.userTipo || (eType === 'student' ? 'aluno' : 'usuario'),
         fotoPerfil: `/api/avatar/${cleanId}?v=${Date.now()}`,
         status: 'ativo',
         validade: confirmedValidade,
-        registro: c.registro || '',
-        qrToken: c.qrToken || getCarteirinhaVerifyUrl(c.credentialId || `ACBJJ-${cleanId}`),
+        registro: newReg,
+        qrToken: newQrToken,
         createdAt: c.createdAt || nowIso,
         updatedAt: nowIso,
-        viasEmitidas: 1,
+        viasEmitidas: directCred?.viasEmitidas || officialCred.viasEmitidas || 1,
       };
       credMap[newCred.id] = newCred;
       credMap[key] = newCred;
       credMap[`${eType}-${cleanId}`] = newCred;
       credMap[cleanId] = newCred;
+      memoryCredMap[newCred.id] = newCred;
+      memoryCredMap[key] = newCred;
       saveCarteirinhaCredentialsMap(credMap);
     }
 

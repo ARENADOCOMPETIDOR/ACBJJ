@@ -967,11 +967,14 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             hasValidPhotoContent((r.rawCarteirinha as any)?.foto);
           const cFoto = hasPhoto ? `/api/avatar/${r.entityId || r.userId || r.id}?v=${cVersion}` : null;
 
+          const cleanEntityId = String(r.entityId || r.userId || r.id).replace(/\D/g, '');
           const item = {
             ...rawC,
             id: r.id,
             credentialId: r.credentialId,
             authCode: r.authCode,
+            registro: r.registro || (rawC as any)?.registro || (cleanEntityId ? `ACBJJ2026${cleanEntityId.padStart(3, '0')}` : null),
+            qrToken: r.qrToken || (rawC as any)?.qrToken || (r.credentialId ? `/verify/card/${r.credentialId}` : null),
             userId: r.userId,
             userNome: r.userNome,
             status: r.status,

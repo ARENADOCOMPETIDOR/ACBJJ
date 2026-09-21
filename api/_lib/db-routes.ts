@@ -4,6 +4,12 @@ import path from 'path';
 import crypto from 'crypto';
 import { requireAuth, requireAdmin, requireStrictAdmin, requireProfessorOrAdmin, isStrictAdmin, AuthRequest } from './auth.js';
 import {
+  isValidCredentialId,
+  isValidAuthCode,
+  isValidRegistro,
+  auditAndRepairCarteirinhasInDatabase,
+} from './carteirinha-repair-service.js';
+import {
   MASTER_ADMIN_USER_ID,
   MASTER_ADMIN_UID,
   MASTER_ADMIN_EMAIL,
@@ -6533,6 +6539,30 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       const newMotivo = motivo || raw.motivoAtualizacao || 'Atualização administrativa';
 
       const finalUserId = verifiedUid || current.userId;
+      const cleanEntityDigits = (cleanEntityId || current.entityId || String(current.id)).replace(/\D/g, '') || '1';
+
+      // Garantir integridade dos campos de identificação da credencial
+      const safeRegistro = (req.body.registro && isValidRegistro(req.body.registro))
+        ? req.body.registro
+        : (isValidRegistro(current.registro) ? current.registro : `ACBJJ2026${cleanEntityDigits.padStart(3, '0')}`);
+
+      let safeCredId = (req.body.credentialId && isValidCredentialId(req.body.credentialId))
+        ? req.body.credentialId
+        : (isValidCredentialId(current.credentialId) ? current.credentialId : undefined);
+
+      let safeAuthCode = (req.body.authCode && isValidAuthCode(req.body.authCode))
+        ? req.body.authCode
+        : (isValidAuthCode(current.authCode) ? current.authCode : undefined);
+
+      if (!safeCredId || !safeAuthCode) {
+        const baseKey = `${cleanEntityType}-${cleanEntityDigits}`;
+        const h1 = simpleHash(`seed1-${baseKey}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+        const h2 = simpleHash(`seed2-${baseKey}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+        if (!safeCredId) safeCredId = `CARD-${cleanEntityDigits.padStart(4, '0').slice(-4)}-${h1}`;
+        if (!safeAuthCode) safeAuthCode = `ACBJJ-${h1}-${h2}`;
+      }
+
+      const safeQrToken = `/verify/card/${safeCredId}`;
 
       const updatedRaw = {
         ...raw,
@@ -6540,6 +6570,10 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
         validade: newValidade,
         motivoAtualizacao: newMotivo,
         userId: finalUserId,
+        credentialId: safeCredId,
+        authCode: safeAuthCode,
+        registro: safeRegistro,
+        qrToken: safeQrToken,
         updatedAt: new Date().toISOString(),
       };
 
@@ -6549,6 +6583,10 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
             status: newStatus,
             validade: newValidade,
             userId: finalUserId,
+            credentialId: safeCredId,
+            authCode: safeAuthCode,
+            registro: safeRegistro,
+            qrToken: safeQrToken,
             rawCarteirinha: updatedRaw,
             updatedAt: new Date(),
           })
@@ -6574,6 +6612,10 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
             status: newStatus,
             validade: newValidade,
             userId: finalUserId,
+            credentialId: safeCredId,
+            authCode: safeAuthCode,
+            registro: safeRegistro,
+            qrToken: safeQrToken,
             rawCarteirinha: updatedRaw,
           }
         });
@@ -6604,13 +6646,32 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       const finalStatus = status || 'ativo';
       const finalValidade = normalizeValidadeString(validade || 'DEZ/2027');
       const finalMotivo = motivo || 'Aprovação / Atualização automática';
-      const canonicalCredId = targetCredId || `ACBJJ-${cleanEntityId || Date.now()}`;
-      const canonicalAuthCode = `AUTH-${Date.now()}`;
+
+      const cleanDigits = (cleanEntityId || String(fallbackId)).replace(/\D/g, '') || '1';
+      const baseKey = `${cleanEntityType}-${cleanDigits}`;
+      const h1 = simpleHash(`seed1-${baseKey}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+      const h2 = simpleHash(`seed2-${baseKey}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+
+      const canonicalCredId = (targetCredId && isValidCredentialId(targetCredId))
+        ? targetCredId
+        : `CARD-${cleanDigits.padStart(4, '0').slice(-4)}-${h1}`;
+
+      const canonicalAuthCode = (req.body.authCode && isValidAuthCode(req.body.authCode))
+        ? req.body.authCode
+        : `ACBJJ-${h1}-${h2}`;
+
+      const canonicalRegistro = (req.body.registro && isValidRegistro(req.body.registro))
+        ? req.body.registro
+        : `ACBJJ2026${cleanDigits.padStart(3, '0')}`;
+
+      const canonicalQrToken = `/verify/card/${canonicalCredId}`;
 
       const newRaw = {
         id: fallbackId,
         credentialId: canonicalCredId,
         authCode: canonicalAuthCode,
+        registro: canonicalRegistro,
+        qrToken: canonicalQrToken,
         entityType: cleanEntityType,
         entityId: cleanEntityId,
         userId: verifiedUid,
@@ -6628,6 +6689,8 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
             id: fallbackId,
             credentialId: canonicalCredId,
             authCode: canonicalAuthCode,
+            registro: canonicalRegistro,
+            qrToken: canonicalQrToken,
             entityType: cleanEntityType,
             entityId: cleanEntityId,
             userId: verifiedUid,
@@ -6669,6 +6732,26 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       success: false,
       error: 'Falha crítica ao atualizar status da carteirinha',
       details: err instanceof Error ? err.message : String(err)
+    });
+  }
+});
+
+// POST /api/cloudsql/carteirinhas/audit-repair
+router.post('/carteirinhas/audit-repair', async (_req: Request, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const report = await auditAndRepairCarteirinhasInDatabase();
+    return res.json({
+      success: true,
+      message: `Auditoria concluída: ${report.totalRepaired} credenciais reparadas, ${report.totalValidIntact} credenciais preservadas intactas.`,
+      report,
+    });
+  } catch (err: any) {
+    console.error('[Carteirinhas Audit Repair Error]:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao executar auditoria e reparo de credenciais.',
+      details: err?.message || String(err),
     });
   }
 });
