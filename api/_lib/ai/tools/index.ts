@@ -18,6 +18,7 @@ export { getClassStudentsTool } from './class/get_class_students.js';
 export { getMyAttendanceTool } from './attendance/get_my_attendance.js';
 export { getStudentAttendanceTool } from './attendance/get_student_attendance.js';
 export { getClassAttendanceTool } from './attendance/get_class_attendance.js';
+export { getAuthorizedStudentTrainingStatsTool } from './attendance/get_authorized_student_training_stats.js';
 export { approveCheckinTool } from './attendance/approve_checkin.js';
 export { getMyGraduationTool } from './graduation/get_my_graduation.js';
 export { getStudentGraduationTool } from './graduation/get_student_graduation.js';

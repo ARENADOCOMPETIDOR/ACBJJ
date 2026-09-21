@@ -20,6 +20,7 @@ import { getClassStudentsTool } from './class/get_class_students.js';
 import { getMyAttendanceTool } from './attendance/get_my_attendance.js';
 import { getStudentAttendanceTool } from './attendance/get_student_attendance.js';
 import { getClassAttendanceTool } from './attendance/get_class_attendance.js';
+import { getAuthorizedStudentTrainingStatsTool } from './attendance/get_authorized_student_training_stats.js';
 import { approveCheckinTool } from './attendance/approve_checkin.js';
 import { getMyGraduationTool } from './graduation/get_my_graduation.js';
 import { getStudentGraduationTool } from './graduation/get_student_graduation.js';
@@ -67,6 +68,7 @@ export class ToolRegistry {
     this.register(getMyAttendanceTool);
     this.register(getStudentAttendanceTool);
     this.register(getClassAttendanceTool);
+    this.register(getAuthorizedStudentTrainingStatsTool);
     // BLOQUEADO POR ESCOPO — operação mutável exige resolução segura do alvo antes da autorização
     // approveCheckinTool desativada temporariamente do registro público da Central de IA.
     // this.register(approveCheckinTool);

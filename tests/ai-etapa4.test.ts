@@ -282,6 +282,158 @@ async function runEtapa4Tests() {
     '3.7 Proteção estrita LGPD: não expõe senhas nem CPFs de terceiros'
   );
 
+  // =========================================================================
+  // 4. TESTES DA ETAPA 4: PERGUNTAS NATURAIS DE COMPETIDORES, ESTATÍSTICAS E TURMAS
+  // =========================================================================
+  console.log('\n--- 4. Testes de Perguntas Naturais (Etapa 4) ---');
+
+  // Contexto de Administrador
+  const adminContext: CanonicalContext = {
+    uid: 'admin-uid-999',
+    userId: 999,
+    role: 'administrador',
+    displayName: 'Admin Geral',
+    email: 'admin@acbjj.com',
+    permissions: {
+      isAdmin: true,
+      isMasterAdmin: true,
+      isProfessor: true,
+      isInstrutor: false,
+      isAluno: false,
+    },
+    identity: {
+      status: 'ativo',
+      alunoId: null,
+      cpf: '11122233344',
+      faixa: 'Preta',
+    },
+    scope: {
+      type: 'global',
+      turmaIds: [],
+      turmaNomes: [],
+      alunoIds: [],
+    },
+    metadata: {
+      isAuthenticated: true,
+      tokenIssuedAt: new Date().toISOString(),
+    },
+  };
+
+  // 4.1 "Consegue ver sobre um competidor específico?"
+  const intentComp1 = classifyUserIntent('Consegue ver sobre um competidor específico?', adminContext);
+  assert(
+    intentComp1.intent === 'ENTITY_LOOKUP' && intentComp1.needsDisambiguationOrTarget === true,
+    '4.1 "Consegue ver sobre um competidor específico?" classificado como ENTITY_LOOKUP com needsDisambiguationOrTarget'
+  );
+
+  const resCompAdmin = await supportCenterOrchestrator.handleRequest({
+    message: 'Consegue ver sobre um competidor específico?',
+    context: adminContext,
+  });
+  assert(
+    resCompAdmin.reply.includes('Sim, consigo') && resCompAdmin.reply.includes('nome'),
+    '4.1b Resposta ao Admin para "Consegue ver sobre um competidor específico?" solicita o nome do competidor'
+  );
+
+  const resCompAluno = await supportCenterOrchestrator.handleRequest({
+    message: 'Consegue ver sobre um competidor específico?',
+    context: alunoContext,
+  });
+  assert(
+    resCompAluno.reply.includes('LGPD') && resCompAluno.reply.includes('próprios dados'),
+    '4.1c Resposta ao Aluno para "Consegue ver sobre um competidor específico?" protege privacidade LGPD'
+  );
+
+  // 4.2 "Quem é o aluno ou alunos com menos treinos?"
+  const intentMenosTreinos = classifyUserIntent('Quem é o aluno ou alunos com menos treinos?', adminContext);
+  assert(
+    intentMenosTreinos.intent === 'AGGREGATION' &&
+      intentMenosTreinos.aggregationParams?.metric === 'treinos' &&
+      intentMenosTreinos.aggregationParams?.order === 'asc',
+    '4.2 "Quem é o aluno ou alunos com menos treinos?" classificado como AGGREGATION com metric=treinos e order=asc'
+  );
+
+  // 4.3 "Quais alunos treinam menos?"
+  const intentTreinamMenos = classifyUserIntent('Quais alunos treinam menos?', adminContext);
+  assert(
+    intentTreinamMenos.intent === 'AGGREGATION' &&
+      intentTreinamMenos.aggregationParams?.metric === 'treinos' &&
+      intentTreinamMenos.aggregationParams?.order === 'asc',
+    '4.3 "Quais alunos treinam menos?" classificado como AGGREGATION com order=asc'
+  );
+
+  // 4.4 "Quem tem mais presenças?"
+  const intentMaisPresencas = classifyUserIntent('Quem tem mais presenças?', adminContext);
+  assert(
+    intentMaisPresencas.intent === 'AGGREGATION' &&
+      (intentMaisPresencas.aggregationParams?.metric === 'presencas' || intentMaisPresencas.aggregationParams?.metric === 'treinos') &&
+      intentMaisPresencas.aggregationParams?.order === 'desc',
+    '4.4 "Quem tem mais presenças?" classificado como AGGREGATION com order=desc'
+  );
+
+  // 4.5 "Qual aluno tem menos treinos?"
+  const intentQualMenos = classifyUserIntent('Qual aluno tem menos treinos?', adminContext);
+  assert(
+    intentQualMenos.intent === 'AGGREGATION' && intentQualMenos.aggregationParams?.order === 'asc',
+    '4.5 "Qual aluno tem menos treinos?" classificado como AGGREGATION order=asc'
+  );
+
+  // 4.6 "Mostre os alunos da turma X."
+  const intentTurma = classifyUserIntent('Mostre os alunos da turma X.', adminContext);
+  assert(
+    intentTurma.intent === 'DATA_LOOKUP' &&
+      intentTurma.targetEntity === 'turma' &&
+      intentTurma.entityQuery?.toLowerCase() === 'x',
+    '4.6 "Mostre os alunos da turma X." classificado com targetEntity=turma e entityQuery="X"'
+  );
+
+  // 4.7 "Consigo consultar um competidor específico?"
+  const intentConsigo = classifyUserIntent('Consigo consultar um competidor específico?', adminContext);
+  assert(
+    intentConsigo.intent === 'ENTITY_LOOKUP' && intentConsigo.needsDisambiguationOrTarget === true,
+    '4.7 "Consigo consultar um competidor específico?" classificado como ENTITY_LOOKUP com needsDisambiguationOrTarget'
+  );
+
+  // 4.8 "Quais são os alunos com mais faltas?"
+  const intentFaltas = classifyUserIntent('Quais são os alunos com mais faltas?', adminContext);
+  assert(
+    intentFaltas.intent === 'AGGREGATION' &&
+      intentFaltas.aggregationParams?.metric === 'faltas' &&
+      intentFaltas.aggregationParams?.order === 'desc',
+    '4.8 "Quais são os alunos com mais faltas?" classificado como AGGREGATION metric=faltas e order=desc'
+  );
+
+  // 4.9 "Quem está com frequência mais baixa?"
+  const intentFreqBaixa = classifyUserIntent('Quem está com frequência mais baixa?', adminContext);
+  assert(
+    intentFreqBaixa.intent === 'AGGREGATION' && intentFreqBaixa.aggregationParams?.order === 'asc',
+    '4.9 "Quem está com frequência mais baixa?" classificado como AGGREGATION order=asc'
+  );
+
+  // 4.10 Execução da Tool de Estatísticas de Treinos pelo Orquestrador para Admin
+  const resAggAdmin = await supportCenterOrchestrator.handleRequest({
+    message: 'Quem é o aluno ou alunos com menos treinos?',
+    context: adminContext,
+  });
+  assert(
+    resAggAdmin.toolsUsed.some((t) => t.name === 'get_authorized_student_training_stats') &&
+      !resAggAdmin.reply.includes('Como posso te ajudar hoje?') &&
+      (resAggAdmin.reply.includes('Estatísticas') || resAggAdmin.reply.includes('Treinos')),
+    '4.10 Orquestrador executa get_authorized_student_training_stats e formata estatísticas analíticas sem cair no fallback genérico'
+  );
+
+  // 4.11 Consulta de estatísticas bloqueada para Aluno respeitando privacidade LGPD
+  const resAggAluno = await supportCenterOrchestrator.handleRequest({
+    message: 'Quem é o aluno ou alunos com menos treinos?',
+    context: alunoContext,
+  });
+  assert(
+    resAggAluno.reply.includes('LGPD') &&
+      resAggAluno.reply.includes('privacidade') &&
+      resAggAluno.toolsUsed.length === 0,
+    '4.11 Consulta comparativa de outros alunos é recusada com aviso LGPD para perfil Aluno'
+  );
+
   console.log('\n====================================================');
   console.log(`TOTAL DE TESTES: ${passed + failed} | PASSOU: ${passed} | FALHOU: ${failed}`);
   console.log('====================================================\n');

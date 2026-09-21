@@ -3,17 +3,31 @@
  * ETAPA 4: INTENT CLASSIFIER & TOPIC DETECTOR
  *
  * Classifica rigorosamente a intenção do usuário em:
- * - TIPO A: Pergunta conceitual / Conhecimento Oficial (não requer tools de banco)
- * - TIPO B: Pergunta sobre dados reais do usuário (requer tools específicas)
- * - TIPO C: Pergunta híbrida (combina regras oficiais + dados reais + análise)
+ * - KNOWLEDGE: Pergunta sobre regras, conceitos e funcionamento do sistema (não requer tools de banco).
+ * - ENTITY_LOOKUP: Localização/identificação de uma pessoa, turma, campeonato ou recurso.
+ * - DATA_LOOKUP: Consulta a dados reais de uma entidade ou do próprio usuário.
+ * - AGGREGATION: Consulta analítica com contagem, ordenação, mínimo/máximo (ex: quem tem menos treinos/mais presenças/faltas).
+ * - COMPARISON: Comparação direta entre duas ou mais entidades.
+ * - HYBRID: Combina regra oficial + dados reais + análise.
+ * - ACTION: Ação mutável solicitada explicitamente (ex: abrir chamado).
  *
- * Também detecta pedidos explícitos de mutação (ex: abrir ticket) para evitar
- * ações involuntárias geradas por inferência fraca.
+ * Mantém compatibilidade total com QuestionType (TIPO_A_CONCEITUAL, TIPO_B_DADOS_REAIS, TIPO_C_HIBRIDA).
  */
 
 import type { CanonicalContext } from '../../canonical-context-service.js';
 
 export type QuestionType = 'TIPO_A_CONCEITUAL' | 'TIPO_B_DADOS_REAIS' | 'TIPO_C_HIBRIDA';
+
+export type SupportIntent =
+  | 'KNOWLEDGE'
+  | 'ENTITY_LOOKUP'
+  | 'DATA_LOOKUP'
+  | 'AGGREGATION'
+  | 'COMPARISON'
+  | 'HYBRID'
+  | 'ACTION';
+
+export type TargetEntity = 'aluno' | 'turma' | 'campeonato' | 'ticket' | 'professor' | 'general';
 
 export type DetectedTopic =
   | 'attendance'
@@ -27,8 +41,20 @@ export type DetectedTopic =
   | 'account'
   | 'general';
 
+export interface AggregationParameters {
+  metric: 'treinos' | 'presencas' | 'faltas' | 'frequencia';
+  order: 'asc' | 'desc';
+  period?: 'mes_atual' | 'total';
+  limit?: number;
+}
+
 export interface IntentClassificationResult {
   questionType: QuestionType;
+  intent: SupportIntent;
+  targetEntity?: TargetEntity;
+  entityQuery?: string;
+  needsDisambiguationOrTarget?: boolean;
+  aggregationParams?: AggregationParameters;
   primaryTopic: DetectedTopic;
   secondaryTopics: DetectedTopic[];
   requiresTools: boolean;
@@ -44,9 +70,12 @@ export function classifyUserIntent(
   message: string,
   context: CanonicalContext
 ): IntentClassificationResult {
-  const text = (message || '').trim().toLowerCase();
+  const rawText = (message || '').trim();
+  const text = rawText.toLowerCase();
 
-  // 1. Detecção de Bloqueio por Escopo (ex: tentativa de aprovação de check-in via IA)
+  // =========================================================================
+  // 1. DETECÇÃO DE AÇÃO BLOQUEADA POR SEGURANÇA (ex: aprovação de check-in)
+  // =========================================================================
   const isApproveAttempt =
     (text.includes('aprova') || text.includes('confirmar') || text.includes('homologar')) &&
     (text.includes('presenca') || text.includes('presença') || text.includes('checkin') || text.includes('check-in'));
@@ -54,6 +83,8 @@ export function classifyUserIntent(
   if (isApproveAttempt) {
     return {
       questionType: 'TIPO_A_CONCEITUAL',
+      intent: 'ACTION',
+      targetEntity: 'aluno',
       primaryTopic: 'attendance',
       secondaryTopics: [],
       requiresTools: false,
@@ -67,7 +98,9 @@ export function classifyUserIntent(
     };
   }
 
-  // 2. Detecção de Pedido Explícito de Abertura de Chamado (Mutável)
+  // =========================================================================
+  // 2. DETECÇÃO DE AÇÃO MUTÁVEL EXPLÍCITA (ex: abrir chamado)
+  // =========================================================================
   const isExplicitTicketRequest =
     (text.includes('abra um chamado') ||
       text.includes('abrir um chamado') ||
@@ -82,17 +115,293 @@ export function classifyUserIntent(
       text.includes('gere um protocolo')) &&
     text.length >= 10;
 
-  // 3. Detecção de Indicadores Pessoais / Fatuais de Dados Reais
+  if (isExplicitTicketRequest) {
+    return {
+      questionType: 'TIPO_B_DADOS_REAIS',
+      intent: 'ACTION',
+      targetEntity: 'ticket',
+      primaryTopic: 'ticket',
+      secondaryTopics: [],
+      requiresTools: true,
+      recommendedTools: ['create_ticket', 'get_my_tickets'],
+      isMutableActionRequested: true,
+      mutableActionTarget: 'create_ticket',
+      isBlockedAction: false,
+      reasoning: 'Pedido explícito de abertura de chamado pelo usuário.',
+    };
+  }
+
+  // =========================================================================
+  // 3. DETECÇÃO DE AGGREGATION / CONSULTA ANALÍTICA (Métricas, Ordenação)
+  // =========================================================================
+  // Exemplos:
+  // - "Quem é o aluno ou alunos com menos treinos?"
+  // - "Quais alunos treinam menos?"
+  // - "Quem tem mais presenças?"
+  // - "Qual aluno tem menos treinos?"
+  // - "Quais são os alunos com mais faltas?"
+  // - "Quem está com frequência mais baixa?"
+  // - "Quem treina menos?", "Quem treinou menos?", "Alunos mais frequentes"
+
+  const hasAggregationIndicator =
+    // Menos treinos / menor frequência
+    text.includes('menos treino') ||
+    text.includes('menos treinos') ||
+    text.includes('treinam menos') ||
+    text.includes('treina menos') ||
+    text.includes('treinou menos') ||
+    text.includes('menos presen') ||
+    text.includes('frequência mais baixa') ||
+    text.includes('frequencia mais baixa') ||
+    text.includes('frequência mais baixa') ||
+    text.includes('menor frequência') ||
+    text.includes('menor frequencia') ||
+    text.includes('menor presença') ||
+    text.includes('menores presenças') ||
+    text.includes('menos aulas') ||
+    text.includes('pior frequência') ||
+    text.includes('frequência baixa') ||
+    text.includes('frequencia baixa') ||
+    // Mais treinos / maior frequência
+    text.includes('mais treino') ||
+    text.includes('mais treinos') ||
+    text.includes('treinam mais') ||
+    text.includes('treina mais') ||
+    text.includes('treinou mais') ||
+    text.includes('mais presen') ||
+    text.includes('frequência mais alta') ||
+    text.includes('frequencia mais alta') ||
+    text.includes('maior frequência') ||
+    text.includes('maior frequencia') ||
+    text.includes('maior presença') ||
+    text.includes('mais frequente') ||
+    text.includes('mais aulas') ||
+    // Faltas
+    text.includes('mais falta') ||
+    text.includes('mais faltas') ||
+    text.includes('faltam mais') ||
+    text.includes('faltou mais') ||
+    text.includes('menos falta') ||
+    text.includes('menos faltas') ||
+    text.includes('faltam menos');
+
+  // Verifica se a pergunta está buscando identificar "quem" ou "quais"
+  const isWhoOrWhichQuestion =
+    text.includes('quem ') ||
+    text.startsWith('quem') ||
+    text.includes('quais ') ||
+    text.startsWith('quais') ||
+    text.includes('qual aluno') ||
+    text.includes('quais alunos') ||
+    text.includes('quais competidores') ||
+    text.includes('qual competidor') ||
+    text.includes('top ') ||
+    text.includes('lista de alunos') ||
+    text.includes('ranking de presença') ||
+    text.includes('ranking de treinos');
+
+  if (hasAggregationIndicator && (isWhoOrWhichQuestion || text.includes('aluno') || text.includes('alunos') || text.includes('competidor'))) {
+    // Determina a métrica
+    let metric: 'treinos' | 'presencas' | 'faltas' | 'frequencia' = 'treinos';
+    if (text.includes('falta') || text.includes('faltas')) {
+      metric = 'faltas';
+    } else if (text.includes('presen')) {
+      metric = 'presencas';
+    } else if (text.includes('frequenc') || text.includes('frequênc')) {
+      metric = 'frequencia';
+    }
+
+    // Determina a direção da ordenação
+    let order: 'asc' | 'desc' = 'desc';
+    if (
+      text.includes('menos') ||
+      text.includes('menor') ||
+      text.includes('baixa') ||
+      text.includes('baixo') ||
+      text.includes('treinam menos') ||
+      text.includes('treina menos') ||
+      text.includes('treinou menos') ||
+      text.includes('pior')
+    ) {
+      order = 'asc';
+    }
+
+    // Determina o período
+    const period: 'mes_atual' | 'total' =
+      text.includes('este mês') ||
+      text.includes('deste mês') ||
+      text.includes('neste mês') ||
+      text.includes('no mês') ||
+      text.includes('mes atual') ||
+      text.includes('mês atual')
+        ? 'mes_atual'
+        : 'total';
+
+    return {
+      questionType: 'TIPO_B_DADOS_REAIS',
+      intent: 'AGGREGATION',
+      targetEntity: 'aluno',
+      aggregationParams: {
+        metric,
+        order,
+        period,
+        limit: 10,
+      },
+      primaryTopic: 'attendance',
+      secondaryTopics: ['ranking'],
+      requiresTools: true,
+      recommendedTools: ['get_authorized_student_training_stats'],
+      isMutableActionRequested: false,
+      isBlockedAction: false,
+      reasoning: `Consulta analítica (AGGREGATION) sobre ${metric} com ordenação ${order} no período ${period}.`,
+    };
+  }
+
+  // =========================================================================
+  // 4. DETECÇÃO DE CAPACIDADE / CONSULTA DE ENTIDADE ESPECÍFICA (ENTITY_LOOKUP)
+  // =========================================================================
+  // Exemplos:
+  // - "Consegue ver sobre um competidor específico?"
+  // - "Consigo consultar um competidor específico?"
+  // - "Você pode ver um aluno?"
+  // - "Dá para consultar um competidor?"
+  // - "Consigo ver dados de um atleta?"
+
+  const isEntityCapabilityQuestion =
+    ((text.includes('consegue') ||
+      text.includes('consigo') ||
+      text.includes('pode') ||
+      text.includes('posso') ||
+      text.includes('da para') ||
+      text.includes('dá para') ||
+      text.includes('tem como') ||
+      text.includes('é possível') ||
+      text.includes('e possivel')) &&
+      (text.includes('ver ') ||
+        text.includes('consultar') ||
+        text.includes('buscar') ||
+        text.includes('pesquisar') ||
+        text.includes('achar') ||
+        text.includes('localizar') ||
+        text.includes('olhar')) &&
+      (text.includes('competidor') ||
+        text.includes('aluno') ||
+        text.includes('atleta') ||
+        text.includes('específico') ||
+        text.includes('especifico') ||
+        text.includes('pessoa'))) ||
+    text.includes('competidor específico') ||
+    text.includes('competidor especifico') ||
+    text.includes('aluno específico') ||
+    text.includes('aluno especifico');
+
+  if (isEntityCapabilityQuestion) {
+    return {
+      questionType: 'TIPO_B_DADOS_REAIS',
+      intent: 'ENTITY_LOOKUP',
+      targetEntity: 'aluno',
+      needsDisambiguationOrTarget: true,
+      primaryTopic: 'attendance',
+      secondaryTopics: ['account'],
+      requiresTools: true,
+      recommendedTools: ['search_students_in_authorized_scope', 'get_student'],
+      isMutableActionRequested: false,
+      isBlockedAction: false,
+      reasoning: 'Pergunta sobre capacidade de consulta de competidor/aluno específico. Requer solicitação de identificador.',
+    };
+  }
+
+  // =========================================================================
+  // 5. DETECÇÃO DE CONSULTA DE ALUNOS DE UMA TURMA (ENTITY / DATA LOOKUP)
+  // =========================================================================
+  // Exemplos:
+  // - "Mostre os alunos da turma X."
+  // - "Quais são os alunos da turma noite?"
+  // - "Alunos da turma competição"
+
+  const isClassStudentsQuery =
+    (text.includes('alunos da turma') ||
+      text.includes('alunos de turma') ||
+      text.includes('competidores da turma') ||
+      text.includes('mostrar os alunos da turma') ||
+      text.includes('mostre os alunos da turma') ||
+      text.includes('listar alunos da turma') ||
+      text.includes('quem está na turma') ||
+      text.includes('quem faz parte da turma')) &&
+    text.includes('turma');
+
+  if (isClassStudentsQuery) {
+    // Extrai o identificador ou nome da turma após "turma"
+    const turmaMatch = rawText.match(/turma\s+([A-Za-z0-9À-ÿ\-_ ]+)/i);
+    const rawClassQuery = turmaMatch ? turmaMatch[1].replace(/[.?!,;].*$/, '').trim() : '';
+
+    return {
+      questionType: 'TIPO_B_DADOS_REAIS',
+      intent: 'DATA_LOOKUP',
+      targetEntity: 'turma',
+      entityQuery: rawClassQuery,
+      primaryTopic: 'class',
+      secondaryTopics: ['attendance'],
+      requiresTools: true,
+      recommendedTools: ['getClassStudentsTool', 'get_class_students', 'search_students_in_authorized_scope'],
+      isMutableActionRequested: false,
+      isBlockedAction: false,
+      reasoning: `Consulta de alunos da turma "${rawClassQuery}".`,
+    };
+  }
+
+  // =========================================================================
+  // 6. DETECÇÃO DE BUSCA DIRETA DE ALUNO/COMPETIDOR POR NOME (ENTITY_LOOKUP)
+  // =========================================================================
+  const isDirectStudentLookup =
+    (text.startsWith('consultar aluno') ||
+      text.startsWith('buscar aluno') ||
+      text.startsWith('ver aluno') ||
+      text.startsWith('pesquisar aluno') ||
+      text.startsWith('quem é o aluno') ||
+      text.startsWith('quem e o aluno') ||
+      text.startsWith('ficha do aluno') ||
+      text.startsWith('ficha do competidor') ||
+      text.includes('quero consultar o aluno') ||
+      text.includes('quero ver o aluno') ||
+      text.includes('quero ver o competidor')) &&
+    !text.includes('como ') &&
+    !text.includes('como funciona');
+
+  if (isDirectStudentLookup) {
+    // Tenta extrair o nome pesquisado
+    const match = rawText.match(/(?:aluno|competidor|atleta)\s+([A-Za-zÀ-ÿ ]+)/i);
+    const studentQuery = match ? match[1].trim() : '';
+
+    return {
+      questionType: 'TIPO_B_DADOS_REAIS',
+      intent: 'ENTITY_LOOKUP',
+      targetEntity: 'aluno',
+      entityQuery: studentQuery,
+      primaryTopic: 'attendance',
+      secondaryTopics: ['graduation'],
+      requiresTools: true,
+      recommendedTools: ['search_students_in_authorized_scope', 'get_student'],
+      isMutableActionRequested: false,
+      isBlockedAction: false,
+      reasoning: `Busca nominal direta de aluno/competidor: "${studentQuery}".`,
+    };
+  }
+
+  // =========================================================================
+  // 7. DETECÇÃO DE DADOS PESSOAIS PRÓPRIOS DO USUÁRIO LOGADO
+  // =========================================================================
   const personalDataIndicators = [
-    'minha',
-    'meu',
-    'meus',
-    'minhas',
-    'eu tenho',
     'quantas presenças eu',
     'quantos treinos eu',
+    'minha presença',
+    'minhas presenças',
+    'meus treinos',
+    'meu treino',
     'qual minha faixa',
     'qual meu grau',
+    'qual é a minha faixa',
+    'quantos graus eu tenho',
     'qual minha próxima luta',
     'qual meu proximo combate',
     'minha situação financeira',
@@ -104,11 +413,15 @@ export function classifyUserIntent(
     'meu saldo',
     'minha pontuação',
     'minha posição',
+    'eu tenho confirmadas',
+    'eu tenho',
   ];
 
   const hasPersonalIndicator = personalDataIndicators.some((ind) => text.includes(ind));
 
-  // 4. Detecção de Indicadores Conceituais e Procedimentais
+  // =========================================================================
+  // 8. DETECÇÃO DE PERGUNTAS CONCEITUAIS / CONHECIMENTO OFICIAL (KNOWLEDGE)
+  // =========================================================================
   const conceptualIndicators = [
     'como funciona',
     'como registrar',
@@ -119,11 +432,13 @@ export function classifyUserIntent(
     'quais são as regras',
     'quais as regras',
     'o que é',
+    'o que e',
     'como abrir',
     'como emitir',
     'quem pode',
     'qual é o critério',
     'qual o critério',
+    'qual e o criterio',
     'explica como',
     'me explica',
     'qual a regra',
@@ -133,7 +448,6 @@ export function classifyUserIntent(
 
   const hasConceptualIndicator = conceptualIndicators.some((ind) => text.includes(ind));
 
-  // Padrão de "como [fazer ação]" (ex: "como registrar minha presença", "como justificar minha ausência")
   const isHowToProcedure =
     text.startsWith('como ') ||
     text.includes('como registrar') ||
@@ -142,16 +456,20 @@ export function classifyUserIntent(
     text.includes('como abrir') ||
     text.includes('como emitir');
 
-  // Indicador de correlação híbrida (ex: "com a minha frequência", "com as minhas presenças", "pelas minhas medalhas")
+  // Indicador de correlação híbrida (ex: "com a minha frequência...", "com as minhas presenças...")
   const hasCorrelationIndicator =
     text.includes('com a minha') ||
     text.includes('com o meu') ||
     text.includes('com as minhas') ||
     text.includes('com os meus') ||
     text.includes('pela minha') ||
-    text.includes('pelo meu');
+    text.includes('pelo meu') ||
+    text.includes('com base na minha') ||
+    text.includes('com base no meu');
 
-  // 5. Mapeamento de Tópicos
+  // =========================================================================
+  // 9. MAPEAMENTO DE TÓPICOS
+  // =========================================================================
   const matchedTopics: DetectedTopic[] = [];
 
   if (
@@ -161,7 +479,9 @@ export function classifyUserIntent(
     text.includes('check-in') ||
     text.includes('falta') ||
     text.includes('justificativa') ||
-    text.includes('treino')
+    text.includes('treino') ||
+    text.includes('frequencia') ||
+    text.includes('frequência')
   ) {
     matchedTopics.push('attendance');
   }
@@ -241,7 +561,9 @@ export function classifyUserIntent(
   const primaryTopic = matchedTopics[0];
   const secondaryTopics = matchedTopics.slice(1);
 
-  // 6. Mapeamento de Tools Recomendadas com base nos tópicos
+  // =========================================================================
+  // 10. RECOMENDAÇÃO DE TOOLS PARA DADOS DO USUÁRIO
+  // =========================================================================
   const recommendedTools: string[] = [];
 
   if (matchedTopics.includes('attendance')) {
@@ -261,58 +583,57 @@ export function classifyUserIntent(
     recommendedTools.push('get_my_certificates');
   }
   if (matchedTopics.includes('ticket')) {
-    if (isExplicitTicketRequest) {
-      recommendedTools.push('create_ticket');
-    }
     recommendedTools.push('get_my_tickets');
   }
   if (matchedTopics.includes('financial')) {
     recommendedTools.push('get_my_financial_status');
   }
 
-  // 7. Determinação do Tipo de Pergunta
+  // =========================================================================
+  // 11. DECISÃO FINAL DE TIPO DE PERGUNTA E INTENÇÃO
+  // =========================================================================
   let questionType: QuestionType = 'TIPO_A_CONCEITUAL';
+  let intent: SupportIntent = 'KNOWLEDGE';
   let requiresTools = false;
 
-  if (isExplicitTicketRequest) {
-    questionType = 'TIPO_B_DADOS_REAIS';
-    requiresTools = true;
-  } else if (hasCorrelationIndicator) {
-    // Exemplo: "Com a minha frequência atual de presenças, como funciona a regra de graduação para a faixa azul?"
+  if (hasCorrelationIndicator) {
+    // Exemplo: "Com a minha frequência atual, como funciona a regra de graduação para a faixa roxa?"
     questionType = 'TIPO_C_HIBRIDA';
+    intent = 'HYBRID';
     requiresTools = true;
-  } else if (isHowToProcedure) {
+  } else if (isHowToProcedure || hasConceptualIndicator) {
     // Exemplo: "Como registrar minha presença no treino?", "Como funciona o cálculo do ranking?", "Como justificar minha falta?"
     questionType = 'TIPO_A_CONCEITUAL';
+    intent = 'KNOWLEDGE';
     requiresTools = false;
   } else if (hasPersonalIndicator) {
-    // Exemplo: "Quantas presenças eu tenho confirmadas este mês?", "Qual minha faixa?", "Minhas mensalidades"
+    // Exemplo: "Quantas presenças eu tenho confirmadas este mês?", "Qual minha faixa?"
     questionType = 'TIPO_B_DADOS_REAIS';
+    intent = 'DATA_LOOKUP';
     requiresTools = true;
-  } else if (hasConceptualIndicator) {
-    // Exemplo: "O que é o ranking?", "Quais as regras do campeonato?"
-    questionType = 'TIPO_A_CONCEITUAL';
-    requiresTools = false;
   } else {
-    // Frases curtas ou ambíguas: se mencionar dados pessoais, consulta dados; senão, responde conceitualmente
+    // Caso padrão: se tiver indicador pessoal, vai para dados reais; senão, conceitual
     if (text.includes('meu') || text.includes('minha')) {
       questionType = 'TIPO_B_DADOS_REAIS';
+      intent = 'DATA_LOOKUP';
       requiresTools = true;
     } else {
       questionType = 'TIPO_A_CONCEITUAL';
+      intent = 'KNOWLEDGE';
       requiresTools = false;
     }
   }
 
   return {
     questionType,
+    intent,
+    targetEntity: 'general',
     primaryTopic,
     secondaryTopics,
     requiresTools,
-    recommendedTools,
-    isMutableActionRequested: isExplicitTicketRequest,
-    mutableActionTarget: isExplicitTicketRequest ? 'create_ticket' : undefined,
+    recommendedTools: requiresTools ? recommendedTools : [],
+    isMutableActionRequested: false,
     isBlockedAction: false,
-    reasoning: `Classificado como ${questionType} (Tópico principal: ${primaryTopic}, Requer Tools: ${requiresTools}).`,
+    reasoning: `Classificado como ${intent} (${questionType}, Tópico: ${primaryTopic}, Requer Tools: ${requiresTools}).`,
   };
 }

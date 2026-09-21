@@ -255,7 +255,18 @@ export class SupportCenterOrchestrator {
     const toolsUsed: Array<{ name: string; params: any; success: boolean }> = [];
     let reply = '';
 
-    // CASO 1: Ação Mutável Explícita (ex: create_ticket)
+    // CASO 1: Ação Bloqueada por Segurança
+    if (classification.isBlockedAction) {
+      return {
+        reply: `⚠️ **Ação Não Permitida:** ${classification.blockedReason}`,
+        classification,
+        toolsUsed,
+        executionMode: 'deterministic_fallback',
+        knowledgeApplied: false,
+      };
+    }
+
+    // CASO 2: Ação Mutável Explícita (ex: create_ticket)
     if (classification.isMutableActionRequested && classification.mutableActionTarget === 'create_ticket') {
       const toolResult = await toolRegistry.execute(
         'create_ticket',
@@ -298,7 +309,177 @@ export class SupportCenterOrchestrator {
       };
     }
 
-    // CASO 2: Perguntas que requerem dados reais do usuário (Tipo B ou C)
+    // CASO 3: Desambiguação / Capacidade de Consulta de Entidade (ex: "Consegue ver sobre um competidor específico?")
+    if (classification.intent === 'ENTITY_LOOKUP' && classification.needsDisambiguationOrTarget) {
+      if (context.role === 'aluno' || context.role === 'competidor') {
+        reply =
+          `Olá, **${context.displayName}**!\n\n` +
+          `Como aluno/competidor, por diretrizes de segurança e privacidade (LGPD), você pode consultar apenas os seus próprios dados de treino, frequência, graduação e campeonatos.\n\n` +
+          `Para consultar seus dados pessoais, você pode perguntar, por exemplo:\n` +
+          `- *"Quantas presenças eu tenho este mês?"*\n` +
+          `- *"Qual é a minha faixa e graus atuais?"*\n` +
+          `- *"Quais são minhas próximas lutas?"*`;
+      } else if (context.permissions.isAdmin) {
+        reply =
+          `Olá, **${context.displayName}**!\n\n` +
+          `Sim, consigo consultar os dados cadastrais, frequência e histórico completo de qualquer aluno ou competidor da academia.\n\n` +
+          `Por favor, me informe o **nome** do competidor que você deseja consultar.`;
+      } else {
+        // Professor ou Instrutor
+        reply =
+          `Olá, **${context.displayName}**!\n\n` +
+          `Sim, consigo consultar os dados dos competidores vinculados às suas turmas sob sua responsabilidade.\n\n` +
+          `Por favor, me informe o **nome** do aluno que você deseja consultar.`;
+      }
+
+      return {
+        reply,
+        classification,
+        toolsUsed,
+        executionMode: 'deterministic_fallback',
+        knowledgeApplied: false,
+      };
+    }
+
+    // CASO 4: Consulta Analítica / Estatísticas de Treino (AGGREGATION)
+    // Ex: "Quem é o aluno com menos treinos?", "Quais alunos treinam menos?", "Quem tem mais faltas?"
+    if (classification.intent === 'AGGREGATION') {
+      if (context.role === 'aluno' || context.role === 'competidor') {
+        reply =
+          `Olá, **${context.displayName}**!\n\n` +
+          `Como aluno/competidor, por diretrizes de privacidade e proteção de dados (LGPD), você não possui permissão para consultar dados ou rankings comparativos de frequência de outros alunos.\n\n` +
+          `Você pode consultar seus próprios treinos a qualquer momento perguntando *"quantas presenças eu tenho?"*.`;
+
+        return {
+          reply,
+          classification,
+          toolsUsed,
+          executionMode: 'deterministic_fallback',
+          knowledgeApplied: false,
+        };
+      }
+
+      // Executa a Tool Analítica
+      const aggParams = classification.aggregationParams || {
+        metric: 'treinos',
+        order: 'asc',
+        period: 'total',
+        limit: 10,
+      };
+
+      const toolResult = await toolRegistry.execute('get_authorized_student_training_stats', aggParams, context);
+
+      toolsUsed.push({
+        name: 'get_authorized_student_training_stats',
+        params: aggParams,
+        success: toolResult.success,
+      });
+
+      if (toolResult.success && toolResult.data) {
+        const d = toolResult.data;
+        const ranking = d.ranking || [];
+        const metricName =
+          d.metric === 'faltas'
+            ? 'Faltas'
+            : d.metric === 'frequencia'
+            ? 'Frequência (Treinos)'
+            : 'Treinos Confirmados';
+        const orderDesc = d.order === 'asc' ? 'Menor' : 'Maior';
+        const periodDesc = d.period === 'mes_atual' ? 'Mês Atual' : 'Histórico Total';
+
+        if (ranking.length === 0) {
+          reply =
+            `Olá, **${context.displayName}**!\n\n` +
+            `Consultei as estatísticas de ${metricName.toLowerCase()} no seu escopo autorizado, porém não foram encontrados alunos com registros para os critérios solicitados.\n\n` +
+            `*Escopo: ${d.scopeDescription}*`;
+        } else {
+          const listItems = ranking
+            .map((item: any) => {
+              const empateTag = item.isEmpate ? ' *(empate)*' : '';
+              const unit = d.metric === 'faltas' ? 'falta(s)' : 'treino(s) confirmado(s)';
+              return `**${item.posicao}º**${empateTag} **${item.nome}** — **${item.valorMetrica} ${unit}** (Faixa: ${item.faixa} | Turma: ${item.turma})`;
+            })
+            .join('\n');
+
+          reply =
+            `Olá, **${context.displayName}**!\n\n` +
+            `📊 **Estatísticas de ${metricName} — Ordenação: ${orderDesc} para ${d.order === 'asc' ? 'Maior' : 'Menor'} (${periodDesc})**\n\n` +
+            `${listItems}\n\n` +
+            `---\n` +
+            `ℹ️ *Registros oficiais baseados em check-ins homologados no sistema.*\n` +
+            `*Escopo analisado: ${d.scopeDescription}*`;
+        }
+      } else {
+        reply = `❌ Ocorreu um erro ao consultar as estatísticas de treinos: ${toolResult.error?.message || 'Falha ao processar a consulta'}.`;
+      }
+
+      return {
+        reply,
+        classification,
+        toolsUsed,
+        executionMode: 'deterministic_fallback',
+        knowledgeApplied: false,
+      };
+    }
+
+    // CASO 5: Consulta de Alunos de uma Turma
+    if (classification.targetEntity === 'turma' && classification.entityQuery) {
+      if (context.role === 'aluno' || context.role === 'competidor') {
+        reply =
+          `Olá, **${context.displayName}**!\n\n` +
+          `Como aluno/competidor, você pode consultar suas próprias turmas e horários. Para ver a lista completa de colegas matriculados, por favor consulte a coordenação da sua unidade.`;
+
+        return {
+          reply,
+          classification,
+          toolsUsed,
+          executionMode: 'deterministic_fallback',
+          knowledgeApplied: false,
+        };
+      }
+
+      const toolResult = await toolRegistry.execute(
+        'search_students_in_authorized_scope',
+        { turma: classification.entityQuery, limit: 30 },
+        context
+      );
+
+      toolsUsed.push({
+        name: 'search_students_in_authorized_scope',
+        params: { turma: classification.entityQuery },
+        success: toolResult.success,
+      });
+
+      if (toolResult.success && toolResult.data?.students) {
+        const students = toolResult.data.students;
+        if (students.length === 0) {
+          reply =
+            `Olá, **${context.displayName}**!\n\n` +
+            `Não encontrei alunos matriculados na turma **"${classification.entityQuery}"** no seu escopo autorizado.`;
+        } else {
+          const list = students
+            .map((s: any) => `- **${s.nome}** (Faixa: ${s.faixa || 'Branca'} | Status: ${s.status})`)
+            .join('\n');
+
+          reply =
+            `Olá, **${context.displayName}**!\n\n` +
+            `🥋 **Alunos da Turma "${classification.entityQuery}" (${students.length} aluno(s) encontrado(s)):**\n\n` +
+            `${list}`;
+        }
+      } else {
+        reply = `Não foi possível carregar os alunos da turma no momento.`;
+      }
+
+      return {
+        reply,
+        classification,
+        toolsUsed,
+        executionMode: 'deterministic_fallback',
+        knowledgeApplied: false,
+      };
+    }
+
+    // CASO 6: Perguntas que requerem dados reais do usuário (Tipo B ou C)
     let liveDataSummary = '';
 
     if (classification.requiresTools) {
@@ -428,13 +609,25 @@ export class SupportCenterOrchestrator {
       `- **Permissões:** Admin=${context.permissions.isAdmin}, Professor=${context.permissions.isProfessor}, Instrutor=${context.permissions.isInstrutor}\n\n` +
       `### CLASSIFICAÇÃO DA PERGUNTA:\n` +
       `- **Tipo:** ${classification.questionType}\n` +
-      `- **Tópico Principal:** ${classification.primaryTopic}\n\n` +
+      `- **Intenção (Etapa 4):** ${classification.intent}\n` +
+      `- **Tópico Principal:** ${classification.primaryTopic}\n` +
+      (classification.targetEntity ? `- **Entidade Alvo:** ${classification.targetEntity}\n` : '') +
+      (classification.entityQuery ? `- **Busca de Entidade:** ${classification.entityQuery}\n` : '') +
+      (classification.needsDisambiguationOrTarget ? `- **Requer Identificador de Alvo:** Sim (perguntar nome/dados)\n` : '') +
+      `\n` +
       `### DIRETRIZES FUNDAMENTAIS:\n` +
       `1. **NUNCA INVENTE REGRAS:** Baseie-se exclusivamente nas regras oficiais fornecidas abaixo e nos dados retornados pelas ferramentas.\n` +
       `2. **SEPARAÇÃO DE FATOS E REGRAS:** Em perguntas do Tipo C (híbridas), explique a regra oficial do sistema e depois correlacione com os números reais do usuário obtidos via ferramentas.\n` +
-      `3. **SIGILO LGPD:** Nunca revele senhas, CPFs ou dados financeiros de outros atletas.\n` +
+      `3. **SIGILO LGPD:** Nunca revele senhas, CPFs ou dados financeiros de outros atletas. Alunos só podem consultar seus próprios dados.\n` +
       `4. **AÇÕES MUTÁVEIS:** Não abra chamados a menos que o usuário tenha pedido expressamente ("abra um chamado/ticket/protocolo").\n` +
       `5. **SEM APROVAÇÃO DE CHECK-IN:** A IA não homologa presenças. Oriente o usuário a procurar o Professor ou Administrador da turma.\n` +
+      `6. **CONSULTA DE COMPETIDOR ESPECÍFICO:** Se o usuário perguntar se você consegue consultar um competidor específico (sem dar o nome):\n` +
+      `   - Se for Administrador ou Professor: confirme que sim e solicite o nome do competidor.\n` +
+      `   - Se for Aluno: explique cordialmente que por diretrizes de privacidade (LGPD) ele pode consultar apenas seus próprios treinos e ficha.\n` +
+      `7. **ESTATÍSTICAS DE TREINO E RANKING (AGGREGATION):** Quando perguntado "quem tem menos treinos", "quem treina menos", "quem tem mais presenças", "quem tem mais faltas":\n` +
+      `   - Se for Aluno: explique que não tem autorização para consultar dados de terceiros e convide a ver os próprios treinos.\n` +
+      `   - Se for Professor ou Admin: execute a ferramenta 'get_authorized_student_training_stats' com metric ('treinos'|'faltas'|'frequencia') e order ('asc' para menor/menos, 'desc' para maior/mais). Apresente a lista com posições, nomes, faixas, turmas e aponte empates.\n` +
+      `8. **ALUNOS DE TURMAS:** Quando solicitado alunos de uma turma específica, utilize 'get_class_students' ou 'search_students_in_authorized_scope' com o filtro de turma.\n` +
       knowledgeBlock
     );
   }
