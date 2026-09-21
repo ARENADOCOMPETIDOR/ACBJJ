@@ -9,11 +9,6 @@ import {
   getLightweightAlunosCache,
 } from './storageCache';
 
-// DIMENSÕES FÍSICAS OFICIAIS DA CARTEIRINHA ACBJJ (PADRÃO ISO/IEC 7810 ID-1 - CARTÃO DE CRÉDITO)
-export const CARTEIRINHA_LARGURA_MM = 85.6;
-export const CARTEIRINHA_ALTURA_MM = 53.98;
-export const CARTEIRINHA_ASPECT_RATIO = CARTEIRINHA_LARGURA_MM / CARTEIRINHA_ALTURA_MM; // ≈ 1.5857725...
-
 export const DEFAULT_CARTEIRINHA_CONFIG: CarteirinhaConfig = {
   corPrincipal: '#0f0f0f',
   corSecundaria: '#1a1a1a',

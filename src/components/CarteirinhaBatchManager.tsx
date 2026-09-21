@@ -22,10 +22,7 @@ import {
   Loader2,
   Crown,
   Briefcase,
-  FileDown,
-  Download,
 } from 'lucide-react';
-import CarteirinhaBatchDownloadModal from './CarteirinhaBatchDownloadModal';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData, ClassUnit, stripTurmaFields } from '../types';
 import {
   getUserCarteirinhaData,
@@ -218,7 +215,6 @@ export default function CarteirinhaBatchManager({
 
   // Selection state
   const [selectedUserIds, setSelectedUserIds] = useState<Set<number | string>>(new Set());
-  const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
 
   // Filter states
   const [activeFilterTab, setActiveFilterTab] = useState<'ativos' | 'ultimos7dias' | 'ultimos15dias' | 'ultimos30dias'>('ativos');
@@ -665,16 +661,6 @@ export default function CarteirinhaBatchManager({
             >
               <Eye className="w-4 h-4 text-white" />
               <span>Ver Carteirinhas Selecionadas ({selectedUserIds.size})</span>
-            </button>
-
-            <button
-              id="btn-open-batch-download"
-              onClick={() => setIsDownloadModalOpen(true)}
-              className="bg-neutral-800 hover:bg-neutral-700 text-neutral-100 border border-neutral-700 hover:border-orange-500/50 font-extrabold px-4 py-2.5 rounded-xl text-xs transition cursor-pointer shadow-md flex items-center justify-center gap-2 active:scale-95 uppercase tracking-wider"
-              title="Baixar carteirinhas em lote em PDF de alta qualidade (Folha A4 ou ZIP individual)"
-            >
-              <FileDown className="w-4 h-4 text-orange-400" />
-              <span>Baixar em Lote (PDF)</span>
             </button>
           </div>
 
@@ -1342,19 +1328,6 @@ export default function CarteirinhaBatchManager({
           </div>
         </div>
       )}
-
-      {/* BATCH DOWNLOAD MODAL */}
-      <CarteirinhaBatchDownloadModal
-        isOpen={isDownloadModalOpen}
-        onClose={() => setIsDownloadModalOpen(false)}
-        selectedUsers={allActiveUsers.filter((u) => selectedUserIds.has(u.id))}
-        allActiveUsers={allActiveUsers}
-        alunos={localAlunos}
-        turmas={turmas}
-        config={config}
-        onSuccessNotification={(msg) => showNotification(msg, 'success')}
-        onErrorNotification={(msg) => showNotification(msg, 'error')}
-      />
     </div>
   );
 }
