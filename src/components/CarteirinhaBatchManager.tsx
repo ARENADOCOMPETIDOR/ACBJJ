@@ -38,8 +38,6 @@ import {
 import {
   openCarteirinhaInNewTab,
   printCarteirinhaInNewTab,
-  openCarteirinhaBatchInNewTab,
-  BatchPrintMode,
 } from '../utils/carteirinhaPrintDocument';
 import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { getAuthHeaders } from '../utils/authHeaders';
@@ -167,10 +165,6 @@ export default function CarteirinhaBatchManager({
   const [cargoInput, setCargoInput] = useState<string>('');
   const [customTextError, setCustomTextError] = useState<string | null>(null);
   const [isSavingFixedTurma, setIsSavingFixedTurma] = useState<boolean>(false);
-
-  // Batch View Modal State
-  const [batchModeModalOpen, setBatchModeModalOpen] = useState<boolean>(false);
-  const [isGeneratingBatch, setIsGeneratingBatch] = useState<boolean>(false);
 
   // Helper to open modal with initialized values based on target profile and saved configuration
   const handleOpenFixTurma = (
@@ -569,45 +563,10 @@ export default function CarteirinhaBatchManager({
       showNotification('Selecione ao menos uma carteirinha para visualizar.', 'error');
       return;
     }
-    setBatchModeModalOpen(true);
-  };
-
-  const handleExecutarVerSelecionadas = async (mode: BatchPrintMode) => {
-    const selectedUsers = allActiveUsers.filter((u) => selectedUserIds.has(u.id));
-    if (selectedUsers.length === 0) {
-      showNotification('Selecione ao menos uma carteirinha para visualizar.', 'error');
-      setBatchModeModalOpen(false);
-      return;
-    }
-
-    try {
-      setIsGeneratingBatch(true);
-      showNotification(`Gerando visualização combinada de ${selectedUsers.length} carteirinha(s)...`, 'info');
-
-      const optionsList = selectedUsers.map((u) => {
-        const cardData = getUserCarteirinhaData(u.id, u);
-        const matchedStudent = findCanonicalStudentForUser(u, localAlunos);
-        const isGoldEdition = isCarteirinhaGoldActive(u, matchedStudent);
-        return {
-          user: u,
-          student: matchedStudent || null,
-          config,
-          userCardData: cardData,
-          turmas,
-          isGoldEdition,
-          includePrintScript: false,
-        };
-      });
-
-      await openCarteirinhaBatchInNewTab(optionsList, mode, config);
-      setBatchModeModalOpen(false);
-      showNotification('Visualização combinada aberta em nova aba!', 'success');
-    } catch (err) {
-      console.error('Erro ao gerar carteirinhas em lote:', err);
-      showNotification('Ocorreu um erro ao abrir as carteirinhas combinadas.', 'error');
-    } finally {
-      setIsGeneratingBatch(false);
-    }
+    selectedUsers.forEach((u) => {
+      handleVerCarteirinhaIndividual(u);
+    });
+    showNotification(`Abrindo ${selectedUsers.length} carteirinha(s) selecionada(s)...`, 'info');
   };
 
   const isAllVisibleSelected =
@@ -1364,148 +1323,6 @@ export default function CarteirinhaBatchManager({
                     <span>Salvar Turma Fixada</span>
                   </>
                 )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL DE SELEÇÃO DE MODO DE VISUALIZAÇÃO EM LOTE */}
-      {batchModeModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-[#171717] border border-neutral-700/80 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col">
-            {/* Modal Header */}
-            <div className="p-5 border-b border-neutral-800 flex items-center justify-between bg-neutral-900/60">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-orange-500/20 border border-orange-500/40 flex items-center justify-center text-orange-400">
-                  <Layers className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-extrabold text-white uppercase tracking-wider">
-                      Visualização Combinada
-                    </h3>
-                    <span className="text-[10px] bg-orange-500 text-white font-black px-2 py-0.5 rounded-full font-mono">
-                      {selectedUserIds.size} selecionada{selectedUserIds.size > 1 ? 's' : ''}
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 mt-0.5">
-                    Todas as carteirinhas serão abertas juntas em uma única aba do navegador.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={isGeneratingBatch}
-                onClick={() => setBatchModeModalOpen(false)}
-                className="text-neutral-400 hover:text-white p-1.5 rounded-xl hover:bg-neutral-800 transition cursor-pointer"
-                title="Fechar"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body: Escolha do Modo */}
-            <div className="p-5 space-y-3.5">
-              <p className="text-xs font-semibold text-neutral-300">
-                Selecione o formato de layout desejado para visualização e impressão:
-              </p>
-
-              {/* Opção 1: Frente e Verso (Lado a Lado com Corte) */}
-              <button
-                type="button"
-                disabled={isGeneratingBatch}
-                onClick={() => handleExecutarVerSelecionadas('ambos')}
-                className="w-full text-left p-4 rounded-2xl border border-orange-500/40 bg-gradient-to-r from-orange-950/20 via-neutral-900 to-neutral-900 hover:border-orange-500 hover:bg-orange-950/30 transition cursor-pointer group shadow-lg flex items-start gap-3.5"
-              >
-                <div className="w-8 h-8 rounded-xl bg-orange-500/20 border border-orange-500/40 flex items-center justify-center text-orange-400 shrink-0 mt-0.5 group-hover:scale-105 transition">
-                  <Layers className="w-4 h-4" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-extrabold text-sm text-white group-hover:text-orange-400 transition">
-                      Frente e Verso (Lado a Lado)
-                    </span>
-                    <span className="text-[9px] bg-orange-500/20 text-orange-400 border border-orange-500/30 px-2 py-0.5 rounded-full font-bold uppercase shrink-0">
-                      Recomendado
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                    Exibe a frente e o verso de cada competidor emparelhados lado a lado, separados pela linha vertical tracejada para dobra e plastificação/encadernação.
-                  </p>
-                </div>
-              </button>
-
-              {/* Opção 2: Somente Frentes */}
-              <button
-                type="button"
-                disabled={isGeneratingBatch}
-                onClick={() => handleExecutarVerSelecionadas('frente')}
-                className="w-full text-left p-4 rounded-2xl border border-neutral-800 bg-neutral-900/60 hover:border-neutral-700 hover:bg-neutral-800/80 transition cursor-pointer group flex items-start gap-3.5"
-              >
-                <div className="w-8 h-8 rounded-xl bg-neutral-800 border border-neutral-700 flex items-center justify-center text-neutral-300 shrink-0 mt-0.5 group-hover:scale-105 transition">
-                  <FileText className="w-4 h-4" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm text-white group-hover:text-orange-400 transition">
-                      Somente Frentes
-                    </span>
-                    <span className="text-[9px] bg-neutral-800 text-neutral-400 border border-neutral-700 px-2 py-0.5 rounded-full font-bold uppercase shrink-0">
-                      Grid Contínuo
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                    Exibe apenas a face frontal com foto, graduação e dados de todas as carteirinhas em grade otimizada para corte.
-                  </p>
-                </div>
-              </button>
-
-              {/* Opção 3: Somente Versos */}
-              <button
-                type="button"
-                disabled={isGeneratingBatch}
-                onClick={() => handleExecutarVerSelecionadas('verso')}
-                className="w-full text-left p-4 rounded-2xl border border-neutral-800 bg-neutral-900/60 hover:border-neutral-700 hover:bg-neutral-800/80 transition cursor-pointer group flex items-start gap-3.5"
-              >
-                <div className="w-8 h-8 rounded-xl bg-neutral-800 border border-neutral-700 flex items-center justify-center text-neutral-300 shrink-0 mt-0.5 group-hover:scale-105 transition">
-                  <ShieldCheck className="w-4 h-4" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm text-white group-hover:text-orange-400 transition">
-                      Somente Versos
-                    </span>
-                    <span className="text-[9px] bg-neutral-800 text-neutral-400 border border-neutral-700 px-2 py-0.5 rounded-full font-bold uppercase shrink-0">
-                      Grid Contínuo
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                    Exibe apenas a face traseira com termos oficiais, QR Code e códigos de autenticação de todas as carteirinhas.
-                  </p>
-                </div>
-              </button>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-4 border-t border-neutral-800 flex items-center justify-between bg-neutral-900/60">
-              <span className="text-[11px] text-neutral-400 flex items-center gap-1.5">
-                {isGeneratingBatch ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-400" />
-                    <span>Processando carteirinhas...</span>
-                  </>
-                ) : (
-                  <span>A impressão manual estará disponível na nova aba.</span>
-                )}
-              </span>
-              <button
-                type="button"
-                disabled={isGeneratingBatch}
-                onClick={() => setBatchModeModalOpen(false)}
-                className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-xl text-xs font-bold transition cursor-pointer"
-              >
-                Cancelar
               </button>
             </div>
           </div>

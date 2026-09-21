@@ -90,562 +90,18 @@ export function formatIipDisplay(raw: string): { label: string; code: string } {
   return { label: 'IIP Provisório:', code: clean.toUpperCase() };
 }
 
-export const printerSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display: inline-block; vertical-align: middle; flex-shrink: 0;"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"></path><rect x="6" y="14" width="12" height="8" rx="1"></rect></svg>`;
-
 /**
- * Returns the CSS styling document string used across single and batch carteirinha views.
+ * Builds the exact HTML/CSS document string for printing/rendering a Carteirinha Virtual.
+ * This is the SINGLE SOURCE OF TRUTH for both CarteirinhaCard and the Admin batch exporter.
  */
-export function getCarteirinhaDocumentStyles(options?: {
-  config?: CarteirinhaConfig;
-  mode?: 'frente' | 'verso' | 'ambos';
-}): string {
-  const cfg = options?.config || getCarteirinhaConfig();
-  const isLandscape = options?.mode === 'ambos';
-
-  return `
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      text-rendering: optimizeLegibility;
-    }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      background-color: #ffffff;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-      color: #ffffff;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-
-    body {
-      padding: 24px 16px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: flex-start;
-      background-color: #ffffff;
-      min-height: 100vh;
-      box-sizing: border-box;
-    }
-
-    .print-page {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 16px;
-      width: 500px;
-      margin: 0 auto;
-      background-color: #ffffff;
-      padding: 0;
-    }
-
-    .card {
-      width: 500px;
-      height: 315px;
-      border: 1px solid #222222;
-      border-radius: 18px;
-      padding: 16px 20px 14px 20px;
-      box-sizing: border-box;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      position: relative;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.3);
-      overflow: hidden;
-      background-color: #0f0f0f;
-    }
-
-    .card.frente {
-      background-color: #0f0f0f;
-    }
-
-    .card.verso {
-      background-color: #0f0f0f;
-    }
-
-    .cut-line {
-      width: 500px;
-      border-top: 2px dashed #f97316;
-      text-align: center;
-      margin: 8px 0;
-      position: relative;
-    }
-
-    .cut-label {
-      background-color: #ffffff;
-      color: #f97316;
-      font-size: 10px;
-      font-weight: 900;
-      font-family: 'JetBrains Mono', 'Courier New', monospace;
-      padding: 0 10px;
-      position: relative;
-      top: -8px;
-      display: inline-block;
-    }
-
-    /* Batch Mode Containers */
-    .batch-container {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      width: 100%;
-      gap: 24px;
-    }
-
-    .batch-person-row {
-      display: flex;
-      flex-direction: row;
-      align-items: center;
-      justify-content: center;
-      gap: 24px;
-      margin-bottom: 24px;
-      page-break-inside: avoid;
-      break-inside: avoid;
-    }
-
-    .vertical-cut-line {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      height: 315px;
-      position: relative;
-      width: 28px;
-      flex-shrink: 0;
-    }
-
-    .vertical-cut-line::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: 50%;
-      transform: translateX(-50%);
-      border-left: 2px dashed #f97316;
-      z-index: 1;
-    }
-
-    .vertical-cut-label {
-      background-color: #ffffff;
-      color: #f97316;
-      font-size: 9px;
-      font-weight: 900;
-      font-family: 'JetBrains Mono', 'Courier New', monospace;
-      padding: 10px 0;
-      writing-mode: vertical-rl;
-      transform: rotate(180deg);
-      position: relative;
-      z-index: 2;
-      letter-spacing: 0.8px;
-      white-space: nowrap;
-      user-select: none;
-    }
-
-    .batch-fluid-grid {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-start;
-      justify-content: center;
-      gap: 20px;
-      width: 100%;
-      max-width: 1650px;
-      margin: 0 auto;
-      padding: 0 8px;
-      box-sizing: border-box;
-    }
-
-    .batch-fluid-grid .card {
-      margin: 0;
-      page-break-inside: avoid;
-      break-inside: avoid;
-    }
-
-    .card::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      border: 2px solid rgba(249, 115, 22, 0.15);
-      border-radius: 18px;
-      pointer-events: none;
-    }
-
-    .card.gold-edition {
-      border: 2px solid rgba(245, 158, 11, 0.7) !important;
-      box-shadow: 0 0 30px rgba(245, 158, 11, 0.22) !important;
-    }
-
-    .card.gold-edition::before {
-      border-color: rgba(251, 191, 36, 0.6) !important;
-      box-shadow: inset 0 0 20px rgba(245, 158, 11, 0.2) !important;
-    }
-
-    .card.gold-edition::after {
-      content: '';
-      position: absolute;
-      inset: 6px;
-      border: 1px solid rgba(245, 158, 11, 0.4);
-      border-radius: 12px;
-      pointer-events: none;
-      z-index: 2;
-    }
-
-    .card.gold-edition .footer {
-      border-top: 1px solid rgba(245, 158, 11, 0.45);
-      position: relative;
-    }
-
-    .card.gold-edition .footer::before {
-      content: '';
-      position: absolute;
-      top: -1px;
-      left: 20%;
-      right: 20%;
-      height: 1px;
-      background: linear-gradient(90deg, transparent 0%, rgba(253, 230, 138, 0.85) 50%, transparent 100%);
-    }
-
-    .gold-corner {
-      position: absolute;
-      width: 14px;
-      height: 14px;
-      pointer-events: none;
-      z-index: 10;
-    }
-    .gold-corner.tl { top: 8px; left: 8px; border-top: 2px solid rgba(251, 191, 36, 0.9); border-left: 2px solid rgba(251, 191, 36, 0.9); border-top-left-radius: 3px; }
-    .gold-corner.tr { top: 8px; right: 8px; border-top: 2px solid rgba(251, 191, 36, 0.9); border-right: 2px solid rgba(251, 191, 36, 0.9); border-top-right-radius: 3px; }
-    .gold-corner.bl { bottom: 8px; left: 8px; border-bottom: 2px solid rgba(251, 191, 36, 0.9); border-left: 2px solid rgba(251, 191, 36, 0.9); border-bottom-left-radius: 3px; }
-    .gold-corner.br { bottom: 8px; right: 8px; border-bottom: 2px solid rgba(251, 191, 36, 0.9); border-right: 2px solid rgba(251, 191, 36, 0.9); border-bottom-right-radius: 3px; }
-
-    .watermark {
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%) rotate(${cfg.rotacaoMarcaDagua ?? 0}deg);
-      margin-left: ${cfg.offsetXMarcaDagua ?? 0}px;
-      margin-top: ${cfg.offsetYMarcaDagua ?? 0}px;
-      font-size: ${cfg.tamanhoFonteMarcaDagua ?? 110}px;
-      font-weight: 900;
-      font-family: '${cfg.fonteMarcaDagua || 'JetBrains Mono'}', 'Courier New', monospace, sans-serif;
-      pointer-events: none;
-      user-select: none;
-      white-space: nowrap;
-      z-index: 1;
-    }
-
-    .watermark-verso {
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      opacity: 0.05;
-      pointer-events: none;
-      user-select: none;
-      z-index: 1;
-    }
-
-    .header {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      border-bottom: 1px solid rgba(255,255,255,0.1);
-      padding-bottom: 6px;
-      margin-bottom: 0px;
-      position: relative;
-      z-index: 10;
-    }
-
-    .status-badge {
-      font-size: 8.5px;
-      font-weight: 900;
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
-      padding: 3px 8px;
-      border-radius: 12px;
-      background-color: rgba(249, 115, 22, 0.15);
-      color: #f97316;
-      border: 1px solid rgba(249, 115, 22, 0.3);
-      font-family: 'JetBrains Mono', 'Courier New', monospace;
-      white-space: nowrap;
-    }
-
-    .content {
-      display: flex;
-      align-items: stretch;
-      gap: 14px;
-      position: relative;
-      z-index: 10;
-      margin-top: 6px;
-    }
-
-    .photo-container {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      flex-shrink: 0;
-    }
-
-    .photo {
-      width: 78px;
-      height: 98px;
-      border-radius: 10px;
-      overflow: hidden;
-      border: 1px solid rgba(255,255,255,0.2);
-      box-shadow: 0 4px 10px rgba(0,0,0,0.5);
-      background-color: #171717;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .photo-cpf {
-      width: 78px;
-      background-color: rgba(0, 0, 0, 0.75);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 5px;
-      padding: 2px 2px;
-      text-align: center;
-      box-sizing: border-box;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .metadata {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      min-width: 0;
-      padding-top: 0px;
-    }
-
-    .meta-item {
-      margin-bottom: 2px;
-    }
-
-    .meta-row {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 2px;
-    }
-
-    .meta-col {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .meta-label {
-      font-size: 7.5px;
-      color: #888888;
-      text-transform: uppercase;
-      font-weight: 800;
-      display: block;
-      margin-bottom: 1px;
-      letter-spacing: 0.5px;
-      line-height: 1;
-    }
-
-    .meta-val {
-      font-size: 11px;
-      font-weight: 800;
-      color: #ffffff;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      line-height: 1.15;
-    }
-
-    .meta-val.reg {
-      font-family: 'JetBrains Mono', 'Courier New', monospace;
-      color: #f97316;
-      font-size: 11px;
-      font-weight: 900;
-    }
-
-    .meta-val.prof {
-      font-size: 9.5px;
-      color: #cccccc;
-      white-space: normal;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      line-height: 1.1;
-      max-height: 22px;
-    }
-
-    .meta-val.prof.compact {
-      font-size: 8.5px;
-      line-height: 1.05;
-      max-height: 20px;
-    }
-
-    .meta-val.turma {
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-      max-width: 100%;
-    }
-
-    .turma-line {
-      display: block;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      font-size: 9px;
-      color: #dddddd;
-      line-height: 1.1;
-    }
-
-    .meta-val.turma.compact .turma-line {
-      font-size: 8px;
-      line-height: 1;
-    }
-
-    .footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      border-top: 1px solid rgba(255,255,255,0.1);
-      padding-top: 6px;
-      margin-top: 0px;
-      position: relative;
-      z-index: 10;
-    }
-
-    .location-text {
-      font-size: 7.5px;
-      color: #aaaaaa;
-      font-weight: 700;
-      margin-top: 2px;
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      line-height: 1;
-    }
-
-    .belt {
-      height: 24px;
-      border-radius: 5px;
-      padding: 0 38px 0 10px;
-      display: flex;
-      align-items: center;
-      justify-content: flex-start;
-      font-family: 'JetBrains Mono', 'Courier New', monospace;
-      font-size: 9px;
-      font-weight: 900;
-      text-transform: uppercase;
-      width: fit-content;
-      min-width: 115px;
-      max-width: 210px;
-      white-space: nowrap;
-      position: relative;
-      box-sizing: border-box;
-    }
-
-    .belt span {
-      display: flex;
-      align-items: center;
-      height: 24px;
-      line-height: 24px;
-      margin: 0;
-      padding: 0;
-    }
-
-    .belt-bar {
-      position: absolute;
-      right: 0;
-      top: 0;
-      bottom: 0;
-      width: 34px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border-radius: 0 4px 4px 0;
-    }
-
-    .belt-stripe {
-      display: flex;
-      gap: 2px;
-    }
-
-    .stripe {
-      width: 2px;
-      height: 12px;
-      background-color: #ffffff;
-    }
-
-    @media print {
-      .no-print {
-        display: none !important;
-      }
-      html, body {
-        background-color: #ffffff !important;
-        padding: 0 !important;
-        margin: 0 !important;
-      }
-      body {
-        display: block !important;
-        min-height: auto !important;
-      }
-      .card {
-        box-shadow: none !important;
-        border: 1px solid #111111 !important;
-        -webkit-print-color-adjust: exact !important;
-        print-color-adjust: exact !important;
-      }
-      .batch-person-row {
-        page-break-inside: avoid !important;
-        break-inside: avoid !important;
-        margin-bottom: 20px !important;
-        display: flex !important;
-        flex-direction: row !important;
-        justify-content: center !important;
-      }
-      .batch-fluid-grid {
-        display: flex !important;
-        flex-wrap: wrap !important;
-        justify-content: center !important;
-        gap: 16px !important;
-        padding: 0 !important;
-        max-width: 100% !important;
-      }
-      .batch-fluid-grid .card {
-        page-break-inside: avoid !important;
-        break-inside: avoid !important;
-        margin-bottom: 16px !important;
-      }
-      .cut-label, .vertical-cut-label {
-        background-color: #ffffff !important;
-      }
-      ${isLandscape ? '@page { size: landscape; margin: 8mm; }' : '@page { margin: 8mm; }'}
-    }
-  `;
-}
-
-export interface CarteirinhaCardsFragment {
-  frenteHtml: string;
-  versoHtml: string;
-  isGoldEdition: boolean;
-  user: User;
-}
-
-/**
- * Builds the isolated front and back HTML cards for a single user/student.
- * This is reusable across single-card print/views and batch combined views.
- */
-export async function buildCarteirinhaCardsFragment(options: CarteirinhaPrintOptions): Promise<CarteirinhaCardsFragment> {
+export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions): Promise<string> {
   const {
     user,
     student,
     config = getCarteirinhaConfig(),
     userCardData,
     credential: providedCredential,
+    includePrintScript = false,
   } = options;
 
   const credential =
@@ -897,9 +353,501 @@ export async function buildCarteirinhaCardsFragment(options: CarteirinhaPrintOpt
     <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
   </svg>`;
 
-  const frenteHtml = `
+  return `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8" />
+        <title>Carteira Virtual (Frente + Verso) ${config.textoMarcaDagua || 'ACBJJ'} - ${user.nome}</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@600;700;800;900&display=swap" rel="stylesheet">
+        <style>
+          * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+            text-rendering: optimizeLegibility;
+          }
+
+          html, body {
+            margin: 0;
+            padding: 0;
+            background-color: #ffffff;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            color: #ffffff;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+
+          body {
+            padding: 24px 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background-color: #ffffff;
+          }
+
+          .print-page {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 16px;
+            width: 500px;
+            margin: 0 auto;
+            background-color: #ffffff;
+            padding: 0;
+          }
+
+          .card {
+            width: 500px;
+            height: 315px;
+            border: 1px solid #222222;
+            border-radius: 18px;
+            padding: 16px 20px 14px 20px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            position: relative;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+            overflow: hidden;
+          }
+
+          .card.frente {
+            ${bgStyleFront}
+          }
+
+          .card.verso {
+            ${bgStyleBack}
+          }
+
+          .cut-line {
+            width: 500px;
+            border-top: 2px dashed #f97316;
+            text-align: center;
+            margin: 8px 0;
+            position: relative;
+          }
+
+          .cut-label {
+            background-color: #ffffff;
+            color: #f97316;
+            font-size: 10px;
+            font-weight: 900;
+            font-family: 'JetBrains Mono', 'Courier New', monospace;
+            padding: 0 10px;
+            position: relative;
+            top: -8px;
+            display: inline-block;
+          }
+
+          .card::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border: 2px solid ${isGoldEdition ? 'rgba(245, 158, 11, 0.75)' : 'rgba(249, 115, 22, 0.15)'};
+            border-radius: 18px;
+            pointer-events: none;
+          }
+
+          ${isGoldEdition ? `
+          .card.gold-edition {
+            border: 2px solid rgba(245, 158, 11, 0.7) !important;
+            box-shadow: 0 0 30px rgba(245, 158, 11, 0.22) !important;
+          }
+
+          .card.gold-edition::before {
+            border-color: rgba(251, 191, 36, 0.6) !important;
+            box-shadow: inset 0 0 20px rgba(245, 158, 11, 0.2) !important;
+          }
+
+          .card.gold-edition::after {
+            content: '';
+            position: absolute;
+            inset: 6px;
+            border: 1px solid rgba(245, 158, 11, 0.4);
+            border-radius: 12px;
+            pointer-events: none;
+            z-index: 2;
+          }
+
+          .card.gold-edition .footer {
+            border-top: 1px solid rgba(245, 158, 11, 0.45);
+            position: relative;
+          }
+
+          .card.gold-edition .footer::before {
+            content: '';
+            position: absolute;
+            top: -1px;
+            left: 20%;
+            right: 20%;
+            height: 1px;
+            background: linear-gradient(90deg, transparent 0%, rgba(253, 230, 138, 0.85) 50%, transparent 100%);
+          }
+
+          .gold-corner {
+            position: absolute;
+            width: 14px;
+            height: 14px;
+            pointer-events: none;
+            z-index: 10;
+          }
+          .gold-corner.tl { top: 8px; left: 8px; border-top: 2px solid rgba(251, 191, 36, 0.9); border-left: 2px solid rgba(251, 191, 36, 0.9); border-top-left-radius: 3px; }
+          .gold-corner.tr { top: 8px; right: 8px; border-top: 2px solid rgba(251, 191, 36, 0.9); border-right: 2px solid rgba(251, 191, 36, 0.9); border-top-right-radius: 3px; }
+          .gold-corner.bl { bottom: 8px; left: 8px; border-bottom: 2px solid rgba(251, 191, 36, 0.9); border-left: 2px solid rgba(251, 191, 36, 0.9); border-bottom-left-radius: 3px; }
+          .gold-corner.br { bottom: 8px; right: 8px; border-bottom: 2px solid rgba(251, 191, 36, 0.9); border-right: 2px solid rgba(251, 191, 36, 0.9); border-bottom-right-radius: 3px; }
+          ` : ''}
+
+          .watermark {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%) rotate(${config.rotacaoMarcaDagua ?? 0}deg);
+            margin-left: ${config.offsetXMarcaDagua ?? 0}px;
+            margin-top: ${config.offsetYMarcaDagua ?? 0}px;
+            font-size: ${config.tamanhoFonteMarcaDagua ?? 110}px;
+            font-weight: 900;
+            font-family: '${config.fonteMarcaDagua || 'JetBrains Mono'}', 'Courier New', monospace, sans-serif;
+            color: ${isGoldEdition ? '#f59e0b' : '#f97316'};
+            opacity: ${isGoldEdition ? 0.12 : (config.opacidadeMarcaDagua ?? 0.06)};
+            pointer-events: none;
+            user-select: none;
+            white-space: nowrap;
+            z-index: 0;
+            line-height: 110px;
+            height: 110px;
+          }
+
+          .watermark-verso {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            opacity: 0.08;
+            pointer-events: none;
+            user-select: none;
+            z-index: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          }
+
+          .header {
+            height: 36px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            z-index: 10;
+            flex-shrink: 0;
+          }
+
+          .status-badge {
+            font-size: 8px;
+            line-height: 18px;
+            height: 18px;
+            background-color: ${
+              status === 'ativo'
+                ? 'rgba(16, 185, 129, 0.15)'
+                : status === 'inativo'
+                ? 'rgba(245, 158, 11, 0.15)'
+                : 'rgba(239, 68, 68, 0.15)'
+            };
+            color: ${
+              status === 'ativo'
+                ? '#34d399'
+                : status === 'inativo'
+                ? '#fbbf24'
+                : '#f87171'
+            };
+            border: 1px solid ${
+              status === 'ativo'
+                ? 'rgba(16, 185, 129, 0.35)'
+                : status === 'inativo'
+                ? 'rgba(245, 158, 11, 0.35)'
+                : 'rgba(239, 68, 68, 0.35)'
+            };
+            padding: 0 10px;
+            border-radius: 99px;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
+            margin-top: 0;
+          }
+
+          .content {
+            display: flex;
+            gap: 16px;
+            align-items: center;
+            margin: auto 0;
+            z-index: 10;
+          }
+
+          .photo-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            flex-shrink: 0;
+            width: 80px;
+          }
+
+          .photo {
+            width: 80px;
+            height: 80px;
+            border-radius: 12px;
+            border: 2px solid #333333;
+            background-color: #111111;
+            overflow: hidden;
+            flex-shrink: 0;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          }
+
+          .photo-cpf {
+            margin-top: 4px;
+            text-align: center;
+            width: 80px;
+            box-sizing: border-box;
+          }
+
+          .metadata {
+            display: flex;
+            flex-direction: column;
+            flex-grow: 1;
+            min-width: 0;
+            justify-content: center;
+            gap: 6px;
+            padding-top: 0px;
+          }
+
+          .meta-item {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+          }
+
+          .meta-row {
+            display: flex;
+            flex-direction: row;
+            justify-content: space-between;
+            align-items: flex-start;
+            width: 100%;
+            gap: 12px;
+          }
+
+          .meta-col {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-width: 0;
+          }
+
+          .meta-label {
+            font-size: 7px;
+            line-height: 9px;
+            height: 9px;
+            color: #888888;
+            font-weight: 800;
+            text-transform: uppercase;
+            display: block;
+            margin: 0 0 2px 0;
+            padding: 0;
+          }
+
+          .meta-val {
+            font-size: 12px;
+            line-height: 15px;
+            height: 15px;
+            font-weight: 900;
+            color: #ffffff;
+            white-space: nowrap;
+            display: block;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            margin: 0;
+            padding: 0;
+          }
+
+          .meta-val.reg {
+            color: #f97316;
+            font-family: 'JetBrains Mono', 'Courier New', monospace;
+            font-size: 11px;
+            line-height: 14px;
+            height: 14px;
+            font-weight: 900;
+            margin: 0;
+            padding: 0;
+            display: block;
+          }
+
+          .meta-val.prof {
+            color: #dddddd;
+            font-size: 11px;
+            line-height: 14px;
+            height: 14px;
+            font-weight: 700;
+            margin: 0;
+            padding: 0;
+            display: block;
+          }
+
+          .meta-val.turma {
+            color: #dddddd;
+            font-size: 10.5px;
+            line-height: 12.5px;
+            height: auto;
+            min-height: 14px;
+            max-height: none;
+            font-weight: 700;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            white-space: normal;
+            word-break: normal;
+            overflow-wrap: break-word;
+            overflow: visible;
+            text-overflow: clip;
+          }
+
+          .meta-val.turma.compact {
+            font-size: 9px;
+            line-height: 11px;
+          }
+
+          .meta-val.turma .turma-line {
+            display: block;
+            white-space: normal;
+            word-break: normal;
+            overflow-wrap: break-word;
+            margin: 0;
+            padding: 0;
+          }
+
+          .footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-top: 1px solid rgba(255,255,255,0.12);
+            padding-top: 7px;
+            z-index: 10;
+            flex-shrink: 0;
+          }
+
+          .location-text {
+            font-size: 8px;
+            font-weight: 800;
+            color: #aaaaaa;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            margin-top: 1px;
+            line-height: 10px;
+            height: 10px;
+          }
+
+          .belt {
+            height: 24px;
+            border-radius: 5px;
+            padding: 0 38px 0 10px;
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            font-family: 'JetBrains Mono', 'Courier New', monospace;
+            font-size: 9px;
+            font-weight: 900;
+            text-transform: uppercase;
+            width: fit-content;
+            min-width: 115px;
+            max-width: 210px;
+            white-space: nowrap;
+            position: relative;
+            box-sizing: border-box;
+            ${cssBeltBg}
+          }
+
+          .belt span {
+            display: flex;
+            align-items: center;
+            height: 24px;
+            line-height: 24px;
+            margin: 0;
+            padding: 0;
+          }
+
+          .belt-bar {
+            position: absolute;
+            right: 0;
+            top: 0;
+            bottom: 0;
+            width: 34px;
+            ${cssBarBg}
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 0 4px 4px 0;
+          }
+
+          .belt-stripe {
+            display: flex;
+            gap: 2px;
+          }
+
+          .stripe {
+            width: 2px;
+            height: 12px;
+            background-color: #ffffff;
+          }
+
+          @media print {
+            .no-print {
+              display: none !important;
+            }
+            body {
+              background-color: #ffffff;
+              padding: 0;
+              display: flex;
+              justify-content: center;
+              align-items: center;
+              min-height: 100vh;
+            }
+            .card {
+              box-shadow: none;
+              border: 1px solid #111111;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
+            .cut-label {
+              background-color: #ffffff;
+            }
+          }
+        </style>
+      </head>
+      <body>
+        <!-- Top Visual Control Bar (Hidden when printing) -->
+        <div class="no-print" style="margin-bottom: 24px; display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; max-width: 500px; padding: 12px 16px; background-color: #171717; border: 1px solid #333333; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); box-sizing: border-box;">
+          <button onclick="window.print()" style="flex: 1; background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); color: #ffffff; border: none; padding: 11px 20px; border-radius: 12px; font-weight: 800; font-size: 13px; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(249,115,22,0.35); text-transform: uppercase; letter-spacing: 0.5px;">
+            ${printerSvg}
+            <span>Imprimir Carteirinha</span>
+          </button>
+          <button onclick="window.close()" style="background: #262626; color: #e5e5e5; border: 1px solid #404040; padding: 11px 18px; border-radius: 12px; font-weight: 700; font-size: 13px; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+            <span>✕ Fechar</span>
+          </button>
+        </div>
+
+        <div class="print-page">
           <!-- FRENTE DA CARTEIRINHA -->
-          <div class="card frente ${isGoldEdition ? 'gold-edition' : ''}" style="${bgStyleFront}">
+          <div class="card frente ${isGoldEdition ? 'gold-edition' : ''}">
             ${
               isGoldEdition
                 ? `
@@ -1067,9 +1015,9 @@ export async function buildCarteirinhaCardsFragment(options: CarteirinhaPrintOpt
               ${
                 config.exibirGraduacao
                   ? `
-                <div class="belt" style="${cssBeltBg}">
+                <div class="belt">
                   <span>${beltName.replace(/^faixa\s+/i, '').toUpperCase()}</span>
-                  <div class="belt-bar" style="${cssBarBg}">
+                  <div class="belt-bar">
                     <div class="belt-stripe">
                       <div class="stripe"></div>
                       <div class="stripe"></div>
@@ -1094,11 +1042,13 @@ export async function buildCarteirinhaCardsFragment(options: CarteirinhaPrintOpt
             }
           </div>
 
-  `;
+          <!-- LINHA DE CORTE / DOBRA -->
+          <div class="cut-line">
+            <span class="cut-label">✂ LINHA DE CORTE E DOBRA PARA ENCADERNAÇÃO</span>
+          </div>
 
-  const versoHtml = `
           <!-- VERSO DA CARTEIRINHA -->
-          <div class="card verso ${isGoldEdition ? 'gold-edition' : ''}" style="${bgStyleBack}">
+          <div class="card verso ${isGoldEdition ? 'gold-edition' : ''}">
             ${
               isGoldEdition
                 ? `
@@ -1188,193 +1138,24 @@ export async function buildCarteirinhaCardsFragment(options: CarteirinhaPrintOpt
               <span style="line-height: 9.5px; font-size: 6.8px; white-space: normal;">${config.versoMensagemSeguranca || 'Carteirinha oficial. Autentique esta identificação através do QR Code ou código de autenticação no sistema Arena do Competidor.'}</span>
             </div>
           </div>
+        </div>
+
+        ${
+          includePrintScript
+            ? `
+          <script>
+            window.onload = function() {
+              setTimeout(function() {
+                window.print();
+              }, 400);
+            };
+          </script>
+        `
+            : ''
+        }
+      </body>
+    </html>
   `;
-
-  return {
-    frenteHtml,
-    versoHtml,
-    isGoldEdition,
-    user,
-  };
-}
-
-/**
- * Builds the full standalone HTML document for printing a single carteirinha.
- */
-export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions): Promise<string> {
-  const cards = await buildCarteirinhaCardsFragment(options);
-  const styles = getCarteirinhaDocumentStyles({ config: options.config });
-  const includePrintScript = options.includePrintScript !== false;
-
-  return `<!DOCTYPE html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>Carteira Virtual (Frente + Verso) ${options.config?.textoMarcaDagua || 'ACBJJ'} - ${cards.user.nome}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@600;700;800;900&display=swap" rel="stylesheet">
-    <style>
-${styles}
-    </style>
-  </head>
-  <body>
-    <!-- Top Visual Control Bar (Hidden when printing) -->
-    <div class="no-print" style="margin-bottom: 24px; display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; max-width: 500px; padding: 12px 16px; background-color: #171717; border: 1px solid #333333; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); box-sizing: border-box;">
-      <button onclick="window.print()" style="flex: 1; background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); color: #ffffff; border: none; padding: 11px 20px; border-radius: 12px; font-weight: 800; font-size: 13px; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(249,115,22,0.35); text-transform: uppercase; letter-spacing: 0.5px;">
-        ${printerSvg}
-        <span>Imprimir Carteirinha</span>
-      </button>
-      <button onclick="window.close()" style="background: #262626; color: #e5e5e5; border: 1px solid #404040; padding: 11px 18px; border-radius: 12px; font-weight: 700; font-size: 13px; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-        <span>✕ Fechar</span>
-      </button>
-    </div>
-
-    <div class="print-page">
-      ${cards.frenteHtml}
-
-      <!-- LINHA DE CORTE / DOBRA -->
-      <div class="cut-line">
-        <span class="cut-label">✂ LINHA DE CORTE E DOBRA PARA ENCADERNAÇÃO</span>
-      </div>
-
-      ${cards.versoHtml}
-    </div>
-
-    ${
-      includePrintScript
-        ? `
-      <script>
-        window.onload = function() {
-          setTimeout(function() {
-            window.print();
-          }, 400);
-        };
-      </script>
-    `
-        : ''
-    }
-  </body>
-</html>`;
-}
-
-export type BatchPrintMode = 'frente' | 'verso' | 'ambos';
-
-export interface CarteirinhaBatchHtmlOptions {
-  optionsList: CarteirinhaPrintOptions[];
-  mode?: BatchPrintMode;
-  config?: CarteirinhaConfig;
-}
-
-/**
- * Builds the combined HTML document displaying multiple selected carteirinhas.
- * Supports:
- * - 'ambos' (Frente e Verso lado a lado com linha de corte vertical)
- * - 'frente' (Somente frentes em grid fluido para corte)
- * - 'verso' (Somente versos em grid fluido para corte)
- */
-export async function buildCarteirinhaBatchHtml(params: CarteirinhaBatchHtmlOptions): Promise<string> {
-  const { optionsList, mode = 'ambos', config = getCarteirinhaConfig() } = params;
-
-  const fragments: CarteirinhaCardsFragment[] = [];
-  for (const opt of optionsList) {
-    const frag = await buildCarteirinhaCardsFragment(opt);
-    fragments.push(frag);
-  }
-
-  const styles = getCarteirinhaDocumentStyles({ config, mode });
-  const modeLabel = mode === 'frente' ? 'Somente Frentes' : mode === 'verso' ? 'Somente Versos' : 'Frente e Verso';
-  const totalCount = fragments.length;
-
-  let bodyContent = '';
-
-  if (mode === 'ambos') {
-    bodyContent = `
-      <div class="batch-container">
-        ${fragments.map(frag => `
-          <div class="batch-person-row">
-            ${frag.frenteHtml}
-            <div class="vertical-cut-line">
-              <span class="vertical-cut-label">✂ CORTE / DOBRA</span>
-            </div>
-            ${frag.versoHtml}
-          </div>
-        `).join('')}
-      </div>
-    `;
-  } else if (mode === 'frente') {
-    bodyContent = `
-      <div class="batch-fluid-grid">
-        ${fragments.map(frag => frag.frenteHtml).join('')}
-      </div>
-    `;
-  } else {
-    bodyContent = `
-      <div class="batch-fluid-grid">
-        ${fragments.map(frag => frag.versoHtml).join('')}
-      </div>
-    `;
-  }
-
-  return `<!DOCTYPE html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>Carteirinhas Selecionadas (${totalCount}) - ${modeLabel} - ${config.textoMarcaDagua || 'ACBJJ'}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@600;700;800;900&display=swap" rel="stylesheet">
-    <style>
-${styles}
-    </style>
-  </head>
-  <body>
-    <!-- Top Visual Control Bar (Hidden when printing) -->
-    <div class="no-print" style="margin-bottom: 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; max-width: 1040px; padding: 12px 20px; background-color: #171717; border: 1px solid #333333; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); box-sizing: border-box;">
-      <div style="display: flex; align-items: center; gap: 12px;">
-        <span style="font-size: 13px; font-weight: 800; color: #f97316; font-family: 'JetBrains Mono', monospace; text-transform: uppercase;">${totalCount} Carteirinha${totalCount > 1 ? 's' : ''}</span>
-        <span style="color: #666;">•</span>
-        <span style="font-size: 12px; font-weight: 700; color: #e5e5e5;">Modo: ${modeLabel}</span>
-      </div>
-      <div style="display: flex; align-items: center; gap: 10px;">
-        <button onclick="window.print()" style="background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); color: #ffffff; border: none; padding: 10px 18px; border-radius: 10px; font-weight: 800; font-size: 12.5px; font-family: 'Inter', sans-serif; cursor: pointer; display: flex; align-items: center; gap: 8px; box-shadow: 0 4px 14px rgba(249,115,22,0.35); text-transform: uppercase; letter-spacing: 0.5px;">
-          ${printerSvg}
-          <span>Imprimir Todas</span>
-        </button>
-        <button onclick="window.close()" style="background: #262626; color: #e5e5e5; border: 1px solid #404040; padding: 10px 16px; border-radius: 10px; font-weight: 700; font-size: 12.5px; font-family: 'Inter', sans-serif; cursor: pointer;">
-          ✕ Fechar
-        </button>
-      </div>
-    </div>
-
-    ${bodyContent}
-  </body>
-</html>`;
-}
-
-/**
- * Opens a combined new tab with multiple carteirinhas in the chosen mode.
- * Does NOT auto-print (awaits manual click on 'Imprimir Todas').
- */
-export async function openCarteirinhaBatchInNewTab(
-  optionsList: CarteirinhaPrintOptions[],
-  mode: BatchPrintMode = 'ambos',
-  config?: CarteirinhaConfig
-): Promise<void> {
-  if (!optionsList || optionsList.length === 0) return;
-
-  const html = await buildCarteirinhaBatchHtml({
-    optionsList,
-    mode,
-    config,
-  });
-
-  const printWindow = window.open('', '_blank');
-  if (printWindow) {
-    printWindow.document.open();
-    printWindow.document.write(html);
-    printWindow.document.close();
-  }
 }
 
 /**
