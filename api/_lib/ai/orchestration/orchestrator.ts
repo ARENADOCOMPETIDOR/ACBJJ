@@ -1,0 +1,443 @@
+/**
+ * ARENA DO COMPETIDOR (ACBJJ) - AI SUPPORT CENTER
+ * ETAPA 4: ORCHESTRATOR (MOTOR DE ORQUESTRAÇÃO AVANÇADA)
+ *
+ * Gerencia a execução completa do diálogo:
+ * 1. Classifica intenção (Tipo A: Conceitual, Tipo B: Factual/Dados, Tipo C: Híbrida)
+ * 2. Resolve e injeta Conhecimento Oficial relevante
+ * 3. Orquestra o ciclo de Function Calling do Gemini com limite estrito de ciclos e proteção contra loops
+ * 4. Executa cada Tool estritamente via Authorization Engine e ToolRegistry
+ * 5. Provê fallback local inteligente determinístico caso o Gemini esteja indisponível
+ */
+
+import { GoogleGenAI } from '@google/genai';
+import { resolveOfficialKnowledge } from '../knowledge/resolver.js';
+import { toolRegistry } from '../tools/registry.js';
+import type { CanonicalContext } from '../../canonical-context-service.js';
+import { classifyUserIntent, type IntentClassificationResult } from './intent-classifier.js';
+
+export interface OrchestratorInput {
+  message: string;
+  history?: Array<{
+    role: 'user' | 'model' | 'assistant';
+    content: string;
+  }>;
+  context: CanonicalContext;
+  geminiApiKey?: string;
+}
+
+export interface OrchestratorOutput {
+  reply: string;
+  classification: IntentClassificationResult;
+  toolsUsed: Array<{
+    name: string;
+    params: any;
+    success: boolean;
+  }>;
+  executionMode: 'gemini' | 'deterministic_fallback';
+  knowledgeApplied: boolean;
+}
+
+const MAX_ORCHESTRATION_TURNS = 4;
+
+export class SupportCenterOrchestrator {
+  /**
+   * Ponto central de entrada da orquestração
+   */
+  public async handleRequest(input: OrchestratorInput): Promise<OrchestratorOutput> {
+    const { message, history = [], context, geminiApiKey } = input;
+
+    // 1. Classificação de Intenção
+    const classification = classifyUserIntent(message, context);
+
+    // 2. Se for ação bloqueada de segurança (ex: approve_checkin via IA)
+    if (classification.isBlockedAction) {
+      return {
+        reply: `⚠️ **Ação Não Permitida na Central de IA**\n\n${classification.blockedReason || 'Esta operação não pode ser executada pela Central de IA por motivos de segurança.'}\n\nPara homologar ou alterar presenças, acesse o painel correspondente com perfil autorizado.`,
+        classification,
+        toolsUsed: [],
+        executionMode: 'deterministic_fallback',
+        knowledgeApplied: true,
+      };
+    }
+
+    // 3. Resolução de Conhecimento Oficial
+    const knowledgeResolution = resolveOfficialKnowledge(message);
+
+    // 4. Se não houver chave da API do Gemini ou for modo offline, executar fallback determinístico
+    if (!geminiApiKey || geminiApiKey.trim() === '') {
+      return this.executeDeterministicFallback(
+        message,
+        context,
+        classification,
+        knowledgeResolution
+      );
+    }
+
+    // 5. Execução via Gemini com Multi-Tool Chaining
+    try {
+      return await this.executeGeminiFlow(
+        message,
+        history,
+        context,
+        classification,
+        knowledgeResolution,
+        geminiApiKey
+      );
+    } catch (err: any) {
+      console.warn('[Orchestrator] Falha na execução via Gemini, acionando fallback determinístico:', err?.message);
+      return this.executeDeterministicFallback(
+        message,
+        context,
+        classification,
+        knowledgeResolution
+      );
+    }
+  }
+
+  /**
+   * Fluxo de Execução com Gemini SDK + Multi-Turn Tool Chaining
+   */
+  private async executeGeminiFlow(
+    message: string,
+    history: Array<{ role: string; content: string }>,
+    context: CanonicalContext,
+    classification: IntentClassificationResult,
+    knowledgeResolution: any,
+    apiKey: string
+  ): Promise<OrchestratorOutput> {
+    const ai = new GoogleGenAI({ apiKey });
+
+    // Obter definições das ferramentas autorizadas para o usuário atual
+    // Se for pergunta Tipo A (pura conceitual) e não requer tools, podemos omitir tools para economizar chamadas
+    const authorizedDeclarations =
+      classification.questionType === 'TIPO_A_CONCEITUAL' && !classification.requiresTools
+        ? []
+        : toolRegistry.getGeminiFunctionDeclarations(context);
+
+    // Injeção do Sistema: Papel, Perfil Canônico, Conhecimento Oficial e Diretrizes
+    const systemPrompt = this.buildSystemPrompt(context, classification, knowledgeResolution);
+
+    const toolsUsed: Array<{ name: string; params: any; success: boolean }> = [];
+    const calledToolSignatures = new Set<string>();
+
+    // Inicializa o histórico para o Gemini
+    const contents: any[] = [];
+
+    // Adiciona histórico prévio sanitizado
+    for (const h of history.slice(-6)) {
+      contents.push({
+        role: h.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: h.content }],
+      });
+    }
+
+    // Adiciona a mensagem atual
+    contents.push({
+      role: 'user',
+      parts: [{ text: message }],
+    });
+
+    let currentTurn = 0;
+    let finalReply = '';
+
+    while (currentTurn < MAX_ORCHESTRATION_TURNS) {
+      currentTurn++;
+
+      const config: any = {
+        systemInstruction: systemPrompt,
+        temperature: 0.2,
+      };
+
+      if (authorizedDeclarations.length > 0) {
+        config.tools = [{ functionDeclarations: authorizedDeclarations }];
+      }
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents,
+        config,
+      });
+
+      const functionCalls = response.functionCalls || [];
+
+      // Se o Gemini não chamou ferramentas, temos a resposta final
+      if (functionCalls.length === 0) {
+        finalReply = response.text || '';
+        break;
+      }
+
+      // Adiciona o turno do modelo com as chamadas de ferramentas aos conteúdos
+      contents.push(response.candidates?.[0]?.content || {
+        role: 'model',
+        parts: functionCalls.map((fc) => ({ functionCall: fc })),
+      });
+
+      // Executa as chamadas de ferramentas e acumula os resultados
+      const functionResponses: any[] = [];
+
+      for (const fc of functionCalls) {
+        const toolName = fc.name;
+        const toolArgs = (fc.args as Record<string, any>) || {};
+
+        // Verificação de Loop: se a mesma Tool com os mesmos argumentos já foi chamada
+        const signature = `${toolName}:${JSON.stringify(toolArgs)}`;
+        if (calledToolSignatures.has(signature)) {
+          console.warn(`[Orchestrator] Loop detectado na ferramenta ${toolName}. Interrompendo chamadas repetidas.`);
+          functionResponses.push({
+            name: toolName,
+            response: {
+              error: 'Essa ferramenta já foi consultada com estes mesmos parâmetros neste turno. Utilize as informações já fornecidas para responder.',
+            },
+          });
+          continue;
+        }
+        calledToolSignatures.add(signature);
+
+        // Execução segura passando por ToolRegistry + Authorization Engine
+        const toolResult = await toolRegistry.execute(toolName, toolArgs, context);
+
+        toolsUsed.push({
+          name: toolName,
+          params: toolArgs,
+          success: toolResult.success,
+        });
+
+        functionResponses.push({
+          name: toolName,
+          response: toolResult.success ? toolResult.data : { error: toolResult.error },
+        });
+      }
+
+      // Adiciona as respostas das ferramentas de volta ao diálogo
+      contents.push({
+        role: 'user',
+        parts: functionResponses.map((fr) => ({
+          functionResponse: fr,
+        })),
+      });
+
+      // Se não há mais ferramentas autorizadas ou atingiu o limite, na próxima iteração gerará o texto final
+    }
+
+    // Se saiu do loop sem texto final (ex: atingiu o limite de turnos)
+    if (!finalReply) {
+      const completionResponse = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents,
+        config: {
+          systemInstruction: systemPrompt + '\n\nATENÇÃO: Resuma agora com clareza as informações coletadas para o usuário.',
+          temperature: 0.2,
+        },
+      });
+      finalReply = completionResponse.text || 'Operação concluída com sucesso com base nas informações apuradas.';
+    }
+
+    return {
+      reply: finalReply,
+      classification,
+      toolsUsed,
+      executionMode: 'gemini',
+      knowledgeApplied: knowledgeResolution.hasMatch,
+    };
+  }
+
+  /**
+   * Execução Determinística Local (Fallback de Alta Confiabilidade)
+   * Usado quando a chave do Gemini não está presente ou em caso de indisponibilidade de rede.
+   */
+  public async executeDeterministicFallback(
+    message: string,
+    context: CanonicalContext,
+    classification: IntentClassificationResult,
+    knowledgeResolution: any
+  ): Promise<OrchestratorOutput> {
+    const toolsUsed: Array<{ name: string; params: any; success: boolean }> = [];
+    let reply = '';
+
+    // CASO 1: Ação Mutável Explícita (ex: create_ticket)
+    if (classification.isMutableActionRequested && classification.mutableActionTarget === 'create_ticket') {
+      const toolResult = await toolRegistry.execute(
+        'create_ticket',
+        {
+          descricao: message,
+          modulo: classification.primaryTopic === 'general' ? 'Geral' : classification.primaryTopic,
+          prioridade: 'Normal',
+          aiDiagnosis: `Solicitação registrada via Central de Atendimento pelo usuário ${context.displayName} (${context.role}).`,
+        },
+        context
+      );
+
+      toolsUsed.push({
+        name: 'create_ticket',
+        params: { descricao: message },
+        success: toolResult.success,
+      });
+
+      if (toolResult.success && toolResult.data?.ticket) {
+        const t = toolResult.data.ticket;
+        reply =
+          `✅ **Chamado Aberto com Sucesso!**\n\n` +
+          `Recebemos a sua solicitação e nossa coordenação já foi notificada.\n\n` +
+          `- **Protocolo:** \`${t.protocolo}\`\n` +
+          `- **Status:** ${t.status || 'Aberto'}\n` +
+          `- **Módulo:** ${t.modulo}\n` +
+          `- **Prioridade:** ${t.prioridade}\n` +
+          `- **Data de Abertura:** ${new Date(t.createdAt).toLocaleString('pt-BR')}\n\n` +
+          `Você pode acompanhar o andamento a qualquer momento através do menu de Suporte ou perguntando por este protocolo aqui no chat.`;
+      } else {
+        reply = `❌ Não foi possível registrar o chamado no momento: ${toolResult.error?.message || 'Erro inesperado'}. Por favor, tente novamente ou procure a Secretaria da academia.`;
+      }
+
+      return {
+        reply,
+        classification,
+        toolsUsed,
+        executionMode: 'deterministic_fallback',
+        knowledgeApplied: false,
+      };
+    }
+
+    // CASO 2: Perguntas que requerem dados reais do usuário (Tipo B ou C)
+    let liveDataSummary = '';
+
+    if (classification.requiresTools) {
+      for (const toolName of classification.recommendedTools) {
+        // Pula create_ticket se não foi explicitamente pedido
+        if (toolName === 'create_ticket') continue;
+
+        const toolResult = await toolRegistry.execute(toolName, {}, context);
+        toolsUsed.push({
+          name: toolName,
+          params: {},
+          success: toolResult.success,
+        });
+
+        if (toolResult.success && toolResult.data) {
+          const d = toolResult.data;
+
+          if (toolName === 'get_my_attendance') {
+            liveDataSummary +=
+              `\n\n### 🥋 Seus Dados de Presença (Oficial):\n` +
+              `- **Presenças Confirmadas:** ${d.totalConfirmed ?? 0}\n` +
+              `- **Check-ins Pendentes:** ${d.totalPending ?? 0}\n` +
+              (d.message ? `- *Obs:* ${d.message}\n` : '');
+          } else if (toolName === 'get_my_graduation') {
+            const g = d.graduation;
+            if (g) {
+              liveDataSummary +=
+                `\n\n### 🥋 Seus Dados de Graduação (Oficial):\n` +
+                `- **Faixa Atual:** ${g.faixaAtual}\n` +
+                `- **Graus:** ${g.grausAtual}\n` +
+                `- **Aulas Cumpridas no Histórico:** ${g.totalAulasCumpridas ?? 0}\n` +
+                (g.dataUltimaPromocao ? `- **Última Promoção:** ${g.dataUltimaPromocao}\n` : '');
+            }
+          } else if (toolName === 'get_my_championships') {
+            const list = d.inscriptions || [];
+            liveDataSummary +=
+              `\n\n### 🏆 Suas Inscrições em Campeonatos:\n` +
+              (list.length > 0
+                ? list.map((i: any) => `- **${i.campeonatoNome}:** Categoria ${i.categoria || 'Geral'} | Status: ${i.status}`).join('\n')
+                : `- Nenhuma inscrição ativa no momento.\n`);
+          } else if (toolName === 'get_my_classes') {
+            const classes = d.classes || [];
+            liveDataSummary +=
+              `\n\n### 📅 Suas Turmas e Horários:\n` +
+              (classes.length > 0
+                ? classes.map((c: any) => `- **${c.nome}:** ${c.diasSemana?.join(', ') || 'Dias a definir'} das ${c.horarioInicio || '--'} às ${c.horarioFim || '--'}`).join('\n')
+                : `- Nenhuma turma vinculada no momento.\n`);
+          } else if (toolName === 'get_my_tickets') {
+            const tickets = d.tickets || [];
+            liveDataSummary +=
+              `\n\n### 🎫 Seus Chamados e Protocolos:\n` +
+              (tickets.length > 0
+                ? tickets.map((t: any) => `- Protocolo \`${t.protocolo}\` (${t.status}) - ${t.descricao?.slice(0, 50)}...`).join('\n')
+                : `- Você não possui chamados abertos no momento.\n`);
+          } else if (toolName === 'get_my_financial_status') {
+            const st = d.financialStatus;
+            if (st) {
+              liveDataSummary +=
+                `\n\n### 💳 Sua Situação Financeira:\n` +
+                `- **Status Geral:** ${st.isRegular ? '✅ Em Dia' : '⚠️ Pendente / Regularização necessária'}\n` +
+                `- **Mensalidades Pendentes:** ${st.pendingInvoicesCount ?? 0}\n`;
+            }
+          }
+        }
+      }
+    }
+
+    // CASO 3: Construção da resposta combinando Conhecimento Oficial + Dados Reais
+    if (knowledgeResolution.hasMatch) {
+      const mainEntry = knowledgeResolution.entries[0];
+      const matchedFaq = mainEntry.faq?.find((f: any) =>
+        message.toLowerCase().includes(f.question.toLowerCase().slice(0, 15))
+      );
+
+      const rulesList = mainEntry.rules
+        .map(
+          (r: any) =>
+            `• **${r.name}:** ${r.description}` +
+            (r.details && r.details.length > 0 ? `\n  - ${r.details.join('\n  - ')}` : '')
+        )
+        .join('\n\n');
+
+      const conceptualText =
+        `${mainEntry.summary}\n\n` +
+        `**Regras Canônicas Oficiais:**\n${rulesList}` +
+        (matchedFaq ? `\n\n**Dúvida Frequente (${matchedFaq.question}):**\n${matchedFaq.answer}` : '');
+
+      reply = `Olá, **${context.displayName}**!\n\n${conceptualText}${liveDataSummary}`;
+    } else if (liveDataSummary) {
+      reply = `Olá, **${context.displayName}**!\n\nConsultei seus registros oficiais no sistema:${liveDataSummary}`;
+    } else {
+      reply =
+        `Olá, **${context.displayName}**! Sou o assistente oficial do **Arena do Competidor (ACBJJ)**.\n\n` +
+        `Posso te orientar sobre regras do dojo, registro de presença, como justificar faltas, cálculo do ranking oficial e pontuação de XP, graduação de faixas e graus, campeonatos, suas turmas e chamados.\n\n` +
+        `Como posso te ajudar hoje?`;
+    }
+
+    return {
+      reply,
+      classification,
+      toolsUsed,
+      executionMode: 'deterministic_fallback',
+      knowledgeApplied: knowledgeResolution.hasMatch,
+    };
+  }
+
+  /**
+   * Construtor do Prompt de Sistema enriquecido com CanonicalContext e Conhecimento Oficial
+   */
+  private buildSystemPrompt(
+    context: CanonicalContext,
+    classification: IntentClassificationResult,
+    knowledgeResolution: any
+  ): string {
+    const knowledgeBlock = knowledgeResolution.hasMatch
+      ? `\n\n=== CONHECIMENTO OFICIAL AUDITADO DO SISTEMA (USE COMO FONTE DE VERDADE ABSOLUTA) ===\n${knowledgeResolution.formattedKnowledgeText}\n====================================================================\n`
+      : '';
+
+    return (
+      `Você é o Assistente Oficial e Especialista da Central de Atendimento do ARENA DO COMPETIDOR (ACBJJ).\n` +
+      `Sua missão é atender com presteza, clareza e precisão máxima atletas, professores e administradores.\n\n` +
+      `### CONTEXTO DO USUÁRIO AUTENTICADO:\n` +
+      `- **Nome:** ${context.displayName}\n` +
+      `- **Perfil Canônico:** ${context.role}\n` +
+      `- **Aluno ID:** ${context.identity.alunoId ?? 'Não associado'}\n` +
+      `- **User ID:** ${context.userId}\n` +
+      `- **Permissões:** Admin=${context.permissions.isAdmin}, Professor=${context.permissions.isProfessor}, Instrutor=${context.permissions.isInstrutor}\n\n` +
+      `### CLASSIFICAÇÃO DA PERGUNTA:\n` +
+      `- **Tipo:** ${classification.questionType}\n` +
+      `- **Tópico Principal:** ${classification.primaryTopic}\n\n` +
+      `### DIRETRIZES FUNDAMENTAIS:\n` +
+      `1. **NUNCA INVENTE REGRAS:** Baseie-se exclusivamente nas regras oficiais fornecidas abaixo e nos dados retornados pelas ferramentas.\n` +
+      `2. **SEPARAÇÃO DE FATOS E REGRAS:** Em perguntas do Tipo C (híbridas), explique a regra oficial do sistema e depois correlacione com os números reais do usuário obtidos via ferramentas.\n` +
+      `3. **SIGILO LGPD:** Nunca revele senhas, CPFs ou dados financeiros de outros atletas.\n` +
+      `4. **AÇÕES MUTÁVEIS:** Não abra chamados a menos que o usuário tenha pedido expressamente ("abra um chamado/ticket/protocolo").\n` +
+      `5. **SEM APROVAÇÃO DE CHECK-IN:** A IA não homologa presenças. Oriente o usuário a procurar o Professor ou Administrador da turma.\n` +
+      knowledgeBlock
+    );
+  }
+}
+
+export const supportCenterOrchestrator = new SupportCenterOrchestrator();
