@@ -542,8 +542,8 @@ export default function DashboardPane({
     return trainingSchedules;
   }, [trainingSchedules, user, alunos]);
 
-  const agendamentosExperimentais = notificacoes.filter(
-    (n) => n.de === 'Visitante (Experimental)' || n.texto.includes('AULA EXPERIMENTAL')
+  const agendamentosExperimentais = (notificacoes || []).filter(
+    (n) => n && (n.de === 'Visitante (Experimental)' || (typeof n.texto === 'string' && n.texto.includes('AULA EXPERIMENTAL')))
   );
 
   // Auto scroll slide every 1 minute

@@ -3505,8 +3505,8 @@ export default function App() {
       setNotificacoes(prev => {
         // Prevenir duplicação de notificação de justificativa para a mesma data e aluno
         const jaExiste = prev.some(n => 
-          (n.para === (professorNome || 'Enviar para todos') || n.texto.includes(alunoNome.toUpperCase())) &&
-          n.texto.includes(`NO DIA ${data}:`)
+          n && (n.para === (professorNome || 'Enviar para todos') || (typeof n.texto === 'string' && n.texto.includes(alunoNome.toUpperCase()))) &&
+          (typeof n.texto === 'string' && n.texto.includes(`NO DIA ${data}:`))
         );
         if (jaExiste) return prev;
         return [
@@ -3666,9 +3666,9 @@ export default function App() {
     setNotificacoes(prev => {
       const alunoNomeNorm = targetJust.alunoNome.toUpperCase().trim();
       const jaNotificado = prev.some(n => 
-        (n.para.toUpperCase().trim() === alunoNomeNorm || n.texto.toUpperCase().includes(alunoNomeNorm)) &&
-        n.texto.includes(`aula do dia ${targetJust.data}`) &&
-        n.texto.includes('APROVADA')
+        n && ((typeof n.para === 'string' && n.para.toUpperCase().trim() === alunoNomeNorm) || (typeof n.texto === 'string' && n.texto.toUpperCase().includes(alunoNomeNorm))) &&
+        (typeof n.texto === 'string' && n.texto.includes(`aula do dia ${targetJust.data}`)) &&
+        (typeof n.texto === 'string' && n.texto.includes('APROVADA'))
       );
       if (jaNotificado) return prev;
 
@@ -3793,9 +3793,9 @@ export default function App() {
     setNotificacoes(prev => {
       const alunoNomeNorm = targetJust.alunoNome.toUpperCase().trim();
       const jaNotificado = prev.some(n => 
-        (n.para.toUpperCase().trim() === alunoNomeNorm || n.texto.toUpperCase().includes(alunoNomeNorm)) &&
-        n.texto.includes(`aula do dia ${targetJust.data}`) &&
-        n.texto.includes('REJEITADA')
+        n && ((typeof n.para === 'string' && n.para.toUpperCase().trim() === alunoNomeNorm) || (typeof n.texto === 'string' && n.texto.toUpperCase().includes(alunoNomeNorm))) &&
+        (typeof n.texto === 'string' && n.texto.includes(`aula do dia ${targetJust.data}`)) &&
+        (typeof n.texto === 'string' && n.texto.includes('REJEITADA'))
       );
       if (jaNotificado) return prev;
 
@@ -8302,7 +8302,9 @@ export default function App() {
   const renderAdminTodayTrainingStatus = () => {
     const spInfo = getSaoPauloDateInfo();
     const currentDayName = spInfo.dayName;
-    const classesToday = trainingSchedules.filter((s) => s.diaSemana && s.diaSemana.includes(currentDayName));
+    const classesToday = (trainingSchedules || []).filter(
+      (s) => s && ((typeof s.diaSemana === 'string' && s.diaSemana.includes(currentDayName)) || (Array.isArray(s.diaSemana) && (s.diaSemana as any).includes(currentDayName)))
+    );
 
     if (classesToday.length === 0) {
       return (
@@ -10056,7 +10058,8 @@ export default function App() {
 
       {alertQueue.length > 0 && (() => {
         const currentAlert = alertQueue[0];
-        const isFraudAlert = currentAlert.message.includes('COLA OU FRAUDE') || currentAlert.message.includes('VIOLAÇÃO DETECTADA') || currentAlert.message.includes('antifraude') || currentAlert.message.includes('Antifraude');
+        const alertMsg = currentAlert?.message || '';
+        const isFraudAlert = Boolean(alertMsg && (alertMsg.includes('COLA OU FRAUDE') || alertMsg.includes('VIOLAÇÃO DETECTADA') || alertMsg.includes('antifraude') || alertMsg.includes('Antifraude')));
 
         if (isFraudAlert) {
           return createPortal(

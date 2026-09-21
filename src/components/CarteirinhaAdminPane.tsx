@@ -542,7 +542,7 @@ export default function CarteirinhaAdminPane({
     else if (cardData.status === 'cancelado') canceladasCount++;
 
     // Check expiration date
-    if (cardData.validade.includes(String(currentYear)) || cardData.status === 'inativo') {
+    if ((cardData?.validade && typeof cardData.validade === 'string' && cardData.validade.includes(String(currentYear))) || cardData?.status === 'inativo') {
       proximasVencimentoCount++;
       expiringUsers.push({ user: u, data: cardData });
     }

@@ -182,10 +182,11 @@ export default function CompetitoresCheckinDashboard({
   }, [alunos, usuarios]);
 
   const filteredAlunos = operationalAlunos.filter((aluno) => {
+    if (!aluno) return false;
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase().trim();
-      const matchNome = aluno.nome.toLowerCase().includes(q);
-      const matchCpf = aluno.cpf.includes(q);
+      const matchNome = Boolean(aluno.nome && aluno.nome.toLowerCase().includes(q));
+      const matchCpf = Boolean(aluno.cpf && aluno.cpf.includes(q));
       if (!matchNome && !matchCpf) return false;
     }
 
@@ -268,16 +269,17 @@ export default function CompetitoresCheckinDashboard({
   }, [manualAlunoId, alunos]);
 
   const alunosDisponiveisParaManual = useMemo(() => {
-    return alunos
+    return (alunos || [])
       .filter((a) => {
+        if (!a) return false;
         if (!manualBuscaAluno.trim()) return true;
         const q = manualBuscaAluno.toLowerCase();
         return (
-          a.nome.toLowerCase().includes(q) ||
-          (a.cpf && a.cpf.replace(/\D/g, '').includes(q.replace(/\D/g, '')))
+          (a.nome ? a.nome.toLowerCase().includes(q) : false) ||
+          (a.cpf ? a.cpf.replace(/\D/g, '').includes(q.replace(/\D/g, '')) : false)
         );
       })
-      .sort((a, b) => a.nome.localeCompare(b.nome));
+      .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
   }, [alunos, manualBuscaAluno]);
 
   const handleConfirmManualSubmit = (e: React.FormEvent) => {

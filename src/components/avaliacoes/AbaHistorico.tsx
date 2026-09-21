@@ -53,7 +53,7 @@ export default function AbaHistorico({
     const term = searchTerm.toLowerCase();
     return cycleRecords.filter(
       (r) =>
-        r.alunoNome.toLowerCase().includes(term) ||
+        (r.alunoNome || '').toLowerCase().includes(term) ||
         (r.alunoCpf || '').includes(term) ||
         (r.alunoFaixa || '').toLowerCase().includes(term)
     );

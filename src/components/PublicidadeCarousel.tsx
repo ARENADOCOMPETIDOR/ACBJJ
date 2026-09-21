@@ -16,9 +16,9 @@ export default function PublicidadeCarousel({
   onRegistrarVisualizacao,
 }: PublicidadeCarouselProps) {
   // Filter active campaigns matching the current page or set to 'todas'
-  const pagePubs = publicidades
+  const pagePubs = (publicidades || [])
     .filter((pub) => {
-      if (pub.status === 'arquivada') return false;
+      if (!pub || pub.status === 'arquivada') return false;
       if (Array.isArray(pub.paginas)) {
         return pub.paginas.includes(pagina) || pub.paginas.includes('todas') || pub.paginas.includes('todas_paginas');
       }

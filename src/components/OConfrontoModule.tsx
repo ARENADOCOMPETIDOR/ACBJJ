@@ -750,16 +750,18 @@ export default function OConfrontoModule({
   };
 
   // Filtered registrations for admin list
-  const filteredRegs = confrontoInscricoes.filter(r => {
-    const matchesSearch = r.nome.toLowerCase().includes(adminSearch.toLowerCase()) || 
-                          r.cpf.includes(adminSearch) || 
-                          r.academia.toLowerCase().includes(adminSearch.toLowerCase());
+  const filteredRegs = (confrontoInscricoes || []).filter(r => {
+    if (!r) return false;
+    const searchLower = (adminSearch || '').toLowerCase();
+    const matchesSearch = (r.nome ? r.nome.toLowerCase().includes(searchLower) : false) || 
+                          (r.cpf ? r.cpf.includes(adminSearch) : false) || 
+                          (r.academia ? r.academia.toLowerCase().includes(searchLower) : false);
     const matchesStatus = adminFilterStatus === 'todos' || r.status === adminFilterStatus;
     return matchesSearch && matchesStatus;
   });
 
   // Visible championships for public tabs (excluding hidden/Oculto)
-  const visibleCampeonatos = confrontoCampeonatos.filter(c => c.status !== 'Oculto');
+  const visibleCampeonatos = (confrontoCampeonatos || []).filter(c => c && c.status !== 'Oculto');
 
   // Handle dynamic championship change inside a bracket
   const handleUpdateChampionshipFromBracket = async (updatedChamp: any) => {
@@ -801,11 +803,13 @@ export default function OConfrontoModule({
   }, [confrontoCampeonatos]);
 
   // Confirmed athletes list
-  const publicConfirmedAthletes = confrontoInscricoes.filter(
-    r => r.campeonatoId === publicSelectedChampId &&
+  const publicConfirmedAthletes = (confrontoInscricoes || []).filter(
+    r => r && r.campeonatoId === publicSelectedChampId &&
     r.status === 'Pagamento Confirmado' &&
-    visibleCampeonatos.some(c => c.id === r.campeonatoId) &&
-    (publicSearchQuery === '' || r.nome.toLowerCase().includes(publicSearchQuery.toLowerCase()) || r.academia.toLowerCase().includes(publicSearchQuery.toLowerCase()))
+    visibleCampeonatos.some(c => c && c.id === r.campeonatoId) &&
+    (publicSearchQuery === '' || 
+      (r.nome ? r.nome.toLowerCase().includes(publicSearchQuery.toLowerCase()) : false) || 
+      (r.academia ? r.academia.toLowerCase().includes(publicSearchQuery.toLowerCase()) : false))
   );
 
   const bracketActiveChamp = visibleCampeonatos.find(c => c.id === publicBracketChampId);
