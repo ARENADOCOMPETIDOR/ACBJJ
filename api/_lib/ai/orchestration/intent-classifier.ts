@@ -15,6 +15,13 @@
  */
 
 import type { CanonicalContext } from '../../canonical-context-service.js';
+import {
+  resolveConversationContext,
+  type ChatHistoryMessage,
+  type ResolvedConversationContext,
+} from './conversation-context.js';
+
+export type { ChatHistoryMessage };
 
 export type QuestionType = 'TIPO_A_CONCEITUAL' | 'TIPO_B_DADOS_REAIS' | 'TIPO_C_HIBRIDA';
 
@@ -68,10 +75,14 @@ export interface IntentClassificationResult {
 
 export function classifyUserIntent(
   message: string,
-  context: CanonicalContext
+  context: CanonicalContext,
+  history: ChatHistoryMessage[] = []
 ): IntentClassificationResult {
   const rawText = (message || '').trim();
   const text = rawText.toLowerCase();
+
+  // Resolve o contexto conversacional a partir do histórico recente
+  const conv = resolveConversationContext(history, rawText);
 
   // =========================================================================
   // 1. DETECÇÃO DE AÇÃO BLOQUEADA POR SEGURANÇA (ex: aprovação de check-in)
@@ -129,6 +140,161 @@ export function classifyUserIntent(
       isBlockedAction: false,
       reasoning: 'Pedido explícito de abertura de chamado pelo usuário.',
     };
+  }
+
+  // =========================================================================
+  // 3. DETECÇÃO DE CONTINUIDADE CONVERSACIONAL (FOLLOW-UP MULTI-TURNO)
+  // =========================================================================
+  // Executado antes das classificações estáticas para evitar que respostas
+  // curtas (como "REINALDO JUNIOR" ou "Este mês") caiam no fallback genérico.
+  const isExplicitConceptualQuestion =
+    text.startsWith('como funciona') ||
+    text.startsWith('o que é') ||
+    text.startsWith('o que e') ||
+    text.startsWith('quais são as regras') ||
+    text.startsWith('quais sao as regras') ||
+    text.startsWith('como é calculado') ||
+    text.startsWith('como e calculado');
+
+  if (!isExplicitConceptualQuestion) {
+    // 3.1 Resposta direta a pedido de nome de competidor/aluno
+    // Ex: Assistente disse "Me informe o nome do competidor." -> Usuário: "REINALDO JUNIOR"
+    if (conv.expectedFollowUp === 'ASK_STUDENT_NAME') {
+      const isLikelyName =
+        rawText.length >= 2 &&
+        rawText.length <= 50 &&
+        !text.includes('como ') &&
+        !text.includes('qual ') &&
+        !text.includes('quem ');
+
+      if (isLikelyName) {
+        return {
+          questionType: 'TIPO_B_DADOS_REAIS',
+          intent: 'ENTITY_LOOKUP',
+          targetEntity: 'aluno',
+          entityQuery: rawText,
+          primaryTopic: 'attendance',
+          secondaryTopics: ['graduation'],
+          requiresTools: true,
+          recommendedTools: ['search_students_in_authorized_scope', 'get_student'],
+          isMutableActionRequested: false,
+          isBlockedAction: false,
+          reasoning: `Follow-up conversacional: resposta fornecendo o nome do competidor/aluno "${rawText}" após solicitação do assistente.`,
+        };
+      }
+    }
+
+    // 3.2 Resposta direta a pedido de turma
+    // Ex: Assistente disse "Qual turma você deseja consultar?" -> Usuário: "TREINO DE MEIO DIA"
+    if (conv.expectedFollowUp === 'ASK_CLASS_NAME') {
+      return {
+        questionType: 'TIPO_B_DADOS_REAIS',
+        intent: 'DATA_LOOKUP',
+        targetEntity: 'turma',
+        entityQuery: rawText,
+        primaryTopic: 'class',
+        secondaryTopics: ['attendance'],
+        requiresTools: true,
+        recommendedTools: ['search_students_in_authorized_scope', 'getClassStudentsTool'],
+        isMutableActionRequested: false,
+        isBlockedAction: false,
+        reasoning: `Follow-up conversacional: resposta fornecendo a turma "${rawText}" após solicitação do assistente.`,
+      };
+    }
+
+    // 3.3 Resposta direta de período após pergunta analítica (AGGREGATION)
+    // Ex: IA perguntou período ou usuário responde "Este mês" após "Quem tem menos treinos?"
+    const isPeriodAnswer =
+      text === 'este mês' ||
+      text === 'este mes' ||
+      text === 'deste mês' ||
+      text === 'deste mes' ||
+      text === 'mês atual' ||
+      text === 'mes atual' ||
+      text === 'total' ||
+      text === 'histórico total' ||
+      text === 'historico total' ||
+      text === 'geral';
+
+    if (isPeriodAnswer || (conv.expectedFollowUp === 'ASK_PERIOD' && conv.isShortResponse)) {
+      const isMonth = text.includes('mês') || text.includes('mes');
+      const prevAgg = conv.activeAggregation || { metric: 'treinos', order: 'asc' };
+
+      return {
+        questionType: 'TIPO_B_DADOS_REAIS',
+        intent: 'AGGREGATION',
+        targetEntity: 'aluno',
+        aggregationParams: {
+          metric: prevAgg.metric || 'treinos',
+          order: prevAgg.order || 'asc',
+          period: isMonth ? 'mes_atual' : 'total',
+          limit: 10,
+        },
+        primaryTopic: 'attendance',
+        secondaryTopics: ['ranking'],
+        requiresTools: true,
+        recommendedTools: ['get_authorized_student_training_stats'],
+        isMutableActionRequested: false,
+        isBlockedAction: false,
+        reasoning: `Follow-up conversacional: especificação de período ("${isMonth ? 'mes_atual' : 'total'}") herdando agregação analítica (${prevAgg.metric}/${prevAgg.order}).`,
+      };
+    }
+
+    // 3.4 Resolução de pronomes anafóricos de terceira pessoa ("dele", "dela", "desse aluno", etc.)
+    // Ex: "E a frequência dele?", "Qual a faixa dele?", "Em qual turma ele está?", "Quantas presenças ele tem?"
+    if (conv.hasAnaphoricPronoun) {
+      if (conv.activeStudent) {
+        let topic: DetectedTopic = 'attendance';
+        const recTools: string[] = [];
+
+        if (text.includes('faixa') || text.includes('grau') || text.includes('gradua')) {
+          topic = 'graduation';
+          recTools.push('get_student_graduation', 'search_students_in_authorized_scope');
+        } else if (text.includes('certificado') || text.includes('diploma')) {
+          topic = 'certificate';
+          recTools.push('get_student_certificates');
+        } else if (text.includes('campeonato') || text.includes('luta') || text.includes('inscri')) {
+          topic = 'championship';
+          recTools.push('getMyChampionshipsTool');
+        } else if (text.includes('turma')) {
+          topic = 'class';
+          recTools.push('get_student', 'search_students_in_authorized_scope');
+        } else {
+          // Default: frequência / treinos / presenças / faltas
+          topic = 'attendance';
+          recTools.push('get_student_attendance', 'search_students_in_authorized_scope');
+        }
+
+        return {
+          questionType: 'TIPO_B_DADOS_REAIS',
+          intent: 'DATA_LOOKUP',
+          targetEntity: 'aluno',
+          entityQuery: conv.activeStudent.nome,
+          primaryTopic: topic,
+          secondaryTopics: [],
+          requiresTools: true,
+          recommendedTools: recTools,
+          isMutableActionRequested: false,
+          isBlockedAction: false,
+          reasoning: `Follow-up conversacional anafórico: consulta de ${topic} para o aluno "${conv.activeStudent.nome}" identificado no histórico recente.`,
+        };
+      } else {
+        // Usuário usou pronome anafórico ("dele/dela"), mas não há aluno no histórico
+        return {
+          questionType: 'TIPO_B_DADOS_REAIS',
+          intent: 'ENTITY_LOOKUP',
+          targetEntity: 'aluno',
+          needsDisambiguationOrTarget: true,
+          primaryTopic: 'attendance',
+          secondaryTopics: [],
+          requiresTools: false,
+          recommendedTools: ['search_students_in_authorized_scope'],
+          isMutableActionRequested: false,
+          isBlockedAction: false,
+          reasoning: 'Uso de pronome anafórico ("dele/dela") sem entidade referenciada no histórico. Necessário solicitar identificação do aluno.',
+        };
+      }
+    }
   }
 
   // =========================================================================

@@ -47,8 +47,8 @@ export class SupportCenterOrchestrator {
   public async handleRequest(input: OrchestratorInput): Promise<OrchestratorOutput> {
     const { message, history = [], context, geminiApiKey } = input;
 
-    // 1. Classificação de Intenção
-    const classification = classifyUserIntent(message, context);
+    // 1. Classificação de Intenção com Suporte a Histórico Multiturno (Continuity)
+    const classification = classifyUserIntent(message, context, history);
 
     // 2. Se for ação bloqueada de segurança (ex: approve_checkin via IA)
     if (classification.isBlockedAction) {
@@ -70,7 +70,8 @@ export class SupportCenterOrchestrator {
         message,
         context,
         classification,
-        knowledgeResolution
+        knowledgeResolution,
+        history
       );
     }
 
@@ -90,7 +91,8 @@ export class SupportCenterOrchestrator {
         message,
         context,
         classification,
-        knowledgeResolution
+        knowledgeResolution,
+        history
       );
     }
   }
@@ -250,7 +252,8 @@ export class SupportCenterOrchestrator {
     message: string,
     context: CanonicalContext,
     classification: IntentClassificationResult,
-    knowledgeResolution: any
+    knowledgeResolution: any,
+    history: any[] = []
   ): Promise<OrchestratorOutput> {
     const toolsUsed: Array<{ name: string; params: any; success: boolean }> = [];
     let reply = '';
@@ -330,6 +333,146 @@ export class SupportCenterOrchestrator {
           `Olá, **${context.displayName}**!\n\n` +
           `Sim, consigo consultar os dados dos competidores vinculados às suas turmas sob sua responsabilidade.\n\n` +
           `Por favor, me informe o **nome** do aluno que você deseja consultar.`;
+      }
+
+      return {
+        reply,
+        classification,
+        toolsUsed,
+        executionMode: 'deterministic_fallback',
+        knowledgeApplied: false,
+      };
+    }
+
+    // CASO 3.5: Consulta ou Busca Direta de Competidor/Aluno (ENTITY_LOOKUP ou DATA_LOOKUP com entityQuery)
+    // Ex: "REINALDO JUNIOR", "Lucas Silva", "E a frequência dele?"
+    if (classification.targetEntity === 'aluno' && classification.entityQuery) {
+      if (context.role === 'aluno' || context.role === 'competidor') {
+        reply =
+          `Olá, **${context.displayName}**!\n\n` +
+          `Como aluno/competidor, por diretrizes de segurança e privacidade (LGPD), você pode consultar apenas seus próprios registros no sistema.\n\n` +
+          `Para consultar seus próprios treinos e frequência, pergunte por exemplo: *"quantas presenças eu tenho?"* ou *"qual é a minha faixa?"*.`;
+
+        return {
+          reply,
+          classification,
+          toolsUsed,
+          executionMode: 'deterministic_fallback',
+          knowledgeApplied: false,
+        };
+      }
+
+      const query = classification.entityQuery.trim();
+      const searchResult = await toolRegistry.execute(
+        'search_students_in_authorized_scope',
+        { query },
+        context
+      );
+
+      toolsUsed.push({
+        name: 'search_students_in_authorized_scope',
+        params: { query },
+        success: searchResult.success,
+      });
+
+      if (searchResult.success && searchResult.data) {
+        const students = searchResult.data.students || [];
+
+        if (students.length === 0) {
+          reply =
+            `Olá, **${context.displayName}**!\n\n` +
+            `Não encontrei nenhum competidor com o nome **"${query}"** dentro do seu escopo autorizado.\n\n` +
+            `Por favor, verifique a ortografia do nome ou informe dados adicionais (como a turma) para refinar a busca.`;
+        } else if (students.length === 1) {
+          const st = students[0];
+          let studentDetails =
+            `🥋 **Ficha do Competidor Localizado:**\n\n` +
+            `- **Nome:** ${st.nome}\n` +
+            `- **Faixa:** ${st.faixa || 'Branca'} (${st.graus || 0}º grau)\n` +
+            `- **Turma:** ${st.turma || 'Geral'}\n` +
+            `- **Status:** ${st.status || 'Ativo'}`;
+
+          // Se a intenção pede attendance ou se a mensagem solicitou presença/frequência
+          if (
+            classification.primaryTopic === 'attendance' ||
+            message.toLowerCase().includes('frequen') ||
+            message.toLowerCase().includes('presen') ||
+            message.toLowerCase().includes('treino') ||
+            message.toLowerCase().includes('falta')
+          ) {
+            const attResult = await toolRegistry.execute(
+              'get_student_attendance',
+              { alunoId: String(st.id) },
+              context
+            );
+
+            toolsUsed.push({
+              name: 'get_student_attendance',
+              params: { alunoId: String(st.id) },
+              success: attResult.success,
+            });
+
+            if (attResult.success && attResult.data) {
+              const att = attResult.data;
+              studentDetails +=
+                `\n\n### 📊 Frequência e Presenças:\n` +
+                `- **Total de Presenças Confirmadas:** ${att.totalConfirmed ?? 0}\n` +
+                `- **Check-ins Pendentes:** ${att.totalPending ?? 0}\n` +
+                (att.recentRecords && att.recentRecords.length > 0
+                  ? `- **Últimos Treinos:**\n` +
+                    att.recentRecords
+                      .slice(0, 3)
+                      .map((r: any) => `  • ${r.data} (${r.tipo}): ${r.status}`)
+                      .join('\n')
+                  : '');
+            }
+          } else if (
+            classification.primaryTopic === 'graduation' ||
+            message.toLowerCase().includes('gradua') ||
+            message.toLowerCase().includes('faixa') ||
+            message.toLowerCase().includes('grau')
+          ) {
+            const gradResult = await toolRegistry.execute(
+              'get_student_graduation',
+              { alunoId: String(st.id) },
+              context
+            );
+
+            toolsUsed.push({
+              name: 'get_student_graduation',
+              params: { alunoId: String(st.id) },
+              success: gradResult.success,
+            });
+
+            if (gradResult.success && gradResult.data?.graduation) {
+              const g = gradResult.data.graduation;
+              studentDetails +=
+                `\n\n### 🥋 Histórico de Graduação:\n` +
+                `- **Faixa:** ${g.faixaAtual} (${g.grausAtual} graus)\n` +
+                `- **Total de Aulas Cumpridas:** ${g.totalAulasCumpridas ?? 0}\n` +
+                (g.dataUltimaPromocao ? `- **Última Promoção:** ${g.dataUltimaPromocao}\n` : '');
+            }
+          }
+
+          reply =
+            `Olá, **${context.displayName}**!\n\n` +
+            `${studentDetails}\n\n` +
+            `*Você pode me fazer perguntas de acompanhamento sobre a frequência, graduação ou histórico deste competidor.*`;
+        } else {
+          // Mais de 1 aluno encontrado (desambiguação necessária)
+          const listStr = students
+            .slice(0, 5)
+            .map((s: any) => `- **${s.nome}** (Faixa: ${s.faixa || 'Branca'}, Turma: ${s.turma || 'Geral'})`)
+            .join('\n');
+
+          reply =
+            `Olá, **${context.displayName}**!\n\n` +
+            `Encontrei mais de um competidor com o nome **"${query}"** no seu escopo autorizado:\n\n` +
+            `${listStr}\n\n` +
+            `Por favor, me informe a **turma** ou outro identificador para confirmar qual deles você deseja consultar.`;
+        }
+      } else {
+        reply = `❌ Ocorreu um erro ao consultar o competidor: ${searchResult.error?.message || 'Falha ao processar a busca'}.`;
       }
 
       return {
@@ -628,6 +771,10 @@ export class SupportCenterOrchestrator {
       `   - Se for Aluno: explique que não tem autorização para consultar dados de terceiros e convide a ver os próprios treinos.\n` +
       `   - Se for Professor ou Admin: execute a ferramenta 'get_authorized_student_training_stats' com metric ('treinos'|'faltas'|'frequencia') e order ('asc' para menor/menos, 'desc' para maior/mais). Apresente a lista com posições, nomes, faixas, turmas e aponte empates.\n` +
       `8. **ALUNOS DE TURMAS:** Quando solicitado alunos de uma turma específica, utilize 'get_class_students' ou 'search_students_in_authorized_scope' com o filtro de turma.\n` +
+      `9. **CONTINUIDADE CONVERSACIONAL (MULTI-TURNO):**\n` +
+      `   - Se no turno anterior você solicitou o nome de um competidor/aluno ou turma, e o usuário responder fornecendo esse nome (ex: "REINALDO JUNIOR"), trate isso como a resposta direta à sua solicitação e execute a busca imediatamente via 'search_students_in_authorized_scope'.\n` +
+      `   - Se o usuário usar pronomes anafóricos como "ele", "ela", "dele", "dela", "desse aluno", "sua frequência", utilize o competidor mencionado no histórico recente para responder.\n` +
+      `   - Se o usuário especificar um período ("este mês", "total") logo após uma pergunta de ranking, mantenha a métrica e ordenação anteriores e filtre pelo período informado.\n` +
       knowledgeBlock
     );
   }
