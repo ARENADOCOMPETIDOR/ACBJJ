@@ -16,6 +16,7 @@ import { User, Student, CarteirinhaConfig, ClassUnit, CarteirinhaCredential } fr
 import {
   CARTEIRINHA_LARGURA_MM,
   CARTEIRINHA_ALTURA_MM,
+  CARTEIRINHA_ASPECT_RATIO,
   getUserCarteirinhaData,
   isCarteirinhaGoldActive,
   getCarteirinhaConfig,
@@ -143,13 +144,31 @@ function cleanupIframe(iframe: HTMLIFrameElement | null) {
  * Captura um elemento DOM específico do iframe como imagem PNG em alta resolução
  */
 async function captureElementToPng(el: HTMLElement): Promise<string> {
+  const w = el.offsetWidth || Math.round(CARTEIRINHA_LARGURA_MM * 3.7795275591);
+  const h = el.offsetHeight || Math.round(CARTEIRINHA_ALTURA_MM * 3.7795275591);
+
   const canvas = await html2canvas(el, {
+    width: w,
+    height: h,
+    windowWidth: w,
+    windowHeight: h,
+    scrollX: 0,
+    scrollY: 0,
     scale: 3, // ~300 DPI para alta definição de impressão
     useCORS: true,
     allowTaint: true,
     backgroundColor: null,
     logging: false,
   });
+
+  const capturedRatio = canvas.width / canvas.height;
+  const diff = Math.abs(capturedRatio - CARTEIRINHA_ASPECT_RATIO);
+  if (diff > 0.05) {
+    console.warn(
+      `[captureElementToPng] Alerta de proporção: canvas ${canvas.width}x${canvas.height} (ratio: ${capturedRatio.toFixed(4)}) vs oficial ${CARTEIRINHA_ASPECT_RATIO.toFixed(4)}`
+    );
+  }
+
   return canvas.toDataURL('image/png');
 }
 
@@ -345,6 +364,7 @@ export async function exportCarteirinhasBatch(
           turmas,
           isGoldEdition: isGold,
           includePrintScript: false,
+          hideControlBar: true,
         });
 
         // Injeta no iframe
@@ -510,16 +530,17 @@ export async function exportCarteirinhasBatch(
 
     const { cols, rows, cardsPerPage, cardWidth, cardHeight, gap, marginX, marginY, pageWidth, pageHeight } = layout;
 
-    // Se a opção for 'ambos', agrupamos em blocos:
-    // Folha de Frentes do bloco, seguida de Folha de Versos correspondentes (mesmas coordenadas)
+    // Se a opção for 'ambos', agrupamos FRENTE e VERSO LADO A LADO na mesma folha:
+    // Cada competidor ocupa 2 colunas adjacentes (coluna da frente e coluna do verso) na mesma linha.
     if (face === 'ambos') {
-      const totalBlocks = Math.ceil(renderedCards.length / cardsPerPage);
+      const pairsPerRow = Math.max(1, Math.floor(cols / 2));
+      const usersPerPage = pairsPerRow * rows;
+      const totalPages = Math.ceil(renderedCards.length / usersPerPage);
 
-      for (let blockIdx = 0; blockIdx < totalBlocks; blockIdx++) {
-        const blockCards = renderedCards.slice(blockIdx * cardsPerPage, (blockIdx + 1) * cardsPerPage);
+      for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+        const pageCards = renderedCards.slice(pageIdx * usersPerPage, (pageIdx + 1) * usersPerPage);
 
-        // --- PÁGINA DE FRENTES ---
-        if (blockIdx > 0) {
+        if (pageIdx > 0) {
           pdf.addPage('a4', 'portrait');
         }
 
@@ -527,56 +548,36 @@ export async function exportCarteirinhasBatch(
         pdf.setFontSize(7.5);
         pdf.setTextColor(130, 130, 130);
         pdf.text(
-          `ARENA DO COMPETIDOR (ACBJJ) • FOLHA DE FRENTES • LOTE ${blockIdx + 1}/${totalBlocks} • PADRÃO ID-1 (85,60 × 53,98 mm)`,
+          `ARENA DO COMPETIDOR (ACBJJ) • FOLHA FRENTE E VERSO LADO A LADO • PÁGINA ${pageIdx + 1}/${totalPages} • PADRÃO ID-1 (85,60 × 53,98 mm)`,
           marginX,
           marginY - 4
         );
 
-        blockCards.forEach((card, idx) => {
-          const col = idx % cols;
-          const row = Math.floor(idx / cols);
-          const x = marginX + col * (cardWidth + gap);
-          const y = marginY + row * (cardHeight + gap);
+        pageCards.forEach((card, uIdx) => {
+          const pairCol = uIdx % pairsPerRow;
+          const row = Math.floor(uIdx / pairsPerRow);
+          const colFrente = pairCol * 2;
+          const colVerso = pairCol * 2 + 1;
+
+          const xFrente = marginX + colFrente * (cardWidth + gap);
+          const yFrente = marginY + row * (cardHeight + gap);
+          const xVerso = marginX + colVerso * (cardWidth + gap);
+          const yVerso = marginY + row * (cardHeight + gap);
 
           if (card.imgFrente) {
-            pdf.addImage(card.imgFrente, 'PNG', x, y, cardWidth, cardHeight);
-            drawCropMarks(pdf, x, y, cardWidth, cardHeight);
+            pdf.addImage(card.imgFrente, 'PNG', xFrente, yFrente, cardWidth, cardHeight);
+            drawCropMarks(pdf, xFrente, yFrente, cardWidth, cardHeight);
+          }
+
+          if (card.imgVerso) {
+            pdf.addImage(card.imgVerso, 'PNG', xVerso, yVerso, cardWidth, cardHeight);
+            drawCropMarks(pdf, xVerso, yVerso, cardWidth, cardHeight);
           }
         });
 
         // Rodapé da folha
         pdf.text(
-          `Marcas nos cantos indicam as linhas de corte oficial. Gerado em ${dateStamp}.`,
-          pageWidth / 2,
-          pageHeight - 6,
-          { align: 'center' }
-        );
-
-        // --- PÁGINA DE VERSOS CORRESPONDENTES (mesmas posições de grade para decalque/duplex) ---
-        pdf.addPage('a4', 'portrait');
-
-        pdf.setFontSize(7.5);
-        pdf.setTextColor(130, 130, 130);
-        pdf.text(
-          `ARENA DO COMPETIDOR (ACBJJ) • FOLHA DE VERSOS CORRESPONDENTES • LOTE ${blockIdx + 1}/${totalBlocks}`,
-          marginX,
-          marginY - 4
-        );
-
-        blockCards.forEach((card, idx) => {
-          const col = idx % cols;
-          const row = Math.floor(idx / cols);
-          const x = marginX + col * (cardWidth + gap);
-          const y = marginY + row * (cardHeight + gap);
-
-          if (card.imgVerso) {
-            pdf.addImage(card.imgVerso, 'PNG', x, y, cardWidth, cardHeight);
-            drawCropMarks(pdf, x, y, cardWidth, cardHeight);
-          }
-        });
-
-        pdf.text(
-          `Versos alinhados para corte ou impressão duplex por transparência. Gerado em ${dateStamp}.`,
+          `Frente e verso dispostos lado a lado para cada competidor com marcas de corte oficiais. Gerado em ${dateStamp}.`,
           pageWidth / 2,
           pageHeight - 6,
           { align: 'center' }
