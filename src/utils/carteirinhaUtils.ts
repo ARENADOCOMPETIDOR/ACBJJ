@@ -183,40 +183,67 @@ export function invalidateCarteirinhaCache(): void {
   }
 }
 
-// Global Cloud SQL sync trigger flag
+// Global Cloud SQL sync trigger flag and concurrency control
 let isCloudSqlSyncInProgress = false;
+let activeSyncPromise: Promise<void> | null = null;
+let lastSyncAttemptTimestamp = 0;
+let syncCooldownErrorTimestamp = 0;
+const SYNC_ERROR_COOLDOWN_MS = 15000; // 15s cooldown after failure to prevent request storm
+const SYNC_THROTTLE_MS = 5000; // 5s minimum interval between non-forced background syncs
 
 // Async function to load/sync state from Cloud SQL with updatedAt comparison
 export async function syncCarteirinhaDataFromCloudSQL(force = false): Promise<void> {
-  if (isCloudSqlSyncInProgress && !force) return;
+  // Se já existe uma sincronização em voo, reutilizar a mesma Promise para evitar requisições duplicadas
+  if (activeSyncPromise) {
+    return activeSyncPromise;
+  }
+
   const now = Date.now();
+
+  // Se houve falha recente, respeitar o cooldown a menos que seja explicitamente forçado pelo usuário
+  if (!force && syncCooldownErrorTimestamp > 0 && (now - syncCooldownErrorTimestamp < SYNC_ERROR_COOLDOWN_MS)) {
+    return;
+  }
+
+  // Se os dados estão recentes em memória, não re-disparar
   if (!force && (now - lastCacheSyncTimestamp < CARTEIRINHA_CACHE_TTL_MS) && isMemoryCredMapLoaded) {
     return;
   }
 
-  isCloudSqlSyncInProgress = true;
-  try {
-    // 1. Fetch config
-    const configRes = await fetch('/api/cloudsql/carteirinhas/config', { headers: getAuthHeaders() }).catch(() => null);
-    if (configRes && configRes.ok) {
-      const configJson = await configRes.json();
-      if (configJson.success && configJson.config) {
-        safeSetItem(STORAGE_KEY_CONFIG, JSON.stringify(configJson.config));
-      }
-    }
+  // Throttling geral para evitar disparo a cada milissegundo de render
+  if (!force && (now - lastSyncAttemptTimestamp < SYNC_THROTTLE_MS)) {
+    return;
+  }
 
-    // 2. Fetch credentials
-    const credsRes = await fetch('/api/cloudsql/carteirinhas/credentials', { headers: getAuthHeaders() }).catch(() => null);
-    if (credsRes && credsRes.ok) {
-      const credsJson = await credsRes.json();
-      if (credsJson.success && Array.isArray(credsJson.carteirinhas)) {
-        const credMap: Record<string, CarteirinhaCredential> = {};
-        for (const item of credsJson.carteirinhas) {
-          const raw = item.rawCarteirinha || item;
-          const entityType = item.entityType || raw.entityType || (item.id?.startsWith('student-') ? 'student' : 'user');
-          const entityId = item.entityId || raw.entityId || item.userId;
-          const idKey = item.id || `${entityType}-${entityId}`;
-          const existingLocal = memoryCredMap[idKey];
+  lastSyncAttemptTimestamp = now;
+  isCloudSqlSyncInProgress = true;
+
+  activeSyncPromise = (async () => {
+    let hadError = false;
+    try {
+      // 1. Fetch config
+      const configRes = await fetch('/api/cloudsql/carteirinhas/config', { headers: getAuthHeaders() }).catch(() => null);
+      if (configRes && configRes.ok) {
+        const configJson = await configRes.json();
+        if (configJson.success && configJson.config) {
+          safeSetItem(STORAGE_KEY_CONFIG, JSON.stringify(configJson.config));
+        }
+      } else if (configRes && !configRes.ok) {
+        hadError = true;
+      }
+
+      // 2. Fetch credentials
+      const credsRes = await fetch('/api/cloudsql/carteirinhas/credentials', { headers: getAuthHeaders() }).catch(() => null);
+      if (credsRes && credsRes.ok) {
+        const credsJson = await credsRes.json();
+        if (credsJson.success && Array.isArray(credsJson.carteirinhas)) {
+          const credMap: Record<string, CarteirinhaCredential> = {};
+          for (const item of credsJson.carteirinhas) {
+            const raw = item.rawCarteirinha || item;
+            const entityType = item.entityType || raw.entityType || (item.id?.startsWith('student-') ? 'student' : 'user');
+            const entityId = item.entityId || raw.entityId || item.userId;
+            const idKey = item.id || `${entityType}-${entityId}`;
+            const existingLocal = memoryCredMap[idKey];
 
           const remoteUpdatedAt = new Date(item.updatedAt || raw.updatedAt || item.createdAt || 0).getTime();
           const localUpdatedAt = existingLocal ? new Date(existingLocal.updatedAt || existingLocal.createdAt || 0).getTime() : 0;
@@ -331,10 +358,20 @@ export async function syncCarteirinhaDataFromCloudSQL(force = false): Promise<vo
       }
     }
   } catch (err) {
+    hadError = true;
     console.warn('Carteirinha Cloud SQL Sync Notice:', err);
   } finally {
     isCloudSqlSyncInProgress = false;
+    activeSyncPromise = null;
+    if (hadError) {
+      syncCooldownErrorTimestamp = Date.now();
+    } else {
+      syncCooldownErrorTimestamp = 0;
+    }
   }
+  })();
+
+  return activeSyncPromise;
 }
 
 // Fetch single freshest authoritative credential directly from backend
@@ -416,8 +453,10 @@ export function getCarteirinhaConfig(): CarteirinhaConfig {
   } catch (e) {
     console.error('Erro ao ler carteirinha_config:', e);
   }
-  // Trigger background restoration from Cloud SQL if empty
-  syncCarteirinhaDataFromCloudSQL();
+  // Trigger background restoration from Cloud SQL if empty with throttling
+  if (typeof window !== 'undefined') {
+    syncCarteirinhaDataFromCloudSQL(false).catch(() => {});
+  }
   return DEFAULT_CARTEIRINHA_CONFIG;
 }
 

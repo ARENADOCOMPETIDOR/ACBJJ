@@ -62,6 +62,11 @@ import {
   normalizeValidadeString,
   deduplicateCarteirinhasList,
 } from './carteirinha-service.js';
+import { runReconciliationAudit } from './reconciliation-service.js';
+import { runOrphanScan } from './orphan-scan-service.js';
+import { runGhostAbsencesScan } from './ghost-absences-service.js';
+import { generateAuditFixPrompt } from './audit-prompt-service.js';
+import { runCancelledClassesReconciliation } from './cancelled-classes-reconciliation.js';
 
 const router = Router();
 
@@ -191,12 +196,6 @@ router.post('/migrate', async (req: Request, res: Response) => {
 });
 
 // --- 0.05 RECONCILIATION & SANITATION ENDPOINTS (ETAPA 3 & ORPHAN SCAN ETAPA 1) ---
-import { runReconciliationAudit } from './reconciliation-service.js';
-import { runOrphanScan } from './orphan-scan-service.js';
-import { runGhostAbsencesScan } from './ghost-absences-service.js';
-import { generateAuditFixPrompt } from './audit-prompt-service.js';
-import { runCancelledClassesReconciliation } from './cancelled-classes-reconciliation.js';
-
 router.get(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], async (req: Request, res: Response) => {
   try {
     const report = await runGhostAbsencesScan('DRY_RUN');
