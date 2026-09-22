@@ -6,6 +6,13 @@ const app = express();
 
 // Mark pre-parsed body so body-parser doesn't hang
 app.use((req, _res, next) => {
+  if (typeof req.body === 'string') {
+    try {
+      req.body = JSON.parse(req.body);
+    } catch {
+      // ignore
+    }
+  }
   if (req.body && typeof req.body === 'object') {
     (req as any)._body = true;
   }
@@ -28,6 +35,17 @@ app.use((req, res, next) => {
 app.use('/api/cloudsql', dbRoutesRouter);
 app.use('/cloudsql', dbRoutesRouter);
 app.use('/', dbRoutesRouter);
+
+// 404 Handler for unmatched routes to avoid hanging requests
+app.use((req: express.Request, res: express.Response) => {
+  if (!res.headersSent) {
+    res.status(404).json({
+      success: false,
+      code: 'NOT_FOUND',
+      error: `Rota não encontrada: ${req.method} ${req.originalUrl || req.url}`,
+    });
+  }
+});
 
 // Global Error Handler
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -75,10 +93,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     app(req as any, res as any, (err: any) => {
       if (err) {
-        console.error('[CloudSQL Handler Error]:', err);
+        console.error('[CloudSQL Handler Error]:', err?.stack || err?.message || err);
         if (!res.headersSent) {
-          res.status(500).json({ success: false, error: 'Internal Server Error' });
+          res.status(500).json({ success: false, code: 'INTERNAL_ERROR', error: 'Internal Server Error' });
         }
+      } else if (!res.headersSent) {
+        res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Endpoint não encontrado.' });
       }
       resolve();
     });

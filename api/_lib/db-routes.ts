@@ -345,10 +345,28 @@ router.get(
 );
 
 // --- 0.1 AUTHENTICATION ENDPOINTS (PUBLIC) ---
+router.get('/login', (_req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  return res.status(200).json({
+    ok: true,
+    service: 'auth',
+    status: 'online',
+    message: 'Serviço de autenticação ativo. Utilize POST com credenciais para autenticar.',
+  });
+});
+
 router.post('/login', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    const { cpf, loginCpf, identifier, username, senha, password } = req.body || {};
+    let body = req.body;
+    if (typeof body === 'string') {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        // preserve body as-is if parse fails
+      }
+    }
+    const { cpf, loginCpf, identifier, username, senha, password } = (body && typeof body === 'object') ? body : {};
     const inputCpf = String(cpf || loginCpf || identifier || username || '').trim();
     const inputSenha = String(senha || password || '').trim();
 
@@ -380,8 +398,16 @@ router.post('/login', async (req: Request, res: Response) => {
 
     if (isDatabaseUrlConfigured) {
       try {
-        dbUsers = await db.select().from(schema.users);
-        dbStudents = await db.select().from(schema.alunos);
+        const queryPromise = Promise.all([
+          db.select().from(schema.users),
+          db.select().from(schema.alunos),
+        ]);
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('DATABASE_QUERY_TIMEOUT')), 6500)
+        );
+        const [usersRes, studentsRes] = await Promise.race([queryPromise, timeoutPromise]);
+        dbUsers = usersRes || [];
+        dbStudents = studentsRes || [];
       } catch (dbErr) {
         console.warn('[CloudSQL Login] Database query notice, using initial data fallback:', dbErr);
       }
@@ -780,43 +806,52 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     const requiresReset = (storedSenha === '1234567');
-    const token = `token-${matchedUserRow.uid}`;
+    const userUidVal = String(matchedUserRow?.uid || matchedRawUser?.uid || matchedUserRow?.id || 'usr-' + Date.now());
+    const token = `token-${userUidVal}`;
 
-    // Sanitize user object (STRICTLY REMOVE SENHA/PASSWORD/SECRETS)
-    const { senha: _s, password: _p, secret: _sec, token: _t, hash: _h, credentials: _c, ...safeRawUser } = matchedRawUser;
+    // Sanitize user object (STRICTLY REMOVE SENHA/PASSWORD/SECRETS AND BASE64 PHOTOS per Rule 13)
+    const rawToSanitize = (matchedRawUser && typeof matchedRawUser === 'object') ? matchedRawUser : {};
+    const { senha: _s, password: _p, secret: _sec, token: _t, hash: _h, credentials: _c, foto: _f, fotoPerfil: _fp, ...safeRawUser } = rawToSanitize;
 
-    const userFinalCpf = String(matchedUserRow.cpf || safeRawUser.cpf || '').trim();
+    const userFinalCpf = String(matchedUserRow?.cpf || safeRawUser.cpf || '').trim();
     const userFinalDigits = userFinalCpf.replace(/\D/g, '');
     const isActuallyOfficial = userFinalDigits.length === 11 && !userFinalCpf.toUpperCase().startsWith('INF-') && !userFinalCpf.toUpperCase().startsWith('IIP-');
 
-    const userAvatarUrl = `/api/avatar/${matchedUserRow.id || matchedUserRow.uid}?v=${new Date(matchedUserRow.updatedAt || Date.now()).getTime()}`;
+    const avatarId = String(matchedUserRow?.id || matchedUserRow?.uid || safeRawUser.id || userUidVal);
+    const updatedAtTime = matchedUserRow?.updatedAt ? new Date(matchedUserRow.updatedAt).getTime() : Date.now();
+    const userAvatarUrl = `/api/avatar/${avatarId}?v=${isNaN(updatedAtTime) ? Date.now() : updatedAtTime}`;
+
+    const hasStoredPhoto = Boolean(matchedUserRow?.fotoPerfil || rawToSanitize.fotoPerfil || rawToSanitize.foto);
+
     const safeUser = {
       ...safeRawUser,
-      id: matchedUserRow.id || safeRawUser.id,
-      uid: String(matchedUserRow.uid || safeRawUser.uid || matchedUserRow.id),
-      email: matchedUserRow.email || safeRawUser.email || '',
-      nome: matchedUserRow.name || safeRawUser.nome || safeRawUser.name || 'Usuário',
-      tipo: matchedUserRow.tipo || safeRawUser.tipo || 'aluno',
-      status: matchedUserRow.status || safeRawUser.status || 'ativo',
-      fotoPerfil: (matchedUserRow.fotoPerfil || safeRawUser.fotoPerfil) ? userAvatarUrl : '',
-      fotoUrl: (matchedUserRow.fotoPerfil || safeRawUser.fotoPerfil) ? userAvatarUrl : '',
+      id: matchedUserRow?.id || safeRawUser.id,
+      uid: userUidVal,
+      email: matchedUserRow?.email || safeRawUser.email || '',
+      nome: matchedUserRow?.name || safeRawUser.nome || safeRawUser.name || 'Usuário',
+      tipo: matchedUserRow?.tipo || safeRawUser.tipo || 'aluno',
+      status: matchedUserRow?.status || safeRawUser.status || 'ativo',
+      fotoPerfil: hasStoredPhoto ? userAvatarUrl : '',
+      fotoUrl: hasStoredPhoto ? userAvatarUrl : '',
       ...(isActuallyOfficial ? { isCpfProvisorio: false } : {}),
       token,
     };
 
-    // Audit Log
-    try {
-      if (isDatabaseUrlConfigured) {
-        await db.insert(schema.auditLogs).values({
-          id: `audit-login-${matchedUserRow.uid}-${Date.now()}`,
-          userId: String(matchedUserRow.uid),
-          acao: 'LOGIN_REALIZADO',
-          detalhe: `Login realizado com sucesso para ${safeUser.nome} (${safeUser.tipo})`,
-          rawLog: { uid: matchedUserRow.uid, email: safeUser.email, tipo: safeUser.tipo },
+    // Audit Log (safely executed without blocking auth response)
+    if (isDatabaseUrlConfigured) {
+      Promise.resolve()
+        .then(() =>
+          db.insert(schema.auditLogs).values({
+            id: `audit-login-${userUidVal}-${Date.now()}`,
+            userId: userUidVal,
+            acao: 'LOGIN_REALIZADO',
+            detalhe: `Login realizado com sucesso para ${safeUser.nome} (${safeUser.tipo})`,
+            rawLog: { uid: userUidVal, email: safeUser.email, tipo: safeUser.tipo },
+          })
+        )
+        .catch((auditErr) => {
+          console.warn('Audit log notice on login:', auditErr);
         });
-      }
-    } catch (auditErr) {
-      console.warn('Audit log notice on login:', auditErr);
     }
 
     return res.status(200).json({
@@ -827,13 +862,17 @@ router.post('/login', async (req: Request, res: Response) => {
       requiresReset,
     });
   } catch (err: any) {
-    console.error('[CloudSQL Login Error]:', err?.stack || err?.message || String(err));
-    return res.status(500).json({
-      ok: false,
-      success: false,
-      error: 'INTERNAL_SERVER_ERROR',
-      message: 'Erro interno de autenticação. Tente novamente.',
-    });
+    const errorMsg = err?.message || String(err);
+    console.error('[CloudSQL Login Error]:', err?.stack || errorMsg);
+    if (!res.headersSent) {
+      return res.status(500).json({
+        ok: false,
+        success: false,
+        error: 'INTERNAL_SERVER_ERROR',
+        message: 'Erro interno de autenticação. Tente novamente.',
+        details: process.env.NODE_ENV === 'production' ? undefined : errorMsg,
+      });
+    }
   }
 });
 
