@@ -39,7 +39,10 @@ import {
   openCarteirinhaInNewTab,
   printCarteirinhaInNewTab,
 } from '../utils/carteirinhaPrintDocument';
-import { CarteirinhaBatchViewerModal } from './CarteirinhaBatchViewerModal';
+import {
+  openCarteirinhaBatchInNewTab,
+  CarteirinhaBatchItem,
+} from '../utils/carteirinhaBatchPrintDocument';
 import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { getAuthHeaders } from '../utils/authHeaders';
 
@@ -216,7 +219,7 @@ export default function CarteirinhaBatchManager({
 
   // Selection state
   const [selectedUserIds, setSelectedUserIds] = useState<Set<number | string>>(new Set());
-  const [isBatchViewerOpen, setIsBatchViewerOpen] = useState<boolean>(false);
+  const [isOpeningBatch, setIsOpeningBatch] = useState<boolean>(false);
 
   // Filter states
   const [activeFilterTab, setActiveFilterTab] = useState<'ativos' | 'ultimos7dias' | 'ultimos15dias' | 'ultimos30dias'>('ativos');
@@ -559,13 +562,39 @@ export default function CarteirinhaBatchManager({
     }
   };
 
-  const handleVerSelecionadas = () => {
+  const handleVerSelecionadas = async () => {
     const selectedUsers = allActiveUsers.filter((u) => selectedUserIds.has(u.id));
     if (selectedUsers.length === 0) {
       showNotification('Selecione ao menos uma carteirinha para visualizar.', 'error');
       return;
     }
-    setIsBatchViewerOpen(true);
+
+    try {
+      setIsOpeningBatch(true);
+      const items: CarteirinhaBatchItem[] = selectedUsers.map((user) => {
+        const cardData = getUserCarteirinhaData(user.id, user);
+        const matchedStudent = findCanonicalStudentForUser(user, localAlunos);
+        const isGoldEdition = isCarteirinhaGoldActive(user, matchedStudent);
+        return {
+          user,
+          student: matchedStudent || null,
+          userCardData: cardData,
+          turmas,
+          isGoldEdition,
+        };
+      });
+
+      await openCarteirinhaBatchInNewTab({
+        items,
+        config,
+        mode: 'ambos',
+      });
+    } catch (err) {
+      console.error('Erro ao abrir lote de carteirinhas em nova aba:', err);
+      showNotification('Não foi possível abrir o lote de carteirinhas selecionadas.', 'error');
+    } finally {
+      setIsOpeningBatch(false);
+    }
   };
 
   const isAllVisibleSelected =
@@ -654,12 +683,21 @@ export default function CarteirinhaBatchManager({
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleVerSelecionadas}
-              disabled={selectedUserIds.size === 0}
+              disabled={selectedUserIds.size === 0 || isOpeningBatch}
               className="bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 disabled:opacity-40 text-white font-extrabold px-4 py-2.5 rounded-xl text-xs transition cursor-pointer shadow-lg shadow-orange-950/50 flex items-center justify-center gap-2 active:scale-95 uppercase tracking-wider"
-              title="Abrir a visualização de todas as carteirinhas selecionadas"
+              title="Abrir em nova aba a visualização completa de todas as carteirinhas selecionadas"
             >
-              <Eye className="w-4 h-4 text-white" />
-              <span>Ver Carteirinhas Selecionadas ({selectedUserIds.size})</span>
+              {isOpeningBatch ? (
+                <>
+                  <Loader2 className="w-4 h-4 text-white animate-spin" />
+                  <span>Abrindo Lote...</span>
+                </>
+              ) : (
+                <>
+                  <Eye className="w-4 h-4 text-white" />
+                  <span>Ver Carteirinhas Selecionadas ({selectedUserIds.size})</span>
+                </>
+              )}
             </button>
           </div>
 
@@ -1327,16 +1365,6 @@ export default function CarteirinhaBatchManager({
           </div>
         </div>
       )}
-
-      {/* MODAL DE VISUALIZAÇÃO EM LOTE */}
-      <CarteirinhaBatchViewerModal
-        isOpen={isBatchViewerOpen}
-        onClose={() => setIsBatchViewerOpen(false)}
-        selectedUsers={allActiveUsers.filter((u) => selectedUserIds.has(u.id))}
-        alunos={localAlunos}
-        turmas={turmas}
-        config={config}
-      />
     </div>
   );
 }

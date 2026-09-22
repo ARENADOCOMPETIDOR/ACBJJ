@@ -6361,8 +6361,8 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
     }
     const cleanUserId = resolved.uid;
 
-    const host = req.headers.host || 'arenadocompetidor.com';
-    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+    const host = (req.headers && req.headers.host) || 'arenadocompetidor.com';
+    const proto = (req.headers && (req.headers['x-forwarded-proto'] as string)) || (req.socket && (req.socket as any).encrypted ? 'https' : 'http') || 'https';
     const defaultOrigin = `${proto}://${host}`;
     const dynamicQrToken = (cred.qrToken && !cred.qrToken.includes('arenadocompetidor.ai.studio'))
       ? cred.qrToken
@@ -6948,8 +6948,8 @@ const handleVerification = async (req: Request, res: Response) => {
         hashMatches.forEach((c) => candidatesMap.set(c.id, c));
       }
 
-      const host = req.headers.host || 'arenadocompetidor.com';
-      const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+      const host = (req.headers && req.headers.host) || 'arenadocompetidor.com';
+      const proto = (req.headers && (req.headers['x-forwarded-proto'] as string)) || (req.socket && (req.socket as any).encrypted ? 'https' : 'http') || 'https';
 
       // If search query is an IIP / INF document string, query users and alunos by cpf column
       if (isIipQuery || (cleanTarget.length >= 8 && (cleanTarget.includes('IIP') || cleanTarget.includes('INF')))) {

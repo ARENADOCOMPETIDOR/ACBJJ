@@ -590,6 +590,49 @@ export async function openCarteirinhaBatchInNewTab(
     return;
   }
 
+  try {
+    previewWindow.document.write(`
+      <!DOCTYPE html>
+      <html lang="pt-BR">
+        <head>
+          <meta charset="utf-8" />
+          <title>Carregando Carteirinhas (${options.items.length})...</title>
+          <style>
+            body {
+              background-color: #121212;
+              color: #f5f5f5;
+              font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              min-height: 100vh;
+              margin: 0;
+              box-sizing: border-box;
+            }
+            .spinner {
+              width: 44px;
+              height: 44px;
+              border: 3px solid #262626;
+              border-top: 3px solid #f97316;
+              border-radius: 50%;
+              animation: spin 0.8s linear infinite;
+              margin-bottom: 16px;
+            }
+            @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+            .msg { font-size: 15px; font-weight: 700; color: #ffffff; }
+            .sub { font-size: 12px; color: #888888; margin-top: 6px; }
+          </style>
+        </head>
+        <body>
+          <div class="spinner"></div>
+          <div class="msg">Carregando Lote de Carteirinhas (${options.items.length} selecionadas)...</div>
+          <div class="sub">Organizando layout e dados em escala oficial 78%...</div>
+        </body>
+      </html>
+    `);
+  } catch (_) {}
+
   const html = await buildCarteirinhaBatchPrintHtml({
     ...options,
     includePrintScript: false,
