@@ -1,4 +1,5 @@
-import { db, schema } from '../../src/db/index';
+import { db } from './db.js';
+import * as schema from './schema.js';
 import { eq } from 'drizzle-orm';
 
 export function simpleHash(str: string): number {
