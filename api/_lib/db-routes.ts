@@ -6080,7 +6080,7 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
         }
       }
 
-      const version = item.updatedAt ? new Date(item.updatedAt).getTime() : Date.now();
+      const version = item.updatedAt ? new Date(item.updatedAt).getTime() : (item.createdAt ? new Date(item.createdAt).getTime() : 0);
       return {
         ...item,
         status,

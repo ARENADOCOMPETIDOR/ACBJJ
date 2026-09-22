@@ -138,6 +138,12 @@ app.get([
   '/avatar/:id/photo',
 ], handleAvatarRequest);
 
+import contractLogoHandler from './api/contract-logo.js';
+
+app.all(['/api/contract-logo', '/api/contract-logo/image', '/contract-logo', '/contract-logo/image'], (req: any, res: any) => {
+  return contractLogoHandler(req, res);
+});
+
 app.use('/api/cloudsql', dbRouter);
 app.use('/api/documents', dbRouter);
 app.use('/api', dbRouter);

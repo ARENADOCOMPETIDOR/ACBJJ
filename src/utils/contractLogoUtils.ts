@@ -61,21 +61,30 @@ export function setInMemoryLogoConfig(config: ContractLogoConfig): void {
 }
 
 export async function fetchRemoteContractLogoConfig(): Promise<ContractLogoConfig> {
+  // 1. Configuração já disponível em memória no frontend
+  if (inMemoryLogoConfig && (inMemoryLogoConfig.imageUrl || inMemoryLogoConfig.showBox)) {
+    return { ...inMemoryLogoConfig };
+  }
+
+  // 2. localStorage quando existente
+  const localConfig = getContractLogoConfig();
+  if (localConfig && (localConfig.imageUrl || localConfig.showBox)) {
+    inMemoryLogoConfig = localConfig;
+    return { ...localConfig };
+  }
+
   if (inFlightFetchPromise) {
     return inFlightFetchPromise;
   }
 
+  // 3. Endpoint específico e leve (/api/contract-logo) — NUNCA /api/data
   inFlightFetchPromise = (async () => {
     try {
-      const res = await fetch('/api/data', {
-        headers: {
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-        },
-      });
+      const res = await fetch('/api/contract-logo');
       if (res.ok) {
         const data = await res.json();
-        if (data && data[STORAGE_KEY_LOGO_CONFIG]) {
-          const raw = data[STORAGE_KEY_LOGO_CONFIG];
+        if (data && data.success && data.config) {
+          const raw = data.config;
           const remoteConfig: ContractLogoConfig = {
             ...DEFAULT_CONTRACT_LOGO_CONFIG,
             ...raw,

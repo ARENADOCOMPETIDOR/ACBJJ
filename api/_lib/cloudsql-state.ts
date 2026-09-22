@@ -214,6 +214,9 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       for (const row of configsRows) {
         if (row.key && row.value !== undefined) {
           state[row.key] = row.value;
+          if (row.key === 'arena_contract_logo_config') {
+            state._metaLogoUpdatedAt = row.updatedAt ? new Date(row.updatedAt).getTime() : 0;
+          }
         }
       }
     }
@@ -230,7 +233,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         const hasPhoto = hasValidPhotoContent(r.fotoPerfil) ||
           hasValidPhotoContent(r.rawUser?.fotoPerfil) ||
           hasValidPhotoContent(r.rawUser?.foto);
-        const uVersion = new Date(r.updatedAt || r.createdAt || Date.now()).getTime();
+        const uVersion = new Date(r.updatedAt || r.createdAt || 0).getTime();
         const uFoto = hasPhoto ? `/api/avatar/user/${targetUid}?v=${uVersion}` : null;
 
         return {
@@ -276,7 +279,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           hasValidPhotoContent(r.rawStudent?.foto) ||
           Boolean(matchedUser?.temFoto);
 
-        const aVersion = new Date(r.updatedAt || r.createdAt || matchedUser?.updatedAt || Date.now()).getTime();
+        const aVersion = new Date(r.updatedAt || r.createdAt || matchedUser?.updatedAt || 0).getTime();
         const aFoto = hasStudentPhoto
           ? `/api/avatar/student/${r.id}?v=${aVersion}`
           : (matchedUser?.fotoPerfil || null);
@@ -358,7 +361,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
             };
           } else {
             // Criar ficha faltante para o usuário aluno (ex: Eduardo Felipe ID 378 migrado de perfil)
-            const syntheticStudentId = uId !== null ? uId : `aluno-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+            const syntheticStudentId = uId !== null ? uId : `aluno-${uUid || u.id || 'synthetic'}`;
             const newStudentObj: any = {
               id: syntheticStudentId,
               usuarioId: uId !== null ? uId : syntheticStudentId,
@@ -488,7 +491,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           hasValidPhotoContent((r.rawProfessor as any)?.foto) ||
           Boolean(canonicalUser?.temFoto);
 
-        const pVersion = new Date((r as any).updatedAt || (r as any).createdAt || Date.now()).getTime();
+        const pVersion = new Date((r as any).updatedAt || (r as any).createdAt || 0).getTime();
         const pFoto = canonicalUser?.fotoPerfil || (hasProfPhoto ? `/api/avatar/${pId}?v=${pVersion}` : null);
 
         const profItem = {
@@ -861,7 +864,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           nome: raw.nome || (isProfOrInstr ? matchedUser?.name : (matchedAluno?.nome || raw.alunoNome || 'Usuário Arena')),
           data: raw.data || (r.dataHora ? (r.dataHora.includes('T') ? r.dataHora.split('T')[0] : r.dataHora.split(' ')[0]) : ''),
           hora: raw.hora || (r.dataHora ? (r.dataHora.includes('T') ? r.dataHora.split('T')[1]?.substring(0, 8) : r.dataHora.split(' ')[1]?.substring(0, 8)) : ''),
-          timestamp: raw.timestamp || Date.now(),
+          timestamp: raw.timestamp || ((r as any).updatedAt ? new Date((r as any).updatedAt).getTime() : (r.createdAt ? new Date(r.createdAt).getTime() : (r.dataHora ? new Date(r.dataHora).getTime() : 0))),
         };
 
         if (isProfOrInstr) {
@@ -1375,7 +1378,8 @@ function sanitizeStateForFastOriginTransfer(state: Record<string, any>): Record<
         delete u.avatar;
         delete u.base64;
         if (isBase64OrHuge(u.fotoPerfil)) {
-          u.fotoPerfil = `/api/avatar/user/${u.uid || u.id}?v=${Date.now()}`;
+          const v = u.updatedAt ? new Date(u.updatedAt).getTime() : (u.createdAt ? new Date(u.createdAt).getTime() : 0);
+          u.fotoPerfil = `/api/avatar/user/${u.uid || u.id}?v=${v}`;
           u.temFoto = true;
         }
       }
@@ -1391,7 +1395,8 @@ function sanitizeStateForFastOriginTransfer(state: Record<string, any>): Record<
         delete a.avatar;
         delete a.base64;
         if (isBase64OrHuge(a.fotoPerfil)) {
-          a.fotoPerfil = `/api/avatar/student/${a.id || a.userId}?v=${Date.now()}`;
+          const v = a.updatedAt ? new Date(a.updatedAt).getTime() : (a.createdAt ? new Date(a.createdAt).getTime() : 0);
+          a.fotoPerfil = `/api/avatar/student/${a.id || a.userId}?v=${v}`;
           a.temFoto = true;
         }
       }
@@ -1407,7 +1412,8 @@ function sanitizeStateForFastOriginTransfer(state: Record<string, any>): Record<
         delete p.avatar;
         delete p.base64;
         if (isBase64OrHuge(p.fotoPerfil)) {
-          p.fotoPerfil = `/api/avatar/${p.userId || p.id}?v=${Date.now()}`;
+          const v = p.updatedAt ? new Date(p.updatedAt).getTime() : (p.createdAt ? new Date(p.createdAt).getTime() : 0);
+          p.fotoPerfil = `/api/avatar/${p.userId || p.id}?v=${v}`;
           p.temFoto = true;
         }
       }
@@ -1424,7 +1430,8 @@ function sanitizeStateForFastOriginTransfer(state: Record<string, any>): Record<
         delete item.avatar;
         delete item.base64;
         if (isBase64OrHuge(item.fotoPerfil)) {
-          item.fotoPerfil = `/api/avatar/${item.entityId || item.userId || item.id}?v=${Date.now()}`;
+          const v = item.updatedAt ? new Date(item.updatedAt).getTime() : (item.createdAt ? new Date(item.createdAt).getTime() : 0);
+          item.fotoPerfil = `/api/avatar/${item.entityId || item.userId || item.id}?v=${v}`;
           item.temFoto = true;
         }
       }
@@ -1448,6 +1455,19 @@ function sanitizeStateForFastOriginTransfer(state: Record<string, any>): Record<
       }
     }
   }
+
+  // 6. Sanitizar arena_contract_logo_config (remover imagem Base64 do payload global)
+  if (state.arena_contract_logo_config && typeof state.arena_contract_logo_config === 'object') {
+    const logo = { ...state.arena_contract_logo_config };
+    if (isBase64OrHuge(logo.imageUrl)) {
+      const logoVersion = logo.updatedAt
+        ? new Date(logo.updatedAt).getTime()
+        : (state._metaLogoUpdatedAt ? new Date(state._metaLogoUpdatedAt).getTime() : 0);
+      logo.imageUrl = `/api/contract-logo/image?v=${logoVersion}`;
+    }
+    state.arena_contract_logo_config = logo;
+  }
+  delete state._metaLogoUpdatedAt;
 
   return state;
 }
