@@ -874,23 +874,33 @@ export function getUserCredential(
   const finalNome = userNome || (entityType === 'student' ? 'Atleta Arena' : 'Usuário Arena');
 
   const cleanEntityId = entityId.replace(/\D/g, '') || '1';
-  let hashPart1 = simpleHash(`seed1-${key}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
-  let hashPart2 = simpleHash(`seed2-${key}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
-  let credentialId = `CARD-${cleanEntityId.padStart(4, '0').slice(-4)}-${hashPart1}`;
-  let authCode = `ACBJJ-${hashPart1}-${hashPart2}`;
+  const isMasterAdmin = cleanEntityId === '349' || cleanEntityId === '1' || key === 'user-349' || key === 'user-1' || key === 'cart-admin-349' || (user && ((user as any).uid === '1' || user.id === 349 || String((user as any).name || user.nome || '').toUpperCase().includes('YURI CRUZ')));
 
-  let attempt = 0;
-  while (
-    (map[authCode] && map[authCode].id !== key) ||
-    Object.values(map).some(x => x && x.id !== key && (x.authCode === authCode || x.credentialId === credentialId))
-  ) {
-    attempt++;
-    const salt = `-att-${attempt}`;
-    hashPart1 = simpleHash(`seed1-${key}${salt}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
-    hashPart2 = simpleHash(`seed2-${key}${salt}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+  let credentialId = '';
+  let authCode = '';
+
+  if (isMasterAdmin) {
+    credentialId = 'CARD-0349-Y5U3';
+    authCode = 'ACBJJ-Y5U3-XMA0';
+  } else {
+    let hashPart1 = simpleHash(`seed1-${key}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+    let hashPart2 = simpleHash(`seed2-${key}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
     credentialId = `CARD-${cleanEntityId.padStart(4, '0').slice(-4)}-${hashPart1}`;
     authCode = `ACBJJ-${hashPart1}-${hashPart2}`;
-    if (attempt > 10) break;
+
+    let attempt = 0;
+    while (
+      (map[authCode] && map[authCode].id !== key) ||
+      Object.values(map).some(x => x && x.id !== key && (x.authCode === authCode || x.credentialId === credentialId))
+    ) {
+      attempt++;
+      const salt = `-att-${attempt}`;
+      hashPart1 = simpleHash(`seed1-${key}${salt}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+      hashPart2 = simpleHash(`seed2-${key}${salt}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+      credentialId = `CARD-${cleanEntityId.padStart(4, '0').slice(-4)}-${hashPart1}`;
+      authCode = `ACBJJ-${hashPart1}-${hashPart2}`;
+      if (attempt > 10) break;
+    }
   }
 
   const qrToken = getCarteirinhaVerifyUrl(credentialId);
@@ -1890,8 +1900,12 @@ export async function renewUserCarteirinhaValidade(
     effectiveUserId = '1';
   }
 
-  // Obter credencial oficial canônica antes de enviar ao servidor
+  // Obter credencial oficial canônica antes de enviar ao servidor, preservando identidade já existente
   const officialCred = getUserCredential(eType, cleanId, canonicalEntity as any);
+  const safeCredId = current?.credentialId || officialCred.credentialId;
+  const safeAuthCode = (current as any)?.authCode || officialCred.authCode;
+  const safeRegistro = (current as any)?.registro || officialCred.registro;
+  const safeQrToken = (current as any)?.qrToken || officialCred.qrToken;
 
   // 1. Sincronizar com o Cloud SQL aguardando confirmação explícita
   try {
@@ -1906,10 +1920,10 @@ export async function renewUserCarteirinhaValidade(
         validade: cleanValidade,
         status: 'ativo',
         motivo: finalMotivo,
-        credentialId: officialCred.credentialId,
-        authCode: officialCred.authCode,
-        registro: officialCred.registro,
-        qrToken: officialCred.qrToken,
+        credentialId: safeCredId,
+        authCode: safeAuthCode,
+        registro: safeRegistro,
+        qrToken: safeQrToken,
       }),
     });
 

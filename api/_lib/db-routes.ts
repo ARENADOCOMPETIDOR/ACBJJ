@@ -10,6 +10,13 @@ import {
   auditAndRepairCarteirinhasInDatabase,
 } from './carteirinha-repair-service.js';
 import {
+  MASTER_ADMIN_CARTEIRINHA,
+  isMasterAdminCarteirinha,
+  validateCarteirinhaIdentityImmutability,
+  sanitizeCarteirinhaUpdatePayload,
+  logCarteirinhaIdentityEvent,
+} from './carteirinha-identity-guard.js';
+import {
   MASTER_ADMIN_USER_ID,
   MASTER_ADMIN_UID,
   MASTER_ADMIN_EMAIL,
@@ -6436,6 +6443,45 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
       updatedAt: new Date(),
     };
 
+    // 3. Validação de Imutabilidade e Proteção da Identidade da Carteirinha
+    const validation = validateCarteirinhaIdentityImmutability(existingItem, recordPayload, {
+      isExplicitReissuance: false,
+      operatorId: (req as any).user?.uid || (req as any).user?.id || 'system',
+      operatorName: (req as any).user?.name || (req as any).user?.nome || 'Operador',
+      motivo: 'Atualização via /carteirinhas/credentials/save',
+    });
+
+    if (!validation.allowed) {
+      console.warn(`[Carteirinhas Credentials Save] Bloqueada tentativa de alteração de identidade: ${validation.error}`);
+      await logCarteirinhaIdentityEvent({
+        action: 'IDENTITY_MODIFICATION_BLOCKED',
+        cardId: existingItem?.id || rawId,
+        credentialId: existingItem?.credentialId || cleanCredId,
+        titularNome: recordPayload.userNome,
+        operatorId: (req as any).user?.uid || (req as any).user?.id || 'system',
+        operatorNome: (req as any).user?.name || (req as any).user?.nome || 'Operador',
+        motivo: validation.error || 'Tentativa de alteração de identidade imutável bloqueada',
+        conflicts: validation.conflicts,
+        beforeState: existingItem,
+        afterState: recordPayload,
+      });
+
+      return res.status(403).json({
+        success: false,
+        code: validation.code || 'CARTEIRINHA_IDENTITY_IMMUTABLE',
+        error: validation.error,
+        conflicts: validation.conflicts,
+      });
+    }
+
+    // Se sanitizado, aplicar os campos imutáveis do registro original ou canônico
+    if (validation.sanitizedPayload) {
+      Object.assign(recordPayload, validation.sanitizedPayload);
+      if (recordPayload.rawCarteirinha && typeof recordPayload.rawCarteirinha === 'object') {
+        Object.assign(recordPayload.rawCarteirinha, validation.sanitizedPayload);
+      }
+    }
+
     let savedId = rawId;
     if (existingList.length > 0) {
       // Priorizar registros com id correspondente ou prefixo histórico especial (ex: cart-admin-*)
@@ -6572,35 +6618,65 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
 
       const current = matchedList[0];
       const raw = (current.rawCarteirinha as any) || {};
-      const newStatus = status || current.status || 'ativo';
-      const newValidade = normalizeValidadeString(validade || current.validade || raw.validade || 'DEZ/2027');
+
+      // IMMUTABILITY & CANONICAL PROTECTION
+      const isMaster = isMasterAdminCarteirinha(current) || isMasterAdminCarteirinha(req.body);
+      const newStatus = isMaster ? 'ativo' : (status || current.status || 'ativo');
+      const newValidade = isMaster ? MASTER_ADMIN_CARTEIRINHA.validade : normalizeValidadeString(validade || current.validade || raw.validade || 'DEZ/2027');
       const newMotivo = motivo || raw.motivoAtualizacao || 'Atualização administrativa';
 
-      const finalUserId = verifiedUid || current.userId;
+      const finalUserId = isMaster ? '1' : (verifiedUid || current.userId);
       const cleanEntityDigits = (cleanEntityId || current.entityId || String(current.id)).replace(/\D/g, '') || '1';
 
-      // Garantir integridade dos campos de identificação da credencial
-      const safeRegistro = (req.body.registro && isValidRegistro(req.body.registro))
-        ? req.body.registro
-        : (isValidRegistro(current.registro) ? current.registro : `ACBJJ2026${cleanEntityDigits.padStart(3, '0')}`);
+      let safeCredId = current.credentialId;
+      let safeAuthCode = current.authCode;
+      let safeRegistro = current.registro;
+      let safeQrToken = current.qrToken;
 
-      let safeCredId = (req.body.credentialId && isValidCredentialId(req.body.credentialId))
-        ? req.body.credentialId
-        : (isValidCredentialId(current.credentialId) ? current.credentialId : undefined);
+      if (isMaster) {
+        safeCredId = MASTER_ADMIN_CARTEIRINHA.credentialId;
+        safeAuthCode = MASTER_ADMIN_CARTEIRINHA.authCode;
+        safeRegistro = MASTER_ADMIN_CARTEIRINHA.registro;
+        safeQrToken = MASTER_ADMIN_CARTEIRINHA.qrToken;
+      } else {
+        // Se a carteirinha já tinha identidade válida, PRESERVA 100%
+        if (!safeCredId || !isValidCredentialId(safeCredId) || !safeAuthCode || !isValidAuthCode(safeAuthCode)) {
+          const baseKey = `${cleanEntityType}-${cleanEntityDigits}`;
+          const h1 = simpleHash(`seed1-${baseKey}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+          const h2 = simpleHash(`seed2-${baseKey}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+          if (!safeCredId || !isValidCredentialId(safeCredId)) safeCredId = `CARD-${cleanEntityDigits.padStart(4, '0').slice(-4)}-${h1}`;
+          if (!safeAuthCode || !isValidAuthCode(safeAuthCode)) safeAuthCode = `ACBJJ-${h1}-${h2}`;
+        }
+        if (!safeRegistro || !isValidRegistro(safeRegistro)) {
+          safeRegistro = `ACBJJ2026${cleanEntityDigits.padStart(3, '0')}`;
+        }
+        if (!safeQrToken) {
+          safeQrToken = `/verify/card/${safeCredId}`;
+        }
 
-      let safeAuthCode = (req.body.authCode && isValidAuthCode(req.body.authCode))
-        ? req.body.authCode
-        : (isValidAuthCode(current.authCode) ? current.authCode : undefined);
-
-      if (!safeCredId || !safeAuthCode) {
-        const baseKey = `${cleanEntityType}-${cleanEntityDigits}`;
-        const h1 = simpleHash(`seed1-${baseKey}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
-        const h2 = simpleHash(`seed2-${baseKey}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
-        if (!safeCredId) safeCredId = `CARD-${cleanEntityDigits.padStart(4, '0').slice(-4)}-${h1}`;
-        if (!safeAuthCode) safeAuthCode = `ACBJJ-${h1}-${h2}`;
+        // Se o body tentou alterar a identidade existente durante status/update, interceptamos e registramos
+        if (
+          (req.body.credentialId && req.body.credentialId !== safeCredId) ||
+          (req.body.authCode && req.body.authCode !== safeAuthCode)
+        ) {
+          console.warn(`[Carteirinhas Status Update] Tentativa de alteração de identidade bloqueada para ${current.id}. Preservando identidade original.`);
+          await logCarteirinhaIdentityEvent({
+            action: 'IDENTITY_MODIFICATION_BLOCKED',
+            cardId: current.id,
+            credentialId: safeCredId,
+            titularNome: current.userNome,
+            operatorId: (req as any).user?.uid || (req as any).user?.id || 'system',
+            operatorNome: (req as any).user?.name || (req as any).user?.nome || 'Operador',
+            motivo: `Tentativa de sobrescrita de identidade em status/update: recebido ${req.body.credentialId}, mantido ${safeCredId}`,
+            conflicts: [
+              ...(req.body.credentialId && req.body.credentialId !== safeCredId ? [{ field: 'credentialId', existing: safeCredId, incoming: req.body.credentialId }] : []),
+              ...(req.body.authCode && req.body.authCode !== safeAuthCode ? [{ field: 'authCode', existing: safeAuthCode, incoming: req.body.authCode }] : []),
+            ],
+            beforeState: current,
+            afterState: { credentialId: safeCredId, validade: newValidade, status: newStatus },
+          });
+        }
       }
-
-      const safeQrToken = `/verify/card/${safeCredId}`;
 
       const updatedRaw = {
         ...raw,
@@ -6681,28 +6757,40 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       const fallbackId = targetId || `${cleanEntityType}-${verifiedUid}`;
       const titularNome = verifiedUser ? (verifiedUser.name || verifiedUser.nome) : (verifiedAluno ? verifiedAluno.nome : 'Titular');
       const titularTipo = verifiedUser ? (verifiedUser.tipo || 'aluno') : (cleanEntityType === 'student' ? 'aluno' : 'usuario');
-      const finalStatus = status || 'ativo';
-      const finalValidade = normalizeValidadeString(validade || 'DEZ/2027');
-      const finalMotivo = motivo || 'Aprovação / Atualização automática';
-
-      const cleanDigits = (cleanEntityId || String(fallbackId)).replace(/\D/g, '') || '1';
+      const cleanDigits = (cleanEntityId || verifiedUid || '').replace(/\D/g, '') || '1';
       const baseKey = `${cleanEntityType}-${cleanDigits}`;
       const h1 = simpleHash(`seed1-${baseKey}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
       const h2 = simpleHash(`seed2-${baseKey}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+      const isMasterProvision = verifiedUid === '1' || cleanDigits === '349' || titularNome.toUpperCase().includes('YURI CRUZ');
+      const finalStatus = isMasterProvision ? 'ativo' : (status || 'ativo');
+      const finalValidade = isMasterProvision ? MASTER_ADMIN_CARTEIRINHA.validade : normalizeValidadeString(validade || 'DEZ/2027');
+      const finalMotivo = motivo || 'Aprovação / Atualização automática';
 
-      const canonicalCredId = (targetCredId && isValidCredentialId(targetCredId))
-        ? targetCredId
-        : `CARD-${cleanDigits.padStart(4, '0').slice(-4)}-${h1}`;
+      let canonicalCredId: string;
+      let canonicalAuthCode: string;
+      let canonicalRegistro: string;
+      let canonicalQrToken: string;
 
-      const canonicalAuthCode = (req.body.authCode && isValidAuthCode(req.body.authCode))
-        ? req.body.authCode
-        : `ACBJJ-${h1}-${h2}`;
+      if (isMasterProvision) {
+        canonicalCredId = MASTER_ADMIN_CARTEIRINHA.credentialId;
+        canonicalAuthCode = MASTER_ADMIN_CARTEIRINHA.authCode;
+        canonicalRegistro = MASTER_ADMIN_CARTEIRINHA.registro;
+        canonicalQrToken = MASTER_ADMIN_CARTEIRINHA.qrToken;
+      } else {
+        canonicalCredId = (targetCredId && isValidCredentialId(targetCredId))
+          ? targetCredId
+          : `CARD-${cleanDigits.padStart(4, '0').slice(-4)}-${h1}`;
 
-      const canonicalRegistro = (req.body.registro && isValidRegistro(req.body.registro))
-        ? req.body.registro
-        : `ACBJJ2026${cleanDigits.padStart(3, '0')}`;
+        canonicalAuthCode = (req.body.authCode && isValidAuthCode(req.body.authCode))
+          ? req.body.authCode
+          : `ACBJJ-${h1}-${h2}`;
 
-      const canonicalQrToken = `/verify/card/${canonicalCredId}`;
+        canonicalRegistro = (req.body.registro && isValidRegistro(req.body.registro))
+          ? req.body.registro
+          : `ACBJJ2026${cleanDigits.padStart(3, '0')}`;
+
+        canonicalQrToken = `/verify/card/${canonicalCredId}`;
+      }
 
       const newRaw = {
         id: fallbackId,
@@ -6770,6 +6858,156 @@ router.post('/carteirinhas/status/update', async (req: Request, res: Response) =
       success: false,
       error: 'Falha crítica ao atualizar status da carteirinha',
       details: err instanceof Error ? err.message : String(err)
+    });
+  }
+});
+
+// POST /api/cloudsql/carteirinhas/reissue
+// Operação explícita, controlada e auditada para reemissão de carteirinhas (com preservação estrita do Master Admin)
+router.post('/carteirinhas/reissue', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    try { await ensureSchema(); } catch {}
+    const {
+      carteirinhaId,
+      id,
+      motivo,
+      confirmacaoExplicita,
+      novaIdentidade,
+    } = req.body;
+
+    const targetId = String(carteirinhaId || id || '').trim();
+    if (!targetId) {
+      return res.status(400).json({ success: false, error: 'Identificador da carteirinha é obrigatório.' });
+    }
+
+    if (!motivo || typeof motivo !== 'string' || motivo.trim().length < 5) {
+      return res.status(400).json({ success: false, error: 'Motivo detalhado da reemissão é obrigatório (mínimo 5 caracteres).' });
+    }
+
+    if (!confirmacaoExplicita) {
+      return res.status(400).json({ success: false, error: 'Confirmação explícita de reemissão necessária (confirmacaoExplicita: true).' });
+    }
+
+    // 1. Localizar a carteirinha no banco
+    const foundList = await db.select().from(schema.carteirinhas)
+      .where(eq(schema.carteirinhas.id, targetId))
+      .limit(1);
+
+    if (foundList.length === 0) {
+      return res.status(404).json({ success: false, error: `Carteirinha com ID ${targetId} não encontrada.` });
+    }
+
+    const currentCard = foundList[0];
+
+    // 2. Proteção Absoluta do Master Admin Yuri Cruz
+    if (isMasterAdminCarteirinha(currentCard)) {
+      await logCarteirinhaIdentityEvent({
+        action: 'IDENTITY_MODIFICATION_BLOCKED',
+        cardId: currentCard.id,
+        credentialId: currentCard.credentialId || MASTER_ADMIN_CARTEIRINHA.credentialId,
+        titularNome: currentCard.userNome,
+        operatorId: req.user?.uid || req.user?.id || 'admin',
+        operatorNome: req.user?.name || req.user?.nome || 'Administrador',
+        motivo: 'Tentativa de reemissão da carteirinha permanente do Master Admin YURI CRUZ bloqueada.',
+        beforeState: currentCard,
+      });
+
+      return res.status(403).json({
+        success: false,
+        code: 'MASTER_ADMIN_PROTECTED',
+        error: 'OPERAÇÃO BLOQUEADA: A carteirinha do Master Admin YURI CRUZ possui identidade permanente vinculada ao terminal físico e não permite reemissão.',
+      });
+    }
+
+    // 3. Gerar nova identidade ou validar proposta
+    const cleanDigits = (currentCard.entityId || String(currentCard.id)).replace(/\D/g, '') || '1';
+    const entityType = currentCard.entityType || 'user';
+    const baseKey = `${entityType}-${cleanDigits}`;
+
+    const newVias = ((currentCard.rawCarteirinha as any)?.viasEmitidas || 1) + 1;
+    const salt = `-reissue-v${newVias}-${Date.now()}`;
+    const h1 = simpleHash(`seed1-${baseKey}${salt}`).toString(36).toUpperCase().padStart(4, '7').substring(0, 4);
+    const h2 = simpleHash(`seed2-${baseKey}${salt}`).toString(36).toUpperCase().padStart(4, '9').substring(0, 4);
+
+    const generatedCredId = (novaIdentidade?.credentialId && isValidCredentialId(novaIdentidade.credentialId))
+      ? novaIdentidade.credentialId
+      : `CARD-${cleanDigits.padStart(4, '0').slice(-4)}-${h1}`;
+
+    const generatedAuthCode = (novaIdentidade?.authCode && isValidAuthCode(novaIdentidade.authCode))
+      ? novaIdentidade.authCode
+      : `ACBJJ-${h1}-${h2}`;
+
+    const generatedRegistro = (novaIdentidade?.registro && isValidRegistro(novaIdentidade.registro))
+      ? novaIdentidade.registro
+      : currentCard.registro || `ACBJJ2026${cleanDigits.padStart(3, '0')}`;
+
+    const generatedQrToken = `/verify/card/${generatedCredId}`;
+
+    const oldState = {
+      credentialId: currentCard.credentialId,
+      authCode: currentCard.authCode,
+      registro: currentCard.registro,
+      qrToken: currentCard.qrToken,
+    };
+
+    const newState = {
+      credentialId: generatedCredId,
+      authCode: generatedAuthCode,
+      registro: generatedRegistro,
+      qrToken: generatedQrToken,
+      viasEmitidas: newVias,
+      motivoReemissao: motivo.trim(),
+      reemitidoPor: req.user?.name || req.user?.nome || 'Administrador',
+      reemitidoEm: new Date().toISOString(),
+    };
+
+    const raw = (currentCard.rawCarteirinha as any) || {};
+    const updatedRaw = {
+      ...raw,
+      ...newState,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await db.update(schema.carteirinhas)
+      .set({
+        credentialId: generatedCredId,
+        authCode: generatedAuthCode,
+        registro: generatedRegistro,
+        qrToken: generatedQrToken,
+        rawCarteirinha: updatedRaw,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.carteirinhas.id, currentCard.id));
+
+    // 4. Registrar auditoria permanente da reemissão
+    await logCarteirinhaIdentityEvent({
+      action: 'EXPLICIT_REISSUANCE',
+      cardId: currentCard.id,
+      credentialId: generatedCredId,
+      titularNome: currentCard.userNome,
+      operatorId: req.user?.uid || req.user?.id || 'admin',
+      operatorNome: req.user?.name || req.user?.nome || 'Administrador',
+      motivo: `Reemissão explícita autorizada: ${motivo.trim()}`,
+      beforeState: { ...currentCard, ...oldState },
+      afterState: { ...currentCard, ...newState },
+    });
+
+    return res.json({
+      success: true,
+      message: 'Reemissão de carteirinha concluída e auditada com sucesso.',
+      reissued: {
+        id: currentCard.id,
+        titular: currentCard.userNome,
+        previousIdentity: oldState,
+        newIdentity: newState,
+      },
+    });
+  } catch (err: any) {
+    console.error('[Carteirinhas Reissue Error]:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro interno ao processar reemissão de carteirinha.',
+      details: err?.message || String(err),
     });
   }
 });
