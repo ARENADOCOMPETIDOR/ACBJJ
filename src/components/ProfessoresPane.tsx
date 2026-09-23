@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { User, UserRole, isAdultPerson, TituloTratamento, ClassUnit, Student } from '../types';
-import { Users, Search, Phone, Mail, MessageCircle, Key, Trash2, CheckCircle, Edit, Shield, Award, Calendar, BookOpen } from 'lucide-react';
+import { Users, Search, Phone, Mail, MessageCircle, Key, Trash2, CheckCircle, Edit, Shield, Award, Calendar, BookOpen, ShieldAlert } from 'lucide-react';
+import { ModalAuditoriaTurmas } from './ModalAuditoriaTurmas';
 import { maskPhone } from '../utils/formatters';
 import {
   isProvisionalCpf,
@@ -53,6 +54,7 @@ export default function ProfessoresPane({
   onUpdateUsuario,
 }: ProfessoresPaneProps) {
   const [searchTerm, setSearchTerm] = useState('');
+  const [showDedupModal, setShowDedupModal] = useState(false);
   
   // Password Change Modal State
   const [profToChangePassword, setProfToChangePassword] = useState<number | null>(null);
@@ -197,15 +199,28 @@ export default function ProfessoresPane({
               <p className="text-xs text-neutral-400 mt-0.5">Mestres, Professores, Instrutores e Administradores da plataforma</p>
             </div>
           </div>
-          <div className="relative w-full max-w-xs">
-            <Search className="absolute left-3 top-3 text-neutral-500 w-4 h-4" />
-            <input
-              type="text"
-              placeholder="Filtrar por nome, email..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2 pl-9 pr-4 text-xs focus:border-orange-500 outline-none transition"
-            />
+          <div className="flex items-center gap-3 w-full sm:w-auto">
+            {currentUser?.tipo === 'admin' && (
+              <button
+                type="button"
+                onClick={() => setShowDedupModal(true)}
+                className="flex items-center gap-2 px-3.5 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded-xl text-xs font-bold transition shrink-0"
+                title="Auditar e reconciliar turmas duplicadas"
+              >
+                <ShieldAlert className="w-4 h-4" />
+                <span>Auditar Turmas Duplicadas</span>
+              </button>
+            )}
+            <div className="relative w-full max-w-xs">
+              <Search className="absolute left-3 top-3 text-neutral-500 w-4 h-4" />
+              <input
+                type="text"
+                placeholder="Filtrar por nome, email..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2 pl-9 pr-4 text-xs focus:border-orange-500 outline-none transition"
+              />
+            </div>
           </div>
         </div>
 
@@ -1182,6 +1197,15 @@ export default function ProfessoresPane({
           document.body
         );
       })()}
+      {/* Modal Auditoria de Turmas Duplicadas */}
+      <ModalAuditoriaTurmas
+        isOpen={showDedupModal}
+        onClose={() => setShowDedupModal(false)}
+        currentUser={currentUser}
+        onSuccessRefresh={() => {
+          window.location.reload();
+        }}
+      />
     </div>
   );
 }

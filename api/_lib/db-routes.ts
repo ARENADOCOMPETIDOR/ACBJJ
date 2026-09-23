@@ -72,6 +72,7 @@ import {
 import { runReconciliationAudit } from './reconciliation-service.js';
 import { runOrphanScan } from './orphan-scan-service.js';
 import { runGhostAbsencesScan } from './ghost-absences-service.js';
+import { runTurmasDedupScan } from './turmas-dedup-service.js';
 import { generateAuditFixPrompt } from './audit-prompt-service.js';
 import { getTurmaBusinessSignature } from './turma-dedup.js';
 import { runCancelledClassesReconciliation } from './cancelled-classes-reconciliation.js';
@@ -225,6 +226,34 @@ router.post(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run']
 router.post(['/audit/ghost-absences-execute', '/audit/faltas-fantasmas-execute'], async (req: Request, res: Response) => {
   try {
     const report = await runGhostAbsencesScan('EXECUTE');
+    res.json({ success: true, report });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
+// --- AUDITORIA E DEDUP DE TURMAS EXISTENTES ---
+router.get('/audit/turmas-dedup-dry-run', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const report = await runTurmasDedupScan('DRY_RUN');
+    res.json({ success: true, report });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
+router.post('/audit/turmas-dedup-dry-run', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const report = await runTurmasDedupScan('DRY_RUN');
+    res.json({ success: true, report });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
+router.post('/audit/turmas-dedup-execute', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const report = await runTurmasDedupScan('EXECUTE');
     res.json({ success: true, report });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || String(err) });

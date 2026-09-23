@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { ClassUnit, Student, User } from '../types';
 import { isStrictAdmin, canUserViewTurma, canUserDeleteTurma } from '../utils/authorizationUtils';
 import { resolveCanonicalResponsibleUser, cleanProfessorBaseName } from '../utils/professorUtils';
-import { Calendar, Trash2, Clock, Shield, Check, Lock, Unlock, AlertTriangle, UserCheck, Edit, Users, Crown, X } from 'lucide-react';
+import { Calendar, Trash2, Clock, Shield, Check, Lock, Unlock, AlertTriangle, UserCheck, Edit, Users, Crown, X, ShieldAlert } from 'lucide-react';
+import { ModalAuditoriaTurmas } from './ModalAuditoriaTurmas';
 
 export function formatDiasSemana(diasStr: string): string {
   if (!diasStr) return '';
@@ -98,6 +99,7 @@ export default function TurmasPane({
   themeKey = 'orange',
 }: TurmasPaneProps) {
   const [turmaToDelete, setTurmaToDelete] = useState<string | null>(null);
+  const [showDedupModal, setShowDedupModal] = useState(false);
 
   // Estados de Criação de Turma
   const [nomeTurma, setNomeTurma] = useState('');
@@ -411,18 +413,31 @@ export default function TurmasPane({
   return (
     <div className="space-y-6">
       <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
-        <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900 text-left">
-          <Calendar className="w-5 h-5 text-orange-500" />
-          <div>
-            <h3 className="text-base font-bold text-white uppercase tracking-wider">Gestão de Turmas & Horários</h3>
-            <p className="text-xs text-neutral-400 mt-0.5">
-              {isGlobalAdmin
-                ? 'Controle central de turmas e equipe docente (Administrador Mestre)'
-                : isInstructorRole
-                ? `Painel de turmas sob responsabilidade do Instrutor ${user.nome}`
-                : `Painel de turmas sob responsabilidade do Professor ${user.nome}`}
-            </p>
+        <div className="flex items-center justify-between mb-6 pb-3 border-b border-neutral-900 text-left flex-wrap gap-4">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-5 h-5 text-orange-500" />
+            <div>
+              <h3 className="text-base font-bold text-white uppercase tracking-wider">Gestão de Turmas & Horários</h3>
+              <p className="text-xs text-neutral-400 mt-0.5">
+                {isGlobalAdmin
+                  ? 'Controle central de turmas e equipe docente (Administrador Mestre)'
+                  : isInstructorRole
+                  ? `Painel de turmas sob responsabilidade do Instrutor ${user.nome}`
+                  : `Painel de turmas sob responsabilidade do Professor ${user.nome}`}
+              </p>
+            </div>
           </div>
+          {isGlobalAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowDedupModal(true)}
+              className="flex items-center gap-2 px-3.5 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded-xl text-xs font-bold transition shrink-0"
+              title="Auditar e reconciliar turmas duplicadas"
+            >
+              <ShieldAlert className="w-4 h-4" />
+              <span>Auditar Turmas Duplicadas</span>
+            </button>
+          )}
         </div>
 
         {/* FORMULÁRIO DE ADICIONAR TURMA COM MÚLTIPLOS RESPONSÁVEIS */}
@@ -1054,6 +1069,16 @@ export default function TurmasPane({
         </div>,
         document.body
       )}
+
+      {/* Modal Auditoria de Turmas Duplicadas */}
+      <ModalAuditoriaTurmas
+        isOpen={showDedupModal}
+        onClose={() => setShowDedupModal(false)}
+        currentUser={user}
+        onSuccessRefresh={() => {
+          window.location.reload();
+        }}
+      />
     </div>
   );
 }
