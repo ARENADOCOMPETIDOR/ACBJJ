@@ -530,6 +530,21 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           professor: r.professor,
         };
 
+        // Sincronização canônica e robusta dos dias e horários a partir do banco e do payload
+        const canonicalHorario = item.horario || r.horario || '';
+        const rawDias = item.dias || r.dias || item.diaSemana || '';
+        let canonicalDiaSemana = item.diaSemana || rawDias;
+        if (!canonicalDiaSemana && rawDias) {
+          canonicalDiaSemana = rawDias;
+        }
+
+        item.horario = canonicalHorario;
+        item.dias = rawDias;
+        item.diaSemana = canonicalDiaSemana;
+        if (!item.diasSemana && canonicalDiaSemana) {
+          item.diasSemana = Array.isArray(canonicalDiaSemana) ? canonicalDiaSemana : canonicalDiaSemana.split(/,\s*/);
+        }
+
         // Reconciliação legada segura: se professorId for 24 ou nome for GIOVANNA, migrar para 420
         if (String(item.professorId) === '24' || (String(item.professor || item.professorNome).toUpperCase().includes('GIOVANNA') && (!item.professorId || item.professorId === 24))) {
           item.professorId = 420;
@@ -727,15 +742,38 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (schedulesRows && schedulesRows.length > 0) {
-      state.trainingSchedules = schedulesRows.map((r: any) => r.rawSchedule || {
-        id: r.id,
-        turmaId: r.turmaId,
-        diaSemana: r.diaSemana,
-        horarioInicio: r.horarioInicio,
-        horarioFim: r.horarioFim,
-        disciplina: r.disciplina,
-        professor: r.professor,
+      state.trainingSchedules = schedulesRows.map((r: any) => {
+        const raw = r.rawSchedule || {};
+        return {
+          id: r.id,
+          turmaId: r.turmaId || raw.turmaId,
+          diaSemana: r.diaSemana || raw.diaSemana,
+          horario: r.horarioInicio || r.horario || raw.horario,
+          horarioInicio: r.horarioInicio || raw.horarioInicio || raw.horario,
+          horarioFim: r.horarioFim || raw.horarioFim,
+          disciplina: r.disciplina || raw.disciplina || raw.nomeTurma,
+          nomeTurma: r.disciplina || raw.disciplina || raw.nomeTurma,
+          professor: r.professor || raw.professor,
+          professorId: r.professorId || raw.professorId,
+          instrutorId: r.instrutorId || raw.instrutorId,
+          instrutorNome: r.instrutorNome || raw.instrutorNome,
+          status: raw.status || 'confirmado',
+          ...raw,
+        };
       });
+    } else if (state.turmas && state.turmas.length > 0) {
+      state.trainingSchedules = state.turmas.map((t: any) => ({
+        id: `sched-${t.id}`,
+        turmaId: String(t.id),
+        diaSemana: t.diaSemana || t.dias || 'Segunda a Sexta',
+        horario: t.horario || '19:00',
+        status: 'confirmado',
+        professorId: t.professorId,
+        professorNome: t.professorNome || t.professor,
+        instrutorId: t.instrutorId,
+        instrutorNome: t.instrutorNome,
+        nomeTurma: t.nome,
+      }));
     }
 
     if (aulasRows) {

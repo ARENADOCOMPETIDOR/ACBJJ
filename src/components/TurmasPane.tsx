@@ -7,9 +7,19 @@ import { Calendar, Trash2, Clock, Shield, Check, Lock, Unlock, AlertTriangle, Us
 
 export function formatDiasSemana(diasStr: string): string {
   if (!diasStr) return '';
-  const dias = diasStr.split(', ');
+  const trimmed = diasStr.trim();
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === 'segunda a sexta' ||
+    lower === 'segunda à sexta' ||
+    lower === 'seg a sex' ||
+    (lower.includes('segunda') && lower.includes('terça') && lower.includes('quarta') && lower.includes('quinta') && lower.includes('sexta') && !lower.includes('sábado') && !lower.includes('domingo'))
+  ) {
+    return 'Segunda a Sexta';
+  }
+  const dias = trimmed.split(/,\s*/);
   const formattedDays = dias.map(d => d.replace('-feira', ''));
-  if (formattedDays.length === 1) return diasStr;
+  if (formattedDays.length === 1) return formattedDays[0];
   const lastDay = formattedDays[formattedDays.length - 1];
   const otherDays = formattedDays.slice(0, -1);
   return `${otherDays.join(', ')} e ${lastDay}`;
@@ -295,7 +305,27 @@ export default function TurmasPane({
     setTurmaToEdit(t);
     setEditNome(t.nome || '');
     setEditHorario(t.horario || '');
-    const diasArray = t.diaSemana ? t.diaSemana.split(', ').map((s) => s.trim()) : ['Segunda-feira'];
+
+    const rawDias = t.diaSemana || t.dias || (Array.isArray(t.diasSemana) ? t.diasSemana.join(', ') : '');
+    let diasArray: string[] = [];
+    if (rawDias) {
+      const lower = rawDias.toLowerCase();
+      if (lower.includes('segunda a sexta') || lower.includes('segunda à sexta') || lower.includes('seg a sex')) {
+        diasArray = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira'];
+      } else {
+        diasArray = rawDias.split(/,\s*/).map((s) => s.trim()).filter(Boolean);
+        diasArray = diasArray.map((d) => {
+          if (!d.endsWith('-feira') && d !== 'Sábado' && d !== 'Domingo') {
+            const found = WEEKDAYS.find((w) => w.toLowerCase().startsWith(d.toLowerCase()));
+            return found || d;
+          }
+          return d;
+        });
+      }
+    }
+    if (diasArray.length === 0) {
+      diasArray = ['Segunda-feira'];
+    }
     setEditDias(diasArray);
 
     const profs = getTurmaProfessoresList(t, usuarios);
@@ -359,10 +389,14 @@ export default function TurmasPane({
     }
 
     if (onUpdateTurma) {
+      const isSegASex = editDias.length === 5 && !editDias.includes('Sábado') && !editDias.includes('Domingo');
+      const diasFormatted = isSegASex ? 'Segunda a Sexta' : editDias.join(', ');
       onUpdateTurma(turmaToEdit.id, {
         nome: editNome.trim().toUpperCase(),
         horario: editHorario.trim(),
         diaSemana: editDias.join(', '),
+        dias: diasFormatted,
+        diasSemana: editDias,
         professorId: legProfId,
         professorNome: legProfNome,
         instrutorId: legInstId,
@@ -684,7 +718,7 @@ export default function TurmasPane({
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-400">
                       <span className="flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-                        <span className="truncate">{formatDiasSemana(t.diaSemana || 'Segunda-feira')}</span>
+                        <span className="truncate">{formatDiasSemana(t.diaSemana || t.dias || (Array.isArray(t.diasSemana) ? t.diasSemana.join(', ') : '') || 'Segunda-feira')}</span>
                       </span>
                       <span className="flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5 text-neutral-500 shrink-0" />

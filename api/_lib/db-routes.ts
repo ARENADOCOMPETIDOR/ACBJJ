@@ -11389,6 +11389,22 @@ router.get('/turmas', async (req: Request, res: Response) => {
         if (r.professorId) {
           item.professorId = r.professorId;
         }
+
+        // Sincronização canônica e robusta dos dias e horários
+        const canonicalHorario = item.horario || r.horario || '';
+        const rawDias = item.dias || r.dias || item.diaSemana || '';
+        let canonicalDiaSemana = item.diaSemana || rawDias;
+        if (!canonicalDiaSemana && rawDias) {
+          canonicalDiaSemana = rawDias;
+        }
+
+        item.horario = canonicalHorario;
+        item.dias = rawDias;
+        item.diaSemana = canonicalDiaSemana;
+        if (!item.diasSemana && canonicalDiaSemana) {
+          item.diasSemana = Array.isArray(canonicalDiaSemana) ? canonicalDiaSemana : canonicalDiaSemana.split(/,\s*/);
+        }
+
         // Reconciliação canônica segura de IDs legados
         if (String(item.professorId) === '24' || (String(item.professor || item.professorNome).toUpperCase().includes('GIOVANNA') && (!item.professorId || item.professorId === 24))) {
           item.professorId = 420;
@@ -11503,6 +11519,14 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
       }
     }
 
+    const diasVal = fullObj.dias || fullObj.diaSemana || null;
+    const diaSemanaVal = fullObj.diaSemana || fullObj.dias || diasVal;
+    fullObj.dias = diasVal;
+    fullObj.diaSemana = diaSemanaVal;
+    if (!fullObj.diasSemana && diaSemanaVal) {
+      fullObj.diasSemana = Array.isArray(diaSemanaVal) ? diaSemanaVal : diaSemanaVal.split(/,\s*/);
+    }
+
     if (isDatabaseUrlConfigured) {
       await db.insert(schema.turmas)
         .values({
@@ -11510,7 +11534,7 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
           nome: fullObj.nome || fullObj.disciplina || 'Turma Arena',
           modulo: fullObj.modulo || null,
           horario: fullObj.horario || null,
-          dias: fullObj.dias || fullObj.diaSemana || null,
+          dias: diasVal,
           professor: fullObj.professor || fullObj.professorNome || null,
           professorId: fullObj.professorId ? String(fullObj.professorId) : null,
           instrutorId: fullObj.instrutorId ? String(fullObj.instrutorId) : null,
@@ -11524,7 +11548,7 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
             nome: fullObj.nome || fullObj.disciplina || 'Turma Arena',
             modulo: fullObj.modulo || null,
             horario: fullObj.horario || null,
-            dias: fullObj.dias || fullObj.diaSemana || null,
+            dias: diasVal,
             professor: fullObj.professor || fullObj.professorNome || null,
             professorId: fullObj.professorId ? String(fullObj.professorId) : null,
             instrutorId: fullObj.instrutorId ? String(fullObj.instrutorId) : null,
