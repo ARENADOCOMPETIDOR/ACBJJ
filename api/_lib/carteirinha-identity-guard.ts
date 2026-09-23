@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import * as schema from '../../src/db/schema.js';
+import * as schema from './schema.js';
 import { eq, or, sql } from 'drizzle-orm';
 import {
   MASTER_ADMIN_USER_ID,

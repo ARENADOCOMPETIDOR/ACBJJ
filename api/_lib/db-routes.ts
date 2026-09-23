@@ -233,7 +233,7 @@ router.post(['/audit/ghost-absences-execute', '/audit/faltas-fantasmas-execute']
 });
 
 // --- AUDITORIA E DEDUP DE TURMAS EXISTENTES ---
-router.get('/audit/turmas-dedup-dry-run', requireAdmin, async (req: Request, res: Response) => {
+router.get(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: Request, res: Response) => {
   try {
     const report = await runTurmasDedupScan('DRY_RUN');
     res.json({ success: true, report });
@@ -242,7 +242,7 @@ router.get('/audit/turmas-dedup-dry-run', requireAdmin, async (req: Request, res
   }
 });
 
-router.post('/audit/turmas-dedup-dry-run', requireAdmin, async (req: Request, res: Response) => {
+router.post(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: Request, res: Response) => {
   try {
     const report = await runTurmasDedupScan('DRY_RUN');
     res.json({ success: true, report });

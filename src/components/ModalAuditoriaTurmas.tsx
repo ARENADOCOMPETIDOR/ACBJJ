@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { User } from '../types';
+import { getAuthHeaders } from '../utils/authHeaders';
 import {
   ShieldAlert,
   CheckCircle2,
@@ -59,9 +60,16 @@ async function parseJsonSafe(res: Response) {
   try {
     return JSON.parse(text);
   } catch {
+    if (res.status === 504 || res.status === 408) {
+      throw new Error('O servidor demorou demais para responder (tempo limite esgotado). Tente novamente.');
+    }
+    const clean = text.replace(/<[^>]*>/g, '').trim();
+    if (clean && clean.length > 0 && clean.length < 150) {
+      throw new Error(`Erro do servidor (${res.status}): ${clean}`);
+    }
     throw new Error(
       res.status >= 500
-        ? 'O servidor demorou demais para responder. Tente novamente em instantes.'
+        ? `Erro interno no servidor (${res.status}). Verifique os logs do sistema.`
         : `Resposta inesperada do servidor (status ${res.status}).`
     );
   }
@@ -82,17 +90,8 @@ export const ModalAuditoriaTurmas: React.FC<ModalAuditoriaTurmasProps> = ({
 
   if (!isOpen) return null;
 
-  const getAuthHeaders = (): Record<string, string> => {
-    const token =
-      localStorage.getItem('token') ||
-      localStorage.getItem('auth_token') ||
-      localStorage.getItem('session_token') ||
-      (currentUser?.uid ? `token-${currentUser.uid}` : 'token-1');
-
-    return {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    };
+  const fetchHeaders = (): Record<string, string> => {
+    return getAuthHeaders({ 'Content-Type': 'application/json' });
   };
 
   const handleRunDryRun = async () => {
@@ -102,7 +101,7 @@ export const ModalAuditoriaTurmas: React.FC<ModalAuditoriaTurmasProps> = ({
     try {
       const res = await fetch('/api/cloudsql/audit/turmas-dedup-dry-run', {
         method: 'GET',
-        headers: getAuthHeaders(),
+        headers: fetchHeaders(),
       });
       const data = await parseJsonSafe(res);
       if (!res.ok || data.success === false) {
@@ -122,7 +121,7 @@ export const ModalAuditoriaTurmas: React.FC<ModalAuditoriaTurmasProps> = ({
     try {
       const res = await fetch('/api/cloudsql/audit/turmas-dedup-execute', {
         method: 'POST',
-        headers: getAuthHeaders(),
+        headers: fetchHeaders(),
       });
       const data = await parseJsonSafe(res);
       if (!res.ok || data.success === false) {
