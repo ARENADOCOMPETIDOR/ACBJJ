@@ -177,14 +177,8 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
         console.error('Error inserting turma record:', err);
       }
     }
-    if (sourceData.turmas !== undefined) {
-      const activeTurmaIds = turmasList.map(t => String(t.id)).filter(Boolean);
-      if (activeTurmaIds.length > 0) {
-        await db.delete(schema.turmas).where(not(inArray(schema.turmas.id, activeTurmaIds)));
-      } else if (Array.isArray(sourceData.turmas) && sourceData.turmas.length === 0) {
-        await db.delete(schema.turmas);
-      }
-    }
+    // Turmas are managed via dedicated CRUD endpoints (/turmas/save and /turmas/delete).
+    // Never prune or delete all turmas during state migration/sync to prevent accidental data loss.
     stats.turmas = turmaCount;
 
     // 5. TRAINING SCHEDULES
@@ -222,12 +216,12 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
         console.error('Error inserting schedule record:', err);
       }
     }
-    if (sourceData.trainingSchedules !== undefined) {
+    // Schedules are managed directly via schedule routes.
+    // Never delete all schedules on empty sync to prevent data loss.
+    if (sourceData.trainingSchedules !== undefined && schedules.length > 0) {
       const activeSchedIds = schedules.map(s => String(s.id)).filter(Boolean);
       if (activeSchedIds.length > 0) {
         await db.delete(schema.trainingSchedules).where(not(inArray(schema.trainingSchedules.id, activeSchedIds)));
-      } else if (Array.isArray(sourceData.trainingSchedules) && sourceData.trainingSchedules.length === 0) {
-        await db.delete(schema.trainingSchedules);
       }
     }
     stats.trainingSchedules = scheduleCount;
@@ -379,12 +373,12 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
         console.error('Error inserting justificativa record:', err);
       }
     }
-    if (sourceData.justificativasFaltas !== undefined) {
+    // Justificativas are managed in the dedicated justificativas_faltas table per Rule 10.
+    // Never delete all justificativas on empty sync.
+    if (sourceData.justificativasFaltas !== undefined && justifs.length > 0) {
       const activeJustifIds = justifs.map(j => String(j.id)).filter(Boolean);
       if (activeJustifIds.length > 0) {
         await db.delete(schema.justificativasFaltas).where(not(inArray(schema.justificativasFaltas.id, activeJustifIds)));
-      } else if (Array.isArray(sourceData.justificativasFaltas) && sourceData.justificativasFaltas.length === 0) {
-        await db.delete(schema.justificativasFaltas);
       }
     }
     stats.justificativasFaltas = justifCount;

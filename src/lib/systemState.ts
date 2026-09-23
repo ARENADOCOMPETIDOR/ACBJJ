@@ -163,10 +163,16 @@ export const updateSystemStateKey = async (
  */
 export const fetchSystemState = async () => {
   try {
-    const res = await fetch('/api/data');
+    const res = await fetch(`/api/data?_t=${Date.now()}`, {
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      },
+    });
     if (res.ok) {
       const serverData = await res.json();
       if (serverData && Object.keys(serverData).length > 0) {
+        setCachedSystemSnapshot(serverData);
         return serverData;
       }
     }

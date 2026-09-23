@@ -236,6 +236,24 @@ app.post('/api/update-state', async (req, res) => {
     return res.status(400).json({ error: 'Key and data are required' });
   }
 
+  // Safeguard against wiping critical collections with empty arrays
+  const CRITICAL_COLLECTIONS = new Set([
+    'usuarios',
+    'alunos',
+    'professores',
+    'turmas',
+    'trainingSchedules',
+    'justificativasFaltas',
+  ]);
+  if (CRITICAL_COLLECTIONS.has(String(key)) && Array.isArray(data) && data.length === 0) {
+    console.warn(`[update-state] Refusing to wipe critical collection '${key}' with empty array`);
+    return res.status(400).json({
+      success: false,
+      error: `Operação rejeitada: não é permitido zerar a coleção crítica '${key}' via sincronização genérica.`,
+      code: 'PROTECTED_COLLECTION_WIPE_PREVENTED',
+    });
+  }
+
   try {
     const result = await migrateDataToCloudSQL({ [key]: data });
     if (!result.success) {

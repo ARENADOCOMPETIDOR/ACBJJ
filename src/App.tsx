@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Zap, MapPin } from 'lucide-react';
 import {
@@ -758,6 +758,9 @@ export default function App() {
   const hasInitialFetchedRef = useRef(false);
   const [isHydrated, setIsHydrated] = useState(false);
   const isHydratedRef = useRef(false);
+  const [hydrationStatus, setHydrationStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [hydrationError, setHydrationError] = useState<string | null>(null);
+  const [hydrationAttempt, setHydrationAttempt] = useState(1);
   
   useEffect(() => {
     isHydratedRef.current = isHydrated;
@@ -959,71 +962,97 @@ export default function App() {
     }
   };
 
-  useEffect(() => {
-    let active = true;
+  const fetchLatestData = useCallback(async (attempt = 1, isManual = false) => {
+    if (attempt === 1) {
+      setHydrationStatus('loading');
+      setHydrationError(null);
+    }
+    setHydrationAttempt(attempt);
 
-    const fetchLatestData = async () => {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => {
-        if (active && !isHydratedRef.current) {
-          console.warn('Hydration timeout reached (3s), unblocking UI');
-          isHydratedRef.current = true;
-          setIsHydrated(true);
-        }
-      }, 3000);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => {
+      controller.abort();
+    }, 12000);
 
-      try {
-        const fetchHeaders: Record<string, string> = {
-          'Cache-Control': 'no-cache',
-        };
-        const savedEtag = sessionStorage.getItem('arena_data_etag');
-        if (savedEtag) {
-          fetchHeaders['If-None-Match'] = savedEtag;
-        }
+    try {
+      // Use cache-busting timestamp on manual/initial requests to guarantee fresh authoritative payload
+      const url = attempt === 1 && !isManual ? '/api/data' : `/api/data?_t=${Date.now()}`;
+      const response = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
+        },
+      });
+      clearTimeout(timeoutId);
 
-        const response = await fetch('/api/data', {
-          signal: controller.signal,
-          headers: fetchHeaders,
+      if (response.status === 304) {
+        // Immediate unconditional refetch if 304 arrives to ensure complete JSON body is retrieved
+        const fallbackRes = await fetch(`/api/data?_nocache=${Date.now()}`, {
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
         });
-        clearTimeout(timeoutId);
-
-        if (response.status === 304) {
-          // 304 Not Modified: Data is unchanged on server!
-          if (active) {
+        if (fallbackRes.ok) {
+          const fullData = await fallbackRes.json();
+          if (fullData && typeof fullData === 'object') {
+            setCachedSystemSnapshot(fullData);
+            processDataUpdate(fullData, true);
+            setHydrationStatus('loaded');
             isHydratedRef.current = true;
             setIsHydrated(true);
+            hasInitialFetchedRef.current = true;
+            setHydrationError(null);
+            return true;
           }
-          return;
         }
+      }
 
-        if (response.ok) {
+      if (response.ok) {
+        const data = await response.json();
+        if (data && typeof data === 'object') {
           const newEtag = response.headers.get('ETag');
           if (newEtag) {
             try { sessionStorage.setItem('arena_data_etag', newEtag); } catch {}
           }
-          const data = await response.json();
-          if (active) {
-            setCachedSystemSnapshot(data);
-            processDataUpdate(data, true);
-          }
-        } else {
-          console.warn('HTTP fetch /api/data non-200 status:', response.status);
-          if (active) {
-            isHydratedRef.current = true;
-            setIsHydrated(true);
-          }
-        }
-      } catch (err) {
-        clearTimeout(timeoutId);
-        console.warn('HTTP fetch /api/data notice:', err);
-        if (active) {
+          setCachedSystemSnapshot(data);
+          processDataUpdate(data, true);
+          setHydrationStatus('loaded');
           isHydratedRef.current = true;
           setIsHydrated(true);
+          hasInitialFetchedRef.current = true;
+          setHydrationError(null);
+          return true;
+        } else {
+          throw new Error('Payload retornado pelo servidor está em formato inválido.');
         }
+      } else {
+        const errJson = await response.json().catch(() => ({}));
+        throw new Error(errJson.error || `Servidor retornou status HTTP ${response.status}`);
       }
-    };
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      const isAbort = err?.name === 'AbortError';
+      const msg = isAbort ? 'Tempo limite de conexão esgotado (12s).' : (err?.message || 'Falha na comunicação de rede.');
+      console.warn(`[Hydration] Tentativa ${attempt} de carga inicial falhou: ${msg}`);
 
-    fetchLatestData();
+      if (attempt < 3) {
+        const delay = attempt * 1200;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        return fetchLatestData(attempt + 1, isManual);
+      } else {
+        setHydrationStatus('error');
+        setHydrationError(`Não foi possível carregar os dados do servidor após 3 tentativas. Motivo: ${msg}`);
+        // NEVER unlock UI pretending data is empty!
+        isHydratedRef.current = false;
+        setIsHydrated(false);
+        return false;
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    fetchLatestData(1, false);
 
     // Real-time listener specifically for modules requiring instant updates (Central de Atendimento & Campeonatos)
     const realtimeKeys = [
@@ -1050,7 +1079,7 @@ export default function App() {
       active = false;
       unsubscribeSystemState();
     };
-  }, []);
+  }, [fetchLatestData]);
 
   const [isRefreshingData, setIsRefreshingData] = useState(false);
 
@@ -1359,32 +1388,8 @@ export default function App() {
     }));
   });
 
-  // Keep turmas in sync with trainingSchedules so that Gestão de Horários & Turmas and Cronograma are always synchronized!
-  useEffect(() => {
-    if (!Array.isArray(trainingSchedules) || trainingSchedules.length === 0) return;
-    const mapped = trainingSchedules.map((s) => {
-      const existing = turmasRef.current.find((t) => String(t.id).trim() === String(s.id).trim());
-      return {
-        ...existing,
-        id: s.id,
-        nome: s.nomeTurma || (s as any).nome || existing?.nome || 'Treino Geral',
-        horario: s.horario || existing?.horario,
-        diaSemana: s.diaSemana || existing?.diaSemana,
-        status: s.status || existing?.status,
-        professorId: s.professorId ?? existing?.professorId,
-        professorNome: sanitizeProfName(s.professorNome || existing?.professorNome),
-        instrutorId: s.instrutorId ?? existing?.instrutorId,
-        instrutorNome: s.instrutorNome || existing?.instrutorNome,
-        locked: s.locked ?? existing?.locked,
-        professores: (s as any).professores || existing?.professores,
-        professoresIds: (s as any).professoresIds || existing?.professoresIds,
-      };
-    });
-    const mappedStr = stableStringify(mapped);
-    if (stableStringify(turmas) !== mappedStr) {
-      setTurmas(mapped);
-    }
-  }, [trainingSchedules]);
+  // Note: turmas are managed independently in the relational database (schema.turmas)
+  // and must never be clobbered by trainingSchedules mapping.
 
   const [themeKey, setThemeKey] = useState<string>(() => {
     if (typeof window !== 'undefined') {
@@ -2219,7 +2224,13 @@ export default function App() {
   }, [notificacoes]);
 
   useEffect(() => {
-    syncState('turmas', turmas);
+    try {
+      if (Array.isArray(turmas) && turmas.length > 0) {
+        localStorage.setItem('arena_turmas', JSON.stringify(turmas));
+      }
+    } catch (e) {
+      console.warn('Erro ao salvar arena_turmas em localStorage:', e);
+    }
   }, [turmas]);
 
   useEffect(() => {
@@ -8646,6 +8657,35 @@ export default function App() {
   if (!isHydrated) {
     const logoSrc = getHeaderLogoSrc(themeKey || 'orange');
     const containerStyle = getHeaderLogoContainerStyle(themeKey || 'orange');
+
+    if (hydrationStatus === 'error') {
+      return (
+        <div className="min-h-screen bg-[#0a0a0a] text-white flex flex-col items-center justify-center p-4 font-sans">
+          <div className="max-w-md w-full bg-[#141414] border border-neutral-800 rounded-2xl p-6 sm:p-8 flex flex-col items-center text-center shadow-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mb-4">
+              <AlertTriangle className="w-8 h-8 text-amber-500" />
+            </div>
+            <h2 className="text-lg font-bold text-white mb-2">Falha na Conexão</h2>
+            <p className="text-xs sm:text-sm text-neutral-400 mb-6">
+              {hydrationError || 'Não foi possível carregar as informações do sistema a partir do servidor. O banco de dados pode estar iniciando.'}
+            </p>
+            <button
+              onClick={() => {
+                setHydrationAttempt(1);
+                setHydrationStatus('loading');
+                setHydrationError(null);
+                fetchLatestData(1, true);
+              }}
+              className="w-full py-3 px-4 bg-orange-600 hover:bg-orange-500 text-white text-xs sm:text-sm font-bold uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg hover:shadow-orange-600/20 active:scale-95 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Tentar Novamente
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-[#0a0a0a] text-white flex flex-col items-center justify-center p-4 font-sans">
         <div className="flex flex-col items-center gap-4">
@@ -8663,7 +8703,11 @@ export default function App() {
           </div>
           <div className="text-center">
             <h1 className="text-xl font-extrabold tracking-wider text-neutral-200">ARENA DO COMPETIDOR</h1>
-            <p className="text-xs text-neutral-500 mt-1">Sincronizando dados com o servidor...</p>
+            <p className="text-xs text-neutral-400 mt-1">
+              {hydrationAttempt > 1
+                ? `Reconectando ao servidor (tentativa ${hydrationAttempt} de 3)...`
+                : 'Sincronizando dados com o servidor...'}
+            </p>
           </div>
           <div className="w-8 h-8 border-3 border-orange-500 border-t-transparent rounded-full animate-spin mt-2" />
         </div>

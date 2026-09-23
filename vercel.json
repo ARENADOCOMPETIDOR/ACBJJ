@@ -9,19 +9,19 @@
     {
       "source": "/api/cloudsql/turmas",
       "headers": [
-        { "key": "Cache-Control", "value": "public, s-maxage=1800, stale-while-revalidate=3600" }
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
       ]
     },
     {
       "source": "/api/cloudsql/training-schedules",
       "headers": [
-        { "key": "Cache-Control", "value": "public, s-maxage=1800, stale-while-revalidate=3600" }
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
       ]
     },
     {
       "source": "/api/cloudsql/training_schedules",
       "headers": [
-        { "key": "Cache-Control", "value": "public, s-maxage=1800, stale-while-revalidate=3600" }
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
       ]
     },
     {
