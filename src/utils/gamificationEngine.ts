@@ -1,4 +1,4 @@
-import { Student, AchievementItem, StudentGoalItem, GamificationProfile, XPHistoryItem, RankingStudentItem, TipoCriterioRanking, JustificativaFalta } from '../types';
+import { Student, AchievementItem, StudentGoalItem, GamificationProfile, XPHistoryItem, RankingStudentItem, TipoCriterioRanking, JustificativaFalta, calculatePersonAge } from '../types';
 import { getSaoPauloDateInfo } from './scheduleUtils';
 import { getDatasTreinosValidasAluno } from './attendanceUtils';
 
@@ -836,6 +836,7 @@ export function calculateMultiCriteriaRankings(
     checkinsMap?: Record<string, string[]>;
     justificativasFaltas?: JustificativaFalta[];
     mesFiltroFrequencia?: string;
+    faixaEtariaFilter?: 'todos' | 'adulto' | 'infantil';
   } = {}
 ): RankingStudentItem[] {
   // Filter active and eligible students, isolating test accounts
@@ -864,11 +865,21 @@ export function calculateMultiCriteriaRankings(
     return f.includes(target);
   });
 
+  // Subdivisão por Faixa Etária (Infantil <= 10 anos, Adulto >= 11 anos)
+  const filteredByIdade = filteredByFaixa.filter((a) => {
+    const filtro = options.faixaEtariaFilter || 'todos';
+    if (filtro === 'todos') return true;
+    const idade = calculatePersonAge(a.dataNascimento);
+    if (filtro === 'infantil') return idade <= 10;
+    if (filtro === 'adulto') return idade >= 11;
+    return true;
+  });
+
   // Calculate basic gamification profile score for each
   const spInfo = getSaoPauloDateInfo();
   const currentMonthPrefix = spInfo.dateStr.slice(0, 7);
 
-  const studentItems: RankingStudentItem[] = filteredByFaixa.map((a) => {
+  const studentItems: RankingStudentItem[] = filteredByIdade.map((a) => {
     const official = options.officialLedgerBalances?.[String(a.id)];
 
     // 1. Competição & Medalhas: Fonte B (Ledger Oficial / Histórico de Medalhas) como única fonte de verdade

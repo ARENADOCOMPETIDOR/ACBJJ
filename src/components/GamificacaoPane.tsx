@@ -69,6 +69,7 @@ import {
   HelpCircle,
   CheckCheck,
   Loader2,
+  Users,
 } from 'lucide-react';
 import {
   calculateGamificationProfile,
@@ -243,6 +244,20 @@ export default function GamificacaoPane({
       ...init,
       headers: merged,
     });
+  };
+
+  // Helper de parse seguro para mitigar timeouts e respostas não-JSON (Prompt 5)
+  const parseJsonSafe = async (res: Response) => {
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(
+        res.status >= 500
+          ? 'O servidor demorou demais para responder. Tente novamente em instantes.'
+          : `Resposta inesperada do servidor (status ${res.status}).`
+      );
+    }
   };
 
   // Find current student object - ONLY if the logged in user is actually a student
@@ -532,8 +547,8 @@ export default function GamificacaoPane({
         ? `/api/cloudsql/gamificacao/resgates?alunoId=${currentStudent.id}`
         : '/api/cloudsql/gamificacao/resgates';
       const [resRew, resResg] = await Promise.all([
-        authFetch('/api/cloudsql/gamificacao/recompensas').then((r) => r.json()).catch(() => ({ success: false })),
-        authFetch(resgatesUrl).then((r) => r.json()).catch(() => ({ success: false })),
+        authFetch('/api/cloudsql/gamificacao/recompensas').then(parseJsonSafe).catch(() => ({ success: false })),
+        authFetch(resgatesUrl).then(parseJsonSafe).catch(() => ({ success: false })),
       ]);
 
       if (resRew?.success && Array.isArray(resRew.recompensas) && resRew.recompensas.length > 0) {
@@ -622,6 +637,7 @@ export default function GamificacaoPane({
     }
   }, [initialTab, normalizedInitialTab]);
   const [rankingFaixaFilter, setRankingFaixaFilter] = useState<string>('todas');
+  const [rankingFaixaEtaria, setRankingFaixaEtaria] = useState<'todos' | 'adulto' | 'infantil'>('todos');
   const [rankingSearch, setRankingSearch] = useState<string>('');
   const [rankingMesFiltro, setRankingMesFiltro] = useState<string>('todos');
   const [officialRanking, setOfficialRanking] = useState<any[] | null>(null);
@@ -629,7 +645,7 @@ export default function GamificacaoPane({
   // Busca do Ranking Oficial do Ledger (Fonte B)
   const fetchOfficialRanking = useCallback(() => {
     authFetch('/api/cloudsql/gamificacao/ranking')
-      .then((res) => res.json())
+      .then(parseJsonSafe)
       .then((data) => {
         if (data?.success && Array.isArray(data.ranking)) {
           setOfficialRanking(data.ranking);
@@ -766,8 +782,9 @@ export default function GamificacaoPane({
       checkinsMap,
       justificativasFaltas,
       mesFiltroFrequencia: rankingCriterio === 'frequencia_total' ? rankingMesFiltro : undefined,
+      faixaEtariaFilter: rankingCriterio === 'xp' ? rankingFaixaEtaria : 'todos',
     });
-  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, officialBalancesMap, checkinsMap, justificativasFaltas, rankingMesFiltro]);
+  }, [alunos, rankingCriterio, rankingFaixaFilter, currentUser, officialBalancesMap, checkinsMap, justificativasFaltas, rankingMesFiltro, rankingFaixaEtaria]);
 
   const rankedStudents = useMemo(() => {
     if (!rankingSearch.trim()) return allRankedStudents;
@@ -943,7 +960,7 @@ export default function GamificacaoPane({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newGoal),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok || !data?.success) {
         showError('Erro ao Salvar Meta', data?.error || 'Falha no servidor ao salvar meta.');
         return;
@@ -976,7 +993,7 @@ export default function GamificacaoPane({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok || !data?.success) {
         showError('Erro ao Concluir Meta', data?.error || 'Falha no servidor ao concluir meta.');
         return;
@@ -1009,7 +1026,7 @@ export default function GamificacaoPane({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok || !data?.success) {
         showError('Erro ao Reverter Meta', data?.error || 'Falha no servidor ao reverter meta.');
         return;
@@ -1050,7 +1067,7 @@ export default function GamificacaoPane({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ goalId, alunoId: inspectedStudent.id }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok || !data?.success) {
         showError('Erro ao Excluir Meta', data?.error || 'Falha no servidor ao excluir meta.');
         return;
@@ -1072,7 +1089,7 @@ export default function GamificacaoPane({
         authFetch(`/api/cloudsql/gamificacao/aluno/${aid}`),
         authFetch(`/api/cloudsql/gamificacao/ledger/${aid}`),
       ]);
-      const data = await resAluno.json();
+      const data = await parseJsonSafe(resAluno);
       if (data?.success) {
         if (data.balances && typeof data.balances === 'object') {
           setLedgerBalances(data.balances);
@@ -1102,7 +1119,7 @@ export default function GamificacaoPane({
         }
       }
       if (resLedger.ok) {
-        const ledgerData = await resLedger.json();
+        const ledgerData = await parseJsonSafe(resLedger);
         if (ledgerData?.success && Array.isArray(ledgerData.entries)) {
           setAlunoLedgerEntries(ledgerData.entries);
         }
@@ -1166,7 +1183,7 @@ export default function GamificacaoPane({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
+      const data = await parseJsonSafe(res);
       if (!res.ok || data.success === false) {
         throw new Error(data.error || data.details || 'Falha ao desbloquear conquista no servidor');
       }
@@ -1246,7 +1263,7 @@ export default function GamificacaoPane({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
+      const data = await parseJsonSafe(res);
       if (!res.ok || data.success === false) {
         throw new Error(data.error || data.details || 'Falha ao revogar conquista no servidor');
       }
@@ -1577,7 +1594,7 @@ export default function GamificacaoPane({
           alunoCpf: targetStudentObj.cpf || '',
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
 
       if (!res.ok || !data?.success) {
         showError('Erro no Resgate', data?.error || 'Não foi possível processar o resgate. Verifique o saldo de XP e o estoque.');
@@ -1625,7 +1642,7 @@ export default function GamificacaoPane({
           atendidoPor: currentUser?.nome || 'Administração ACBJJ',
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (data?.balances) {
         setLedgerBalances(data.balances);
       }
@@ -1700,7 +1717,7 @@ export default function GamificacaoPane({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: redemptionId, motivo: 'Estorno administrativo solicitado via painel' }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (data?.balances) {
         setLedgerBalances(data.balances);
       }
@@ -1720,7 +1737,7 @@ export default function GamificacaoPane({
         ? `/api/cloudsql/gamificacao/ledger/${adminLedgerFilterAluno}`
         : '/api/cloudsql/gamificacao/ledger';
       const res = await authFetch(url);
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (data?.success && Array.isArray(data.entries)) {
         setAdminLedgerEntries(data.entries);
       }
@@ -1798,7 +1815,7 @@ export default function GamificacaoPane({
           categoria: adjCategoria,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok || !data?.success) {
         showError('Erro no Ajuste', data?.error || 'Erro ao registrar ajuste manual no Ledger.');
         return;
@@ -1842,7 +1859,7 @@ export default function GamificacaoPane({
           body: JSON.stringify({ dryRun }),
         });
       }
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (data?.success) {
         setReconcileReport(data.report);
         setShowReconcileReportModal(true);
@@ -3271,6 +3288,33 @@ export default function GamificacaoPane({
                     <option value="kids">Graduações Kids</option>
                   </select>
                 </div>
+
+                {/* Sub-ranking por Faixa Etária (exclusivo da aba Geral por XP) */}
+                {rankingCriterio === 'xp' && (
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <Users className="w-4 h-4 text-orange-400 shrink-0" />
+                    <div className="flex gap-1.5 bg-neutral-900 p-1.5 rounded-2xl border border-neutral-800">
+                      {[
+                        { id: 'todos', label: 'Geral' },
+                        { id: 'adulto', label: 'Adulto' },
+                        { id: 'infantil', label: 'Infantil' },
+                      ].map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setRankingFaixaEtaria(cat.id as any)}
+                          className={`py-1.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                            rankingFaixaEtaria === cat.id
+                              ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white'
+                              : 'text-neutral-400 hover:text-white hover:bg-neutral-800'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Seletor de Mês (exibido na aba Frequência Geral) */}
                 {rankingCriterio === 'frequencia_total' && (

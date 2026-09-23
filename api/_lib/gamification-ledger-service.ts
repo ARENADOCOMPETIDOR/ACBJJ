@@ -2247,54 +2247,65 @@ export async function calculateOfficialRanking(
     }
   }
 
-  const rankedList = [];
-  for (const st of students) {
-    if (!options.includeTestAccounts && isTestAccount(st)) {
-      continue;
+  const BATCH_SIZE = 8; // abaixo do limite do pool (max: 10) para deixar folga para outras rotas
+  const rankedList: any[] = [];
+
+  for (let i = 0; i < students.length; i += BATCH_SIZE) {
+    const batch = students.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.all(
+      batch.map(async (st) => {
+        if (!options.includeTestAccounts && isTestAccount(st)) {
+          return null;
+        }
+        const aid = String(st.id);
+        const raw = (st.rawStudent as any) || {};
+        const balances = await calculateAlunoBalances(aid, dbClient);
+        const med = medalhasByAluno.get(aid) || { ouro: 0, prata: 0, bronze: 0, pontos: 0 };
+
+        // Fonte B (historico_medalhas) é a única fonte de verdade para competição & medalhas
+        const gold = med.ouro;
+        const silver = med.prata;
+        const bronze = med.bronze;
+        const pontosCompeticao = med.pontos;
+
+        // Consolidar datas de treino (tabela checkins + faltas aprovadas + perfil)
+        const datasSet = datasTreinosByAluno.get(aid) || new Set<string>();
+        const rawCheckins = Array.isArray(raw.checkins) ? raw.checkins : [];
+        for (const d of rawCheckins) {
+          if (typeof d === 'string' && d.trim()) {
+            datasSet.add(d.trim());
+          }
+        }
+
+        const totalTreinos = datasSet.size;
+        const treinosMesAtual = Array.from(datasSet).filter((d) => d.startsWith(currentMonthPrefix)).length;
+
+        return {
+          alunoId: aid,
+          nome: st.nome || raw.nome || `Aluno ${aid}`,
+          faixa: raw.faixa || 'Faixa Branca',
+          graus: raw.graus || 0,
+          fotoPerfil: raw.fotoPerfil || null,
+          xpProgressaoValido: balances.xpProgressaoValido,
+          xpDisponivel: balances.xpDisponivel,
+          nivel: balances.nivel,
+          tituloNivel: balances.tituloNivel,
+          iconeNivel: balances.iconeNivel,
+          progressoNivelPct: balances.progressoNivelPct,
+          pontosCompeticao,
+          totalMedalhas: gold + silver + bronze,
+          medalhasOuro: gold,
+          medalhasPrata: silver,
+          medalhasBronze: bronze,
+          totalTreinos,
+          treinosMesAtual,
+        };
+      })
+    );
+
+    for (const item of batchResults) {
+      if (item) rankedList.push(item);
     }
-    const aid = String(st.id);
-    const raw = (st.rawStudent as any) || {};
-    const balances = await calculateAlunoBalances(aid, dbClient);
-    const med = medalhasByAluno.get(aid) || { ouro: 0, prata: 0, bronze: 0, pontos: 0 };
-
-    // Fonte B (historico_medalhas) é a única fonte de verdade para competição & medalhas
-    const gold = med.ouro;
-    const silver = med.prata;
-    const bronze = med.bronze;
-    const pontosCompeticao = med.pontos;
-
-    // Consolidar datas de treino (tabela checkins + faltas aprovadas + perfil)
-    const datasSet = datasTreinosByAluno.get(aid) || new Set<string>();
-    const rawCheckins = Array.isArray(raw.checkins) ? raw.checkins : [];
-    for (const d of rawCheckins) {
-      if (typeof d === 'string' && d.trim()) {
-        datasSet.add(d.trim());
-      }
-    }
-
-    const totalTreinos = datasSet.size;
-    const treinosMesAtual = Array.from(datasSet).filter((d) => d.startsWith(currentMonthPrefix)).length;
-
-    rankedList.push({
-      alunoId: aid,
-      nome: st.nome || raw.nome || `Aluno ${aid}`,
-      faixa: raw.faixa || 'Faixa Branca',
-      graus: raw.graus || 0,
-      fotoPerfil: raw.fotoPerfil || null,
-      xpProgressaoValido: balances.xpProgressaoValido,
-      xpDisponivel: balances.xpDisponivel,
-      nivel: balances.nivel,
-      tituloNivel: balances.tituloNivel,
-      iconeNivel: balances.iconeNivel,
-      progressoNivelPct: balances.progressoNivelPct,
-      pontosCompeticao,
-      totalMedalhas: gold + silver + bronze,
-      medalhasOuro: gold,
-      medalhasPrata: silver,
-      medalhasBronze: bronze,
-      totalTreinos,
-      treinosMesAtual,
-    });
   }
 
   // Ordenação oficial: 1) xpProgressaoValido, 2) pontosCompeticao, 3) totalTreinos

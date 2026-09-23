@@ -54,6 +54,19 @@ interface ModalAuditoriaTurmasProps {
   onSuccessRefresh?: () => void;
 }
 
+async function parseJsonSafe(res: Response) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(
+      res.status >= 500
+        ? 'O servidor demorou demais para responder. Tente novamente em instantes.'
+        : `Resposta inesperada do servidor (status ${res.status}).`
+    );
+  }
+}
+
 export const ModalAuditoriaTurmas: React.FC<ModalAuditoriaTurmasProps> = ({
   isOpen,
   onClose,
@@ -91,7 +104,7 @@ export const ModalAuditoriaTurmas: React.FC<ModalAuditoriaTurmasProps> = ({
         method: 'GET',
         headers: getAuthHeaders(),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok || data.success === false) {
         throw new Error(data.error || 'Falha ao executar auditoria das turmas');
       }
@@ -111,7 +124,7 @@ export const ModalAuditoriaTurmas: React.FC<ModalAuditoriaTurmasProps> = ({
         method: 'POST',
         headers: getAuthHeaders(),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok || data.success === false) {
         throw new Error(data.error || 'Falha ao executar reconciliação de turmas');
       }

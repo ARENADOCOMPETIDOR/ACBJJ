@@ -168,6 +168,103 @@ function runTests() {
   assert(tiedRankings[1].alunoId === 102, `Ítalo took 2nd place`);
   assert(tiedRankings[0].posicao !== tiedRankings[1].posicao, 'Positions are NOT duplicate (no 1º and 1º)');
 
+  console.log('\n[TEST 4] AGE CATEGORY FILTERING & STRICT SEQUENTIAL RANKING (INFANTIL <= 10, ADULTO >= 11)');
+  const ageStudents: Student[] = [
+    {
+      id: 201,
+      nome: 'Criança 1 (8 anos)',
+      faixa: 'Branca',
+      graus: 0,
+      dataNascimento: '2018-05-15',
+      idade: 8,
+      medalhas: { ouro: 2, prata: 0, bronze: 0 },
+      historicoPresenca: ['2026-09-01'],
+      mesesFrequencia: { '2026-09': 1 },
+    },
+    {
+      id: 202,
+      nome: 'Criança 2 (10 anos)',
+      faixa: 'Branca',
+      graus: 0,
+      dataNascimento: '2016-01-10',
+      idade: 10,
+      medalhas: { ouro: 1, prata: 0, bronze: 0 },
+      historicoPresenca: ['2026-09-01'],
+      mesesFrequencia: { '2026-09': 1 },
+    },
+    {
+      id: 203,
+      nome: 'Jovem 1 (11 anos)',
+      faixa: 'Azul',
+      graus: 0,
+      dataNascimento: '2015-02-01',
+      idade: 11,
+      medalhas: { ouro: 3, prata: 0, bronze: 0 },
+      historicoPresenca: ['2026-09-01'],
+      mesesFrequencia: { '2026-09': 1 },
+    },
+    {
+      id: 204,
+      nome: 'Adulto 1 (25 anos)',
+      faixa: 'Azul',
+      graus: 1,
+      dataNascimento: '2001-07-20',
+      idade: 25,
+      medalhas: { ouro: 0, prata: 2, bronze: 0 },
+      historicoPresenca: ['2026-09-01'],
+      mesesFrequencia: { '2026-09': 1 },
+    },
+    {
+      id: 205,
+      nome: 'Adulto 2 (35 anos)',
+      faixa: 'Preta',
+      graus: 2,
+      dataNascimento: '1991-03-12',
+      idade: 35,
+      medalhas: { ouro: 1, prata: 1, bronze: 0 },
+      historicoPresenca: ['2026-09-01'],
+      mesesFrequencia: { '2026-09': 1 },
+    },
+  ];
+
+  // Test Infantil (<= 10 years)
+  const rankingInfantil = calculateMultiCriteriaRankings(ageStudents, 'xp', 'todas', 201, {
+    faixaEtariaFilter: 'infantil',
+  });
+  assert(rankingInfantil.length === 2, `Infantil filter returned 2 students (got ${rankingInfantil.length})`);
+  assert(
+    rankingInfantil.every((s) => s.alunoId === 201 || s.alunoId === 202),
+    'Infantil contains only students with age <= 10 (ids 201, 202)'
+  );
+  assert(rankingInfantil[0].posicao === 1, 'Infantil 1st place has posicao 1');
+  assert(rankingInfantil[1].posicao === 2, 'Infantil 2nd place has posicao 2 (strictly sequential)');
+
+  // Test Adulto (>= 11 years)
+  const rankingAdulto = calculateMultiCriteriaRankings(ageStudents, 'xp', 'todas', 203, {
+    faixaEtariaFilter: 'adulto',
+  });
+  assert(rankingAdulto.length === 3, `Adulto filter returned 3 students (got ${rankingAdulto.length})`);
+  assert(
+    rankingAdulto.every((s) => s.alunoId === 203 || s.alunoId === 204 || s.alunoId === 205),
+    'Adulto contains only students with age >= 11 (ids 203, 204, 205)'
+  );
+  const posAdulto = rankingAdulto.map((s) => s.posicao);
+  assert(
+    JSON.stringify(posAdulto) === JSON.stringify([1, 2, 3]),
+    `Adulto positions are strictly sequential [1, 2, 3] (got [${posAdulto.join(', ')}])`
+  );
+
+  // Test Todos (no age filter)
+  const rankingTodos = calculateMultiCriteriaRankings(ageStudents, 'xp', 'todas', 201, {
+    faixaEtariaFilter: 'todos',
+  });
+  assert(rankingTodos.length === 5, `Todos filter returned all 5 students (got ${rankingTodos.length})`);
+  const posTodos = rankingTodos.map((s) => s.posicao);
+  assert(
+    JSON.stringify(posTodos) === JSON.stringify([1, 2, 3, 4, 5]),
+    `Todos positions are strictly sequential [1, 2, 3, 4, 5] (got [${posTodos.join(', ')}])`
+  );
+
   console.log('======================================================');
   console.log(`TOTAL: ${total} | APROVADOS: ${passed} | FALHAS: ${total - passed}`);
   console.log('======================================================');
