@@ -73,6 +73,7 @@ import { runReconciliationAudit } from './reconciliation-service.js';
 import { runOrphanScan } from './orphan-scan-service.js';
 import { runGhostAbsencesScan } from './ghost-absences-service.js';
 import { generateAuditFixPrompt } from './audit-prompt-service.js';
+import { getTurmaBusinessSignature } from './turma-dedup.js';
 import { runCancelledClassesReconciliation } from './cancelled-classes-reconciliation.js';
 
 const router = Router();
@@ -11467,12 +11468,39 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
     const user = req.user;
     const isMasterAdmin = isStrictAdmin(user);
 
-    // If existing turma exists, verify ownership for non-admin
+    let targetId = idStr;
     let existingTurma: any = null;
+
+    const diasVal = turma.dias || turma.diaSemana || null;
+    const diaSemanaVal = turma.diaSemana || turma.dias || diasVal;
+
     if (isDatabaseUrlConfigured) {
       const existingList = await db.select().from(schema.turmas).where(eq(schema.turmas.id, idStr)).limit(1);
       if (existingList.length > 0) {
         existingTurma = (existingList[0].rawTurma as any) || existingList[0];
+      } else {
+        // Anti-duplicate protection: Check if an existing turma already matches the business identity signature
+        const incomingSig = getTurmaBusinessSignature({
+          nome: turma.nome || turma.disciplina,
+          dias: diasVal,
+          diaSemana: diaSemanaVal,
+          horario: turma.horario,
+        });
+        const allDbTurmas = await db.select().from(schema.turmas);
+        const match = allDbTurmas.find((t) => {
+          const raw = (t.rawTurma as any) || {};
+          const existingSig = getTurmaBusinessSignature({
+            nome: t.nome || raw.nome || raw.disciplina,
+            dias: t.dias || raw.dias || raw.diaSemana || (t as any).diaSemana,
+            horario: t.horario || raw.horario,
+          });
+          return existingSig === incomingSig;
+        });
+        if (match) {
+          // Reconcile and use existing canonical ID! Do not create duplicate!
+          targetId = String(match.id);
+          existingTurma = (match.rawTurma as any) || match;
+        }
       }
     }
 
@@ -11485,7 +11513,7 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
       }
     }
 
-    const fullObj = { ...turma, id: turma.id };
+    const fullObj = { ...turma, id: targetId };
 
     // For non-admin, force teacher/instructor ownership to the authenticated user
     if (!isMasterAdmin && user) {
@@ -11519,8 +11547,6 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
       }
     }
 
-    const diasVal = fullObj.dias || fullObj.diaSemana || null;
-    const diaSemanaVal = fullObj.diaSemana || fullObj.dias || diasVal;
     fullObj.dias = diasVal;
     fullObj.diaSemana = diaSemanaVal;
     if (!fullObj.diasSemana && diaSemanaVal) {
@@ -11530,7 +11556,7 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
     if (isDatabaseUrlConfigured) {
       await db.insert(schema.turmas)
         .values({
-          id: idStr,
+          id: targetId,
           nome: fullObj.nome || fullObj.disciplina || 'Turma Arena',
           modulo: fullObj.modulo || null,
           horario: fullObj.horario || null,
@@ -11558,15 +11584,69 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
           }
         });
 
+      // Keep training_schedules in sync for targetId
+      const schedId = `sched-${targetId}`;
+      await db.insert(schema.trainingSchedules)
+        .values({
+          id: schedId,
+          turmaId: targetId,
+          diaSemana: diasVal || 'Segunda a Sexta',
+          horarioInicio: fullObj.horario || null,
+          disciplina: fullObj.nome || 'Turma Arena',
+          professor: fullObj.professor || fullObj.professorNome || null,
+          professorId: fullObj.professorId ? String(fullObj.professorId) : null,
+          instrutorId: fullObj.instrutorId ? String(fullObj.instrutorId) : null,
+          instrutorNome: fullObj.instrutorNome || null,
+          rawSchedule: {
+            id: schedId,
+            turmaId: targetId,
+            diaSemana: diasVal,
+            horario: fullObj.horario,
+            nomeTurma: fullObj.nome,
+            disciplina: fullObj.nome,
+            professor: fullObj.professor || fullObj.professorNome,
+            professorId: fullObj.professorId,
+            instrutorId: fullObj.instrutorId,
+            instrutorNome: fullObj.instrutorNome,
+            status: fullObj.status || 'confirmado',
+          },
+        })
+        .onConflictDoUpdate({
+          target: schema.trainingSchedules.id,
+          set: {
+            turmaId: targetId,
+            diaSemana: diasVal || 'Segunda a Sexta',
+            horarioInicio: fullObj.horario || null,
+            disciplina: fullObj.nome || 'Turma Arena',
+            professor: fullObj.professor || fullObj.professorNome || null,
+            professorId: fullObj.professorId ? String(fullObj.professorId) : null,
+            instrutorId: fullObj.instrutorId ? String(fullObj.instrutorId) : null,
+            instrutorNome: fullObj.instrutorNome || null,
+            rawSchedule: {
+              id: schedId,
+              turmaId: targetId,
+              diaSemana: diasVal,
+              horario: fullObj.horario,
+              nomeTurma: fullObj.nome,
+              disciplina: fullObj.nome,
+              professor: fullObj.professor || fullObj.professorNome,
+              professorId: fullObj.professorId,
+              instrutorId: fullObj.instrutorId,
+              instrutorNome: fullObj.instrutorNome,
+              status: fullObj.status || 'confirmado',
+            },
+          },
+        });
+
       // REGRA 8: Sincronizar turma_professores (N:N)
       const incomingProfs = fullObj.professores || fullObj.professoresIds || fullObj.professorIds;
       if (Array.isArray(incomingProfs) && incomingProfs.length > 0) {
-        await syncTurmaProfessoresServer(idStr, incomingProfs);
+        await syncTurmaProfessoresServer(targetId, incomingProfs);
       } else if (fullObj.professorId || fullObj.instrutorId) {
         const defaultList: any[] = [];
         if (fullObj.professorId) defaultList.push({ id: fullObj.professorId, cargo: 'professor', isPrincipal: true });
         if (fullObj.instrutorId) defaultList.push({ id: fullObj.instrutorId, cargo: 'instrutor', isPrincipal: false });
-        await syncTurmaProfessoresServer(idStr, defaultList);
+        await syncTurmaProfessoresServer(targetId, defaultList);
       }
     }
     res.json({ success: true, turma: fullObj });
@@ -11633,7 +11713,11 @@ const handleDeleteTurma = async (req: AuthRequest, res: Response) => {
       }
 
       await db.delete(schema.turmas).where(eq(schema.turmas.id, idStr));
-      await db.delete(schema.trainingSchedules).where(eq(schema.trainingSchedules.id, idStr));
+      await db.delete(schema.trainingSchedules).where(or(
+        eq(schema.trainingSchedules.id, idStr),
+        eq(schema.trainingSchedules.turmaId, idStr),
+        eq(schema.trainingSchedules.id, `sched-${idStr}`)
+      ));
       await db.delete(schema.usuarioTurmas).where(eq(schema.usuarioTurmas.turmaId, idStr)).catch(() => {});
       await db.delete(schema.turmaProfessores).where(eq(schema.turmaProfessores.turmaId, idStr)).catch(() => {});
     }

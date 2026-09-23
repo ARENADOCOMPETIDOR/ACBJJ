@@ -126,7 +126,7 @@ import {
   isInstrutorOperacional,
   isDocenteOperacional,
 } from './utils/operationalEligibility';
-import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from './utils/scheduleUtils';
+import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS, getTurmaBusinessSignature } from './utils/scheduleUtils';
 import { isStrictAdmin, isPendingRequestAssignedToProfessor, isStudentAssignedToProfessor, canAccessModule } from './utils/authorizationUtils';
 import {
   AulaCancelada
@@ -5928,7 +5928,7 @@ export default function App() {
     }).catch((err) => console.info('Local reset synchronized:', err));
   };
 
-  const handleAddTurma = (
+  const handleAddTurma = async (
     nome: string,
     horario: string,
     diaSemana?: string,
@@ -5938,9 +5938,33 @@ export default function App() {
     instrutorNome?: string,
     professores?: any[]
   ) => {
+    // Verificar se já existe uma turma ativa/cadastrada com a mesma assinatura de programação
+    const incomingSig = getTurmaBusinessSignature({
+      nome,
+      horario,
+      diaSemana,
+    });
+
+    const existingMatch = turmas.find((t) => {
+      const sig = getTurmaBusinessSignature({
+        nome: t.nome,
+        horario: t.horario,
+        dias: t.dias || t.diaSemana,
+        diaSemana: t.diaSemana || t.dias,
+      });
+      return sig === incomingSig;
+    });
+
+    if (existingMatch) {
+      alert(`Já existe uma turma cadastrada com este mesmo horário e programação (${existingMatch.nome} - ${existingMatch.horario}). Utilize a opção de editar para atualizar esta turma.`);
+      return;
+    }
+
     const isInstrutor = usuarioLogado?.tipo === 'instrutor' || Boolean(instrutorId);
+    const newId = Date.now().toString();
     const novaSchedule: TrainingSchedule = {
-      id: Date.now().toString(),
+      id: `sched-${newId}`,
+      turmaId: newId,
       diaSemana: diaSemana || 'Segunda',
       horario,
       status: isInstrutor ? 'aguardando' : 'confirmado',
@@ -5951,10 +5975,11 @@ export default function App() {
       nomeTurma: nome,
     };
     const novaTurma: ClassUnit = {
-      id: novaSchedule.id,
-      nome: novaSchedule.nomeTurma,
-      horario: novaSchedule.horario,
-      diaSemana: novaSchedule.diaSemana,
+      id: newId,
+      nome,
+      horario,
+      diaSemana: diaSemana || 'Segunda',
+      dias: diaSemana || 'Segunda',
       status: novaSchedule.status,
       professorId: novaSchedule.professorId,
       professorNome: novaSchedule.professorNome,
@@ -5963,24 +5988,27 @@ export default function App() {
       professores: professores || [],
       professoresIds: Array.isArray(professores) ? professores.map((p: any) => String(p.id || p.professorId || p)) : [],
     };
-    setTrainingSchedules((prev) => [...prev, novaSchedule]);
-    setTurmas((prev) => [...prev, novaTurma]);
 
-    getFreshAuthHeaders().then((headers) => {
-      fetch('/api/cloudsql/training-schedules/save', {
+    try {
+      const headers = await getFreshAuthHeaders();
+      const res = await fetch('/api/cloudsql/turmas/save', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ schedule: novaSchedule }),
-      }).catch((e) => console.warn('Error saving schedule:', e));
+        body: JSON.stringify({ turma: novaTurma }),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || `HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const savedTurma = data.turma || novaTurma;
 
-      fetch('/api/cloudsql/turmas/save', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          turma: novaTurma,
-        }),
-      }).catch((e) => console.warn('Error saving turma:', e));
-    });
+      setTurmas((prev) => [...prev, savedTurma]);
+      setTrainingSchedules((prev) => [...prev, { ...novaSchedule, id: `sched-${savedTurma.id}`, turmaId: savedTurma.id }]);
+    } catch (err: any) {
+      console.error('Erro ao criar turma:', err);
+      alert(`Erro ao criar turma: ${err.message || 'Falha no servidor'}`);
+    }
   };
 
   const handleUpdateTurma = async (
@@ -5991,65 +6019,79 @@ export default function App() {
     const existing = turmas.find((t) => String(t.id).trim() === tidStr);
     if (!existing) return;
 
+    // Regra permanente 11: O ID interno da turma NUNCA muda depois de criado
     const mergedTurma: ClassUnit = {
       ...existing,
       ...updatedFields,
       id: tidStr,
     };
 
-    setTurmas((prev) => prev.map((t) => (String(t.id).trim() === tidStr ? mergedTurma : t)));
-    setTrainingSchedules((prev) =>
-      prev.map((s) => {
-        if (String(s.id).trim() === tidStr) {
-          return {
-            ...s,
-            nomeTurma: mergedTurma.nome,
-            horario: mergedTurma.horario,
-            diaSemana: mergedTurma.diaSemana || s.diaSemana,
-            professorId: mergedTurma.professorId,
-            professorNome: mergedTurma.professorNome,
-            instrutorId: mergedTurma.instrutorId,
-            instrutorNome: mergedTurma.instrutorNome,
-          };
-        }
-        return s;
-      })
-    );
-
     try {
       const headers = await getFreshAuthHeaders();
-      await fetch('/api/cloudsql/turmas/save', {
+      const res = await fetch('/api/cloudsql/turmas/save', {
         method: 'POST',
         headers,
         body: JSON.stringify({
           turma: mergedTurma,
         }),
       });
-    } catch (err) {
-      console.warn('Error updating turma:', err);
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || `HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      const confirmedTurma = data.turma || mergedTurma;
+
+      // Regra permanente 7: Atualizar estado local SOMENTE após confirmação do backend
+      setTurmas((prev) => prev.map((t) => (String(t.id).trim() === tidStr ? confirmedTurma : t)));
+      setTrainingSchedules((prev) =>
+        prev.map((s) => {
+          if (String(s.turmaId || s.id).trim() === tidStr || String(s.id).trim() === `sched-${tidStr}`) {
+            return {
+              ...s,
+              turmaId: tidStr,
+              nomeTurma: confirmedTurma.nome,
+              horario: confirmedTurma.horario,
+              diaSemana: confirmedTurma.diaSemana || confirmedTurma.dias || s.diaSemana,
+              professorId: confirmedTurma.professorId,
+              professorNome: confirmedTurma.professorNome,
+              instrutorId: confirmedTurma.instrutorId,
+              instrutorNome: confirmedTurma.instrutorNome,
+            };
+          }
+          return s;
+        })
+      );
+    } catch (err: any) {
+      console.error('Erro ao atualizar turma:', err);
+      alert(`Erro ao atualizar turma: ${err.message || 'Falha no servidor'}`);
     }
   };
 
   const handleRemoveTurma = async (id: string) => {
     const idStr = String(id).trim();
-    setTrainingSchedules((prev) => prev.filter((t) => String(t.id).trim() !== idStr));
-    setTurmas((prev) => prev.filter((t) => String(t.id).trim() !== idStr));
 
     try {
       const headers = await getFreshAuthHeaders();
-      fetch(`/api/cloudsql/training-schedules/delete?id=${encodeURIComponent(idStr)}`, {
+      const res = await fetch(`/api/cloudsql/turmas/delete?id=${encodeURIComponent(idStr)}`, {
         method: 'DELETE',
         headers,
-        body: JSON.stringify({ id: idStr }),
-      }).catch((e) => console.warn('Error deleting training schedule:', e));
+      });
 
-      fetch(`/api/cloudsql/turmas/delete?id=${encodeURIComponent(idStr)}`, {
-        method: 'DELETE',
-        headers,
-        body: JSON.stringify({ id: idStr }),
-      }).catch((e) => console.warn('Error deleting turma:', e));
-    } catch (err) {
-      console.warn('Notice removing turma in Cloud SQL:', err);
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || `HTTP ${res.status}`);
+      }
+
+      setTrainingSchedules((prev) =>
+        prev.filter((t) => String(t.turmaId || t.id).trim() !== idStr && String(t.id).trim() !== `sched-${idStr}`)
+      );
+      setTurmas((prev) => prev.filter((t) => String(t.id).trim() !== idStr));
+    } catch (err: any) {
+      console.error('Erro ao remover turma:', err);
+      alert(`Erro ao remover turma: ${err.message || 'Falha no servidor'}`);
     }
   };
 

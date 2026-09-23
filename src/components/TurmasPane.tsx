@@ -41,11 +41,11 @@ interface TurmasPaneProps {
     instrutorId?: number,
     instrutorNome?: string,
     professores?: any[]
-  ) => void;
+  ) => Promise<void> | void;
   onUpdateTurma?: (
     turmaId: string,
     updatedFields: Partial<ClassUnit> & { professores?: any[]; professoresIds?: string[] }
-  ) => void;
+  ) => Promise<void> | void;
   onRemoveTurma: (id: string) => void;
   onToggleLockTurma?: (id: string) => void;
   onAprovarTurma?: (id: string) => void;
@@ -216,7 +216,7 @@ export default function TurmasPane({
 
   const themeStyles = getThemeColorClass(themeKey);
 
-  const handleAddTurmaSubmit = (e: React.FormEvent) => {
+  const handleAddTurmaSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nomeTurma.trim()) {
       alert('Preencha o nome da turma!');
@@ -276,7 +276,7 @@ export default function TurmasPane({
 
     const finalDias = diasSelecionados.join(', ');
 
-    onAddTurma(
+    await onAddTurma(
       nomeTurma.trim().toUpperCase(),
       horarioTurma,
       finalDias,
@@ -298,7 +298,6 @@ export default function TurmasPane({
       setResponsavelPrincipalId('');
     }
     setProfDropdownOpen(false);
-    alert('Turma criada e equipe de responsáveis vinculada com sucesso!');
   };
 
   const handleStartEditTurma = (t: ClassUnit) => {
@@ -335,7 +334,7 @@ export default function TurmasPane({
     setEditPrincipalId(principal ? String(principal.id) : (pIds[0] || ''));
   };
 
-  const handleSaveEditTurma = () => {
+  const handleSaveEditTurma = async () => {
     if (!turmaToEdit) return;
     if (!editNome.trim()) {
       alert('Preencha o nome da turma!');
@@ -391,7 +390,7 @@ export default function TurmasPane({
     if (onUpdateTurma) {
       const isSegASex = editDias.length === 5 && !editDias.includes('Sábado') && !editDias.includes('Domingo');
       const diasFormatted = isSegASex ? 'Segunda a Sexta' : editDias.join(', ');
-      onUpdateTurma(turmaToEdit.id, {
+      await onUpdateTurma(turmaToEdit.id, {
         nome: editNome.trim().toUpperCase(),
         horario: editHorario.trim(),
         diaSemana: editDias.join(', '),
@@ -407,7 +406,6 @@ export default function TurmasPane({
     }
 
     setTurmaToEdit(null);
-    alert('Turma e equipe de responsáveis atualizados com sucesso!');
   };
 
   return (

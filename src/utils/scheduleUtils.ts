@@ -356,6 +356,64 @@ export function isDayMatching(
   return activeDays.has(targetDayIndex);
 }
 
+/**
+ * Normaliza o nome da turma para comparação de identidade.
+ */
+export function normalizeTurmaName(name: string): string {
+  if (!name) return '';
+  return name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Normaliza os dias da semana de uma turma/agenda para uma assinatura única ordenada (ex: "1,2,3,4,5" para Seg a Sex).
+ */
+export function normalizeDaysSignature(rawDays: string | string[] | undefined | null): string {
+  if (!rawDays) return '';
+  const dayIndices = parseScheduleDayIndices(rawDays);
+  if (dayIndices.size === 0) {
+    const clean = String(rawDays).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    return clean;
+  }
+  return Array.from(dayIndices).sort((a, b) => a - b).join(',');
+}
+
+/**
+ * Normaliza o horário inicial de uma turma (ex: "16:30").
+ */
+export function normalizeTimeSignature(rawHorario: string | undefined | null): string {
+  if (!rawHorario) return '';
+  const parsed = parseStartTime(rawHorario);
+  if (!parsed) {
+    const clean = String(rawHorario).replace(/\s+/g, '').trim();
+    return clean;
+  }
+  return `${String(parsed.hour).padStart(2, '0')}:${String(parsed.minute).padStart(2, '0')}`;
+}
+
+/**
+ * Retorna a assinatura única de programação/identidade da turma: nomeNormalizado__diasNormalizados__horarioNormalizado
+ */
+export function getTurmaBusinessSignature(turma: {
+  nome?: string | null;
+  disciplina?: string | null;
+  dias?: string | string[] | null;
+  diaSemana?: string | string[] | null;
+  dia_semana?: string | null;
+  horario?: string | null;
+  horarioInicio?: string | null;
+}): string {
+  const normName = normalizeTurmaName(turma.nome || turma.disciplina || '');
+  const normDays = normalizeDaysSignature(turma.dias || turma.diaSemana || turma.dia_semana);
+  const normTime = normalizeTimeSignature(turma.horario || turma.horarioInicio);
+  return `${normName}__${normDays}__${normTime}`;
+}
+
 export interface ClassScheduleResult {
   hasClassToday: boolean;
   classesToday: TrainingSchedule[];
