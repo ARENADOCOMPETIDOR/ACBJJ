@@ -940,7 +940,9 @@ export function calculateMultiCriteriaRankings(
   studentItems.sort((a, b) => {
     if (criterio === 'xp') {
       if (b.xpTotal !== a.xpTotal) return b.xpTotal - a.xpTotal;
-      if (b.pontosCompeticao !== a.pontosCompeticao) return b.pontosCompeticao - a.pontosCompeticao;
+      if (b.medalhasOuro !== a.medalhasOuro) return b.medalhasOuro - a.medalhasOuro;
+      if (b.medalhasPrata !== a.medalhasPrata) return b.medalhasPrata - a.medalhasPrata;
+      if (b.medalhasBronze !== a.medalhasBronze) return b.medalhasBronze - a.medalhasBronze;
       if (b.totalTreinos !== a.totalTreinos) return b.totalTreinos - a.totalTreinos;
       return (a.nome || '').localeCompare(b.nome || '');
     }
@@ -963,29 +965,18 @@ export function calculateMultiCriteriaRankings(
     }
     // Default fallback
     if (b.xpTotal !== a.xpTotal) return b.xpTotal - a.xpTotal;
-    if (b.pontosCompeticao !== a.pontosCompeticao) return b.pontosCompeticao - a.pontosCompeticao;
+    if (b.medalhasOuro !== a.medalhasOuro) return b.medalhasOuro - a.medalhasOuro;
+    if (b.medalhasPrata !== a.medalhasPrata) return b.medalhasPrata - a.medalhasPrata;
+    if (b.medalhasBronze !== a.medalhasBronze) return b.medalhasBronze - a.medalhasBronze;
     if (b.totalTreinos !== a.totalTreinos) return b.totalTreinos - a.totalTreinos;
     return (a.nome || '').localeCompare(b.nome || '');
   });
 
-  // Assign ranks with ties handled
-  let currentRank = 1;
+  // Cada posição pertence a um único aluno — nunca reutilizar número de posição,
+  // mesmo quando o critério principal (ex.: XP) empata; a ordenação acima já
+  // resolveu o empate pelos critérios de desempate em cascata.
   for (let i = 0; i < studentItems.length; i++) {
-    if (i > 0) {
-      const prev = studentItems[i - 1];
-      const curr = studentItems[i];
-      let hasDifference = false;
-
-      if (criterio === 'xp') hasDifference = curr.xpTotal < prev.xpTotal;
-      else if (criterio === 'competicao') hasDifference = curr.pontosCompeticao < prev.pontosCompeticao;
-      else if (criterio === 'frequencia_mes') hasDifference = curr.treinosMesAtual < prev.treinosMesAtual;
-      else if (criterio === 'frequencia_total') hasDifference = curr.totalTreinos < prev.totalTreinos;
-
-      if (hasDifference) {
-        currentRank = i + 1;
-      }
-    }
-    studentItems[i].posicao = currentRank;
+    studentItems[i].posicao = i + 1;
   }
 
   return studentItems;
