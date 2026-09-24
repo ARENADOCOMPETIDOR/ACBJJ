@@ -21,7 +21,7 @@ import {
   SentExam,
   AulaCancelada,
 } from '../types';
-import { Users, UserCheck, Clock, CheckCircle2, ChevronLeft, ChevronRight, Calendar, Bell, Gift, Image, Trash2, Plus, Shield, Phone, Palette, Settings, AlertTriangle, Check, Link2, Upload, Timer, Trophy, Info, Sparkles, BarChart2, X } from 'lucide-react';
+import { Users, UserCheck, Clock, CheckCircle2, ChevronLeft, ChevronRight, Calendar, Bell, Gift, Image, Trash2, Plus, Phone, Palette, Settings, AlertTriangle, Check, Link2, Upload, Timer, Trophy, Info, Sparkles, BarChart2, X } from 'lucide-react';
 import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import { checkWeeklyClassCancellation } from '../utils/aulasCanceladasUtils';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
@@ -34,7 +34,6 @@ import {
   calculateManagementIntelligence,
   DashboardFilterState,
 } from '../utils/managementAnalytics';
-import { processAndResizeUploadedImage } from '../utils/imageUtils';
 
 export function formatDiasSemana(diasStr: string): string {
   if (!diasStr) return '';
@@ -578,20 +577,6 @@ export default function DashboardPane({
     }
   };
 
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      try {
-        const optimized = await processAndResizeUploadedImage(file, 480, 480, 0.88);
-        if (optimized) {
-          onLogoChange(optimized);
-        }
-      } catch (err: any) {
-        alert(err?.message || 'Falha ao processar arquivo de imagem do logotipo.');
-      }
-    }
-  };
-
   // Helper stats (Regras do Dashboard Principal)
   // Contas operacionais: Alunos, Professores e Instrutores. Exclui administradores e contas híbridas de administração (URI CRUZ).
   const isOperationalUser = (u: User) => {
@@ -958,61 +943,6 @@ export default function DashboardPane({
           )}
         </div>
       </div>
-
-      {/* ADMIN CAROUSEL AND LOGO MANAGE */}
-      {user.tipo === 'admin' && (
-        <div className="space-y-6">
-          {/* ADMIN SETTINGS: LOGOTIPO */}
-          <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md">
-            <div className="flex items-center gap-2 mb-4 text-orange-500">
-              <Shield className="w-5 h-5" />
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider text-left">Logotipo da Academia</h3>
-            </div>
-            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 text-left">
-              <div 
-                className={`w-12 h-12 rounded-2xl flex items-center justify-center overflow-hidden border shrink-0 shadow-lg transition-all duration-300 ${
-                  logoApp && logoApp.startsWith('data:image/') 
-                    ? 'bg-transparent p-0 border-neutral-800' 
-                    : (themeKey === 'blue' ? 'bg-gradient-to-br from-blue-500 to-indigo-600 border-blue-400/20 shadow-blue-500/10' :
-                       themeKey === 'emerald' ? 'bg-gradient-to-br from-emerald-500 to-teal-600 border-emerald-400/20 shadow-emerald-500/10' :
-                       themeKey === 'purple' ? 'bg-gradient-to-br from-purple-500 to-fuchsia-600 border-purple-400/20 shadow-purple-500/10' :
-                       themeKey === 'red' ? 'bg-gradient-to-br from-red-500 to-rose-600 border-red-400/20 shadow-red-500/10' :
-                       themeKey === 'yellow' ? 'bg-gradient-to-br from-yellow-500 to-amber-600 border-yellow-400/20 shadow-yellow-500/10' :
-                       themeKey === 'cyan' ? 'bg-gradient-to-br from-cyan-500 to-blue-600 border-cyan-400/20 shadow-cyan-500/10' :
-                       themeKey === 'rose' ? 'bg-gradient-to-br from-rose-500 to-pink-600 border-rose-400/20 shadow-rose-500/10' :
-                       themeKey === 'fuchsia' ? 'bg-gradient-to-br from-fuchsia-500 to-purple-600 border-fuchsia-400/20 shadow-fuchsia-500/10' :
-                       themeKey === 'lime' ? 'bg-gradient-to-br from-lime-500 to-emerald-600 border-lime-400/20 shadow-lime-500/10' :
-                       themeKey === 'white' ? 'bg-white border-neutral-200 shadow-neutral-200/10' :
-                       'bg-gradient-to-br from-orange-500 to-red-600 border-orange-400/20 shadow-orange-500/10')
-                }`}
-              >
-                <img 
-                  src={logoApp && (logoApp.startsWith('data:image/') || logoApp.startsWith('http://') || logoApp.startsWith('https://') || logoApp.startsWith('blob:')) ? logoApp : (themeKey === 'white' ? '/arenadocompetidor.webp' : '/logo-branca.webp')} 
-                  alt="Logo" 
-                  className="w-full h-full object-contain" 
-                />
-              </div>
-              <div className="space-y-2 flex-1 w-full">
-                <p className="text-xs text-neutral-400">Altere o logotipo do cabeçalho da Arena carregando uma nova imagem.</p>
-                <div className="flex gap-2">
-                  <label className="flex items-center gap-1.5 bg-[#1a1a1a] hover:bg-[#252525] border border-neutral-800 text-neutral-300 font-semibold text-xs py-2.5 px-3 rounded-lg cursor-pointer transition">
-                    Upload Logo
-                    <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
-                  </label>
-                  {logoApp && logoApp.startsWith('data:image/') && (
-                    <button
-                      onClick={() => onLogoChange('')}
-                      className="bg-neutral-900/60 hover:bg-red-900/20 text-neutral-400 hover:text-red-500 border border-neutral-800 hover:border-red-900/50 text-[11px] py-2 px-3 rounded-lg transition"
-                    >
-                      Restaurar Padrão
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* GRID DE PENDENCIAS E CALENDARIO */}
       {(() => {
