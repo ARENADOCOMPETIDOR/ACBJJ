@@ -81,20 +81,36 @@ export const ModalJustificativaPendente: React.FC<ModalJustificativaPendenteProp
     setBlockingJustificationText('');
   }, [currentItem?.dateStr]);
 
-  // Contador regressivo alimentado diretamente pela API do AI Studio (Node.js Express SSE / Snapshot)
-  // Sem chamadas ao banco Neon e com garantia de autoridade temporal do servidor
+  // Contador regressivo com sincronização oficial de relógio do servidor (Node.js Express / Brasília)
+  // Sem conexões persistentes SSE para evitar timeout de 60s da Vercel e crashes de renderizador
   useEffect(() => {
     if (!currentItem) return;
 
-    let eventSource: EventSource | null = null;
-    let fallbackInterval: any = null;
+    let isMounted = true;
+    let timer: any = null;
     let serverOffsetMs = 0;
+    const abortController = new AbortController();
 
-    // Inicialização com a autoridade de relógio do servidor AI Studio
-    const setupSync = async () => {
+    const updateTimer = () => {
+      if (!isMounted) return;
+      const now = Date.now() + serverOffsetMs;
+      const info = getAbsenceDeadlineInfo(currentItem.dateStr, now);
+      setDeadlineInfo(info);
+
+      if (info.isExpired && !hasExpiredTriggeredRef.current[currentItem.dateStr]) {
+        hasExpiredTriggeredRef.current[currentItem.dateStr] = true;
+        handleAutoExpire(currentItem);
+      }
+    };
+
+    // Sincronização atômica com o servidor para obter a autoridade temporal (Horário de Brasília)
+    const syncWithServer = async () => {
       try {
-        const res = await fetch(`/api/absence/deadline-status?dates=${encodeURIComponent(currentItem.dateStr)}`);
-        if (res.ok) {
+        const res = await fetch(
+          `/api/absence/deadline-status?dates=${encodeURIComponent(currentItem.dateStr)}`,
+          { signal: abortController.signal }
+        );
+        if (res.ok && isMounted) {
           const data = await res.json();
           if (data?.serverTimeMs) {
             serverOffsetMs = data.serverTimeMs - Date.now();
@@ -108,75 +124,26 @@ export const ModalJustificativaPendente: React.FC<ModalJustificativaPendenteProp
             }
           }
         }
-      } catch (e) {
-        // Fallback se rede instável
+      } catch (err: any) {
+        if (err.name !== 'AbortError') {
+          // Continua com relógio local se a rede falhar
+        }
       }
 
-      // Conexão streaming em tempo real via Server-Sent Events (SSE) gerenciada pelo AI Studio
-      if (typeof window !== 'undefined' && 'EventSource' in window) {
-        try {
-          eventSource = new EventSource(`/api/absence/countdown-stream?dates=${encodeURIComponent(currentItem.dateStr)}`);
-
-          eventSource.onmessage = (event) => {
-            try {
-              const streamData = JSON.parse(event.data);
-              if (Array.isArray(streamData?.items) && streamData.items.length > 0) {
-                const streamItem = streamData.items[0];
-                setDeadlineInfo(streamItem);
-
-                if (streamItem.isExpired && !hasExpiredTriggeredRef.current[currentItem.dateStr]) {
-                  hasExpiredTriggeredRef.current[currentItem.dateStr] = true;
-                  handleAutoExpire(currentItem);
-                }
-              }
-            } catch (err) {
-              console.warn('[SSE Parse Notice]', err);
-            }
-          };
-
-          eventSource.onerror = () => {
-            // Em caso de fechamento ou erro no SSE, transiciona para o timer sincronizado
-            if (eventSource) {
-              eventSource.close();
-              eventSource = null;
-            }
-            if (!fallbackInterval) {
-              fallbackInterval = setInterval(() => {
-                const now = Date.now() + serverOffsetMs;
-                const info = getAbsenceDeadlineInfo(currentItem.dateStr, now);
-                setDeadlineInfo(info);
-                if (info.isExpired && !hasExpiredTriggeredRef.current[currentItem.dateStr]) {
-                  hasExpiredTriggeredRef.current[currentItem.dateStr] = true;
-                  handleAutoExpire(currentItem);
-                }
-              }, 1000);
-            }
-          };
-        } catch (err) {
-          console.warn('[SSE Init Notice]', err);
-        }
-      } else {
-        // Fallback para navegadores legados sem EventSource
-        fallbackInterval = setInterval(() => {
-          const now = Date.now() + serverOffsetMs;
-          const info = getAbsenceDeadlineInfo(currentItem.dateStr, now);
-          setDeadlineInfo(info);
-          if (info.isExpired && !hasExpiredTriggeredRef.current[currentItem.dateStr]) {
-            hasExpiredTriggeredRef.current[currentItem.dateStr] = true;
-            handleAutoExpire(currentItem);
-          }
-        }, 1000);
+      // Inicia intervalo de 1 segundo estritamente local sincronizado com o delta do servidor
+      if (isMounted && !timer) {
+        timer = setInterval(updateTimer, 1000);
       }
     };
 
-    setupSync();
+    syncWithServer();
 
     return () => {
-      if (eventSource) {
-        eventSource.close();
-      }
-      if (fallbackInterval) {
-        clearInterval(fallbackInterval);
+      isMounted = false;
+      abortController.abort();
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
       }
     };
   }, [currentItem?.dateStr]);

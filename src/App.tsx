@@ -1714,6 +1714,9 @@ export default function App() {
   // --- BLOCO 2: OPERAÇÃO + PRODUTIVIDADE STATES & PERSISTENCE ---
   const [showGlobalSearchModal, setShowGlobalSearchModal] = useState<boolean>(false);
   const isAbsenceBlockActiveRef = useRef(false);
+  const handlePendingAbsenceBlockChange = useCallback((blocked: boolean) => {
+    isAbsenceBlockActiveRef.current = blocked;
+  }, []);
 
   const [studentDocuments, setStudentDocuments] = useState<StudentDocumentItem[]>(() => {
     const raw = safeStorageParse('arena_student_documents', []);
@@ -8926,7 +8929,7 @@ export default function App() {
                  aulasCanceladas={aulasCanceladas}
                  confrontoCampeonatos={confrontoCampeonatos}
                  onLogout={handleLogout}
-                 onPendingAbsenceBlockChange={(blocked) => { isAbsenceBlockActiveRef.current = blocked; }}
+                 onPendingAbsenceBlockChange={handlePendingAbsenceBlockChange}
                  onAddNotification={(texto, para) => {
                    const newNotif: Notification = {
                      id: `notif-${Date.now()}-${Math.random()}`,

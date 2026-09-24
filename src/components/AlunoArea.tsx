@@ -229,48 +229,50 @@ export default function AlunoArea({
   };
 
   // Active student matching the logged in user with robust fallback
-  const foundStudent = findCanonicalStudentForUser(user, alunos);
-  const currentStudent: Student = foundStudent
-    ? {
-        ...foundStudent,
-        checkins: Array.isArray(foundStudent.checkins) ? foundStudent.checkins : [],
-        turmaIds: Array.isArray(foundStudent.turmaIds) ? foundStudent.turmaIds : [],
-        turmas: Array.isArray(foundStudent.turmas) ? foundStudent.turmas : [],
-        historicoProvas: Array.isArray(foundStudent.historicoProvas) ? foundStudent.historicoProvas : [],
-        historicoGraduacoes: Array.isArray(foundStudent.historicoGraduacoes) ? foundStudent.historicoGraduacoes : [],
-      }
-    : {
-        id: user.id || 0,
-        usuarioId: user.id || null,
-        nome: user.nome || 'Aluno',
-        email: user.email || '',
-        whatsapp: user.whatsapp || '',
-        faixa: user.faixa || 'Faixa Branca',
-        graus: 0,
-        checkins: [],
-        turmaIds: Array.isArray(user.turmaIds) ? user.turmaIds : [],
-        turmas: Array.isArray(user.turmas) ? user.turmas : [],
-        pontosCompeticao: 0,
-        notaAvaliacao: null,
-        mediaGeral: 10,
-        medalhasOuro: 0,
-        medalhasPrata: 0,
-        medalhasBronze: 0,
-        ativo: true,
-        idade: 20,
-        dataNascimento: user.dataNascimento || '',
-        cpf: user.cpf || '',
-        endereco: user.endereco || '',
-        tipoSangue: user.tipoSangue || 'A+',
-        alergico: user.alergico || 'Não',
-        contatoEmergenciaNome: user.contatoEmergenciaNome || '',
-        contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || '',
-        fotoPerfil: user.fotoPerfil || '',
-        professorResponsavelNome: user.professorResponsavelNome || '',
-        dataInicioTreino: user.dataInicioTreino || '',
-        historicoProvas: [],
-        historicoGraduacoes: [],
-      };
+  const currentStudent: Student = useMemo(() => {
+    const foundStudent = findCanonicalStudentForUser(user, alunos);
+    return foundStudent
+      ? {
+          ...foundStudent,
+          checkins: Array.isArray(foundStudent.checkins) ? foundStudent.checkins : [],
+          turmaIds: Array.isArray(foundStudent.turmaIds) ? foundStudent.turmaIds : [],
+          turmas: Array.isArray(foundStudent.turmas) ? foundStudent.turmas : [],
+          historicoProvas: Array.isArray(foundStudent.historicoProvas) ? foundStudent.historicoProvas : [],
+          historicoGraduacoes: Array.isArray(foundStudent.historicoGraduacoes) ? foundStudent.historicoGraduacoes : [],
+        }
+      : {
+          id: user.id || 0,
+          usuarioId: user.id || null,
+          nome: user.nome || 'Aluno',
+          email: user.email || '',
+          whatsapp: user.whatsapp || '',
+          faixa: user.faixa || 'Faixa Branca',
+          graus: 0,
+          checkins: [],
+          turmaIds: Array.isArray(user.turmaIds) ? user.turmaIds : [],
+          turmas: Array.isArray(user.turmas) ? user.turmas : [],
+          pontosCompeticao: 0,
+          notaAvaliacao: null,
+          mediaGeral: 10,
+          medalhasOuro: 0,
+          medalhasPrata: 0,
+          medalhasBronze: 0,
+          ativo: true,
+          idade: 20,
+          dataNascimento: user.dataNascimento || '',
+          cpf: user.cpf || '',
+          endereco: user.endereco || '',
+          tipoSangue: user.tipoSangue || 'A+',
+          alergico: user.alergico || 'Não',
+          contatoEmergenciaNome: user.contatoEmergenciaNome || '',
+          contatoEmergenciaTelefone: user.contatoEmergenciaTelefone || '',
+          fotoPerfil: user.fotoPerfil || '',
+          professorResponsavelNome: user.professorResponsavelNome || '',
+          dataInicioTreino: user.dataInicioTreino || '',
+          historicoProvas: [],
+          historicoGraduacoes: [],
+        };
+  }, [user, alunos]);
 
   // Cancelled classes modal for today's classes
   const [showAulaCanceladaModal, setShowAulaCanceladaModal] = useState(false);
@@ -684,11 +686,12 @@ export default function AlunoArea({
 
   // O modal bloqueante e contadores exibem estritamente as faltas ACIONÁVEIS
   const pendingAbsenceDates = actionableAbsences;
+  const isPendingAbsenceBlocked = pendingAbsenceDates.length > 0;
 
   useEffect(() => {
-    onPendingAbsenceBlockChange?.(pendingAbsenceDates.length > 0);
+    onPendingAbsenceBlockChange?.(isPendingAbsenceBlocked);
     return () => onPendingAbsenceBlockChange?.(false);
-  }, [pendingAbsenceDates.length, onPendingAbsenceBlockChange]);
+  }, [isPendingAbsenceBlocked, onPendingAbsenceBlockChange]);
 
   // Ref para evitar chamadas concorrentes duplicadas de auto-oficialização lazy
   const autoOfficializingRef = React.useRef<Set<string>>(new Set());
