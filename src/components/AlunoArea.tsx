@@ -12,9 +12,18 @@ import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
 import CalendarioCompletoPane from './CalendarioCompletoPane';
 import ModalAulaCancelada from './ModalAulaCancelada';
 import ModalEditarFotoPerfil from './ModalEditarFotoPerfil';
+import { ModalJustificativaPendente, PendingAbsenceItem } from './ModalJustificativaPendente';
 import { calculateGamificationProfile, OfficialLedgerBalances } from '../utils/gamificationEngine';
 import { getCarteirinhaConfig, getUserCarteirinhaData, getUserCredential, formatFaixaDisplay } from '../utils/carteirinhaUtils';
-import { getStudentClassesForToday, getSaoPauloDateInfo, parseScheduleDayIndices, validateStudentCheckinWindow } from '../utils/scheduleUtils';
+import {
+  getStudentClassesForToday,
+  getSaoPauloDateInfo,
+  parseScheduleDayIndices,
+  validateStudentCheckinWindow,
+  getAbsenceDeadlineInfo,
+  MOTIVO_FALTA_OFICIALIZADA_AUTOMATICA,
+  MOTIVO_FALTA_IGNORADA_ALUNO,
+} from '../utils/scheduleUtils';
 import { getCurrentUserPosition, validateLocationProximity, fetchActiveCheckinLocations } from '../utils/geoUtils';
 import { maskPhone, formatDateBR } from '../utils/formatters';
 import { processAndResizeUploadedImage } from '../utils/imageUtils';
@@ -398,8 +407,6 @@ export default function AlunoArea({
   const [pdfViewerTitle, setPdfViewerTitle] = useState<string>('');
 
   const [currentSlide, setCurrentSlide] = useState(0);
-  const [blockingJustificationText, setBlockingJustificationText] = useState('');
-  const [enviandoJustificativa, setEnviandoJustificativa] = useState(false);
 
   // Resolved turmas strictly assigned to current student
   const assignedTurmasData = useMemo(() => {
@@ -583,10 +590,10 @@ export default function AlunoArea({
   );
 
   // Identify all past unconfirmed class dates for current student (Pending Absences)
-  const pendingAbsenceDates = React.useMemo(() => {
+  const allUnconfirmedAbsenceDates = React.useMemo(() => {
     if (!currentStudent) return [];
 
-    const dates: { dateStr: string; turma: string; horario: string; professorNome: string }[] = [];
+    const dates: PendingAbsenceItem[] = [];
     const spInfo = getSaoPauloDateInfo();
     const todayStr = spInfo.dateStr;
     const [tYear, tMonth, tDay] = todayStr.split('-').map(Number);
@@ -635,11 +642,13 @@ export default function AlunoArea({
         );
 
         if (!hasCheckin && !hasPendingCheckin && !hasJustification) {
+          const deadlineInfo = getAbsenceDeadlineInfo(dateStr);
           dates.push({
             dateStr,
             turma: classCheck.turmaName || 'Turma Geral',
             horario: classCheck.horario || 'Horário Oficial',
             professorNome: formatProfName(classCheck.professor || currentStudent.professorResponsavelNome),
+            deadlineInfo,
           });
         }
       }
@@ -654,6 +663,56 @@ export default function AlunoArea({
     checkinsPendentes,
     justificativasFaltas,
   ]);
+
+  // Separação oficial: acionáveis (dentro do prazo de 1 dia) vs expiradas (prazo encerrado)
+  const { actionableAbsences, expiredAbsences } = React.useMemo(() => {
+    const actionable: PendingAbsenceItem[] = [];
+    const expired: PendingAbsenceItem[] = [];
+    for (const item of allUnconfirmedAbsenceDates) {
+      if (item.deadlineInfo.isExpired) {
+        expired.push(item);
+      } else {
+        actionable.push(item);
+      }
+    }
+    return { actionableAbsences: actionable, expiredAbsences: expired };
+  }, [allUnconfirmedAbsenceDates]);
+
+  // O modal bloqueante e contadores exibem estritamente as faltas ACIONÁVEIS
+  const pendingAbsenceDates = actionableAbsences;
+
+  // Ref para evitar chamadas concorrentes duplicadas de auto-oficialização lazy
+  const autoOfficializingRef = React.useRef<Set<string>>(new Set());
+
+  // Auto-oficialização lazy de faltas cujo prazo de 1 dia já encerrou (sem polling, sem endpoint novo)
+  React.useEffect(() => {
+    if (!currentStudent || !onAddJustificativa || expiredAbsences.length === 0) return;
+
+    const processExpiredAbsences = async () => {
+      for (const exp of expiredAbsences) {
+        if (autoOfficializingRef.current.has(exp.dateStr)) continue;
+        autoOfficializingRef.current.add(exp.dateStr);
+
+        try {
+          await onAddJustificativa(
+            currentStudent.id,
+            currentStudent.nome,
+            exp.dateStr,
+            MOTIVO_FALTA_OFICIALIZADA_AUTOMATICA,
+            exp.turma,
+            exp.horario,
+            formatProfName(exp.professorNome),
+            'rejeitada'
+          );
+        } catch (err) {
+          console.warn('Erro na oficialização automática da falta expirada:', exp.dateStr, err);
+          autoOfficializingRef.current.delete(exp.dateStr);
+        }
+      }
+    };
+
+    processExpiredAbsences();
+  }, [expiredAbsences, currentStudent, onAddJustificativa]);
 
   // Local profile states
   const [nome, setNome] = useState(user.nome);
@@ -3248,7 +3307,15 @@ export default function AlunoArea({
                                     <FileText className="w-3.5 h-3.5" />
                                     <span>Justificativa apresentada</span>
                                     <span className="text-[10px] text-amber-300 font-mono">
-                                      ({item.statusJustificativa === 'aprovada' ? 'Homologada pelo Professor' : item.statusJustificativa === 'rejeitada' ? 'Recusada' : 'Em análise'})
+                                      ({item.statusJustificativa === 'aprovada'
+                                        ? 'Homologada pelo Professor'
+                                        : item.statusJustificativa === 'rejeitada'
+                                        ? item.motivoJustificativa?.includes('Prazo de Justificativa Expirado')
+                                          ? 'Prazo Expirado (Oficializada)'
+                                          : item.motivoJustificativa?.includes('Ignorado pelo Aluno')
+                                          ? 'Falta Registrada (Pelo Aluno)'
+                                          : 'Recusada pelo Professor'
+                                        : 'Em análise'})
                                     </span>
                                   </div>
                                   <p className="text-neutral-200 text-xs italic">
@@ -4975,134 +5042,14 @@ export default function AlunoArea({
           </div>
         </div>
       )}
-      {/* MANDATORY BLOCKING MODAL FOR PENDING ABSENCES */}
+      {/* MANDATORY BLOCKING MODAL FOR PENDING ABSENCES (COM PRAZO OFICIAL DE 1 DIA E CONTADOR REGRESSIVO) */}
       {pendingAbsenceDates.length > 0 && currentStudent && (
-        <div className="fixed inset-0 z-[9999] bg-black/95 backdrop-blur-md flex items-start justify-center pt-4 sm:pt-10 p-4 overflow-y-auto animate-fade-in select-none">
-          <div className="bg-[#141414] border-2 border-orange-500/50 rounded-3xl p-6 sm:p-8 max-w-lg w-full text-left shadow-2xl space-y-6 relative overflow-hidden my-auto sm:my-0">
-            <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-orange-500 via-red-500 to-amber-500" />
-            
-            <div className="flex items-center gap-3 border-b border-neutral-850 pb-4">
-              <div className="p-3 bg-red-500/10 border border-red-500/30 text-red-500 rounded-2xl shrink-0 animate-pulse">
-                <AlertTriangle className="w-7 h-7" />
-              </div>
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-widest text-orange-500 block">
-                  Pendente de Presença ({pendingAbsenceDates.length} {pendingAbsenceDates.length === 1 ? 'aula' : 'aulas'})
-                </span>
-                <h3 className="text-lg font-black text-white uppercase tracking-wider mt-0.5">
-                  Aula Não Confirmada
-                </h3>
-              </div>
-            </div>
-
-            <p className="text-xs text-neutral-300 leading-relaxed font-medium">
-              Para prosseguir e liberar o acesso à sua área do aluno, por favor envie uma justificativa para cada uma das suas faltas abaixo.
-            </p>
-
-            {/* DETAILS OF THE CLASS */}
-            <div className="bg-[#1a1a1a] border border-neutral-800 rounded-2xl p-4 space-y-2 text-xs">
-              <div className="flex justify-between items-center text-neutral-400">
-                <span>Data da Aula:</span>
-                <strong className="text-white text-sm font-bold">{pendingAbsenceDates[0].dateStr.split('-').reverse().join('/')}</strong>
-              </div>
-              <div className="flex justify-between items-center text-neutral-400">
-                <span>Turma:</span>
-                <strong className="text-orange-400 font-bold">{pendingAbsenceDates[0].turma}</strong>
-              </div>
-              <div className="flex justify-between items-center text-neutral-400">
-                <span>Horário:</span>
-                <strong className="text-neutral-200 font-semibold">{pendingAbsenceDates[0].horario}</strong>
-              </div>
-              <div className="flex justify-between items-center text-neutral-400">
-                <span>Professor:</span>
-                <strong className="text-neutral-200 font-black uppercase">{formatProfName(pendingAbsenceDates[0].professorNome)}</strong>
-              </div>
-            </div>
-
-            {/* JUSTIFICATION TEXTAREA */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider block">
-                Motivo da Ausência (Obrigatório para Justificar):
-              </label>
-              <textarea
-                value={blockingJustificationText}
-                onChange={(e) => setBlockingJustificationText(e.target.value)}
-                placeholder="Descreva aqui o motivo de não ter comparecido à aula..."
-                rows={3}
-                className="w-full bg-[#0d0d0d] border border-neutral-800 focus:border-orange-500 rounded-xl p-3 text-xs text-white placeholder-neutral-600 focus:outline-none transition resize-none"
-              />
-            </div>
-
-            {/* ACTION BUTTONS */}
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!onAddJustificativa || !blockingJustificationText.trim() || enviandoJustificativa) return;
-                  const item = pendingAbsenceDates[0];
-                  setEnviandoJustificativa(true);
-                  try {
-                    const ok = await onAddJustificativa(
-                      currentStudent.id,
-                      currentStudent.nome,
-                      item.dateStr,
-                      blockingJustificationText.trim(),
-                      item.turma,
-                      item.horario,
-                      formatProfName(item.professorNome),
-                      'pendente'
-                    );
-                    if (ok !== false) {
-                      setBlockingJustificationText('');
-                    }
-                  } finally {
-                    setEnviandoJustificativa(false);
-                  }
-                }}
-                disabled={!blockingJustificationText.trim() || enviandoJustificativa}
-                className={`py-3 px-4 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer ${
-                  blockingJustificationText.trim() && !enviandoJustificativa
-                    ? 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-lg shadow-orange-500/20 active:scale-95'
-                    : 'bg-neutral-800 text-neutral-500 cursor-not-allowed opacity-50'
-                }`}
-              >
-                <CheckCircle className="w-4 h-4" />
-                <span>{enviandoJustificativa ? 'Enviando...' : 'Justificar'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!onAddJustificativa || enviandoJustificativa) return;
-                  const item = pendingAbsenceDates[0];
-                  setEnviandoJustificativa(true);
-                  try {
-                    const ok = await onAddJustificativa(
-                      currentStudent.id,
-                      currentStudent.nome,
-                      item.dateStr,
-                      '[Falta Registrada - Ignorado pelo Aluno]',
-                      item.turma,
-                      item.horario,
-                      formatProfName(item.professorNome),
-                      'rejeitada'
-                    );
-                    if (ok !== false) {
-                      setBlockingJustificationText('');
-                    }
-                  } finally {
-                    setEnviandoJustificativa(false);
-                  }
-                }}
-                disabled={enviandoJustificativa}
-                className={`py-3 px-4 bg-red-600 hover:bg-red-700 border border-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer active:scale-95 shadow-lg shadow-red-600/30 ${enviandoJustificativa ? 'opacity-50 cursor-not-allowed' : 'animate-[pulse_2s_cubic-bezier(0.4,0,0.6,1)_infinite]'}`}
-              >
-                <XCircle className="w-4 h-4" />
-                <span>{enviandoJustificativa ? 'Processando...' : 'Ignorar'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <ModalJustificativaPendente
+          pendingAbsenceDates={pendingAbsenceDates}
+          studentId={currentStudent.id}
+          studentNome={currentStudent.nome}
+          onAddJustificativa={onAddJustificativa}
+        />
       )}
 
       {/* MODAL DE ADVERTÊNCIA DE SEGURANÇA / ANTIFRAUDE PRÉ-PROVA */}
