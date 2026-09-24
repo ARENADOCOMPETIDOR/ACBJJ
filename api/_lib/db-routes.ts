@@ -15498,8 +15498,14 @@ router.post('/audit/contaminated-students-cleanup', requireStrictAdmin, async (r
 
 // Canonical Absence Countdown & Clock Synchronization API (Pure AI Studio Node.js Memory, Zero Neon Queries)
 import { handleAbsenceDeadlineStatus, handleAbsenceCountdownStream } from './absence-countdown-controller.js';
-router.get('/absence/deadline-status', handleAbsenceDeadlineStatus);
+import { handleHealthRoute, handleDataRoute, handleResetRoute, handleUpdateStateRoute } from './system-endpoints.js';
+
+router.get(['/absence/deadline-status', '/absence-deadline'], handleAbsenceDeadlineStatus);
 router.get('/absence/countdown-stream', handleAbsenceCountdownStream);
+router.get(['/health', '/healthz'], handleHealthRoute);
+router.all('/data', handleDataRoute);
+router.all('/reset', handleResetRoute);
+router.all('/update-state', handleUpdateStateRoute);
 
 export default router;
 export { router as dbRoutesRouter };

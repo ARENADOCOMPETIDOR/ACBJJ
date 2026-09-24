@@ -105,6 +105,34 @@
       "destination": "/api/avatar/:id"
     },
     {
+      "source": "/api/absence-deadline",
+      "destination": "/api/cloudsql/absence-deadline"
+    },
+    {
+      "source": "/api/absence/:path*",
+      "destination": "/api/cloudsql/absence/:path*"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/cloudsql/health"
+    },
+    {
+      "source": "/api/reset",
+      "destination": "/api/cloudsql/reset"
+    },
+    {
+      "source": "/api/data",
+      "destination": "/api/cloudsql/data"
+    },
+    {
+      "source": "/api/update-state",
+      "destination": "/api/cloudsql/update-state"
+    },
+    {
+      "source": "/api/terminal/sync",
+      "destination": "/api/cloudsql/terminal/sync"
+    },
+    {
       "source": "/api/cloudsql/:path*",
       "destination": "/api/cloudsql/[...path]"
     },
