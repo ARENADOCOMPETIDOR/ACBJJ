@@ -13,6 +13,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import ConfrontoChaveamento from './ConfrontoChaveamento';
 import ConfrontoAdminCampeonatos from './ConfrontoAdminCampeonatos';
 import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
+import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
 
 interface OConfrontoModuleProps {
   onBack: () => void;
@@ -124,13 +125,16 @@ export default function OConfrontoModule({
   }, [logoApp, themeKey]);
 
   const getModuleLogoSrc = (theme: string) => {
-    if (logoApp && (logoApp.startsWith('data:image/') || logoApp.startsWith('http://') || logoApp.startsWith('https://') || logoApp.startsWith('blob:'))) {
-      return logoApp;
-    }
-    return theme === 'white' ? '/arenadocompetidor.webp' : '/logo-branca.webp';
+    return resolveThemeLogoSrc(theme, logoApp);
   };
 
   const getModuleLogoContainerStyle = (theme: string) => {
+    if (theme && theme.startsWith('#')) {
+      const isLight = isColorVeryLight(theme);
+      return isLight
+        ? 'border-neutral-200 shadow-neutral-200/10'
+        : 'border-white/20 shadow-lg';
+    }
     switch (theme) {
       case 'blue':
         return 'bg-gradient-to-br from-blue-500 to-indigo-600 border-blue-400/20 shadow-blue-500/10';
@@ -852,9 +856,10 @@ export default function OConfrontoModule({
               className={`w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center rounded-xl overflow-hidden shrink-0 p-0.5 shadow-md border transition-all duration-300 ${
                 getModuleLogoContainerStyle(themeKey || 'orange')
               }`}
+              style={themeKey && themeKey.startsWith('#') ? { backgroundColor: themeKey } : undefined}
             >
               {moduleLogoError ? (
-                <Shield className={`w-4 h-4 sm:w-5 sm:h-5 ${themeKey === 'white' ? 'text-neutral-400' : 'text-white/90'}`} />
+                <Shield className={`w-4 h-4 sm:w-5 sm:h-5 ${isColorVeryLight(themeKey || 'orange') ? 'text-neutral-900' : 'text-white/90'}`} />
               ) : (
                 <img 
                   src={getModuleLogoSrc(themeKey || 'orange')} 

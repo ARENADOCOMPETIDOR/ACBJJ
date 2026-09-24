@@ -13,6 +13,7 @@ import { getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
 import { isProvisionalCpf, formatCPF, isValidCPF } from '../utils/cpfUtils';
+import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
 
 interface LoginScreenProps {
   usuarios: User[];
@@ -89,13 +90,16 @@ export default function LoginScreen({
   }, [logoApp, activeTheme]);
 
   const getLogoSrc = (theme: string) => {
-    if (logoApp && (logoApp.startsWith('data:image/') || logoApp.startsWith('http://') || logoApp.startsWith('https://') || logoApp.startsWith('blob:'))) {
-      return logoApp;
-    }
-    return theme === 'white' ? '/arenadocompetidor.webp' : '/logo-branca.webp';
+    return resolveThemeLogoSrc(theme, logoApp);
   };
 
   const getLogoContainerStyle = (theme: string) => {
+    if (theme && theme.startsWith('#')) {
+      const isLight = isColorVeryLight(theme);
+      return isLight
+        ? 'border-neutral-200 shadow-neutral-200/10'
+        : 'border-white/20 shadow-lg';
+    }
     switch (theme) {
       case 'blue':
         return 'bg-gradient-to-br from-blue-500 to-indigo-600 border-blue-400/20 shadow-blue-500/10';
@@ -897,9 +901,10 @@ export default function LoginScreen({
             className={`w-28 h-28 sm:w-36 sm:h-36 flex items-center justify-center mx-auto mb-4 sm:mb-6 rounded-3xl overflow-hidden p-1 shadow-lg border transition-all duration-300 ${
               getLogoContainerStyle(activeTheme || 'orange')
             }`}
+            style={activeTheme && activeTheme.startsWith('#') ? { backgroundColor: activeTheme } : undefined}
           >
             {logoError ? (
-              <Shield className={`w-12 h-12 sm:w-16 sm:h-16 ${activeTheme === 'white' ? 'text-neutral-400' : 'text-white/90'}`} />
+              <Shield className={`w-12 h-12 sm:w-16 sm:h-16 ${isColorVeryLight(activeTheme || 'orange') ? 'text-neutral-900' : 'text-white/90'}`} />
             ) : (
               <img 
                 src={getLogoSrc(activeTheme || 'orange')} 
@@ -2553,9 +2558,10 @@ export default function LoginScreen({
               className={`w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center mx-auto mb-4 rounded-2xl overflow-hidden p-1 shadow-lg border transition-all duration-300 ${
                 getLogoContainerStyle(activeTheme || 'orange')
               }`}
+              style={activeTheme && activeTheme.startsWith('#') ? { backgroundColor: activeTheme } : undefined}
             >
               {logoError ? (
-                <Shield className={`w-12 h-12 ${activeTheme === 'white' ? 'text-neutral-400' : 'text-white/90'}`} />
+                <Shield className={`w-12 h-12 ${isColorVeryLight(activeTheme || 'orange') ? 'text-neutral-900' : 'text-white/90'}`} />
               ) : (
                 <img 
                   src={getLogoSrc(activeTheme || 'orange')} 

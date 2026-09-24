@@ -6,6 +6,7 @@ import {
   Download
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { resolveThemeLogoSrc } from '../utils/themeColorUtils';
 
 interface Athlete {
   id: string;
@@ -1130,7 +1131,7 @@ export default function ConfrontoChaveamento({
     const savedLogo = localStorage.getItem('arena_logo');
     const logoSrc = (savedLogo && (savedLogo.startsWith('data:image/') || savedLogo.startsWith('http://') || savedLogo.startsWith('https://')))
       ? savedLogo
-      : (currentTheme === 'white' ? '/arenadocompetidor.webp' : '/logo-branca.webp');
+      : resolveThemeLogoSrc(currentTheme);
 
     const modalidadeVal = currentDiv?.modalidade || (championship.modalidades && championship.modalidades[0]) || 'Gi';
     const disputaVal = currentDiv?.disputa || championship.disputa || 'Geral';

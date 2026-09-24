@@ -52,6 +52,7 @@ import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
 import { stableStringify, getStableNumericId } from './utils/stableStringify';
 import { getAuthHeaders, getFreshAuthHeaders } from './utils/authHeaders';
 import { canDeleteJustification } from './utils/justificativasPermissions';
+import { resolveThemeLogoSrc, resolveThemeColors, isColorVeryLight } from './utils/themeColorUtils';
 import {
   INITIAL_USERS,
   INITIAL_STUDENTS,
@@ -1408,13 +1409,16 @@ export default function App() {
   }, [logoApp, themeKey]);
 
   const getHeaderLogoSrc = (theme: string) => {
-    if (logoApp && (logoApp.startsWith('data:image/') || logoApp.startsWith('http://') || logoApp.startsWith('https://') || logoApp.startsWith('blob:'))) {
-      return logoApp;
-    }
-    return theme === 'white' ? '/arenadocompetidor.webp' : '/logo-branca.webp';
+    return resolveThemeLogoSrc(theme, logoApp);
   };
 
   const getHeaderLogoContainerStyle = (theme: string) => {
+    if (theme && theme.startsWith('#')) {
+      const isLight = isColorVeryLight(theme);
+      return isLight
+        ? 'border-neutral-200 shadow-neutral-200/10'
+        : 'border-white/20 shadow-lg';
+    }
     switch (theme) {
       case 'blue':
         return 'bg-gradient-to-br from-blue-500 to-indigo-600 border-blue-400/20 shadow-blue-500/10';
@@ -2639,6 +2643,16 @@ export default function App() {
   }, [usuarios]);
 
   const getThemeClasses = () => {
+    if (themeKey && themeKey.startsWith('#')) {
+      const isLight = isColorVeryLight(themeKey);
+      return {
+        bg: isLight ? 'from-neutral-200 to-neutral-400' : 'from-neutral-800 to-neutral-900',
+        text: isLight ? 'text-amber-400' : 'text-orange-500',
+        shadow: 'shadow-orange-500/10',
+        bgBtn: 'bg-orange-500',
+        border: 'border-orange-500/20',
+      };
+    }
     switch (themeKey) {
       case 'blue':
         return {
@@ -8134,98 +8148,7 @@ export default function App() {
   };
 
   const getThemeColors = () => {
-    const activeKey = themeKey || 'emerald';
-    switch (activeKey) {
-      case 'blue':
-        return {
-          primary: '#3b82f6',
-          primaryHover: '#2563eb',
-          secondary: '#1d4ed8',
-          secondaryHover: '#1e40af',
-          contrastText: '#ffffff',
-        };
-      case 'emerald':
-        return {
-          primary: '#10b981',
-          primaryHover: '#059669',
-          secondary: '#047857',
-          secondaryHover: '#065f46',
-          contrastText: '#ffffff',
-        };
-      case 'purple':
-        return {
-          primary: '#a855f7',
-          primaryHover: '#9333ea',
-          secondary: '#701a75',
-          secondaryHover: '#4a044e',
-          contrastText: '#ffffff',
-        };
-      case 'red':
-        return {
-          primary: '#ef4444',
-          primaryHover: '#dc2626',
-          secondary: '#991b1b',
-          secondaryHover: '#7f1d1d',
-          contrastText: '#ffffff',
-        };
-      case 'yellow':
-        return {
-          primary: '#eab308',
-          primaryHover: '#ca8a04',
-          secondary: '#a16207',
-          secondaryHover: '#854d0e',
-          contrastText: '#141414',
-        };
-      case 'cyan':
-        return {
-          primary: '#06b6d4',
-          primaryHover: '#0891b2',
-          secondary: '#0e7490',
-          secondaryHover: '#155e75',
-          contrastText: '#ffffff',
-        };
-      case 'rose':
-        return {
-          primary: '#f43f5e',
-          primaryHover: '#e11d48',
-          secondary: '#be123c',
-          secondaryHover: '#9f1239',
-          contrastText: '#ffffff',
-        };
-      case 'lime':
-        return {
-          primary: '#84cc16',
-          primaryHover: '#65a30d',
-          secondary: '#4d7c0f',
-          secondaryHover: '#3f6212',
-          contrastText: '#141414',
-        };
-      case 'fuchsia':
-        return {
-          primary: '#d946ef',
-          primaryHover: '#c026d3',
-          secondary: '#a21caf',
-          secondaryHover: '#86198f',
-          contrastText: '#ffffff',
-        };
-      case 'white':
-        return {
-          primary: '#ffffff',
-          primaryHover: '#e5e5e5',
-          secondary: '#a3a3a3',
-          secondaryHover: '#737373',
-          contrastText: '#141414',
-        };
-      case 'orange':
-      default:
-        return {
-          primary: '#f97316',
-          primaryHover: '#ea580c',
-          secondary: '#dc2626',
-          secondaryHover: '#b91c1c',
-          contrastText: '#ffffff',
-        };
-    }
+    return resolveThemeColors(themeKey || 'emerald');
   };
 
   const themeColors = getThemeColors();
@@ -8722,7 +8645,10 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#0a0a0a] text-white flex flex-col items-center justify-center p-4 font-sans">
         <div className="flex flex-col items-center gap-4">
-          <div className={`w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center rounded-3xl overflow-hidden p-2 shadow-2xl border transition-all duration-300 ${containerStyle}`}>
+          <div 
+            className={`w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center rounded-3xl overflow-hidden p-2 shadow-2xl border transition-all duration-300 ${containerStyle}`}
+            style={themeKey && themeKey.startsWith('#') ? { backgroundColor: themeKey } : undefined}
+          >
             {!hydrationLogoError && logoSrc ? (
               <img
                 src={logoSrc}
@@ -8731,7 +8657,7 @@ export default function App() {
                 className="w-full h-full object-contain animate-fade-in"
               />
             ) : (
-              <Shield className="w-12 h-12 text-white animate-pulse" />
+              <Shield className={`w-12 h-12 ${isColorVeryLight(themeKey || 'orange') ? 'text-neutral-900' : 'text-white'} animate-pulse`} />
             )}
           </div>
           <div className="text-center">
@@ -8803,9 +8729,10 @@ export default function App() {
                   className={`w-10 h-10 sm:w-14 sm:h-14 flex items-center justify-center rounded-xl sm:rounded-2xl overflow-hidden shrink-0 p-0.5 shadow-lg border transition-all duration-300 ${
                     getHeaderLogoContainerStyle(themeKey || 'emerald')
                   }`}
+                  style={themeKey && themeKey.startsWith('#') ? { backgroundColor: themeKey } : undefined}
                 >
                   {headerLogoError ? (
-                    <Shield className={`w-5 h-5 sm:w-7 sm:h-7 ${(themeKey || 'emerald') === 'white' ? 'text-neutral-400' : 'text-white/90'}`} />
+                    <Shield className={`w-5 h-5 sm:w-7 sm:h-7 ${isColorVeryLight(themeKey || 'emerald') ? 'text-neutral-900' : 'text-white/90'}`} />
                   ) : (
                     <img 
                       src={getHeaderLogoSrc(themeKey || 'emerald')} 

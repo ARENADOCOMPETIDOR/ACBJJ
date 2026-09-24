@@ -21,7 +21,7 @@ import {
   SentExam,
   AulaCancelada,
 } from '../types';
-import { Users, UserCheck, Clock, CheckCircle2, ChevronLeft, ChevronRight, Calendar, Bell, Gift, Image, Trash2, Plus, Phone, Palette, Settings, AlertTriangle, Check, Link2, Upload, Timer, Trophy, Info, Sparkles, BarChart2, X } from 'lucide-react';
+import { Users, UserCheck, Clock, CheckCircle2, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Calendar, Bell, Gift, Image, Trash2, Plus, Phone, Palette, Settings, AlertTriangle, Check, Link2, Upload, Timer, Trophy, Info, Sparkles, BarChart2, X } from 'lucide-react';
 import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import { checkWeeklyClassCancellation } from '../utils/aulasCanceladasUtils';
 import { isAlunoOperacional } from '../utils/operationalEligibility';
@@ -34,6 +34,8 @@ import {
   calculateManagementIntelligence,
   DashboardFilterState,
 } from '../utils/managementAnalytics';
+import { isColorVeryLight } from '../utils/themeColorUtils';
+import { ModalEditarCoresPaint } from './ModalEditarCoresPaint';
 
 export function formatDiasSemana(diasStr: string): string {
   if (!diasStr) return '';
@@ -176,6 +178,8 @@ export default function DashboardPane({
   const [currentSlide, setCurrentSlide] = useState(0);
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
   const isAdmin = user?.tipo === 'admin';
+  const [isPaletteExpanded, setIsPaletteExpanded] = useState(false);
+  const [showPaintColorModal, setShowPaintColorModal] = useState(false);
   const [dashboardMode, setDashboardMode] = useState<'inteligencia' | 'operacional'>(() => {
     return user?.tipo === 'admin' ? 'inteligencia' : 'operacional';
   });
@@ -1091,36 +1095,148 @@ export default function DashboardPane({
             )}
 
             <div className="space-y-6 flex flex-col justify-between h-full">
-              {/* PALETA DE CORES DA ARENA */}
-              {user.tipo === 'admin' && (
-                <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md text-left">
-                  <div className="flex items-center gap-2 mb-3 text-orange-500 border-b border-neutral-900 pb-3">
-                    <Palette className="w-5 h-5" />
-                    <h3 className="text-base font-bold text-white uppercase tracking-wider">Paleta de Cores da Arena</h3>
+              {/* PALETA DE CORES DA ARENA (MINIMIZADA POR PADRÃO) */}
+              {user.tipo === 'admin' && (() => {
+                const activeThemeColor = THEME_COLORS.find((c) => c.key === themeKey);
+                const activeColorHex = activeThemeColor?.hex || (themeKey && themeKey.startsWith('#') ? themeKey : '#f97316');
+                const activeColorName = activeThemeColor?.name || (themeKey && themeKey.startsWith('#') ? `Hex ${themeKey}` : 'Laranja Elétrico');
+                const isCurrentLight = isColorVeryLight(activeColorHex);
+
+                return (
+                  <div className="bg-[#141414] p-4 sm:p-5 rounded-2xl border border-neutral-800 shadow-md text-left transition-all duration-200">
+                    {/* Cabeçalho Clicável para Minimizar/Maximizar */}
+                    <button
+                      type="button"
+                      onClick={() => setIsPaletteExpanded((prev) => !prev)}
+                      className="w-full flex items-center justify-between gap-3 text-left transition cursor-pointer select-none group focus:outline-none"
+                      aria-expanded={isPaletteExpanded}
+                    >
+                      <div className="flex items-center gap-2.5 text-orange-500">
+                        <Palette className="w-5 h-5 shrink-0" />
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm sm:text-base font-bold text-white uppercase tracking-wider">Paleta de Cores da Arena</h3>
+                          <span className="text-[10px] uppercase font-extrabold tracking-wider px-2 py-0.5 rounded-md bg-neutral-900 border border-neutral-800 text-neutral-400 group-hover:text-neutral-200 transition">
+                            {isPaletteExpanded ? 'Aberta' : 'Minimizada'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+                        {/* Prévia da Cor Atual no Cabeçalho */}
+                        <div className="flex items-center gap-1.5 bg-neutral-900/90 border border-neutral-800 px-2.5 py-1 rounded-lg">
+                          <span
+                            className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/20"
+                            style={{ backgroundColor: activeColorHex }}
+                          />
+                          <span className="text-xs font-semibold text-neutral-300 hidden sm:inline max-w-[120px] truncate">
+                            {activeColorName}
+                          </span>
+                        </div>
+                        <div className="p-1 rounded-lg text-neutral-400 group-hover:text-white bg-neutral-900 border border-neutral-800 transition">
+                          {isPaletteExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </div>
+                      </div>
+                    </button>
+
+                    {/* Conteúdo Expansível */}
+                    {isPaletteExpanded && (
+                      <div className="pt-4 border-t border-neutral-900 mt-4 space-y-4 animate-fade-in">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <p className="text-xs text-neutral-400">
+                            Escolha uma das cores predefinidas ou abra o seletor estilo Paint para personalizar qualquer tonalidade:
+                          </p>
+                          {/* Botão para Abrir Seletor Estilo Paint */}
+                          <button
+                            type="button"
+                            onClick={() => setShowPaintColorModal(true)}
+                            className="flex items-center justify-center gap-2 bg-gradient-to-r from-neutral-800 to-neutral-850 hover:from-orange-950/40 hover:to-neutral-800 border border-neutral-700 hover:border-orange-500/60 text-white font-bold text-xs py-2 px-3.5 rounded-xl transition shadow-sm cursor-pointer shrink-0 active:scale-95"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-orange-400 animate-pulse" />
+                            <span>Editar cores... (Estilo Paint)</span>
+                          </button>
+                        </div>
+
+                        {/* Grade de Cores Predefinidas */}
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                          {THEME_COLORS.map((color) => {
+                            const isSelected = themeKey === color.key;
+                            return (
+                              <button
+                                key={color.key}
+                                type="button"
+                                onClick={() => {
+                                  onThemeChange(color.key);
+                                }}
+                                className={`flex items-center gap-2 p-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                  isSelected
+                                    ? 'border-white text-white bg-white/5 shadow-sm'
+                                    : 'border-neutral-800 text-neutral-400 hover:border-neutral-750 hover:text-white'
+                                }`}
+                              >
+                                <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: color.hex }} />
+                                <span className="truncate">{color.name}</span>
+                              </button>
+                            );
+                          })}
+
+                          {/* Seletor Customizado Atual caso o themeKey seja um Hex personalizado */}
+                          {themeKey && themeKey.startsWith('#') && (
+                            <button
+                              type="button"
+                              onClick={() => setShowPaintColorModal(true)}
+                              className="flex items-center gap-2 p-2.5 rounded-xl text-xs font-bold border border-white text-white bg-white/10 shadow-sm cursor-pointer col-span-2 sm:col-span-1"
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full shrink-0 border border-white/40"
+                                style={{ backgroundColor: themeKey }}
+                              />
+                              <span className="truncate">Personalizada ({themeKey})</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Indicador Informativo da Logo em Uso (Regra Claro vs Escuro) */}
+                        <div className="p-3 rounded-xl bg-neutral-900/80 border border-neutral-800 flex items-center justify-between gap-3 text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <div
+                              className="w-7 h-7 rounded-lg border border-white/20 flex items-center justify-center p-1 shrink-0 shadow-inner"
+                              style={{ backgroundColor: activeColorHex }}
+                            >
+                              <img
+                                src={isCurrentLight ? '/arenadocompetidor.webp' : '/logo-branca.webp'}
+                                alt="Logo ativa"
+                                className="w-full h-full object-contain"
+                              />
+                            </div>
+                            <div className="text-left">
+                              <span className="text-[11px] block font-semibold text-neutral-200">
+                                {isCurrentLight ? (
+                                  <span className="text-amber-400 font-bold">Cor muito clara detectada:</span>
+                                ) : (
+                                  <span className="text-neutral-300 font-bold">Contraste escuro/médio:</span>
+                                )}{' '}
+                                {isCurrentLight
+                                  ? 'Utilizando a logo colorida (/arenadocompetidor.webp) para legibilidade.'
+                                  : 'Utilizando a logo branca (/logo-branca.webp) com alto contraste.'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Modal Estilo Paint "Editar cores" */}
+                    <ModalEditarCoresPaint
+                      isOpen={showPaintColorModal}
+                      currentColor={activeColorHex}
+                      onClose={() => setShowPaintColorModal(false)}
+                      onSelectColor={(newHex) => {
+                        onThemeChange(newHex);
+                      }}
+                    />
                   </div>
-                  <p className="text-xs text-neutral-400 mb-4">Escolha a cor principal para os cabeçalhos, botões e detalhes visuais do sistema:</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {THEME_COLORS.map((color) => {
-                      const isSelected = themeKey === color.key;
-                      return (
-                        <button
-                          key={color.key}
-                          type="button"
-                          onClick={() => {
-                            onThemeChange(color.key);
-                          }}
-                          className={`flex items-center gap-2 p-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                            isSelected ? 'border-white text-white bg-white/5' : 'border-neutral-800 text-neutral-400 hover:border-neutral-750 hover:text-white'
-                          }`}
-                        >
-                          <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: color.hex }} />
-                          <span className="truncate">{color.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* CRONOGRAMA DE TREINOS SEMANAIS (CHECKLIST) */}
               <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md text-left flex-1 flex flex-col min-h-[320px]">
