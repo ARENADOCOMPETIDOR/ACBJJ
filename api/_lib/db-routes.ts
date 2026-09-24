@@ -1085,6 +1085,9 @@ export async function syncTurmaProfessoresServer(
       eq(schema.turmaProfessores.turmaId, tid)
     ).catch((err) => console.warn('[syncTurmaProfessoresServer delete error]:', err));
 
+    let principalInst: { id: string; nome?: string } | null = null;
+    let principalProf: { id: string; nome?: string } | null = null;
+
     if (Array.isArray(professoresInput) && professoresInput.length > 0) {
       for (let i = 0; i < professoresInput.length; i++) {
         const item = professoresInput[i];
@@ -1111,7 +1114,68 @@ export async function syncTurmaProfessoresServer(
           })
           .onConflictDoNothing()
           .catch((err) => console.warn('[syncTurmaProfessoresServer insert error]:', err));
+
+        const itemNome = typeof item === 'object' && item !== null ? item.nome : undefined;
+        if (cargo === 'instrutor' && (!principalInst || isPrincipal)) {
+          principalInst = { id: profId, nome: itemNome };
+        } else if (cargo !== 'instrutor' && (!principalProf || isPrincipal)) {
+          principalProf = { id: profId, nome: itemNome };
+        }
       }
+    }
+
+    // Lookup user names if missing
+    const idsToLookup = [principalInst?.id, principalProf?.id].filter(Boolean) as string[];
+    if (idsToLookup.length > 0) {
+      const userRows = await db.select().from(schema.users).where(inArray(schema.users.uid, idsToLookup)).catch(() => []);
+      const userMap = new Map<string, any>();
+      for (const u of userRows) {
+        if (u) {
+          if (u.uid) userMap.set(String(u.uid).trim(), u);
+          if (u.id) userMap.set(String(u.id).trim(), u);
+        }
+      }
+      if (principalInst && !principalInst.nome) {
+        const u = userMap.get(principalInst.id);
+        if (u) principalInst.nome = u.nome || (u as any).name;
+      }
+      if (principalProf && !principalProf.nome) {
+        const u = userMap.get(principalProf.id);
+        if (u) principalProf.nome = u.nome || (u as any).name;
+      }
+    }
+
+    // Sincroniza turmas e trainingSchedules no banco
+    const updateTurmaVals: any = {
+      updatedAt: new Date(),
+    };
+    if (principalInst) {
+      updateTurmaVals.instrutorId = principalInst.id;
+      updateTurmaVals.instrutorNome = principalInst.nome || null;
+    }
+    if (principalProf) {
+      updateTurmaVals.professorId = principalProf.id;
+      updateTurmaVals.professor = principalProf.nome || null;
+    }
+
+    if (Object.keys(updateTurmaVals).length > 1) {
+      await db.update(schema.turmas).set(updateTurmaVals).where(eq(schema.turmas.id, tid)).catch(() => {});
+      const updateSchedVals: any = {
+        updatedAt: new Date(),
+      };
+      if (principalInst) {
+        updateSchedVals.instrutorId = principalInst.id;
+        updateSchedVals.instrutorNome = principalInst.nome || null;
+      }
+      if (principalProf) {
+        updateSchedVals.professorId = principalProf.id;
+        updateSchedVals.professor = principalProf.nome || null;
+      }
+      await db.update(schema.trainingSchedules).set(updateSchedVals).where(or(
+        eq(schema.trainingSchedules.turmaId, tid),
+        eq(schema.trainingSchedules.id, `sched-${tid}`),
+        eq(schema.trainingSchedules.id, tid)
+      )).catch(() => {});
     }
   } catch (err) {
     console.warn('[syncTurmaProfessoresServer] Error updating turma_professores:', err);

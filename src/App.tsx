@@ -126,7 +126,8 @@ import {
   isInstrutorOperacional,
   isDocenteOperacional,
 } from './utils/operationalEligibility';
-import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS, getTurmaBusinessSignature } from './utils/scheduleUtils';
+import { getSaoPauloDateInfo, DATA_CORTE_DADOS_REAIS, getTurmaBusinessSignature, isDayMatching } from './utils/scheduleUtils';
+import { getTurmaOperationalResponsible } from './utils/professorUtils';
 import { isStrictAdmin, isPendingRequestAssignedToProfessor, isStudentAssignedToProfessor, canAccessModule } from './utils/authorizationUtils';
 import {
   AulaCancelada
@@ -8354,9 +8355,9 @@ export default function App() {
 
   const renderAdminTodayTrainingStatus = () => {
     const spInfo = getSaoPauloDateInfo();
-    const currentDayName = spInfo.dayName;
+    const currentDayOfWeek = spInfo.dayOfWeek;
     const classesToday = (trainingSchedules || []).filter(
-      (s) => s && ((typeof s.diaSemana === 'string' && s.diaSemana.includes(currentDayName)) || (Array.isArray(s.diaSemana) && (s.diaSemana as any).includes(currentDayName)))
+      (s) => s && isDayMatching(s.diaSemana, currentDayOfWeek)
     );
 
     if (classesToday.length === 0) {
@@ -8370,41 +8371,18 @@ export default function App() {
 
     const classifiedClasses = classesToday.map((c) => {
       const turmaId = (c as any).turmaId || c.id;
-      const turmaNome = c.nomeTurma || (c as any).nome;
+      const turmaNome = c.nomeTurma || (c as any).nome || (c as any).disciplina;
       const linkedTurma = turmas?.find(
         (t) =>
           String(t?.id).trim().toLowerCase() === String(turmaId).trim().toLowerCase() ||
-          (t?.nome && turmaNome && t.nome.trim().toLowerCase() === turmaNome.trim().toLowerCase())
+          (t?.nome && turmaNome && t.nome.trim().toLowerCase() === String(turmaNome).trim().toLowerCase())
       );
 
-      const rawInst =
-        c.instrutorNome ||
-        (c as any).instrutor ||
-        (c as any).instrutorResponsavelNome ||
-        linkedTurma?.instrutorNome ||
-        linkedTurma?.instrutorResponsavelNome ||
-        '';
-
-      const rawProf =
-        c.professorNome ||
-        (c as any).professor ||
-        (c as any).professorResponsavelNome ||
-        linkedTurma?.professorNome ||
-        linkedTurma?.professorResponsavelNome ||
-        '';
-
+      // Regra permanente 8 & 2: O responsável operacional vem da turma canônica e cruza com a tabela de usuários
+      const opResp = getTurmaOperationalResponsible(linkedTurma || c, usuarios);
       let docenteDisplay = '';
-      if (rawInst && rawInst.trim()) {
-        let cleanInst = rawInst.trim().toUpperCase().replace(/Y+URI/gi, 'YURI').replace(/\bURI\b/gi, 'YURI');
-        if (!cleanInst.startsWith('INSTRUTOR')) {
-          cleanInst = `INSTRUTOR ${cleanInst}`;
-        }
-        docenteDisplay = `Instrutor: ${cleanInst}`;
-      } else if (rawProf && rawProf.trim()) {
-        const profFormatted = sanitizeProfName(rawProf);
-        if (profFormatted) {
-          docenteDisplay = `Docente Responsável: ${profFormatted}`;
-        }
+      if (opResp?.label) {
+        docenteDisplay = opResp.cargo === 'instrutor' ? `Instrutor(a): ${opResp.nome}` : `Docente Responsável: ${opResp.nome}`;
       }
 
       // Checa cancelamento pontual para a data de hoje ou cancelamento fixo da turma
@@ -8418,8 +8396,15 @@ export default function App() {
       const isCancelledToday = isPermanentlyCancelled || !!cancelRecord;
       const motivo = cancelRecord?.motivo || (isPermanentlyCancelled ? 'Cancelamento fixo da turma' : '');
 
+      const displayTurmaNome = linkedTurma?.nome || c.nomeTurma || (c as any).disciplina || 'Turma Arena';
+      const rawHorario = (c.horario || linkedTurma?.horario || (c as any).horarioInicio || '').trim();
+      const horarioParts = rawHorario.includes('-') ? rawHorario.split('-') : null;
+      const displayHorario = horarioParts ? `${horarioParts[0].trim()} às ${horarioParts[1].trim()}` : rawHorario;
+
       return {
         c,
+        turmaNome: displayTurmaNome,
+        horario: displayHorario,
         docenteDisplay,
         isCancelledToday,
         motivo,
@@ -8440,12 +8425,13 @@ export default function App() {
             </div>
             <div className="pl-6 space-y-0.5 text-[11px] text-neutral-400">
               {classesConfirmadas.map((item, idx) => (
-                <div key={idx}>• {item.c.horario}{item.docenteDisplay ? ` - ${item.docenteDisplay}` : ''}</div>
+                <div key={idx}>
+                  • <strong className="text-neutral-200">{item.turmaNome}</strong> ({item.horario}){item.docenteDisplay ? ` - ${item.docenteDisplay}` : ''}
+                </div>
               ))}
             </div>
           </div>
         )}
-
         {/* Caixa de Aulas Canceladas Hoje */}
         {classesCanceladas.length > 0 && (
           <div className="bg-red-500/10 border border-red-500/30 p-3.5 rounded-xl space-y-1.5 text-left">
@@ -8456,7 +8442,7 @@ export default function App() {
             <div className="pl-6 space-y-0.5 text-[11px] text-neutral-300">
               {classesCanceladas.map((item, idx) => (
                 <div key={idx}>
-                  • {item.c.horario}{item.docenteDisplay ? ` - ${item.docenteDisplay}` : ''}
+                  • <strong className="text-neutral-200">{item.turmaNome}</strong> ({item.horario}){item.docenteDisplay ? ` - ${item.docenteDisplay}` : ''}
                   {item.motivo ? <span className="text-red-300/90 font-medium"> — Motivo: {item.motivo}</span> : ''}
                 </div>
               ))}

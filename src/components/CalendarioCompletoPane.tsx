@@ -42,7 +42,7 @@ import {
   SentExam,
   AulaCancelada
 } from '../types';
-import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { getSaoPauloDateInfo, isDayMatching } from '../utils/scheduleUtils';
 import { getStudentAssignedTurmas, isAlunoOperacional, cleanCpfDigits, normalizeText, findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import {
   formatProfessorDisplayName,
@@ -386,73 +386,65 @@ export default function CalendarioCompletoPane({
 
         trainingSchedules.forEach((sch) => {
           if (!sch) return;
-          const schDay = sch.diaSemana?.toLowerCase() || '';
-          if (schDay.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && schDay.includes('segunda a sexta'))) {
-            const schTurmaId = String((sch as any).turmaId || sch.id || '').trim().toLowerCase();
-            const schTurmaNome = String(sch.nomeTurma || (sch as any).disciplina || (sch as any).nome || '').trim();
-            const schTurmaNomeNorm = normalizeText(schTurmaNome);
+          const schTurmaId = String((sch as any).turmaId || sch.id || '').trim().toLowerCase();
+          const schTurmaNome = String(sch.nomeTurma || (sch as any).disciplina || (sch as any).nome || '').trim();
+          const schTurmaNomeNorm = normalizeText(schTurmaNome);
+          const matchedTurma = turmas.find(
+            (t) =>
+              String(t.id).trim().toLowerCase() === schTurmaId ||
+              (t.nome && schTurmaNome && normalizeText(t.nome) === schTurmaNomeNorm)
+          );
 
-            const matchedTurma = turmas.find(
-              (t) =>
-                String(t.id).trim().toLowerCase() === schTurmaId ||
-                (t.nome && schTurmaNome && normalizeText(t.nome) === schTurmaNomeNorm)
-            );
-            const mTurmaId = matchedTurma ? String(matchedTurma.id).trim().toLowerCase() : '';
-            const mTurmaNomeNorm = matchedTurma ? normalizeText(matchedTurma.nome || '') : '';
+          // Usa isDayMatching com os dias da turma canônica ou do schedule
+          const effectiveDias = matchedTurma?.diaSemana || matchedTurma?.dias || sch.diaSemana || '';
+          if (!isDayMatching(effectiveDias, dayOfWeekIdx)) return;
 
-            if (isAluno) {
-              const isMatch =
-                (schTurmaId && allowedTurmaIds.has(schTurmaId)) ||
-                (schTurmaNome && allowedTurmaNames.has(schTurmaNomeNorm)) ||
-                (mTurmaId && allowedTurmaIds.has(mTurmaId)) ||
-                (mTurmaNomeNorm && allowedTurmaNames.has(mTurmaNomeNorm)) ||
-                Array.from(allowedTurmaNames).some((n: string) => schTurmaNomeNorm.includes(n) || n.includes(schTurmaNomeNorm));
+          const mTurmaId = matchedTurma ? String(matchedTurma.id).trim().toLowerCase() : '';
+          const mTurmaNomeNorm = matchedTurma ? normalizeText(matchedTurma.nome || '') : '';
 
-              if (!isMatch) return;
-            }
+          if (isAluno) {
+            const isMatch =
+              (schTurmaId && allowedTurmaIds.has(schTurmaId)) ||
+              (schTurmaNome && allowedTurmaNames.has(schTurmaNomeNorm)) ||
+              (mTurmaId && allowedTurmaIds.has(mTurmaId)) ||
+              (mTurmaNomeNorm && allowedTurmaNames.has(mTurmaNomeNorm)) ||
+              Array.from(allowedTurmaNames).some((n: string) => schTurmaNomeNorm.includes(n) || n.includes(schTurmaNomeNorm));
 
-            const opResp = getTurmaOperationalResponsible(
-              {
-                ...matchedTurma,
-                ...sch,
-                instrutorId: sch.instrutorId || matchedTurma?.instrutorId,
-                instrutorNome: sch.instrutorNome || matchedTurma?.instrutorNome,
-                professorId: sch.professorId || matchedTurma?.professorId,
-                professorNome: sch.professorNome || matchedTurma?.professorNome,
-              },
-              usuarios
-            );
-
-            const turmaNome = sch.nomeTurma || matchedTurma?.nome || (sch as any).disciplina || 'Jiu-Jitsu';
-            const profLabel = opResp?.label || formatUserCompetenciaDisplayName(sch.instrutorNome || sch.professorNome || matchedTurma?.instrutorNome || matchedTurma?.professorNome, usuarios);
-            const profBaseName = opResp?.nome || cleanProfessorBaseName(sch.instrutorNome || matchedTurma?.instrutorNome || sch.professorNome || matchedTurma?.professorNome || '');
-
-            const hInicio = (sch as any).horarioInicio || sch.horario?.split('-')?.[0]?.trim() || '19:00';
-            const hFim = (sch as any).horarioFim || sch.horario?.split('-')?.[1]?.trim() || '20:30';
-
-            const resolvedTurmaId = sch.turmaId || matchedTurma?.id || schTurmaId;
-            const cancelRecord = isAulaCancelada(resolvedTurmaId, dateStr, sch.horario, localAulasCanceladas)
-              || (turmaNome ? isAulaCancelada(turmaNome, dateStr, sch.horario, localAulasCanceladas) : null);
-
-            events.push({
-              id: `sch-${sch.id}-${dateStr}`,
-              titulo: cancelRecord ? `Treino: ${turmaNome} [CANCELADA]` : `Treino: ${turmaNome}`,
-              descricao: cancelRecord
-                ? `🚫 AULA CANCELADA: ${cancelRecord.motivo || 'Sem justificativa informada'} • Horário: ${hInicio} às ${hFim}`
-                : `Horário: ${hInicio} às ${hFim} • ${profLabel || (opResp?.titulo ? `${opResp.titulo} ${opResp.nome}` : 'Equipe')}`,
-              tipo: 'aula_regular',
-              dataInicio: dateStr,
-              horarioInicio: hInicio,
-              horarioFim: hFim,
-              turmaId: sch.turmaId || matchedTurma?.id,
-              turmaNome,
-              professorNome: profLabel,
-              local: 'ACBJJ',
-              cor: cancelRecord ? 'neutral' : 'emerald',
-              isCancelada: Boolean(cancelRecord),
-              cancelamentoInfo: cancelRecord || undefined,
-            });
+            if (!isMatch) return;
           }
+
+          // Fonte da verdade: responsável operacional obtido diretamente da turma canônica
+          const opResp = getTurmaOperationalResponsible(matchedTurma || sch, usuarios);
+          const turmaNome = matchedTurma?.nome || sch.nomeTurma || (sch as any).disciplina || 'Jiu-Jitsu';
+          const profLabel = opResp?.label || (opResp?.titulo ? `${opResp.titulo} ${opResp.nome}` : 'Equipe');
+
+          const rawHorario = (matchedTurma?.horario || sch.horario || (sch as any).horarioInicio || '').trim();
+          const horarioParts = rawHorario.includes('-') ? rawHorario.split('-') : null;
+          const hInicio = (sch as any).horarioInicio || (horarioParts ? horarioParts[0]?.trim() : rawHorario) || '19:00';
+          const hFim = (sch as any).horarioFim || (horarioParts ? horarioParts[1]?.trim() : '') || '';
+
+          const resolvedTurmaId = sch.turmaId || matchedTurma?.id || schTurmaId;
+          const cancelRecord = isAulaCancelada(resolvedTurmaId, dateStr, rawHorario, localAulasCanceladas)
+            || (turmaNome ? isAulaCancelada(turmaNome, dateStr, rawHorario, localAulasCanceladas) : null);
+
+          events.push({
+            id: `sch-${sch.id}-${dateStr}`,
+            titulo: cancelRecord ? `Treino: ${turmaNome} [CANCELADA]` : `Treino: ${turmaNome}`,
+            descricao: cancelRecord
+              ? `🚫 AULA CANCELADA: ${cancelRecord.motivo || 'Sem justificativa informada'} • Horário: ${hInicio}${hFim ? ` às ${hFim}` : ''}`
+              : `Horário: ${hInicio}${hFim ? ` às ${hFim}` : ''} • ${profLabel || 'Equipe'}`,
+            tipo: 'aula_regular',
+            dataInicio: dateStr,
+            horarioInicio: hInicio,
+            horarioFim: hFim || undefined,
+            turmaId: sch.turmaId || matchedTurma?.id,
+            turmaNome,
+            professorNome: profLabel,
+            local: 'ACBJJ',
+            cor: cancelRecord ? 'neutral' : 'emerald',
+            isCancelada: Boolean(cancelRecord),
+            cancelamentoInfo: cancelRecord || undefined,
+          });
         });
 
         if (trainingSchedules.length === 0) {
@@ -470,37 +462,38 @@ export default function CalendarioCompletoPane({
               if (!isMatch) return;
             }
 
-            const tDays = (t.diaSemana || (t as any).dias || '').toLowerCase();
+            const tDays = t.diaSemana || (t as any).dias || '';
+            if (!isDayMatching(tDays, dayOfWeekIdx)) return;
+
             const opResp = getTurmaOperationalResponsible(t, usuarios);
-            const profLabel = opResp?.label || formatUserCompetenciaDisplayName(t.instrutorNome || t.professorNome, usuarios);
-            const profBaseName = opResp?.nome || cleanProfessorBaseName(t.instrutorNome || t.professorNome || '');
+            const profLabel = opResp?.label || (opResp?.titulo ? `${opResp.titulo} ${opResp.nome}` : 'Equipe');
 
-            if (tDays.includes(dayName) || (dayOfWeekIdx >= 1 && dayOfWeekIdx <= 5 && tDays.includes('seg a sex'))) {
-              const hInicio = t.horario?.split('-')?.[0]?.trim() || '19:00';
-              const hFim = t.horario?.split('-')?.[1]?.trim() || '20:30';
+            const rawHorario = (t.horario || '').trim();
+            const horarioParts = rawHorario.includes('-') ? rawHorario.split('-') : null;
+            const hInicio = (horarioParts ? horarioParts[0]?.trim() : rawHorario) || '19:00';
+            const hFim = (horarioParts ? horarioParts[1]?.trim() : '') || '';
 
-              const cancelRecord = isAulaCancelada(t.id, dateStr, t.horario, localAulasCanceladas)
-                || (t.nome ? isAulaCancelada(t.nome, dateStr, t.horario, localAulasCanceladas) : null);
+            const cancelRecord = isAulaCancelada(t.id, dateStr, rawHorario, localAulasCanceladas)
+              || (t.nome ? isAulaCancelada(t.nome, dateStr, rawHorario, localAulasCanceladas) : null);
 
-              events.push({
-                id: `turma-${t.id}-${dateStr}`,
-                titulo: cancelRecord ? `Treino: ${t.nome} [CANCELADA]` : `Treino: ${t.nome}`,
-                descricao: cancelRecord
-                  ? `🚫 AULA CANCELADA: ${cancelRecord.motivo || 'Sem justificativa informada'} • Horário: ${hInicio} às ${hFim}`
-                  : `Horário: ${t.horario || '—'} • ${profLabel || (opResp?.titulo ? `${opResp.titulo} ${opResp.nome}` : 'Equipe')}`,
-                tipo: 'aula_regular',
-                dataInicio: dateStr,
-                horarioInicio: hInicio,
-                horarioFim: hFim,
-                turmaId: t.id,
-                turmaNome: t.nome,
-                professorNome: profLabel,
-                local: 'ACBJJ',
-                cor: cancelRecord ? 'neutral' : 'emerald',
-                isCancelada: Boolean(cancelRecord),
-                cancelamentoInfo: cancelRecord || undefined,
-              });
-            }
+            events.push({
+              id: `turma-${t.id}-${dateStr}`,
+              titulo: cancelRecord ? `Treino: ${t.nome} [CANCELADA]` : `Treino: ${t.nome}`,
+              descricao: cancelRecord
+                ? `🚫 AULA CANCELADA: ${cancelRecord.motivo || 'Sem justificativa informada'} • Horário: ${hInicio}${hFim ? ` às ${hFim}` : ''}`
+                : `Horário: ${hInicio}${hFim ? ` às ${hFim}` : ''} • ${profLabel || 'Equipe'}`,
+              tipo: 'aula_regular',
+              dataInicio: dateStr,
+              horarioInicio: hInicio,
+              horarioFim: hFim || undefined,
+              turmaId: t.id,
+              turmaNome: t.nome,
+              professorNome: profLabel,
+              local: 'ACBJJ',
+              cor: cancelRecord ? 'neutral' : 'emerald',
+              isCancelada: Boolean(cancelRecord),
+              cancelamentoInfo: cancelRecord || undefined,
+            });
           });
         }
       }

@@ -588,6 +588,23 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           });
         }
 
+        if (matchingProfs.length > 0) {
+          const principalInst = matchingProfs.find((tp: any) => tp.cargo === 'instrutor' && tp.isPrincipal) ||
+                                matchingProfs.find((tp: any) => tp.cargo === 'instrutor');
+          const principalProf = matchingProfs.find((tp: any) => tp.cargo === 'professor' && tp.isPrincipal) ||
+                                matchingProfs.find((tp: any) => tp.cargo === 'professor') ||
+                                matchingProfs[0];
+          if (principalInst) {
+            item.instrutorId = item.instrutorId || principalInst.professorId;
+            item.instrutorNome = item.instrutorNome || principalInst.nome;
+          }
+          if (principalProf && principalProf.cargo !== 'instrutor') {
+            item.professorId = item.professorId || principalProf.professorId;
+            item.professor = item.professor || principalProf.nome;
+            item.professorNome = item.professorNome || principalProf.nome;
+          }
+        }
+
         return {
           ...item,
           professores: matchingProfs,
@@ -744,21 +761,46 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     if (schedulesRows && schedulesRows.length > 0) {
       state.trainingSchedules = schedulesRows.map((r: any) => {
         const raw = r.rawSchedule || {};
+        const schedTurmaId = String(r.turmaId || raw.turmaId || '').trim();
+        const linkedTurma = (state.turmas || []).find((t: any) => String(t.id).trim() === schedTurmaId);
+
+        // Turmas é a fonte canônica para dados de turma e seus professores
+        const diaSemana = linkedTurma?.diaSemana || linkedTurma?.dias || r.diaSemana || raw.diaSemana;
+        const horario = linkedTurma?.horario || r.horarioInicio || r.horario || raw.horario;
+        const nomeTurma = linkedTurma?.nome || r.disciplina || raw.disciplina || raw.nomeTurma;
+        const professor = linkedTurma?.professor || linkedTurma?.professorNome || r.professor || raw.professor;
+        const professorId = linkedTurma?.professorId || r.professorId || raw.professorId;
+        const instrutorId = linkedTurma?.instrutorId || r.instrutorId || raw.instrutorId;
+        const instrutorNome = linkedTurma?.instrutorNome || r.instrutorNome || raw.instrutorNome;
+
         return {
           id: r.id,
-          turmaId: r.turmaId || raw.turmaId,
-          diaSemana: r.diaSemana || raw.diaSemana,
-          horario: r.horarioInicio || r.horario || raw.horario,
-          horarioInicio: r.horarioInicio || raw.horarioInicio || raw.horario,
-          horarioFim: r.horarioFim || raw.horarioFim,
-          disciplina: r.disciplina || raw.disciplina || raw.nomeTurma,
-          nomeTurma: r.disciplina || raw.disciplina || raw.nomeTurma,
-          professor: r.professor || raw.professor,
-          professorId: r.professorId || raw.professorId,
-          instrutorId: r.instrutorId || raw.instrutorId,
-          instrutorNome: r.instrutorNome || raw.instrutorNome,
+          turmaId: schedTurmaId || r.turmaId || raw.turmaId,
+          diaSemana,
+          horario,
+          horarioInicio: r.horarioInicio || raw.horarioInicio || horario,
+          horarioFim: r.horarioFim || raw.horarioFim || undefined,
+          disciplina: nomeTurma,
+          nomeTurma,
+          professor,
+          professorId,
+          instrutorId,
+          instrutorNome,
           status: raw.status || 'confirmado',
           ...raw,
+          ...(linkedTurma
+            ? {
+                turmaId: schedTurmaId,
+                diaSemana,
+                horario,
+                nomeTurma,
+                disciplina: nomeTurma,
+                professor,
+                professorId,
+                instrutorId,
+                instrutorNome,
+              }
+            : {}),
         };
       });
     } else if (state.turmas && state.turmas.length > 0) {

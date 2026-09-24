@@ -259,15 +259,31 @@ export function getTurmaOperationalResponsible(
 
   const raw = ((turma as any).rawTurma as any) || ((turma as any).rawSchedule as any) || {};
 
+  // Extrai lista N:N de professores da turma (turma.professores / raw.professores)
+  const rawList = Array.isArray(turma.professores)
+    ? turma.professores
+    : (Array.isArray(raw.professores) ? raw.professores : []);
+  const listInst = rawList.find((p: any) => p && p.cargo === 'instrutor' && p.isPrincipal) ||
+                   rawList.find((p: any) => p && p.cargo === 'instrutor');
+  const listProf = rawList.find((p: any) => p && (p.cargo === 'professor' || !p.cargo) && p.isPrincipal) ||
+                   rawList.find((p: any) => p && (p.cargo === 'professor' || !p.cargo));
+
   // 1. CHECAGEM DE INSTRUTOR OPERACIONAL (PRIORIDADE MÁXIMA)
-  const rawInstId = turma.instrutorId || turma.instrutorResponsavelId || raw.instrutorId || raw.instrutorResponsavelId;
+  const rawInstId =
+    turma.instrutorId ||
+    turma.instrutorResponsavelId ||
+    raw.instrutorId ||
+    raw.instrutorResponsavelId ||
+    listInst?.professorId ||
+    (listInst?.cargo === 'instrutor' ? listInst?.id : null);
   const rawInstNome =
     turma.instrutorNome ||
     turma.instrutorResponsavelNome ||
     turma.instrutor ||
     raw.instrutorNome ||
     raw.instrutorResponsavelNome ||
-    raw.instrutor;
+    raw.instrutor ||
+    (listInst?.cargo === 'instrutor' ? listInst?.nome : null);
 
   const hasInstructor =
     (rawInstId !== undefined && rawInstId !== null && String(rawInstId).trim() !== '') ||
@@ -311,7 +327,6 @@ export function getTurmaOperationalResponsible(
       const matchPrefix = str.match(/^(instrutora|instrutor|professora|professor)\s+(.+)$/i);
       let titulo = 'Instrutor';
       let cleanName = str;
-
       if (matchPrefix) {
         titulo = matchPrefix[1].charAt(0).toUpperCase() + matchPrefix[1].slice(1).toLowerCase();
         cleanName = matchPrefix[2];
@@ -320,7 +335,6 @@ export function getTurmaOperationalResponsible(
         titulo = isLikelyFemale(base) ? 'Instrutora' : 'Instrutor';
         cleanName = base;
       }
-
       const formattedName = formatPersonName(cleanName);
       if (formattedName) {
         return {
@@ -334,14 +348,21 @@ export function getTurmaOperationalResponsible(
   }
 
   // 2. CHECAGEM DE PROFESSOR OPERACIONAL
-  const rawProfId = turma.professorId || turma.professorResponsavelId || raw.professorId || raw.professorResponsavelId;
+  const rawProfId =
+    turma.professorId ||
+    turma.professorResponsavelId ||
+    raw.professorId ||
+    raw.professorResponsavelId ||
+    listProf?.professorId ||
+    (listProf?.cargo !== 'instrutor' ? listProf?.id : null);
   const rawProfNome =
     turma.professorNome ||
     turma.professorResponsavelNome ||
     turma.professor ||
     raw.professorNome ||
     raw.professorResponsavelNome ||
-    raw.professor;
+    raw.professor ||
+    (listProf?.cargo !== 'instrutor' ? listProf?.nome : null);
 
   const hasProfessor =
     (rawProfId !== undefined && rawProfId !== null && String(rawProfId).trim() !== '') ||
@@ -385,7 +406,6 @@ export function getTurmaOperationalResponsible(
       const matchPrefix = str.match(/^(professora|professor|mestre|mestra|sensei|treinador|treinadora)\s+(.+)$/i);
       let titulo = 'Professor';
       let cleanName = str;
-
       if (matchPrefix) {
         titulo = matchPrefix[1].charAt(0).toUpperCase() + matchPrefix[1].slice(1).toLowerCase();
         if (titulo === 'Mestre') titulo = 'Professor';
@@ -396,7 +416,6 @@ export function getTurmaOperationalResponsible(
         titulo = isLikelyFemale(base) ? 'Professora' : 'Professor';
         cleanName = base;
       }
-
       const formattedName = formatPersonName(cleanName);
       if (formattedName) {
         return {
@@ -404,6 +423,32 @@ export function getTurmaOperationalResponsible(
           titulo,
           cargo: 'professor',
           label: `${titulo} ${formattedName}`,
+        };
+      }
+    }
+  }
+
+  // 3. Fallback: se houver IDs na lista professoresIds, cruzar com usuarios
+  const profIdsList = Array.isArray(turma.professoresIds) ? turma.professoresIds : (Array.isArray(turma.professorIds) ? turma.professorIds : []);
+  if (profIdsList.length > 0 && usuarios.length > 0) {
+    for (const pid of profIdsList) {
+      const pidStr = String(pid).trim().toLowerCase();
+      const found = usuarios.find((u) => String(u.id).trim().toLowerCase() === pidStr || String(u.uid || '').trim().toLowerCase() === pidStr);
+      if (found) {
+        const isInst = found.tipo === 'instrutor';
+        const baseName = formatPersonName(cleanProfessorBaseName(found.nome));
+        let titulo = found.tratamento || found.tituloExibicao;
+        if (!titulo) {
+          titulo = isInst
+            ? (isLikelyFemale(found.nome, found.genero) ? 'Instrutora' : 'Instrutor')
+            : (isLikelyFemale(found.nome, found.genero) ? 'Professora' : 'Professor');
+        }
+        return {
+          nome: baseName,
+          titulo: String(titulo).trim(),
+          cargo: isInst ? 'instrutor' : 'professor',
+          label: `${String(titulo).trim()} ${baseName}`,
+          user: found,
         };
       }
     }
