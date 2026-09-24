@@ -11,6 +11,7 @@ import {
   Calendar,
   User,
   Users,
+  LogOut,
 } from 'lucide-react';
 import {
   AbsenceDeadlineInfo,
@@ -48,6 +49,7 @@ export interface ModalJustificativaPendenteProps {
     status?: 'pendente' | 'aprovada' | 'rejeitada'
   ) => Promise<boolean | void> | boolean | void;
   onOfficializeExpired?: (item: PendingAbsenceItem) => Promise<void> | void;
+  onLogout?: () => void;
 }
 
 export const ModalJustificativaPendente: React.FC<ModalJustificativaPendenteProps> = ({
@@ -56,6 +58,7 @@ export const ModalJustificativaPendente: React.FC<ModalJustificativaPendenteProp
   studentNome,
   onAddJustificativa,
   onOfficializeExpired,
+  onLogout,
 }) => {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [blockingJustificationText, setBlockingJustificationText] = useState('');
@@ -248,7 +251,7 @@ export const ModalJustificativaPendente: React.FC<ModalJustificativaPendenteProp
   const style = getContainerStyle();
 
   return (
-    <div className="fixed inset-0 z-[9999] bg-black/95 backdrop-blur-md flex items-start justify-center pt-4 sm:pt-10 p-4 overflow-y-auto animate-fade-in select-none">
+    <div className="fixed inset-0 z-[99999] bg-black/95 backdrop-blur-md flex items-start justify-center pt-4 sm:pt-10 p-4 overflow-y-auto animate-fade-in select-none">
       <div
         className={`bg-[#141414] rounded-3xl p-6 sm:p-8 max-w-lg w-full text-left space-y-6 relative overflow-hidden my-auto sm:my-0 transition-all duration-300 ${style.cardBorder}`}
       >
@@ -288,6 +291,17 @@ export const ModalJustificativaPendente: React.FC<ModalJustificativaPendenteProp
               Aula Não Confirmada
             </h3>
           </div>
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="shrink-0 flex items-center gap-1.5 py-2 px-3 bg-neutral-900 hover:bg-neutral-800 border border-neutral-750 text-neutral-300 hover:text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer"
+              title="Sair sem justificar agora"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sair
+            </button>
+          )}
         </div>
 
         {/* Tabs de Seleção se houver mais de uma falta pendente */}

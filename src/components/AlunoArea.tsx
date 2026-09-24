@@ -122,6 +122,8 @@ interface AlunoAreaProps {
   onRequestDocument?: (alunoId: number, tipoDoc: string, categoria: CategoriaDocumentoAluno, obrigatorio: boolean, instrucoes?: string, dataLimite?: string) => void;
   onRegistrarCliquePublicidade?: (id: string, pagina: string) => void;
   onRegistrarVisualizacaoPublicidade?: (id: string) => void;
+  onLogout?: () => void;
+  onPendingAbsenceBlockChange?: (blocked: boolean) => void;
 }
 
 export default function AlunoArea({
@@ -167,6 +169,8 @@ export default function AlunoArea({
   onRemoverVariasNotificacoes,
   onRegistrarCliquePublicidade,
   onRegistrarVisualizacaoPublicidade,
+  onLogout,
+  onPendingAbsenceBlockChange,
 }: AlunoAreaProps) {
   const [activeTab, setActiveTab] = useState<'inicio' | 'calendario' | 'documentos' | 'provas' | 'competicao' | 'gamificacao' | 'rankingPresenca' | 'aniversariantes' | 'noticias' | 'videos' | 'certificados' | 'notificacoes' | 'cadastro' | 'carteira' | 'historicoPresencas'>('inicio');
   const [minhasPresencas, setMinhasPresencas] = useState<any[]>([]);
@@ -680,6 +684,11 @@ export default function AlunoArea({
 
   // O modal bloqueante e contadores exibem estritamente as faltas ACIONÁVEIS
   const pendingAbsenceDates = actionableAbsences;
+
+  useEffect(() => {
+    onPendingAbsenceBlockChange?.(pendingAbsenceDates.length > 0);
+    return () => onPendingAbsenceBlockChange?.(false);
+  }, [pendingAbsenceDates.length, onPendingAbsenceBlockChange]);
 
   // Ref para evitar chamadas concorrentes duplicadas de auto-oficialização lazy
   const autoOfficializingRef = React.useRef<Set<string>>(new Set());
@@ -5043,13 +5052,15 @@ export default function AlunoArea({
         </div>
       )}
       {/* MANDATORY BLOCKING MODAL FOR PENDING ABSENCES (COM PRAZO OFICIAL DE 1 DIA E CONTADOR REGRESSIVO) */}
-      {pendingAbsenceDates.length > 0 && currentStudent && (
+      {pendingAbsenceDates.length > 0 && currentStudent && createPortal(
         <ModalJustificativaPendente
           pendingAbsenceDates={pendingAbsenceDates}
           studentId={currentStudent.id}
           studentNome={currentStudent.nome}
           onAddJustificativa={onAddJustificativa}
-        />
+          onLogout={onLogout}
+        />,
+        document.body
       )}
 
       {/* MODAL DE ADVERTÊNCIA DE SEGURANÇA / ANTIFRAUDE PRÉ-PROVA */}

@@ -1713,6 +1713,7 @@ export default function App() {
 
   // --- BLOCO 2: OPERAÇÃO + PRODUTIVIDADE STATES & PERSISTENCE ---
   const [showGlobalSearchModal, setShowGlobalSearchModal] = useState<boolean>(false);
+  const isAbsenceBlockActiveRef = useRef(false);
 
   const [studentDocuments, setStudentDocuments] = useState<StudentDocumentItem[]>(() => {
     const raw = safeStorageParse('arena_student_documents', []);
@@ -1794,6 +1795,7 @@ export default function App() {
   // Global Keyboard Shortcut: Ctrl+K or Cmd+K to open Global Search
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isAbsenceBlockActiveRef.current) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
         e.preventDefault();
         setShowGlobalSearchModal((prev) => !prev);
@@ -8819,7 +8821,7 @@ export default function App() {
               <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
                 {/* Botão de Busca Global */}
                 <button
-                  onClick={() => setShowGlobalSearchModal(true)}
+                  onClick={() => { if (!isAbsenceBlockActiveRef.current) setShowGlobalSearchModal(true); }}
                   className="flex items-center gap-1.5 sm:gap-2 py-1.5 px-2 sm:px-3 bg-[#181818] hover:bg-neutral-800 border border-neutral-750 hover:border-orange-500/50 text-neutral-200 hover:text-white rounded-xl transition cursor-pointer text-[10px] sm:text-xs font-bold shadow-sm shrink-0 group"
                   title="Busca Global em Todo o Sistema (Ctrl+K)"
                 >
@@ -8923,6 +8925,8 @@ export default function App() {
                  turmas={turmas}
                  aulasCanceladas={aulasCanceladas}
                  confrontoCampeonatos={confrontoCampeonatos}
+                 onLogout={handleLogout}
+                 onPendingAbsenceBlockChange={(blocked) => { isAbsenceBlockActiveRef.current = blocked; }}
                  onAddNotification={(texto, para) => {
                    const newNotif: Notification = {
                      id: `notif-${Date.now()}-${Math.random()}`,
