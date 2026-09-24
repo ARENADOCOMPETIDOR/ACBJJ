@@ -15496,6 +15496,11 @@ router.post('/audit/contaminated-students-cleanup', requireStrictAdmin, async (r
   }
 });
 
+// Canonical Absence Countdown & Clock Synchronization API (Pure AI Studio Node.js Memory, Zero Neon Queries)
+import { handleAbsenceDeadlineStatus, handleAbsenceCountdownStream } from './absence-countdown-controller.js';
+router.get('/absence/deadline-status', handleAbsenceDeadlineStatus);
+router.get('/absence/countdown-stream', handleAbsenceCountdownStream);
+
 export default router;
 export { router as dbRoutesRouter };
 

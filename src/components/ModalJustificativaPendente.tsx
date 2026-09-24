@@ -81,26 +81,104 @@ export const ModalJustificativaPendente: React.FC<ModalJustificativaPendenteProp
     setBlockingJustificationText('');
   }, [currentItem?.dateStr]);
 
-  // Contador regressivo em tempo real isolado no componente
+  // Contador regressivo alimentado diretamente pela API do AI Studio (Node.js Express SSE / Snapshot)
+  // Sem chamadas ao banco Neon e com garantia de autoridade temporal do servidor
   useEffect(() => {
     if (!currentItem) return;
 
-    // Atualização imediata ao montar ou trocar de aula
-    const updateTick = () => {
-      const info = getAbsenceDeadlineInfo(currentItem.dateStr);
-      setDeadlineInfo(info);
+    let eventSource: EventSource | null = null;
+    let fallbackInterval: any = null;
+    let serverOffsetMs = 0;
 
-      // Se expirou durante a exibição do modal, dispara a oficialização automática
-      if (info.isExpired && !hasExpiredTriggeredRef.current[currentItem.dateStr]) {
-        hasExpiredTriggeredRef.current[currentItem.dateStr] = true;
-        handleAutoExpire(currentItem);
+    // Inicialização com a autoridade de relógio do servidor AI Studio
+    const setupSync = async () => {
+      try {
+        const res = await fetch(`/api/absence/deadline-status?dates=${encodeURIComponent(currentItem.dateStr)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.serverTimeMs) {
+            serverOffsetMs = data.serverTimeMs - Date.now();
+          }
+          if (Array.isArray(data?.items) && data.items.length > 0) {
+            const serverItem = data.items[0];
+            setDeadlineInfo(serverItem);
+            if (serverItem.isExpired && !hasExpiredTriggeredRef.current[currentItem.dateStr]) {
+              hasExpiredTriggeredRef.current[currentItem.dateStr] = true;
+              handleAutoExpire(currentItem);
+            }
+          }
+        }
+      } catch (e) {
+        // Fallback se rede instável
+      }
+
+      // Conexão streaming em tempo real via Server-Sent Events (SSE) gerenciada pelo AI Studio
+      if (typeof window !== 'undefined' && 'EventSource' in window) {
+        try {
+          eventSource = new EventSource(`/api/absence/countdown-stream?dates=${encodeURIComponent(currentItem.dateStr)}`);
+
+          eventSource.onmessage = (event) => {
+            try {
+              const streamData = JSON.parse(event.data);
+              if (Array.isArray(streamData?.items) && streamData.items.length > 0) {
+                const streamItem = streamData.items[0];
+                setDeadlineInfo(streamItem);
+
+                if (streamItem.isExpired && !hasExpiredTriggeredRef.current[currentItem.dateStr]) {
+                  hasExpiredTriggeredRef.current[currentItem.dateStr] = true;
+                  handleAutoExpire(currentItem);
+                }
+              }
+            } catch (err) {
+              console.warn('[SSE Parse Notice]', err);
+            }
+          };
+
+          eventSource.onerror = () => {
+            // Em caso de fechamento ou erro no SSE, transiciona para o timer sincronizado
+            if (eventSource) {
+              eventSource.close();
+              eventSource = null;
+            }
+            if (!fallbackInterval) {
+              fallbackInterval = setInterval(() => {
+                const now = Date.now() + serverOffsetMs;
+                const info = getAbsenceDeadlineInfo(currentItem.dateStr, now);
+                setDeadlineInfo(info);
+                if (info.isExpired && !hasExpiredTriggeredRef.current[currentItem.dateStr]) {
+                  hasExpiredTriggeredRef.current[currentItem.dateStr] = true;
+                  handleAutoExpire(currentItem);
+                }
+              }, 1000);
+            }
+          };
+        } catch (err) {
+          console.warn('[SSE Init Notice]', err);
+        }
+      } else {
+        // Fallback para navegadores legados sem EventSource
+        fallbackInterval = setInterval(() => {
+          const now = Date.now() + serverOffsetMs;
+          const info = getAbsenceDeadlineInfo(currentItem.dateStr, now);
+          setDeadlineInfo(info);
+          if (info.isExpired && !hasExpiredTriggeredRef.current[currentItem.dateStr]) {
+            hasExpiredTriggeredRef.current[currentItem.dateStr] = true;
+            handleAutoExpire(currentItem);
+          }
+        }, 1000);
       }
     };
 
-    updateTick();
-    const timerInterval = setInterval(updateTick, 1000);
+    setupSync();
 
-    return () => clearInterval(timerInterval);
+    return () => {
+      if (eventSource) {
+        eventSource.close();
+      }
+      if (fallbackInterval) {
+        clearInterval(fallbackInterval);
+      }
+    };
   }, [currentItem?.dateStr]);
 
   if (!currentItem || !deadlineInfo) {
