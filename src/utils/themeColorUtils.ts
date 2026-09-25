@@ -18,6 +18,12 @@ export interface HsvColor {
   v: number; // 0 - 100 (%)
 }
 
+export interface HslColor {
+  h: number; // 0 - 360
+  s: number; // 0 - 100 (%)
+  l: number; // 0 - 100 (%)
+}
+
 /**
  * Converte Hex para RGB
  */
@@ -42,6 +48,91 @@ export function rgbToHex(r: number, g: number, b: number): string {
   const clamp = (val: number) => Math.max(0, Math.min(255, Math.round(val)));
   const toHex = (val: number) => clamp(val).toString(16).padStart(2, '0');
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+/**
+ * Converte RGB para HSL (Hue 0-360, Sat 0-100, Lightness 0-100)
+ */
+export function rgbToHsl(r: number, g: number, b: number): HslColor {
+  const rNorm = r / 255;
+  const gNorm = g / 255;
+  const bNorm = b / 255;
+
+  const max = Math.max(rNorm, gNorm, bNorm);
+  const min = Math.min(rNorm, gNorm, bNorm);
+  const delta = max - min;
+
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
+
+  if (delta !== 0) {
+    s = l > 0.5 ? delta / (2 - max - min) : delta / (max + min);
+
+    if (max === rNorm) {
+      h = ((gNorm - bNorm) / delta) + (gNorm < bNorm ? 6 : 0);
+    } else if (max === gNorm) {
+      h = ((bNorm - rNorm) / delta) + 2;
+    } else {
+      h = ((rNorm - gNorm) / delta) + 4;
+    }
+    h = Math.round(h * 60);
+  }
+
+  return {
+    h: Math.round(h) % 360,
+    s: Math.round(s * 100),
+    l: Math.round(l * 100),
+  };
+}
+
+/**
+ * Converte HSL para RGB
+ */
+export function hslToRgb(h: number, s: number, l: number): RgbColor {
+  const sNorm = Math.max(0, Math.min(100, s)) / 100;
+  const lNorm = Math.max(0, Math.min(100, l)) / 100;
+  const hNorm = ((h % 360) + 360) % 360;
+
+  const c = (1 - Math.abs(2 * lNorm - 1)) * sNorm;
+  const x = c * (1 - Math.abs(((hNorm / 60) % 2) - 1));
+  const m = lNorm - c / 2;
+
+  let rPrime = 0;
+  let gPrime = 0;
+  let bPrime = 0;
+
+  if (hNorm >= 0 && hNorm < 60) {
+    rPrime = c;
+    gPrime = x;
+    bPrime = 0;
+  } else if (hNorm >= 60 && hNorm < 120) {
+    rPrime = x;
+    gPrime = c;
+    bPrime = 0;
+  } else if (hNorm >= 120 && hNorm < 180) {
+    rPrime = 0;
+    gPrime = c;
+    bPrime = x;
+  } else if (hNorm >= 180 && hNorm < 240) {
+    rPrime = 0;
+    gPrime = x;
+    bPrime = c;
+  } else if (hNorm >= 240 && hNorm < 300) {
+    rPrime = x;
+    gPrime = 0;
+    bPrime = c;
+  } else {
+    rPrime = c;
+    gPrime = 0;
+    bPrime = x;
+  }
+
+  return {
+    r: Math.round((rPrime + m) * 255),
+    g: Math.round((gPrime + m) * 255),
+    b: Math.round((bPrime + m) * 255),
+  };
 }
 
 /**

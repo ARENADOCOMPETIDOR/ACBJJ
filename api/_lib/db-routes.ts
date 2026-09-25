@@ -15242,6 +15242,13 @@ const handleManualLedgerAdjustment = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'deltaXp deve ser um número diferente de zero' });
     }
 
+    if (Math.abs(delta) < 50 || Math.abs(delta) % 50 !== 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'O valor de XP deve ser informado em intervalos de 50 em 50 (ex: 50, 100, 150, 200, 250, 300...).',
+      });
+    }
+
     const nat = natureza || (delta > 0 ? 'CREDITO_PROGRESSAO' : 'ESTORNO_ADMINISTRATIVO');
     const operator = (req as any).user;
 

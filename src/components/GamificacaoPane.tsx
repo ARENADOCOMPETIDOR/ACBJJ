@@ -1788,6 +1788,17 @@ export default function GamificacaoPane({
       showWarning('Valor Inválido', 'O valor de XP deve ser um número positivo.');
       return;
     }
+    if (val < 50) {
+      showWarning('Valor Mínimo', 'O valor mínimo para ajuste manual é 50 XP.');
+      return;
+    }
+    if (val % 50 !== 0) {
+      showWarning(
+        'Intervalo de 50 em 50',
+        'A quantidade de XP deve ser autorizada de 50 em 50 (ex: 50, 100, 150, 200, 250, 300, 350, 400...).'
+      );
+      return;
+    }
 
     const finalDelta = adjNatureza === 'CREDITO' ? val : -val;
     const targetStudentObj = alunos.find((a) => String(a.id) === String(adjAlunoId));
@@ -5174,132 +5185,189 @@ export default function GamificacaoPane({
         )}
 
       {/* MODAL: AJUSTE MANUAL DE XP (ADMIN ONLY) */}
-      {showManualAdjustmentModal && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
-          <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative text-left">
-            <button
-              onClick={() => setShowManualAdjustmentModal(false)}
-              className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
+      {showManualAdjustmentModal &&
+        createPortal(
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
+            <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative text-left">
+              <button
+                onClick={() => setShowManualAdjustmentModal(false)}
+                className="absolute right-4 top-4 text-neutral-500 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
 
-            <div className="flex items-center gap-3 text-purple-400 mb-4 pb-3 border-b border-neutral-850">
-              <div className="p-2.5 bg-purple-600/20 rounded-2xl border border-purple-500/30">
-                <Sliders className="w-6 h-6 text-purple-400" />
-              </div>
-              <div>
-                <h3 className="text-lg font-black text-white uppercase tracking-tight">
-                  Ajuste Manual de XP
-                </h3>
-                <p className="text-xs text-neutral-400">
-                  Lançamento com auditoria no Livro Razão oficial (XP Ledger)
-                </p>
-              </div>
-            </div>
-
-            <form onSubmit={handleSubmitManualAdjustment} className="space-y-4">
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
-                  Atleta Beneficiário *
-                </label>
-                <select
-                  value={adjAlunoId}
-                  onChange={(e) => setAdjAlunoId(e.target.value)}
-                  required
-                  className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-purple-500 font-bold"
-                >
-                  <option value="">Selecione um atleta...</option>
-                  {alunos.map((a) => (
-                    <option key={a.id} value={String(a.id)}>
-                      {a.nome} ({a.faixa})
-                    </option>
-                  ))}
-                </select>
+              <div className="flex items-center gap-3 text-purple-400 mb-4 pb-3 border-b border-neutral-850">
+                <div className="p-2.5 bg-purple-600/20 rounded-2xl border border-purple-500/30">
+                  <Sliders className="w-6 h-6 text-purple-400" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-white uppercase tracking-tight">
+                    Ajuste Manual de XP
+                  </h3>
+                  <p className="text-xs text-neutral-400">
+                    Lançamento com auditoria no Livro Razão oficial (XP Ledger)
+                  </p>
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <form onSubmit={handleSubmitManualAdjustment} className="space-y-4">
                 <div>
                   <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
-                    Operação Contábil
+                    Atleta Beneficiário *
                   </label>
                   <select
-                    value={adjNatureza}
-                    onChange={(e) => setAdjNatureza(e.target.value as 'CREDITO' | 'DEBITO')}
-                    className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3 py-2 text-xs outline-none focus:border-purple-500 font-bold"
+                    value={adjAlunoId}
+                    onChange={(e) => setAdjAlunoId(e.target.value)}
+                    required
+                    className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-purple-500 font-bold"
                   >
-                    <option value="CREDITO">Crédito (+XP)</option>
-                    <option value="DEBITO">Débito / Estorno (-XP)</option>
+                    <option value="">Selecione um atleta...</option>
+                    {alunos.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.nome} ({a.faixa})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                      Operação Contábil
+                    </label>
+                    <select
+                      value={adjNatureza}
+                      onChange={(e) => setAdjNatureza(e.target.value as 'CREDITO' | 'DEBITO')}
+                      className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-purple-500 font-bold"
+                    >
+                      <option value="CREDITO">Crédito (+XP)</option>
+                      <option value="DEBITO">Débito / Estorno (-XP)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400">
+                        Quantidade de XP *
+                      </label>
+                      <span className="text-[9px] text-purple-400 font-bold">50 em 50</span>
+                    </div>
+                    <div className="relative flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => setAdjDeltaXp((prev) => Math.max(50, (Number(prev) || 50) - 50))}
+                        className="px-2.5 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-l-xl text-xs font-bold border-y border-l border-neutral-750 transition cursor-pointer select-none"
+                        title="Diminuir 50 XP"
+                      >
+                        -50
+                      </button>
+                      <input
+                        type="number"
+                        min={50}
+                        step={50}
+                        required
+                        value={adjDeltaXp === 0 ? '' : adjDeltaXp}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setAdjDeltaXp(v === '' ? 0 : Number(v));
+                        }}
+                        onBlur={() => {
+                          if (!adjDeltaXp || adjDeltaXp < 50) {
+                            setAdjDeltaXp(50);
+                          }
+                        }}
+                        className="w-full bg-[#1c1c1c] text-white border-y border-neutral-750 py-2 text-xs text-center outline-none focus:border-purple-500 font-mono font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setAdjDeltaXp((prev) => Math.max(50, (Number(prev) || 0) + 50))}
+                        className="px-2.5 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-r-xl text-xs font-bold border-y border-r border-neutral-750 transition cursor-pointer select-none"
+                        title="Aumentar 50 XP"
+                      >
+                        +50
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* ATALHOS RÁPIDOS DE 50 EM 50 */}
+                <div>
+                  <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1.5">
+                    Atalhos Rápidos (de 50 em 50)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[50, 100, 150, 200, 250, 300, 350, 400, 500, 1000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setAdjDeltaXp(preset)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer ${
+                          adjDeltaXp === preset
+                            ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30 ring-1 ring-purple-400'
+                            : 'bg-neutral-850 text-neutral-300 hover:bg-neutral-800 hover:text-white border border-neutral-750'
+                        }`}
+                      >
+                        {preset} XP
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-neutral-500 mt-1.5">
+                    Valores autorizados: múltiplos de 50 (50, 100, 150, 200, 250, 300, 350, 400...).
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
+                    Categoria do Ajuste
+                  </label>
+                  <select
+                    value={adjCategoria}
+                    onChange={(e) => setAdjCategoria(e.target.value)}
+                    className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-purple-500 font-bold"
+                  >
+                    <option value="bonificacao">Bonificação por Mérito / Destaque</option>
+                    <option value="campeonato">Premiação Extra de Campeonato</option>
+                    <option value="correcao">Correção de Lançamento / Saldo</option>
+                    <option value="seminario">Participação em Seminário Técnico</option>
+                    <option value="outros">Outros Motivos Administrativos</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
-                    Quantidade de XP *
+                    Justificativa / Motivo Obrigatório (Mínimo 5 caracteres) *
                   </label>
-                  <input
-                    type="number"
-                    min={1}
-                    step={10}
+                  <textarea
+                    rows={2}
                     required
-                    value={adjDeltaXp}
-                    onChange={(e) => setAdjDeltaXp(Number(e.target.value))}
-                    className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3 py-2 text-xs outline-none focus:border-purple-500 font-mono font-bold"
+                    placeholder="Explique detalhadamente a razão deste ajuste para a auditoria contábil..."
+                    value={adjMotivo}
+                    onChange={(e) => setAdjMotivo(e.target.value)}
+                    className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-purple-500 resize-none transition"
                   />
                 </div>
-              </div>
 
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
-                  Categoria do Ajuste
-                </label>
-                <select
-                  value={adjCategoria}
-                  onChange={(e) => setAdjCategoria(e.target.value)}
-                  className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-purple-500 font-bold"
-                >
-                  <option value="bonificacao">Bonificação por Mérito / Destaque</option>
-                  <option value="campeonato">Premiação Extra de Campeonato</option>
-                  <option value="correcao">Correção de Lançamento / Saldo</option>
-                  <option value="seminario">Participação em Seminário Técnico</option>
-                  <option value="outros">Outros Motivos Administrativos</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block mb-1">
-                  Justificativa / Motivo Obrigatório (Mínimo 5 caracteres) *
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  placeholder="Explique detalhadamente a razão deste ajuste para a auditoria contábil..."
-                  value={adjMotivo}
-                  onChange={(e) => setAdjMotivo(e.target.value)}
-                  className="w-full bg-[#1c1c1c] text-white border border-neutral-750 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-purple-500 resize-none transition"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-3 border-t border-neutral-900">
-                <button
-                  type="button"
-                  onClick={() => setShowManualAdjustmentModal(false)}
-                  className="flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-400 rounded-xl text-xs font-bold transition cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isApplyingAdjustment}
-                  className="flex-1 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:brightness-110 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shadow-lg shadow-purple-600/30 disabled:opacity-50"
-                >
-                  {isApplyingAdjustment ? 'Gravando no Ledger...' : 'Gravar Ajuste'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+                <div className="flex gap-2 pt-3 border-t border-neutral-900">
+                  <button
+                    type="button"
+                    onClick={() => setShowManualAdjustmentModal(false)}
+                    className="flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-400 rounded-xl text-xs font-bold transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isApplyingAdjustment}
+                    className="flex-1 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:brightness-110 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shadow-lg shadow-purple-600/30 disabled:opacity-50"
+                  >
+                    {isApplyingAdjustment ? 'Gravando no Ledger...' : 'Gravar Ajuste'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* MODAL: RELATÓRIO DE RECONCILIAÇÃO CONTÁBIL */}
       {showReconcileReportModal && (
