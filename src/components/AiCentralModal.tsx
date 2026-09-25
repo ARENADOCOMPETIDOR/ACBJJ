@@ -72,6 +72,7 @@ interface Message {
   text: string;
   timestamp: string;
   source?: string;
+  toolsExecuted?: string[];
 }
 
 interface AiCentralModalProps {
@@ -439,6 +440,7 @@ Estou aqui como o seu suporte técnico para tirar dúvidas sobre cadastros, recu
         text: replyText,
         timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
         source: data.source,
+        toolsExecuted: data.toolsExecuted,
       };
 
       setMessages((prev) => [...prev, aiMsg]);
@@ -1184,7 +1186,42 @@ Estou aqui como o seu suporte técnico para tirar dúvidas sobre cadastros, recu
                     {msg.sender === 'user' ? (
                       <p className="text-xs sm:text-sm font-medium leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                     ) : (
-                      formatAiMessage(msg.text)
+                      <>
+                        {formatAiMessage(msg.text)}
+                        {isAdmin && msg.id !== 'welcome-1' && (
+                          <div className="pt-2 mt-2 border-t border-neutral-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                            {(() => {
+                              if (msg.source === 'gemini' || msg.source === 'gemini_with_tools') {
+                                return (
+                                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono font-bold tracking-tight">
+                                    <Sparkles className="w-3 h-3 text-emerald-400" />
+                                    <span>Motor: Gemini {msg.source === 'gemini_with_tools' ? '(com Ferramentas)' : ''}</span>
+                                    {msg.toolsExecuted && msg.toolsExecuted.length > 0 && (
+                                      <span className="text-[9px] text-emerald-500 font-normal">
+                                        [{msg.toolsExecuted.join(', ')}]
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              }
+                              if (msg.source === 'master_engine' || msg.source === 'master_engine_with_tools') {
+                                return (
+                                  <div className="flex flex-col gap-0.5">
+                                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-400 font-mono font-bold tracking-tight">
+                                      <AlertTriangle className="w-3 h-3 text-amber-400" />
+                                      <span>Motor: Regras Determinísticas {msg.source === 'master_engine_with_tools' ? '(com Ferramentas)' : '(Fallback)'}</span>
+                                    </div>
+                                    <span className="text-[9px] text-amber-500/80 font-sans">
+                                      ℹ️ Gemini inativo. Verifique GEMINI_API_KEY no painel da Vercel.
+                                    </span>
+                                  </div>
+                                );
+                              }
+                              return null;
+                            })()}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

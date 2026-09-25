@@ -64,8 +64,9 @@ export class SupportCenterOrchestrator {
     // 3. Resolução de Conhecimento Oficial
     const knowledgeResolution = resolveOfficialKnowledge(message);
 
-    // 4. Se não houver chave da API do Gemini ou for modo offline, executar fallback determinístico
+    // 4. Se não houver chave da API do Gemini ou for modo offline, executar fallback determinístico com alerta explícito
     if (!geminiApiKey || geminiApiKey.trim() === '') {
+      console.error('[Orchestrator] GEMINI_API_KEY ausente ou vazia no ambiente! O atendimento está operando em modo determinístico degradado.');
       return this.executeDeterministicFallback(
         message,
         context,
@@ -86,7 +87,12 @@ export class SupportCenterOrchestrator {
         geminiApiKey
       );
     } catch (err: any) {
-      console.warn('[Orchestrator] Falha na execução via Gemini, acionando fallback determinístico:', err?.message);
+      console.error('[Orchestrator] Falha na execução via Gemini, acionando fallback determinístico:', {
+        message: err?.message,
+        status: err?.status,
+        name: err?.name,
+        stack: err?.stack,
+      });
       return this.executeDeterministicFallback(
         message,
         context,
@@ -95,6 +101,44 @@ export class SupportCenterOrchestrator {
         history
       );
     }
+  }
+
+  /**
+   * Executa a chamada generateContent com estratégia resiliente de fallback entre modelos oficiais:
+   * 1. process.env.GEMINI_MODEL (se configurado)
+   * 2. gemini-flash-latest (modelo flash primário oficial)
+   * 3. gemini-3.1-flash-lite (modelo leve de altíssima disponibilidade)
+   * 4. gemini-3.8-flash (modelo flash de última geração)
+   *
+   * Garante que instabilidades temporárias (503), limitações de quota (429) ou modelos descontinuados (404)
+   * em um modelo específico não derrubem a execução da IA.
+   */
+  private async callGeminiWithFallback(ai: GoogleGenAI, contents: any[], config: any): Promise<any> {
+    const candidateModels = [
+      process.env.GEMINI_MODEL,
+      'gemini-2.5-flash',
+      'gemini-flash-latest',
+      'gemini-3.1-flash-lite',
+      'gemini-3.8-flash',
+    ].filter(Boolean) as string[];
+
+    let lastError: any = null;
+
+    for (const model of candidateModels) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents,
+          config,
+        });
+        return response;
+      } catch (err: any) {
+        lastError = err;
+        console.warn(`[Orchestrator] Falha temporária com modelo "${model}" (${err?.status || err?.message}). Tentando próximo candidato...`);
+      }
+    }
+
+    throw lastError || new Error('Nenhum modelo Gemini disponível respondeu à requisição.');
   }
 
   /**
@@ -155,11 +199,7 @@ export class SupportCenterOrchestrator {
         config.tools = [{ functionDeclarations: authorizedDeclarations }];
       }
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents,
-        config,
-      });
+      const response = await this.callGeminiWithFallback(ai, contents, config);
 
       const functionCalls = response.functionCalls || [];
 
@@ -224,13 +264,9 @@ export class SupportCenterOrchestrator {
 
     // Se saiu do loop sem texto final (ex: atingiu o limite de turnos)
     if (!finalReply) {
-      const completionResponse = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents,
-        config: {
-          systemInstruction: systemPrompt + '\n\nATENÇÃO: Resuma agora com clareza as informações coletadas para o usuário.',
-          temperature: 0.2,
-        },
+      const completionResponse = await this.callGeminiWithFallback(ai, contents, {
+        systemInstruction: systemPrompt + '\n\nATENÇÃO: Resuma agora com clareza as informações coletadas para o usuário.',
+        temperature: 0.2,
       });
       finalReply = completionResponse.text || 'Operação concluída com sucesso com base nas informações apuradas.';
     }

@@ -427,39 +427,79 @@ export function classifyUserIntent(
   // 4. DETECÇÃO DE CAPACIDADE / CONSULTA DE ENTIDADE ESPECÍFICA (ENTITY_LOOKUP)
   // =========================================================================
   // Exemplos:
+  // 4. DETECÇÃO DE PERGUNTA SOBRE CAPACIDADE DE CONSULTA DE ENTIDADE (ENTITY_LOOKUP DISAMBIGUATION)
+  // Exemplos:
+  // - "quero saber se existe um competidor aqui"
+  // - "quero saber se tem algum competidor inscrito"
+  // - "tem algum competidor aqui?"
+  // - "existe competidor cadastrado?"
   // - "Consegue ver sobre um competidor específico?"
   // - "Consigo consultar um competidor específico?"
   // - "Você pode ver um aluno?"
   // - "Dá para consultar um competidor?"
   // - "Consigo ver dados de um atleta?"
 
+  const hasInquiryVerb =
+    text.includes('consegue') ||
+    text.includes('consigo') ||
+    text.includes('pode') ||
+    text.includes('posso') ||
+    text.includes('da para') ||
+    text.includes('dá para') ||
+    text.includes('tem como') ||
+    text.includes('é possível') ||
+    text.includes('e possivel') ||
+    text.includes('quero saber') ||
+    text.includes('queria saber') ||
+    text.includes('gostaria de saber') ||
+    text.includes('preciso saber') ||
+    text.includes('quero ver') ||
+    text.includes('gostaria de ver') ||
+    text.includes('saber se') ||
+    text.includes('ver se') ||
+    text.includes('existe') ||
+    text.includes('tem algum') ||
+    text.includes('tem alguma') ||
+    text.includes('há algum') ||
+    text.includes('ha algum') ||
+    text.includes('há alguma') ||
+    text.includes('ha alguma');
+
+  const hasActionVerb =
+    text.includes('ver ') ||
+    text.includes('consultar') ||
+    text.includes('buscar') ||
+    text.includes('pesquisar') ||
+    text.includes('achar') ||
+    text.includes('localizar') ||
+    text.includes('olhar') ||
+    text.includes('encontrar') ||
+    text.includes('listar') ||
+    text.includes('existe') ||
+    text.includes('tem ');
+
+  const hasEntityNoun =
+    text.includes('competidor') ||
+    text.includes('aluno') ||
+    text.includes('atleta') ||
+    text.includes('pessoa') ||
+    text.includes('inscrito') ||
+    text.includes('matriculado') ||
+    text.includes('cadastrado') ||
+    text.includes('específico') ||
+    text.includes('especifico');
+
   const isEntityCapabilityQuestion =
-    ((text.includes('consegue') ||
-      text.includes('consigo') ||
-      text.includes('pode') ||
-      text.includes('posso') ||
-      text.includes('da para') ||
-      text.includes('dá para') ||
-      text.includes('tem como') ||
-      text.includes('é possível') ||
-      text.includes('e possivel')) &&
-      (text.includes('ver ') ||
-        text.includes('consultar') ||
-        text.includes('buscar') ||
-        text.includes('pesquisar') ||
-        text.includes('achar') ||
-        text.includes('localizar') ||
-        text.includes('olhar')) &&
-      (text.includes('competidor') ||
-        text.includes('aluno') ||
-        text.includes('atleta') ||
-        text.includes('específico') ||
-        text.includes('especifico') ||
-        text.includes('pessoa'))) ||
+    (hasInquiryVerb && hasActionVerb && hasEntityNoun) ||
     text.includes('competidor específico') ||
     text.includes('competidor especifico') ||
     text.includes('aluno específico') ||
-    text.includes('aluno especifico');
+    text.includes('aluno especifico') ||
+    text.includes('existe um competidor') ||
+    text.includes('existe competidor') ||
+    text.includes('tem competidor aqui') ||
+    text.includes('tem competidor inscrito') ||
+    text.includes('tem aluno inscrito');
 
   if (isEntityCapabilityQuestion) {
     return {
@@ -521,36 +561,57 @@ export function classifyUserIntent(
   // =========================================================================
   const isDirectStudentLookup =
     (text.startsWith('consultar aluno') ||
+      text.startsWith('consultar competidor') ||
       text.startsWith('buscar aluno') ||
+      text.startsWith('buscar competidor') ||
       text.startsWith('ver aluno') ||
+      text.startsWith('ver competidor') ||
       text.startsWith('pesquisar aluno') ||
+      text.startsWith('pesquisar competidor') ||
+      text.startsWith('achar aluno') ||
+      text.startsWith('achar competidor') ||
+      text.startsWith('localizar aluno') ||
+      text.startsWith('localizar competidor') ||
+      text.startsWith('encontrar aluno') ||
+      text.startsWith('encontrar competidor') ||
       text.startsWith('quem é o aluno') ||
       text.startsWith('quem e o aluno') ||
+      text.startsWith('quem é o competidor') ||
       text.startsWith('ficha do aluno') ||
       text.startsWith('ficha do competidor') ||
       text.includes('quero consultar o aluno') ||
+      text.includes('quero consultar o competidor') ||
       text.includes('quero ver o aluno') ||
-      text.includes('quero ver o competidor')) &&
+      text.includes('quero ver o competidor') ||
+      text.includes('dados do aluno') ||
+      text.includes('dados do competidor') ||
+      text.includes('tem o aluno') ||
+      text.includes('tem o competidor') ||
+      text.includes('tem algum aluno chamado') ||
+      text.includes('tem algum competidor chamado')) &&
     !text.includes('como ') &&
     !text.includes('como funciona');
 
   if (isDirectStudentLookup) {
     // Tenta extrair o nome pesquisado
-    const match = rawText.match(/(?:aluno|competidor|atleta)\s+([A-Za-zÀ-ÿ ]+)/i);
-    const studentQuery = match ? match[1].trim() : '';
+    const match = rawText.match(/(?:aluno|competidor|atleta)\s+(?:chamado\s+|com o nome\s+|de nome\s+)?([A-Za-zÀ-ÿ ]+)/i);
+    const studentQuery = match ? match[1].replace(/[.?!,;].*$/, '').trim() : '';
 
     return {
       questionType: 'TIPO_B_DADOS_REAIS',
       intent: 'ENTITY_LOOKUP',
       targetEntity: 'aluno',
       entityQuery: studentQuery,
+      needsDisambiguationOrTarget: !studentQuery || studentQuery.length < 2,
       primaryTopic: 'attendance',
       secondaryTopics: ['graduation'],
       requiresTools: true,
       recommendedTools: ['search_students_in_authorized_scope', 'get_student'],
       isMutableActionRequested: false,
       isBlockedAction: false,
-      reasoning: `Busca nominal direta de aluno/competidor: "${studentQuery}".`,
+      reasoning: studentQuery
+        ? `Busca nominal direta de aluno/competidor: "${studentQuery}".`
+        : 'Busca direta de aluno/competidor sem nome especificado.',
     };
   }
 

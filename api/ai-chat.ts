@@ -239,7 +239,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const context = authResult.context;
 
-  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+
+  if (!apiKey || apiKey.trim() === '') {
+    console.error('[AI Support] ALERTA CRÍTICO: Chave da API Gemini não configurada (GEMINI_API_KEY, VITE_GEMINI_API_KEY ou GOOGLE_API_KEY ausentes no ambiente). A Central de Atendimento executará em modo determinístico.');
+  }
 
   // Normaliza o histórico para o formato esperado pelo orquestrador
   const normalizedHistory: Array<{ role: 'user' | 'model' | 'assistant'; content: string }> = [];
@@ -281,7 +285,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       },
     });
   } catch (err: any) {
-    console.warn('[AI Support] Error in orchestrator execution:', err);
+    console.error('[AI Support] Erro crítico na execução do orquestrador Gemini:', {
+      message: err?.message,
+      status: err?.status,
+      name: err?.name,
+      code: err?.code,
+      stack: err?.stack,
+    });
     // Fallback inteligente com ferramentas
     const fallbackResult = await handleMasterFallbackWithTools(message, context);
     return res.status(200).json({

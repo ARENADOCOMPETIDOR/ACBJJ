@@ -82,6 +82,13 @@ O sistema utiliza uma tabela `checkins` compartilhada (`tipo_checkin = 'aluno' |
 - Exceção documentada: `src/utils/carteirinhaPrintDocument.ts` (gerador de HTML para "Ver Carteirinha"/"Imprimir") pode precisar embutir a imagem por ser renderizado fora do ciclo normal do React — qualquer tratamento especial feito ali deve continuar estritamente isolado nesse arquivo e NUNCA servir de justificativa para reintroduzir base64 em `cloudsql-state.ts` ou no estado global.
 - Se uma tarefa parecer exigir voltar a embutir imagens no estado global, a solução correta é ajustar o endpoint de avatar ou a forma como o consumidor o requisita — NUNCA reverter para base64 no payload principal.
 
-
-
-
+## 14. RESTAURAÇÃO E MONITORAMENTO DO MOTOR GEMINI NA CENTRAL DE ATENDIMENTO IA
+- A Central de Atendimento IA (`AiCentralModal.tsx` → `api/ai-chat.ts` → `SupportCenterOrchestrator`) opera com o motor Gemini para processamento de linguagem natural e encadeamento inteligente de ferramentas (multi-tool chaining).
+- **Tratamento de Exceções e Auditoria de Falhas**:
+  - NUNCA mascarar silenciosamente falhas de execução do Gemini com `console.warn` genérico ou fallbacks não auditados.
+  - SEMPRE registrar em `api/ai-chat.ts` e `orchestrator.ts` logs estruturados com `console.error` contendo `message`, `status`, `name` e `stack` sempre que a chamada ao Gemini falhar ou se a chave de API estiver ausente.
+- **Transparência e Diagnóstico para Administrador**:
+  - O backend SEMPRE retorna o atributo `source` (`'gemini'`, `'gemini_with_tools'`, `'master_engine'`, `'master_engine_with_tools'`) e a lista de `toolsExecuted`.
+  - O frontend (`AiCentralModal.tsx`) DEVE SEMPRE renderizar um indicador/badge de diagnóstico abaixo das respostas da IA exclusivamente para o perfil Administrador, evidenciando se a resposta foi originada pelo modelo Gemini ou pelo fallback determinístico.
+- **Configuração de Ambiente**:
+  - `GEMINI_API_KEY` deve estar obrigatoriamente configurada nas Environment Variables da Vercel para todos os ambientes (Production, Preview, Development) com chave ativa e projeto com quotas vigentes.
