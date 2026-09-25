@@ -3965,6 +3965,207 @@ export default function App() {
     return true;
   };
 
+  const handleReverterFaltaParaPresenca = async (id: string, motivoReversao?: string): Promise<boolean> => {
+    // REGRA DE SEGURANÇA: Validação estrita de conta Administradora (Yuri Cruz / Admin)
+    const isUserAdmin =
+      isStrictAdmin(usuarioLogado) ||
+      usuarioLogado?.tipo === 'admin' ||
+      (usuarioLogado?.tipo as string) === 'administrador' ||
+      usuarioLogado?.email === 'admin@admin.com';
+
+    if (!isUserAdmin) {
+      console.warn('[handleReverterFaltaParaPresenca] Acesso negado: apenas o Administrador pode reverter faltas finalizadas.');
+      alert('Acesso restrito: Apenas a conta Administradora pode reverter faltas já finalizadas.');
+      return false;
+    }
+
+    if (!id) return false;
+
+    const targetJust = justificativasFaltas.find(j => String(j.id) === String(id));
+    if (!targetJust) {
+      console.error('[handleReverterFaltaParaPresenca] id não encontrado no estado atual:', id);
+      return false;
+    }
+
+    // REGRA: Esta função opera exclusivamente em faltas já finalizadas (não pendentes)
+    if (targetJust.status === 'pendente') {
+      console.warn('[handleReverterFaltaParaPresenca] Justificativa pendente deve ser analisada pelo fluxo normal.');
+      return false;
+    }
+
+    const adminNome = usuarioLogado?.nome || 'Administrador (Yuri Cruz)';
+    const dataHoraReversao = new Date().toLocaleString('pt-BR');
+    const notaReversao = `[Revertido manualmente como Presença pelo Administrador ${adminNome} em ${dataHoraReversao}${motivoReversao ? `: ${motivoReversao}` : ''}]`;
+    const novaResposta = targetJust.resposta
+      ? `${targetJust.resposta}\n${notaReversao}`
+      : notaReversao;
+
+    const updatedJust: JustificativaFalta = {
+      ...targetJust,
+      status: 'aprovada',
+      resposta: novaResposta,
+      analisadoPor: adminNome,
+      dataAnalise: dataHoraReversao,
+      revertidaPorAdmin: true,
+      dataReversao: dataHoraReversao,
+      revertidoPor: adminNome,
+      motivoReversao: motivoReversao || undefined,
+    };
+
+    // 1. Chamar endpoint dedicado de reversão no backend Cloud SQL (ou fallback para save com permissão admin)
+    try {
+      let res = await fetch('/api/cloudsql/justificativas/reverter', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ id, motivoReversao }),
+      });
+
+      if (!res.ok) {
+        res = await fetch('/api/cloudsql/justificativas/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(updatedJust),
+        });
+      }
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        console.warn('Falha ao persistir reversão de falta no servidor:', data);
+        return false;
+      }
+    } catch (err) {
+      console.warn('Erro de rede ao salvar reversão de falta:', err);
+      return false;
+    }
+
+    // 2. Atualizar estado local e localStorage de justificativas
+    setJustificativasFaltas(prev => {
+      const updated = prev.map(j => String(j.id) === String(id) ? updatedJust : j);
+      try {
+        localStorage.setItem('arena_justificativasFaltas', JSON.stringify(updated));
+      } catch (e) {
+        console.warn(e);
+      }
+      return updated;
+    });
+
+    try {
+      const currentJusts = justificativasFaltas.map(j => String(j.id) === String(id) ? updatedJust : j);
+      await syncState('justificativasFaltas', currentJusts);
+    } catch (syncErr) {
+      console.warn('Sync justificativasFaltas reversao error:', syncErr);
+    }
+
+    // 3. Confirmar a presença do aluno nos registros oficiais (checkinsConfirmados)
+    const targetAlunoIdStr = String(targetJust.alunoId);
+    const targetAlunoIdNum = Number(targetJust.alunoId);
+    const studentToUpdate = alunos.find(a => String(a.id) === targetAlunoIdStr || (a.usuarioId && String(a.usuarioId) === targetAlunoIdStr));
+
+    const dataStr = targetJust.data;
+    const horaUsar = targetJust.horario || '19:00';
+    const turmaNomeUsar = targetJust.turma || studentToUpdate?.turma || '';
+    const turmaIdUsar = targetJust.turmaId ? String(targetJust.turmaId) : (studentToUpdate?.turmaId || '');
+
+    // Prevenção de duplicidade: checar se já existe presença confirmada para o aluno na mesma data
+    const jaPossuiCheckinConfirmado = checkinsConfirmados.some(c => {
+      const dateOnly = (c.data || (c as any).dataHora || '').split('T')[0];
+      const mesmoAluno = String(c.alunoId) === targetAlunoIdStr || (studentToUpdate?.usuarioId && String((c as any).userId) === String(studentToUpdate.usuarioId));
+      return mesmoAluno && dateOnly === dataStr;
+    });
+
+    if (!jaPossuiCheckinConfirmado) {
+      const checkinId = `chk-revert-${targetAlunoIdNum}-${dataStr}-${Date.now()}`;
+      const dataHoraStr = `${dataStr}T${horaUsar}:00`;
+      const confirmedCheckin: CheckinRequest = {
+        id: checkinId,
+        alunoId: targetAlunoIdNum,
+        alunoNome: targetJust.alunoNome || studentToUpdate?.nome || 'Aluno',
+        data: dataStr,
+        turma: turmaNomeUsar,
+        turmaId: turmaIdUsar,
+        status: 'confirmado',
+        dataHora: dataHoraStr,
+        tipoCheckin: 'aluno',
+        userId: studentToUpdate?.userId || (studentToUpdate?.usuarioId ? String(studentToUpdate.usuarioId) : undefined),
+        origem: 'manual',
+        horario: horaUsar,
+      };
+
+      setCheckinsConfirmados(prev => [...prev.filter(c => c.id !== checkinId), confirmedCheckin]);
+
+      // Persistir check-in e status de presencas
+      fetch('/api/cloudsql/checkins/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(confirmedCheckin),
+      }).catch(err => console.error('Erro ao persistir check-in de reversão:', err));
+
+      fetch('/api/cloudsql/presencas/status', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ alunoId: String(targetAlunoIdNum), data: dataStr, status: 'confirmada', origem: 'manual' }),
+      }).catch(err => console.warn('Erro ao atualizar status presenças:', err));
+    }
+
+    // 4. Atualizar registro do aluno (adicionar data aos checkins e remover de diasIgnoradosFrequencia)
+    if (studentToUpdate) {
+      const currentCheckins = Array.isArray(studentToUpdate.checkins) ? studentToUpdate.checkins : [];
+      const updatedCheckins = currentCheckins.includes(dataStr)
+        ? currentCheckins
+        : [...currentCheckins, dataStr];
+
+      const currentIgnorados = Array.isArray(studentToUpdate.diasIgnoradosFrequencia)
+        ? studentToUpdate.diasIgnoradosFrequencia
+        : [];
+      const updatedIgnorados = currentIgnorados.filter(d => d !== dataStr);
+
+      const updatedStudent: Student = {
+        ...studentToUpdate,
+        checkins: updatedCheckins,
+        diasIgnoradosFrequencia: updatedIgnorados,
+      };
+
+      setAlunos(prev => prev.map(a => String(a.id) === targetAlunoIdStr ? updatedStudent : a));
+
+      try {
+        await fetch('/api/cloudsql/students/save', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(stripTurmaFields(updatedStudent)),
+        });
+      } catch (saveErr) {
+        console.warn('Erro ao salvar presença do aluno após reversão de falta:', saveErr);
+      }
+    }
+
+    // 5. Notificar o aluno com guard de duplicidade
+    const notifText = `✅ Sua falta na aula do dia ${dataStr} foi REVERTIDA para PRESENÇA pelo Administrador ${adminNome}!`;
+    setNotificacoes(prev => {
+      const alunoNomeNorm = targetJust.alunoNome.toUpperCase().trim();
+      const jaNotificado = prev.some(n =>
+        n && ((typeof n.para === 'string' && n.para.toUpperCase().trim() === alunoNomeNorm) || (typeof n.texto === 'string' && n.texto.toUpperCase().includes(alunoNomeNorm))) &&
+        (typeof n.texto === 'string' && n.texto.includes(`aula do dia ${dataStr}`)) &&
+        (typeof n.texto === 'string' && n.texto.includes('REVERTIDA'))
+      );
+      if (jaNotificado) return prev;
+
+      return [
+        {
+          id: Date.now().toString(),
+          de: adminNome,
+          texto: notifText,
+          data: new Date().toLocaleString('pt-BR'),
+          para: targetJust.alunoNome,
+          visualizada: false
+        },
+        ...prev
+      ];
+    });
+
+    console.log(`[Audit] Falta do aluno ${targetJust.alunoNome} na data ${dataStr} revertida para presença pelo Administrador ${adminNome}.`);
+    return true;
+  };
+
   // Aluno: Checkin request
   const handleSolicitarCheckin = () => {
     if (!usuarioLogado) return;
@@ -7283,6 +7484,7 @@ export default function App() {
                 onRejeitarJustificativa={handleRejeitarJustificativa}
                 onExcluirJustificativa={handleExcluirJustificativa}
                 onAdicionarPresencaManual={handleAdicionarPresencaManual}
+                onReverterFalta={handleReverterFaltaParaPresenca}
               />
             ) : checkinSubTab === 'professores' ? (
               <ProfessoresCheckinPane
@@ -7317,6 +7519,7 @@ export default function App() {
                 onAprovarJustificativa={handleAprovarJustificativa}
                 onRejeitarJustificativa={handleRejeitarJustificativa}
                 onExcluirJustificativa={handleExcluirJustificativa}
+                onReverterFalta={handleReverterFaltaParaPresenca}
                 themeKey={themeKey}
               />
             )}

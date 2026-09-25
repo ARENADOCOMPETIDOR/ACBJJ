@@ -5120,16 +5120,22 @@ router.post('/justificativas/save', requireAuth, async (req: AuthRequest, res: R
       const currentStatus = existing.status || 'pendente';
 
       // REGRA: Uma justificativa já aprovada ou rejeitada NÃO pode ser reprocessada
+      // EXCEÇÃO ADMINISTRATIVA: Somente a conta Administradora pode reverter manualmente uma falta finalizada para presença
       if (currentStatus !== 'pendente') {
-        if (newStatus !== currentStatus) {
-          return res.status(400).json({
-            error: `Transição inválida: esta justificativa já foi finalizada como '${currentStatus}' e não pode ter seu status alterado.`,
-            code: 'JUSTIFICATION_ALREADY_RESOLVED',
-            currentStatus
-          });
+        const isAdmin = requester && (isStrictAdmin(requester) || requester.tipo === 'admin');
+        const isReversaoAdmin = isAdmin && (j.revertidaPorAdmin === true || (newStatus === 'aprovada' && currentStatus === 'rejeitada'));
+
+        if (!isReversaoAdmin) {
+          if (newStatus !== currentStatus) {
+            return res.status(400).json({
+              error: `Transição inválida: esta justificativa já foi finalizada como '${currentStatus}' e não pode ter seu status alterado.`,
+              code: 'JUSTIFICATION_ALREADY_RESOLVED',
+              currentStatus
+            });
+          }
+          // Se o status for o mesmo, retornar a versão existente sem alteração indevida
+          return res.json({ success: true, justificativa: existing, unchanged: true });
         }
-        // Se o status for o mesmo, retornar a versão existente sem alteração indevida
-        return res.json({ success: true, justificativa: existing, unchanged: true });
       }
 
       // Se a justificativa era pendente e está sendo aprovada ou rejeitada, validar autoridade
@@ -5200,6 +5206,86 @@ router.post('/justificativas/save', requireAuth, async (req: AuthRequest, res: R
     res.json({ success: true, justificativa: result[0] });
   } catch (err) {
     res.status(500).json({ error: 'Failed to save justificativa', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// ROTA EXCLUSIVA DO ADMINISTRADOR: Reverter Falta Finalizada para Presença Confirmada
+router.post('/justificativas/reverter', requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id, motivoReversao } = req.body || {};
+    if (!id) {
+      return res.status(400).json({ error: 'id is required' });
+    }
+    const requester = req.user;
+    const existingRows = await db
+      .select()
+      .from(schema.justificativasFaltas)
+      .where(eq(schema.justificativasFaltas.id, String(id)))
+      .limit(1);
+
+    if (existingRows.length === 0) {
+      return res.status(404).json({ error: 'Justificativa não encontrada', code: 'NOT_FOUND' });
+    }
+
+    const existing = existingRows[0];
+    if (existing.status === 'pendente') {
+      return res.status(400).json({
+        error: 'Justificativas pendentes devem ser analisadas pelo fluxo padrão de aprovação.',
+        code: 'JUSTIFICATION_IS_PENDING'
+      });
+    }
+
+    const adminNome = requester?.name || requester?.email || 'Administrador (Yuri Cruz)';
+    const dataHoraReversao = new Date().toLocaleString('pt-BR');
+    const notaReversao = `[Revertido manualmente como Presença pelo Administrador ${adminNome} em ${dataHoraReversao}${motivoReversao ? `: ${motivoReversao}` : ''}]`;
+    const rawJust = (existing.rawJustificativa as any) || {};
+    const novaResposta = rawJust.resposta
+      ? `${rawJust.resposta}\n${notaReversao}`
+      : notaReversao;
+
+    const updatedRaw = {
+      ...rawJust,
+      id: existing.id,
+      alunoId: existing.alunoId,
+      data: existing.dataFalta,
+      status: 'aprovada',
+      resposta: novaResposta,
+      analisadoPor: adminNome,
+      dataAnalise: dataHoraReversao,
+      revertidaPorAdmin: true,
+      dataReversao: dataHoraReversao,
+      revertidoPor: adminNome,
+      motivoReversao: motivoReversao || undefined,
+    };
+
+    const result = await db.update(schema.justificativasFaltas)
+      .set({
+        status: 'aprovada',
+        rawJustificativa: updatedRaw,
+      })
+      .where(eq(schema.justificativasFaltas.id, String(id)))
+      .returning();
+
+    // Gamification XP
+    if (existing.alunoId && isDatabaseUrlConfigured) {
+      registerLedgerEntry({
+        alunoId: String(existing.alunoId),
+        tipoEvento: 'FALTA_JUSTIFICADA_APROVADA',
+        categoria: 'frequencia',
+        deltaXp: 50,
+        natureza: 'CREDITO_PROGRESSAO',
+        idempotencyKey: `just:revert:${id}`,
+        referenciaTipo: 'justificativa',
+        referenciaId: String(id),
+        descricao: `Presença homologada por reversão manual da falta em ${existing.dataFalta || 'data registrada'}`,
+        autorId: requester?.uid,
+        autorNome: adminNome,
+      }).catch((e) => console.warn('[Ledger Justificativa Revert Notice]:', e));
+    }
+
+    res.json({ success: true, justificativa: result[0], updatedRaw });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to revert justificativa', details: err instanceof Error ? err.message : String(err) });
   }
 });
 

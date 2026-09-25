@@ -678,6 +678,10 @@ export interface JustificativaFalta {
   resposta?: string;
   analisadoPor?: string;
   dataAnalise?: string;
+  revertidaPorAdmin?: boolean;
+  dataReversao?: string;
+  revertidoPor?: string;
+  motivoReversao?: string;
 }
 
 export interface JustificativaFaltaProfessor {

@@ -247,7 +247,7 @@ export function canDeleteJustification(
 /**
  * Retorna os dados visuais padronizados para exibição de status da justificativa.
  */
-export function getJustificationStatusDisplay(status: string | undefined): {
+export function getJustificationStatusDisplay(status: string | undefined, just?: Partial<JustificativaFalta>): {
   label: string;
   badgeLabel: string;
   badgeClass: string;
@@ -256,6 +256,15 @@ export function getJustificationStatusDisplay(status: string | undefined): {
 } {
   switch (status) {
     case 'aprovada':
+      if (just?.revertidaPorAdmin || (typeof just?.resposta === 'string' && just.resposta.includes('Revertido manualmente'))) {
+        return {
+          label: 'Presença (Revertida pelo Admin)',
+          badgeLabel: 'Presença (Revertida pelo Admin)',
+          badgeClass: 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30',
+          color: 'emerald',
+          isResolved: true,
+        };
+      }
       return {
         label: 'Presença Justificada — Resolvida',
         badgeLabel: 'Presença Justificada — Resolvida',

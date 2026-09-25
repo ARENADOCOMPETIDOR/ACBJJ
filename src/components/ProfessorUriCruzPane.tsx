@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { User, ClassUnit, Student, CheckinRequest, JustificativaFalta, TrainingSchedule } from '../types';
 import { isAlunoOperacional, isAlunoInTurma, normalizeText } from '../utils/operationalEligibility';
-import { isTurmaOwnedByProfessor, isStudentAssignedToProfessor } from '../utils/authorizationUtils';
+import { isTurmaOwnedByProfessor, isStudentAssignedToProfessor, isStrictAdmin } from '../utils/authorizationUtils';
 import { DATA_CORTE_DADOS_REAIS } from '../utils/scheduleUtils';
 import { getTotalTreinosAluno } from '../utils/attendanceUtils';
 import {
@@ -36,6 +36,7 @@ import {
   ChevronRight,
   Phone,
   Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import { maskPhone } from '../utils/formatters';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
@@ -54,6 +55,7 @@ interface ProfessorUriCruzPaneProps {
   onAprovarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => Promise<boolean> | boolean | void;
   onRejeitarJustificativa?: (id: string, resposta?: string, analisadoPor?: string) => Promise<boolean> | boolean | void;
   onExcluirJustificativa?: (id: string) => Promise<boolean> | boolean | void;
+  onReverterFalta?: (id: string, motivoReversao?: string) => Promise<boolean> | boolean | void;
   themeKey?: string;
 }
 
@@ -71,6 +73,7 @@ export default function ProfessorUriCruzPane({
   onAprovarJustificativa,
   onRejeitarJustificativa,
   onExcluirJustificativa,
+  onReverterFalta,
   themeKey = 'orange',
 }: ProfessorUriCruzPaneProps) {
   const [activeTab, setActiveTab] = useState<'visao_geral' | 'turmas' | 'alunos' | 'checkins' | 'justificativas' | 'historico'>('visao_geral');
@@ -86,6 +89,12 @@ export default function ProfessorUriCruzPane({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [feedbackModal, setFeedbackModal] = useState<{ tipo: 'sucesso' | 'erro'; mensagem: string } | null>(null);
+
+  // Reversão de Falta como Presença (Exclusivo Administrador)
+  const isUserAdmin = Boolean(isStrictAdmin(currentUser) || currentUser?.tipo === 'admin');
+  const [confirmRevertJustification, setConfirmRevertJustification] = useState<JustificativaFalta | null>(null);
+  const [revertReason, setRevertReason] = useState<string>('');
+  const [revertendoFalta, setRevertendoFalta] = useState<boolean>(false);
   const [analisandoJustificativa, setAnalisandoJustificativa] = useState(false);
 
   // Student Frequency Calendar Modal
@@ -1045,6 +1054,24 @@ export default function ProfessorUriCruzPane({
                   </button>
                 </>
               )}
+
+              {/* REVERTER COMO PRESENÇA: EXCLUSIVAMENTE PARA A CONTA ADMINISTRADORA EM FALTAS JÁ FINALIZADAS */}
+              {selectedJustification.status !== 'pendente' && isUserAdmin && onReverterFalta && (
+                <button
+                  type="button"
+                  disabled={analisandoJustificativa || revertendoFalta}
+                  onClick={() => {
+                    setConfirmRevertJustification(selectedJustification);
+                    setRevertReason('');
+                  }}
+                  className={`flex-1 bg-gradient-to-r from-emerald-600 to-teal-700 hover:brightness-110 text-white font-black py-2.5 rounded-xl text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition shadow-lg shadow-emerald-500/20 active:scale-95 cursor-pointer ${
+                    revertendoFalta ? 'opacity-50 cursor-not-allowed' : ''
+                  }`}
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Reverter como Presença</span>
+                </button>
+              )}
             </div>
 
             {/* DELETE BUTTON: SUBJECT TO STRICT PERMISSIONS */}
@@ -1171,6 +1198,120 @@ export default function ProfessorUriCruzPane({
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{analisandoJustificativa ? 'Excluindo...' : 'Confirmar Exclusão'}</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* CONFIRM REVERT MODAL (ADMIN ONLY) */}
+      {confirmRevertJustification && createPortal(
+        <div className="fixed inset-0 z-[10000] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in text-left">
+          <div className="bg-[#141414] border border-emerald-500/40 rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-6 shadow-2xl">
+            <div className="flex items-center gap-3">
+              <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-2xl">
+                <RotateCcw className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white uppercase tracking-wider">
+                  Reverter Falta como Presença
+                </h3>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Ação Exclusiva da Administração — Confirmação de Presença Oficial
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="bg-[#0d0d0d] border border-neutral-850 rounded-2xl p-4 space-y-2 text-xs">
+                <div className="flex justify-between items-center">
+                  <span className="text-neutral-400">Aluno:</span>
+                  <strong className="text-white font-bold">{confirmRevertJustification.alunoNome}</strong>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-neutral-400">Data da Aula:</span>
+                  <strong className="text-orange-400 font-bold">{confirmRevertJustification.data.split('-').reverse().join('/')}</strong>
+                </div>
+                {confirmRevertJustification.turma && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-neutral-400">Turma:</span>
+                    <strong className="text-neutral-200">{confirmRevertJustification.turma}</strong>
+                  </div>
+                )}
+                <div className="flex justify-between items-center">
+                  <span className="text-neutral-400">Status atual:</span>
+                  {(() => {
+                    const statusInfo = getJustificationStatusDisplay(confirmRevertJustification.status, confirmRevertJustification);
+                    return (
+                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${statusInfo?.badgeClass}`}>
+                        {statusInfo?.badgeLabel}
+                      </span>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              <div className="bg-emerald-950/20 border border-emerald-900/40 rounded-xl p-3.5 text-xs text-emerald-300 leading-relaxed">
+                Esta ação irá <strong>confirmar e abonar oficialmente a presença</strong> do aluno nesta data. O status da falta será revertido para presença e o histórico da reversão administrativa será preservado.
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="font-bold text-neutral-400 uppercase text-[10px] tracking-wider block">
+                  Motivo / Observação da Reversão (Opcional):
+                </label>
+                <textarea
+                  value={revertReason}
+                  onChange={(e) => setRevertReason(e.target.value)}
+                  placeholder="Ex.: Aluno comprovou imprevisto médico / atestado aceito..."
+                  rows={2}
+                  className="w-full bg-[#0d0d0d] border border-neutral-800 focus:border-emerald-500 rounded-xl p-3 text-xs text-white placeholder-neutral-600 focus:outline-none transition resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <button
+                type="button"
+                disabled={revertendoFalta}
+                onClick={() => {
+                  setConfirmRevertJustification(null);
+                  setRevertReason('');
+                }}
+                className="py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 rounded-xl font-bold text-xs uppercase tracking-wider transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={revertendoFalta}
+                onClick={async () => {
+                  if (!onReverterFalta || !confirmRevertJustification) return;
+                  setRevertendoFalta(true);
+                  const targetJust = confirmRevertJustification;
+                  const ok = await onReverterFalta(targetJust.id, revertReason.trim());
+                  setRevertendoFalta(false);
+                  if (ok !== false) {
+                    setConfirmRevertJustification(null);
+                    setSelectedJustification(null);
+                    setRevertReason('');
+                    setFeedbackModal({
+                      tipo: 'sucesso',
+                      mensagem: `Falta de ${targetJust.alunoNome} revertida com sucesso para Presença Confirmada!`,
+                    });
+                  } else {
+                    setFeedbackModal({
+                      tipo: 'erro',
+                      mensagem: 'Não foi possível reverter esta falta. Verifique suas credenciais de administrador e tente novamente.',
+                    });
+                  }
+                }}
+                className={`py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-700 hover:brightness-110 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg shadow-emerald-500/20 active:scale-95 ${
+                  revertendoFalta ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{revertendoFalta ? 'Revertendo...' : 'Confirmar Presença'}</span>
               </button>
             </div>
           </div>
