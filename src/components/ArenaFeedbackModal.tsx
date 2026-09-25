@@ -231,7 +231,7 @@ export default function ArenaFeedbackModal({
       aria-labelledby="arena-feedback-title"
       aria-describedby="arena-feedback-message"
       onClick={handleBackdropClick}
-      className="fixed inset-0 z-[99998] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 overflow-y-auto animate-fade-in select-none"
+      className="fixed inset-0 z-[9999999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 overflow-y-auto animate-fade-in select-none"
     >
       <div
         className={`bg-[#141414] border ${visual.borderColor} ${visual.shadowColor} rounded-3xl max-w-md w-full p-6 sm:p-7 relative text-left animate-scale-in space-y-5`}

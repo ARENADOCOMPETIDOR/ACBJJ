@@ -5187,7 +5187,7 @@ export default function GamificacaoPane({
       {/* MODAL: AJUSTE MANUAL DE XP (ADMIN ONLY) */}
       {showManualAdjustmentModal &&
         createPortal(
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[10000] flex items-center justify-center p-4">
             <div className="bg-[#141414] rounded-3xl p-6 max-w-md w-full border border-neutral-800 shadow-2xl relative text-left">
               <button
                 onClick={() => setShowManualAdjustmentModal(false)}
