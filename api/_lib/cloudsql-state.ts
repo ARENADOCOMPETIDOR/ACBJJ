@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { getTurmaBusinessSignature } from './turma-dedup.js';
 import { db, ensureSchema, isDatabaseUrlConfigured, isConnectionError } from './db.js';
 import * as schema from './schema.js';
 import {
@@ -520,7 +521,9 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (turmasRows && turmasRows.length > 0) {
-      state.turmas = turmasRows.map((r: any) => {
+      // Regra anti-duplicata: Filtrar qualquer linha com ID 'sched-' (prefixo exclusivo de training_schedules)
+      const validTurmasRows = turmasRows.filter((r: any) => !String(r.id).startsWith('sched-'));
+      const rawMappedTurmas = validTurmasRows.map((r: any) => {
         const item = r.rawTurma || {
           id: r.id,
           nome: r.nome,
@@ -612,6 +615,23 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           professorIds: profIds,
         };
       });
+
+      // Deduplicação determinística em memória por assinatura de negócio
+      const seenSigs = new Set<string>();
+      const dedupedTurmas: any[] = [];
+      for (const t of rawMappedTurmas) {
+        const sig = getTurmaBusinessSignature({
+          nome: t.nome || t.disciplina,
+          dias: t.dias || t.diaSemana,
+          horario: t.horario,
+        });
+        if (sig && seenSigs.has(sig)) {
+          continue;
+        }
+        if (sig) seenSigs.add(sig);
+        dedupedTurmas.push(t);
+      }
+      state.turmas = dedupedTurmas;
     }
 
     state.turmaProfessores = (turmaProfessoresRows || []).map((tp: any) => ({

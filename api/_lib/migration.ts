@@ -1,6 +1,7 @@
 import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
-import { eq, not, inArray } from 'drizzle-orm';
+import { eq, not, inArray, like } from 'drizzle-orm';
+import { getTurmaBusinessSignature } from './turma-dedup.js';
 
 function normalizeList(val: any): any[] {
   if (Array.isArray(val)) return val;
@@ -145,24 +146,47 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
     // 4. TURMAS
     const turmasList = normalizeList(sourceData.turmas);
     let turmaCount = 0;
-    for (const t of turmasList) {
-      if (!t) continue;
-      try {
-        const id = String(t.id || `turma-${turmaCount + 1}`);
-        await db.insert(schema.turmas)
-          .values({
-            id,
-            nome: t.nome || t.disciplina || 'Turma Arena',
-            modulo: t.modulo || null,
-            horario: t.horario || null,
-            dias: t.dias || null,
-            professor: t.professor || null,
-            status: t.status || 'ativa',
-            rawTurma: typeof t === 'object' ? t : { val: t },
-          })
-          .onConflictDoUpdate({
-            target: schema.turmas.id,
-            set: {
+    if (turmasList.length > 0) {
+      // Clean any corrupted sched- rows from schema.turmas
+      await db.delete(schema.turmas).where(like(schema.turmas.id, 'sched-%')).catch(() => {});
+
+      const existingDbTurmas = await db.select().from(schema.turmas).catch(() => []);
+      const processedSignatures = new Set<string>();
+
+      for (const t of turmasList) {
+        if (!t) continue;
+        const rawId = String(t.id || '');
+        // Regra anti-duplicata: IDs com prefixo 'sched-' são de schedules e nunca devem ser inseridos na tabela turmas
+        if (rawId.startsWith('sched-')) continue;
+
+        const sig = getTurmaBusinessSignature({
+          nome: t.nome || t.disciplina,
+          dias: t.dias || t.diaSemana,
+          horario: t.horario,
+        });
+
+        if (sig && processedSignatures.has(sig)) {
+          continue;
+        }
+
+        // Checar se já existe turma no banco com a mesma assinatura de negócio
+        const matchDb = existingDbTurmas.find((dbT) => {
+          const raw = (dbT.rawTurma as any) || {};
+          const dbSig = getTurmaBusinessSignature({
+            nome: dbT.nome || raw.nome || raw.disciplina,
+            dias: dbT.dias || raw.dias || raw.diaSemana || (dbT as any).diaSemana,
+            horario: dbT.horario || raw.horario,
+          });
+          return dbSig === sig;
+        });
+
+        const id = matchDb ? String(matchDb.id) : (rawId || `turma-${turmaCount + 1}`);
+        if (sig) processedSignatures.add(sig);
+
+        try {
+          await db.insert(schema.turmas)
+            .values({
+              id,
               nome: t.nome || t.disciplina || 'Turma Arena',
               modulo: t.modulo || null,
               horario: t.horario || null,
@@ -170,11 +194,23 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
               professor: t.professor || null,
               status: t.status || 'ativa',
               rawTurma: typeof t === 'object' ? t : { val: t },
-            },
-          });
-        turmaCount++;
-      } catch (err) {
-        console.error('Error inserting turma record:', err);
+            })
+            .onConflictDoUpdate({
+              target: schema.turmas.id,
+              set: {
+                nome: t.nome || t.disciplina || 'Turma Arena',
+                modulo: t.modulo || null,
+                horario: t.horario || null,
+                dias: t.dias || null,
+                professor: t.professor || null,
+                status: t.status || 'ativa',
+                rawTurma: typeof t === 'object' ? t : { val: t },
+              },
+            });
+          turmaCount++;
+        } catch (err) {
+          console.error('Error inserting turma record:', err);
+        }
       }
     }
     // Turmas are managed via dedicated CRUD endpoints (/turmas/save and /turmas/delete).

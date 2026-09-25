@@ -156,6 +156,20 @@ import crypto from 'crypto';
 (async () => {
   try {
     await ensureSchema();
+
+    // Run turmas dedup check on startup to ensure no corrupted/duplicate classes linger
+    try {
+      const { runTurmasDedupScan } = await import('./api/_lib/turmas-dedup-service.js');
+      const scanRes = await runTurmasDedupScan('DRY_RUN');
+      if (scanRes.totalGruposDuplicados > 0) {
+        console.log(`[Startup] Detected ${scanRes.totalGruposDuplicados} duplicate turmas groups. Executing automatic dedup...`);
+        const execRes = await runTurmasDedupScan('EXECUTE');
+        console.log(`[Startup] Auto-dedup completed: ${execRes.alteracoesExecutadas?.turmasRemovidas || 0} duplicate turmas removed.`);
+      }
+    } catch (dedupErr) {
+      console.warn('[Startup] Turmas dedup check notice:', dedupErr);
+    }
+
     const existingUsers = await db.select().from(schema.users);
     const existingConfigs = await db.select().from(schema.systemConfigs);
     if (existingUsers.length === 0 && existingConfigs.length === 0) {

@@ -902,7 +902,23 @@ export default function App() {
       if (data.checkinsConfirmados) safeSync('checkinsConfirmados', data.checkinsConfirmados, setCheckinsConfirmados);
       if (data.professorCheckins) safeSync('professorCheckins', data.professorCheckins, setProfessorCheckins);
       if (data.notificacoes) safeSync('notificacoes', data.notificacoes, setNotificacoes);
-      if (data.turmas) safeSync('turmas', data.turmas, setTurmas);
+      if (data.turmas) {
+        const rawList = Array.isArray(data.turmas) ? data.turmas : [];
+        const seenTurmaSigs = new Set<string>();
+        const cleanTurmasList: ClassUnit[] = [];
+        for (const t of rawList) {
+          if (!t || String(t.id).startsWith('sched-')) continue;
+          const sig = getTurmaBusinessSignature({
+            nome: t.nome,
+            dias: t.dias || t.diaSemana,
+            horario: t.horario,
+          });
+          if (sig && seenTurmaSigs.has(sig)) continue;
+          if (sig) seenTurmaSigs.add(sig);
+          cleanTurmasList.push(t);
+        }
+        safeSync('turmas', cleanTurmasList, setTurmas);
+      }
       if (data.carouselFotos) safeSync('carouselFotos', data.carouselFotos, setCarouselFotos);
       if (data.provasEnviadas) safeSync('provasEnviadas', data.provasEnviadas, setProvasEnviadas);
       if (data.noticias) safeSync('noticias', data.noticias, setNoticias);
@@ -1308,7 +1324,20 @@ export default function App() {
 
   const [turmas, setTurmas] = useState<ClassUnit[]>(() => {
     const list = safeStorageParse<ClassUnit[]>('arena_turmas', INITIAL_TURMAS);
-    return list.map((t) => ({ ...t, professorNome: sanitizeProfName(t.professorNome) }));
+    const seen = new Set<string>();
+    const cleanList: ClassUnit[] = [];
+    for (const t of list) {
+      if (!t || String(t.id).startsWith('sched-')) continue;
+      const sig = getTurmaBusinessSignature({
+        nome: t.nome,
+        dias: t.dias || t.diaSemana,
+        horario: t.horario,
+      });
+      if (sig && seen.has(sig)) continue;
+      if (sig) seen.add(sig);
+      cleanList.push({ ...t, professorNome: sanitizeProfName(t.professorNome) });
+    }
+    return cleanList;
   });
 
   const turmasRef = useRef(turmas);

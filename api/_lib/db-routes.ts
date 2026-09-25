@@ -11561,14 +11561,20 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
     const user = req.user;
     const isMasterAdmin = isStrictAdmin(user);
 
-    let targetId = idStr;
+    // Turma IDs never have 'sched-' prefix (that is strictly reserved for training_schedules)
+    let targetId = idStr.startsWith('sched-') ? idStr.replace(/^sched-/, '') : idStr;
     let existingTurma: any = null;
 
     const diasVal = turma.dias || turma.diaSemana || null;
     const diaSemanaVal = turma.diaSemana || turma.dias || diasVal;
 
     if (isDatabaseUrlConfigured) {
-      const existingList = await db.select().from(schema.turmas).where(eq(schema.turmas.id, idStr)).limit(1);
+      // If a corrupted sched- row exists in schema.turmas, clean it up
+      if (idStr.startsWith('sched-')) {
+        await db.delete(schema.turmas).where(eq(schema.turmas.id, idStr)).catch(() => {});
+      }
+
+      const existingList = await db.select().from(schema.turmas).where(eq(schema.turmas.id, targetId)).limit(1);
       if (existingList.length > 0) {
         existingTurma = (existingList[0].rawTurma as any) || existingList[0];
       } else {
