@@ -2436,55 +2436,91 @@ export default function AlunoArea({
               {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
 
               {/* GAMIFICAÇÃO, METAS & CONQUISTAS QUICK ACCESS BANNER */}
-              <div
-                onClick={() => setActiveTab('gamificacao')}
-                className="bg-gradient-to-r from-[#181818] via-[#1c1815] to-[#20150f] p-5 rounded-2xl border border-orange-500/30 hover:border-orange-500/60 shadow-lg shadow-orange-500/5 hover:shadow-orange-500/15 transition-all cursor-pointer group text-left relative overflow-hidden"
-              >
-                <div className="absolute top-0 right-0 w-32 h-32 bg-orange-500/10 rounded-full blur-2xl pointer-events-none group-hover:bg-orange-500/20 transition-all" />
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center text-white shadow-lg shadow-orange-500/30 group-hover:scale-105 transition-transform shrink-0">
-                      <Trophy className="w-6 h-6 animate-pulse" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-orange-400 bg-orange-500/10 px-2 py-0.5 rounded border border-orange-500/20">
-                          ACBJJ PRO • Nível {gamifProfile?.nivel || 1}
-                        </span>
-                        {Boolean(gamifProfile?.sequencia?.semanas && gamifProfile.sequencia.semanas > 0) && (
-                          <span className="text-[10px] font-bold text-amber-400 flex items-center gap-1">
-                            <Flame className="w-3.5 h-3.5 text-orange-500" />
-                            {gamifProfile?.sequencia?.semanas} {gamifProfile?.sequencia?.semanas === 1 ? 'sem. ativa' : 'sem. ativas'}
-                          </span>
-                        )}
+              {(() => {
+                const isNegative = (gamifProfile?.xpTotal || 0) < 0;
+                return (
+                  <div
+                    onClick={() => setActiveTab('gamificacao')}
+                    className={`p-5 rounded-2xl transition-all cursor-pointer group text-left relative overflow-hidden ${
+                      isNegative
+                        ? 'bg-gradient-to-r from-[#200f0f] via-[#241212] to-[#1c0d0d] border-2 border-red-500 shadow-[0_0_30px_rgba(239,68,68,0.35)] animate-pulse'
+                        : 'bg-gradient-to-r from-[#181818] via-[#1c1815] to-[#20150f] border border-orange-500/30 hover:border-orange-500/60 shadow-lg shadow-orange-500/5 hover:shadow-orange-500/15'
+                    }`}
+                  >
+                    <div className={`absolute top-0 right-0 w-32 h-32 rounded-full blur-2xl pointer-events-none transition-all ${
+                      isNegative ? 'bg-red-500/15 group-hover:bg-red-500/25' : 'bg-orange-500/10 group-hover:bg-orange-500/20'
+                    }`} />
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
+                      <div className="flex items-center gap-3.5">
+                        <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-lg transition-transform shrink-0 ${
+                          isNegative
+                            ? 'bg-gradient-to-br from-red-600 to-rose-700 text-white shadow-red-600/40 border border-red-400 group-hover:scale-105'
+                            : 'bg-gradient-to-br from-orange-500 to-amber-600 text-white shadow-orange-500/30 group-hover:scale-105'
+                        }`}>
+                          {isNegative ? <AlertTriangle className="w-6 h-6 animate-bounce text-red-100" /> : <Trophy className="w-6 h-6 animate-pulse" />}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {isNegative ? (
+                              <span className="text-[10px] font-black uppercase tracking-widest text-white bg-red-600 px-2 py-0.5 rounded border border-red-500 shadow-sm animate-pulse">
+                                ⚠️ XP NEGATIVO • PUNIÇÃO ATIVA
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-black uppercase tracking-widest text-orange-400 bg-orange-500/10 px-2 py-0.5 rounded border border-orange-500/20">
+                                ACBJJ PRO • Nível {gamifProfile?.nivel || 1}
+                              </span>
+                            )}
+                            {Boolean(gamifProfile?.sequencia?.semanas && gamifProfile.sequencia.semanas > 0) && (
+                              <span className="text-[10px] font-bold text-amber-400 flex items-center gap-1">
+                                <Flame className="w-3.5 h-3.5 text-orange-500" />
+                                {gamifProfile?.sequencia?.semanas} {gamifProfile?.sequencia?.semanas === 1 ? 'sem. ativa' : 'sem. ativas'}
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-base font-black text-white mt-1 flex items-center gap-1.5">
+                            <span>Gamificação, Metas & Conquistas</span>
+                            <span className="text-xs text-neutral-400 font-medium">({gamifProfile?.tituloNivel || 'Iniciante do Tatame'})</span>
+                          </h3>
+                          <p className="text-xs text-neutral-300 mt-0.5">
+                            {isNegative ? (
+                              <>
+                                <strong className="text-red-400 font-black text-sm">{gamifProfile?.xpTotal || 0} XP</strong> • Saldo negativo por falta oficializada (-100 XP por falta). Clique para ver o extrato.
+                              </>
+                            ) : (
+                              <>
+                                <strong className="text-amber-400 font-extrabold">{gamifProfile?.xpTotal || 0} XP</strong> acumulados • {gamifProfile?.conquistas?.filter((c: any) => c.desbloqueada).length || 0} conquistas desbloqueadas • Competição & Ranking
+                              </>
+                            )}
+                          </p>
+                        </div>
                       </div>
-                      <h3 className="text-base font-black text-white mt-1 flex items-center gap-1.5">
-                        <span>Gamificação, Metas & Conquistas</span>
-                        <span className="text-xs text-neutral-400 font-medium">({gamifProfile?.tituloNivel || 'Iniciante do Tatame'})</span>
-                      </h3>
-                      <p className="text-xs text-neutral-300 mt-0.5">
-                        <strong className="text-amber-400 font-extrabold">{gamifProfile?.xpTotal || 0} XP</strong> acumulados • {gamifProfile?.conquistas?.filter((c: any) => c.desbloqueada).length || 0} conquistas desbloqueadas • Competição & Ranking
-                      </p>
+                      <div className="flex items-center gap-3 self-end sm:self-center">
+                        <div className="hidden md:block text-right">
+                          <div className="text-[10px] font-bold text-neutral-400">Progresso do Nível</div>
+                          <div className="w-28 bg-neutral-900 h-2 rounded-full overflow-hidden border border-neutral-800 mt-1">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                isNegative
+                                  ? 'bg-red-600'
+                                  : 'bg-gradient-to-r from-orange-500 to-amber-500'
+                              }`}
+                              style={{ width: `${isNegative ? 0 : (gamifProfile?.progressoNivelPct || 0)}%` }}
+                            />
+                          </div>
+                        </div>
+                        <button className={`text-xs font-black uppercase tracking-wider py-2.5 px-4 rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md ${
+                          isNegative
+                            ? 'bg-red-600/30 group-hover:bg-red-600 text-red-300 group-hover:text-white border border-red-500/60'
+                            : 'bg-orange-500/20 group-hover:bg-orange-500 text-orange-400 group-hover:text-white border border-orange-500/40'
+                        }`}>
+                          <span>Acessar Painel</span>
+                          <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                        </button>
+                      </div>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-3 self-end sm:self-center">
-                    <div className="hidden md:block text-right">
-                      <div className="text-[10px] font-bold text-neutral-400">Progresso do Nível</div>
-                      <div className="w-28 bg-neutral-900 h-2 rounded-full overflow-hidden border border-neutral-800 mt-1">
-                        <div
-                          className="bg-gradient-to-r from-orange-500 to-amber-500 h-full rounded-full transition-all"
-                          style={{ width: `${gamifProfile?.progressoNivelPct || 0}%` }}
-                        />
-                      </div>
-                    </div>
-                    <button className="bg-orange-500/20 group-hover:bg-orange-500 text-orange-400 group-hover:text-white border border-orange-500/40 text-xs font-black uppercase tracking-wider py-2.5 px-4 rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md">
-                      <span>Acessar Painel</span>
-                      <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                    </button>
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* MEUS DOCUMENTOS & SOLICITAÇÕES QUICK ACCESS BANNER */}
               {(() => {

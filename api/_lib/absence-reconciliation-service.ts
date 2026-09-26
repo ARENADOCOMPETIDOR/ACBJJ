@@ -2,6 +2,7 @@ import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { computeAbsenceDeadline } from './absence-countdown-service.js';
 import { calculateStudentCutoffDate, SYSTEM_LAUNCH_DATE } from './ghost-absences-service.js';
+import { registerPenalidadeFaltaLedger } from './gamification-ledger-service.js';
 
 export const MOTIVO_FALTA_OFICIALIZADA_AUTOMATICA = '[Falta Oficializada Automaticamente - Prazo de Justificativa Expirado]';
 
@@ -596,6 +597,20 @@ export async function runServerAbsenceReconciliation(
             rawJustificativa: item,
           })
           .onConflictDoNothing();
+
+        // Gamification Ledger: debitar -100 XP por falta oficializada de forma idempotente
+        if (item.alunoId && isDatabaseUrlConfigured) {
+          registerPenalidadeFaltaLedger(
+            item.alunoId,
+            item.id,
+            item.dataFalta,
+            {
+              autorId: 'system',
+              autorNome: 'Sistema Oficial (Prazo Expirado)',
+              motivo: MOTIVO_FALTA_OFICIALIZADA_AUTOMATICA,
+            }
+          ).catch((penErr) => console.warn(`[Absence Reconciliation] Erro ao registrar penalidade de -100 XP para falta ${item.id}:`, penErr));
+        }
       } catch (insertErr) {
         console.warn(`[Absence Reconciliation] Erro ao persistir falta auto-oficializada ${item.id}:`, insertErr);
       }

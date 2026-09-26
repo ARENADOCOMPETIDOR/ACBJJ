@@ -5,6 +5,7 @@ import {
   Zap,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   RotateCcw,
   Trophy,
   Target,
@@ -251,6 +252,7 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
       streak: 0,
       ajuste: 0,
       estorno: 0,
+      penalidade: 0,
     };
 
     for (const e of statement.entries) {
@@ -258,7 +260,9 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
         counts.estorno = (counts.estorno || 0) + 1;
       }
       const cat = String(e.categoriaLabel || '').toLowerCase();
-      if (cat.includes('presença')) counts.frequencia++;
+      const tipo = String(e.tipoEvento || '').toUpperCase();
+      if (cat.includes('penalidade') || tipo === 'PENALIDADE_FALTA') counts.penalidade++;
+      else if (cat.includes('presença')) counts.frequencia++;
       else if (cat.includes('conquista')) counts.conquista++;
       else if (cat.includes('meta')) counts.meta++;
       else if (cat.includes('competição')) counts.competicao++;
@@ -276,7 +280,9 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
 
     // Filtro por Categoria
     if (selectedCategory !== 'todos') {
-      if (selectedCategory === 'estorno') {
+      if (selectedCategory === 'penalidade') {
+        list = list.filter((e) => e.categoriaLabel === 'Penalidade' || String(e.tipoEvento || '').toUpperCase() === 'PENALIDADE_FALTA');
+      } else if (selectedCategory === 'estorno') {
         list = list.filter((e) => e.isReversal);
       } else if (selectedCategory === 'frequencia') {
         list = list.filter((e) => e.categoriaLabel === 'Presença');
@@ -414,21 +420,42 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
         {/* ========================================================================= */}
         {statement && !loading && (
           <div className="p-4 sm:p-5 bg-black/40 border-b border-neutral-800/90 shrink-0 space-y-3">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#161616] p-4 rounded-xl border border-neutral-800/90">
+            <div className={`flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-xl border transition-all ${
+              statement.xpProgressaoValido < 0
+                ? 'bg-red-950/40 border-2 border-red-500/80 shadow-[0_0_20px_rgba(239,68,68,0.3)] animate-pulse'
+                : 'bg-[#161616] border border-neutral-800/90'
+            }`}>
               {/* Saldo Principal */}
               <div className="flex items-center gap-4">
-                <div className="p-3 bg-gradient-to-br from-orange-500/20 to-amber-500/10 border border-orange-500/30 rounded-xl text-orange-400 shadow-sm">
-                  <Trophy className="w-7 h-7" />
+                <div className={`p-3 rounded-xl shadow-sm ${
+                  statement.xpProgressaoValido < 0
+                    ? 'bg-red-500/20 text-red-400 border border-red-500/50 animate-bounce'
+                    : 'bg-gradient-to-br from-orange-500/20 to-amber-500/10 border border-orange-500/30 text-orange-400'
+                }`}>
+                  {statement.xpProgressaoValido < 0 ? <AlertTriangle className="w-7 h-7" /> : <Trophy className="w-7 h-7" />}
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-black tracking-wider text-neutral-400 block">
-                    Saldo Canônico de XP de Progressão
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] uppercase font-black tracking-wider text-neutral-400 block">
+                      Saldo Canônico de XP de Progressão
+                    </span>
+                    {statement.xpProgressaoValido < 0 && (
+                      <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-red-600 text-white animate-pulse">
+                        NEGATIVO
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-baseline gap-2">
-                    <span className="text-3xl sm:text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-yellow-400">
+                    <span className={`text-3xl sm:text-4xl font-black ${
+                      statement.xpProgressaoValido < 0
+                        ? 'text-red-400 drop-shadow-[0_0_12px_rgba(239,68,68,0.8)]'
+                        : 'text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-yellow-400'
+                    }`}>
                       {statement.xpProgressaoValido.toLocaleString('pt-BR')}
                     </span>
-                    <span className="text-sm font-black text-orange-400">XP</span>
+                    <span className={`text-sm font-black ${statement.xpProgressaoValido < 0 ? 'text-red-400' : 'text-orange-400'}`}>
+                      XP
+                    </span>
                   </div>
                 </div>
               </div>
@@ -653,6 +680,21 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
               Ajustes ({categoryCounts.ajuste || 0})
             </button>
 
+            {categoryCounts.penalidade > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('penalidade')}
+                className={`px-3 py-1 rounded-lg font-bold shrink-0 transition-all flex items-center gap-1.5 ${
+                  selectedCategory === 'penalidade'
+                    ? 'bg-red-600 text-white shadow-sm'
+                    : 'bg-neutral-900/80 hover:bg-neutral-800 text-red-400 border border-red-500/40'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Penalidades ({categoryCounts.penalidade || 0})
+              </button>
+            )}
+
             {categoryCounts.estorno > 0 && (
               <button
                 type="button"
@@ -758,6 +800,9 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
               if (item.isReversal) {
                 icon = <RotateCcw className="w-4 h-4" />;
                 badgeColor = 'text-rose-400 bg-rose-500/10 border-rose-500/30';
+              } else if (item.categoriaLabel === 'Penalidade' || String(item.tipoEvento || '').toUpperCase() === 'PENALIDADE_FALTA') {
+                icon = <AlertTriangle className="w-4 h-4 text-red-400 animate-pulse" />;
+                badgeColor = 'text-red-400 bg-red-500/20 border-red-500/50';
               } else if (item.categoriaLabel === 'Presença') {
                 icon = <CalendarCheck className="w-4 h-4" />;
                 badgeColor = 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
@@ -780,13 +825,16 @@ export const XpProgressionLedgerModal: React.FC<XpProgressionLedgerModalProps> =
 
               // Data de Ocorrência vs Data de Registro
               const dataOcorrencia = item.dataOcorrenciaFormatada || item.dataFormatada;
+              const isPenalidade = item.categoriaLabel === 'Penalidade' || String(item.tipoEvento || '').toUpperCase() === 'PENALIDADE_FALTA';
 
               return (
                 <div
                   key={item.id}
                   id={`xp-ledger-item-${item.id}`}
                   className={`pt-3 first:pt-0 pb-1 flex items-start justify-between gap-3 group transition-colors rounded-xl px-2.5 sm:px-3 py-2 ${
-                    item.isReversal
+                    isPenalidade
+                      ? 'bg-red-950/25 border border-red-900/50 shadow-sm'
+                      : item.isReversal
                       ? 'bg-rose-950/15 border border-rose-900/30'
                       : 'hover:bg-neutral-900/50'
                   }`}

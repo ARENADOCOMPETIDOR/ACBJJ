@@ -48,6 +48,8 @@ import {
   registerGraduacaoLedger,
   registerPromocaoLedger,
   registerEstornoGraduacaoLedger,
+  registerPenalidadeFaltaLedger,
+  registerEstornoPenalidadeFaltaLedger,
   calculateOfficialRanking,
 } from './gamification-ledger-service.js';
 import {
@@ -5175,7 +5177,7 @@ router.post('/justificativas/save', requireAuth, async (req: AuthRequest, res: R
       })
       .returning();
 
-    // Gamification Ledger Hook: falta justificada aprovada conta como presença oficial e gera XP
+    // Gamification Ledger Hook: falta justificada aprovada conta como presença oficial e gera XP (+50 XP)
     if (newStatus === 'aprovada' && alunoId && isDatabaseUrlConfigured) {
       registerLedgerEntry({
         alunoId: String(alunoId),
@@ -5201,6 +5203,20 @@ router.post('/justificativas/save', requireAuth, async (req: AuthRequest, res: R
           }).catch((e) => console.warn('[Achievements Justificativa Notice]:', e));
         })
         .catch((e) => console.warn('[Ledger Justificativa Approve Notice]:', e));
+    }
+
+    // Gamification Ledger Hook: falta oficializada (status === 'rejeitada') gera penalidade de -100 XP no Ledger
+    if (newStatus === 'rejeitada' && alunoId && isDatabaseUrlConfigured) {
+      registerPenalidadeFaltaLedger(
+        String(alunoId),
+        String(id),
+        dataFalta || undefined,
+        {
+          autorId: requester?.uid,
+          autorNome: requester?.name || 'Sistema / Usuário',
+          motivo: motivo || 'Falta oficializada sem justificativa regulamentar',
+        }
+      ).catch((e) => console.warn('[Ledger Penalidade Falta Notice]:', e));
     }
 
     res.json({ success: true, justificativa: result[0] });
@@ -5268,6 +5284,21 @@ router.post('/justificativas/reverter', requireStrictAdmin, async (req: AuthRequ
 
     // Gamification XP
     if (existing.alunoId && isDatabaseUrlConfigured) {
+      // Se a falta estava rejeitada (com penalidade de -100 XP), estornar a penalidade (+100 XP)
+      if (existing.status === 'rejeitada') {
+        registerEstornoPenalidadeFaltaLedger(
+          existing.alunoId,
+          existing.id,
+          existing.dataFalta || undefined,
+          {
+            autorId: requester?.uid,
+            autorNome: adminNome,
+            motivo: motivoReversao || 'Falta revertida para presença pelo administrador',
+          }
+        ).catch((e) => console.warn('[Ledger Estorno Penalidade Falta Revert Notice]:', e));
+      }
+
+      // Conceder os +50 XP da presença oficial homologada
       registerLedgerEntry({
         alunoId: String(existing.alunoId),
         tipoEvento: 'FALTA_JUSTIFICADA_APROVADA',
@@ -5329,7 +5360,7 @@ const handleDeleteJustificativaWithPermissions = async (req: AuthRequest, res: R
       }
     }
 
-    // Gamification Ledger Hook: se uma falta justificada aprovada for excluída, estornar o XP
+    // Gamification Ledger Hook: se uma falta justificada aprovada for excluída, estornar o XP (+50 estornado = -50)
     if (existing.status === 'aprovada' && existing.alunoId && isDatabaseUrlConfigured) {
       registerLedgerReversal({
         alunoId: String(existing.alunoId),
@@ -5345,6 +5376,20 @@ const handleDeleteJustificativaWithPermissions = async (req: AuthRequest, res: R
         autorId: requester?.uid,
         autorNome: requester?.name,
       }).catch((e) => console.warn('[Ledger Justificativa Delete Reversal Notice]:', e));
+    }
+
+    // Gamification Ledger Hook: se uma falta rejeitada/oficializada for excluída (dia neutralizado), estornar a penalidade (+100 XP)
+    if (existing.status === 'rejeitada' && existing.alunoId && isDatabaseUrlConfigured) {
+      registerEstornoPenalidadeFaltaLedger(
+        existing.alunoId,
+        existing.id,
+        existing.dataFalta || undefined,
+        {
+          autorId: requester?.uid,
+          autorNome: requester?.name,
+          motivo: 'Falta rejeitada foi excluída pelo administrador (dia neutralizado)',
+        }
+      ).catch((e) => console.warn('[Ledger Penalidade Delete Reversal Notice]:', e));
     }
 
     const deleted = await db.delete(schema.justificativasFaltas)
@@ -15109,7 +15154,13 @@ const handleGetAlunoLedger = async (req: Request, res: Response) => {
         const delta = Number(tx.deltaXp) || 0;
         const nat = tx.natureza;
 
-        if (nat === 'CREDITO_PROGRESSAO') {
+        const tipo = String(tx.tipoEvento || '').toUpperCase();
+
+        if (tipo === 'PENALIDADE_FALTA' || nat === 'DEBITO_PROGRESSAO') {
+          totalEstornosProgressao += Math.abs(delta || 100);
+        } else if (tipo === 'ESTORNO_PENALIDADE_FALTA') {
+          totalCreditosProgressao += Math.abs(delta || 100);
+        } else if (nat === 'CREDITO_PROGRESSAO') {
           totalCreditosProgressao += Math.abs(delta);
         } else if (
           nat === 'ESTORNO_PROGRESSAO' ||
@@ -15129,7 +15180,7 @@ const handleGetAlunoLedger = async (req: Request, res: Response) => {
         }
       }
 
-      const saldoLiquidoProgressao = Math.max(0, totalCreditosProgressao - totalEstornosProgressao);
+      const saldoLiquidoProgressao = totalCreditosProgressao - totalEstornosProgressao;
 
       // Enriquecer cada entrada com dados contextuais reais
       const enrichedEntries = allEntries.slice(0, limit).map((tx) => {
@@ -15210,6 +15261,28 @@ const handleGetAlunoLedger = async (req: Request, res: Response) => {
             professorNome = rawChk?.professorNome || meta?.professorNome;
           } else if (!professorNome && rawStudent?.professorResponsavelNome) {
             professorNome = rawStudent.professorResponsavelNome;
+          }
+        }
+        // 1.5 Penalidade por Falta Oficializada (-100 XP)
+        else if (tipo === 'PENALIDADE_FALTA') {
+          categoriaLabel = 'Penalidade';
+          origemFormatada = 'Penalidade por Falta Não Justificada';
+          const matchData = tx.descricao?.match(/\d{4}-\d{2}-\d{2}/);
+          if (matchData) {
+            dataOcorrenciaFormatada = matchData[0];
+          } else if (meta?.dataFalta) {
+            dataOcorrenciaFormatada = String(meta.dataFalta).slice(0, 10);
+          }
+        }
+        // 1.6 Estorno de Penalidade de Falta (+100 XP)
+        else if (tipo === 'ESTORNO_PENALIDADE_FALTA') {
+          categoriaLabel = 'Estorno';
+          origemFormatada = 'Estorno de Penalidade de Falta';
+          const matchData = tx.descricao?.match(/\d{4}-\d{2}-\d{2}/);
+          if (matchData) {
+            dataOcorrenciaFormatada = matchData[0];
+          } else if (meta?.dataFalta) {
+            dataOcorrenciaFormatada = String(meta.dataFalta).slice(0, 10);
           }
         }
         // 2. Conquistas

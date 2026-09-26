@@ -21,10 +21,13 @@ export type TipoEventoGamificacao =
   | 'ESTORNO_GRADUACAO'
   | 'ESTORNO_META'
   | 'ESTORNO_CONQUISTA'
+  | 'PENALIDADE_FALTA'
+  | 'ESTORNO_PENALIDADE_FALTA'
   | 'AJUSTE_ADMINISTRATIVO';
 
 export type NaturezaTransacao =
   | 'CREDITO_PROGRESSAO'
+  | 'DEBITO_PROGRESSAO'
   | 'ESTORNO_PROGRESSAO'
   | 'DEBITO_RECOMPENSA'
   | 'ESTORNO_RECOMPENSA'
@@ -330,7 +333,13 @@ export async function calculateAlunoBalances(alunoId: string, dbClient: any = db
       const delta = tx.deltaXp || 0;
       const nat = tx.natureza;
 
-      if (nat === 'CREDITO_PROGRESSAO') {
+      const tipo = String(tx.tipoEvento || '').toUpperCase();
+
+      if (tipo === 'PENALIDADE_FALTA' || nat === 'DEBITO_PROGRESSAO') {
+        xpProgressaoValido -= Math.abs(delta || 100);
+      } else if (tipo === 'ESTORNO_PENALIDADE_FALTA') {
+        xpProgressaoValido += Math.abs(delta || 100);
+      } else if (nat === 'CREDITO_PROGRESSAO') {
         xpProgressaoValido += Math.abs(delta);
       } else if (
         nat === 'ESTORNO_PROGRESSAO' ||
@@ -374,30 +383,34 @@ export async function calculateAlunoBalances(alunoId: string, dbClient: any = db
       }
     }
 
-    xpProgressaoValido = Math.max(0, xpProgressaoValido);
+    // O XP de progressão pode ficar negativo devido a penalidades por faltas oficializadas (-100 XP por falta)
     xpGasto = Math.max(0, xpGasto);
     xpReservado = Math.max(0, xpReservado);
     const xpDisponivel = Math.max(0, xpProgressaoValido - xpGasto - xpReservado);
 
     // 3. Determinar o nível correspondente com base no XP de Progressão Válido
     let currentLevel = LEVELS_CONFIG[0];
-    for (const lvl of LEVELS_CONFIG) {
-      if (xpProgressaoValido >= lvl.minXP) {
-        currentLevel = lvl;
-      } else {
-        break;
+    if (xpProgressaoValido >= 0) {
+      for (const lvl of LEVELS_CONFIG) {
+        if (xpProgressaoValido >= lvl.minXP) {
+          currentLevel = lvl;
+        } else {
+          break;
+        }
       }
     }
 
     const nextLevel = LEVELS_CONFIG.find((lvl) => lvl.nivel === currentLevel.nivel + 1) || null;
     let xpParaProximoNivel = 0;
-    let progressoNivelPct = 100;
+    let progressoNivelPct = 0;
 
     if (nextLevel) {
-      xpParaProximoNivel = Math.max(0, nextLevel.minXP - xpProgressaoValido);
+      xpParaProximoNivel = nextLevel.minXP - xpProgressaoValido;
       const span = nextLevel.minXP - currentLevel.minXP;
       const currentProgress = xpProgressaoValido - currentLevel.minXP;
-      progressoNivelPct = span > 0 ? Math.min(100, Math.max(0, Math.round((currentProgress / span) * 100))) : 100;
+      progressoNivelPct = currentProgress <= 0 ? 0 : (span > 0 ? Math.min(100, Math.max(0, Math.round((currentProgress / span) * 100))) : 100);
+    } else {
+      progressoNivelPct = 100;
     }
 
     return {
@@ -1326,6 +1339,80 @@ export async function reconcileGamificationLedger(options?: {
       }
     }
 
+    // 3.1 Coletar e reconciliar Faltas Oficializadas / Rejeitadas (-100 XP)
+    const faltasRejeitadas = await db
+      .select()
+      .from(schema.justificativasFaltas)
+      .where(
+        or(
+          eq(schema.justificativasFaltas.status, 'rejeitada'),
+          eq(schema.justificativasFaltas.status, 'REJEITADA')
+        )
+      );
+
+    for (const f of faltasRejeitadas) {
+      const rawAid = String(f.alunoId || '').trim();
+      const aid = validAlunoIds.has(rawAid) ? rawAid : (resolveCanonicalAlunoId(rawAid) || rawAid);
+      if (!aid) {
+        report.classificacao.ambiguos++;
+        continue;
+      }
+      if (targetAlunoId && aid !== targetAlunoId) {
+        continue;
+      }
+      report.analisados.justificativas++;
+
+      const cleanData = f.dataFalta ? String(f.dataFalta).trim() : String(f.id);
+      const idempotencyKey = `penalidade_falta:${aid}:${cleanData}`;
+      const [existingLedger] = await db
+        .select()
+        .from(schema.xpLedger)
+        .where(
+          or(
+            eq(schema.xpLedger.idempotencyKey, idempotencyKey),
+            and(
+              eq(schema.xpLedger.alunoId, aid),
+              eq(schema.xpLedger.tipoEvento, 'PENALIDADE_FALTA'),
+              eq(schema.xpLedger.referenciaId, String(f.id))
+            )
+          )
+        )
+        .limit(1);
+
+      if (existingLedger) {
+        report.classificacao.coerentes++;
+      } else {
+        report.classificacao.inconsistentesCorrigiveis++;
+        report.detalhesInconsistencias.push({
+          tipo: 'penalidade_falta',
+          id: String(f.id),
+          alunoId: aid,
+          motivo: 'Falta oficializada sem penalidade de -100 XP registrada no ledger',
+          deltaXp: -100,
+          idempotencyKey,
+          acao: isDryRun ? 'SIMULADO_INSERCAO' : 'EXECUTAR_INSERCAO',
+        });
+
+        if (!isDryRun) {
+          try {
+            await registerPenalidadeFaltaLedger(
+              aid,
+              String(f.id),
+              f.dataFalta || undefined,
+              {
+                autorId: options?.authorId,
+                autorNome: options?.authorNome || 'Sistema (Reconciliação)',
+                motivo: f.motivo || 'Falta oficializada sem justificativa',
+              }
+            );
+            report.acoesExecutadas.lancamentosInseridos++;
+          } catch (insErr) {
+            report.acoesExecutadas.falhas++;
+          }
+        }
+      }
+    }
+
     // 4. Coletar e reconciliar Medalhas Históricas (+300 / +200 / +150 XP)
     const medalhas = await db.select().from(schema.historicoMedalhas);
     for (const m of medalhas) {
@@ -2071,6 +2158,85 @@ export async function registerEstornoGraduacaoLedger(
     motivo: motivo || 'Graduação/Promoção revertida pela administração',
     autorId: options?.autorId,
     autorNome: options?.autorNome || 'Admin',
+  }, dbClient);
+}
+
+/**
+ * Registra a penalidade contábil de -100 XP por falta oficializada de forma idempotente e segura.
+ * Aplica-se a qualquer falta com status 'rejeitada' (prazo expirado, ignorada pelo aluno ou rejeitada por professor/admin).
+ */
+export async function registerPenalidadeFaltaLedger(
+  alunoId: string | number,
+  justificativaId: string,
+  dataFalta?: string,
+  options?: {
+    autorId?: string;
+    autorNome?: string;
+    motivo?: string;
+  },
+  dbClient: any = db
+) {
+  const cleanAlunoId = String(alunoId).trim();
+  const cleanJustId = String(justificativaId).trim();
+  const cleanData = dataFalta ? String(dataFalta).trim() : cleanJustId;
+  const idempotencyKey = `penalidade_falta:${cleanAlunoId}:${cleanData}`;
+
+  return registerLedgerEntry({
+    alunoId: cleanAlunoId,
+    tipoEvento: 'PENALIDADE_FALTA',
+    categoria: 'frequencia',
+    deltaXp: -100,
+    natureza: 'DEBITO_PROGRESSAO',
+    idempotencyKey,
+    referenciaTipo: 'justificativa',
+    referenciaId: cleanJustId,
+    descricao: `Penalidade por falta não justificada — Aula de ${dataFalta || 'data registrada'}`,
+    autorId: options?.autorId,
+    autorNome: options?.autorNome || 'Sistema Oficial',
+    motivo: options?.motivo || 'Falta oficializada sem justificativa regulamentar',
+    metadata: {
+      afetaProgressao: true,
+      tipoPenalidade: 'falta_oficializada',
+      dataFalta,
+      justificativaId: cleanJustId,
+    },
+  }, dbClient);
+}
+
+/**
+ * Registra o estorno da penalidade de -100 XP quando uma falta é revertida pelo Administrador (crédito de +100 XP).
+ */
+export async function registerEstornoPenalidadeFaltaLedger(
+  alunoId: string | number,
+  justificativaId: string,
+  dataFalta?: string,
+  options?: {
+    autorId?: string;
+    autorNome?: string;
+    motivo?: string;
+    transacaoOrigemId?: number;
+  },
+  dbClient: any = db
+) {
+  const cleanAlunoId = String(alunoId).trim();
+  const cleanJustId = String(justificativaId).trim();
+  const cleanData = dataFalta ? String(dataFalta).trim() : cleanJustId;
+  const idempotencyKey = `estorno_penalidade_falta:${cleanAlunoId}:${cleanData}`;
+
+  return registerLedgerReversal({
+    alunoId: cleanAlunoId,
+    tipoEventoEstorno: 'ESTORNO_PENALIDADE_FALTA',
+    categoria: 'frequencia',
+    deltaXp: 100,
+    natureza: 'CREDITO_PROGRESSAO',
+    idempotencyKey,
+    referenciaTipo: 'justificativa',
+    referenciaId: cleanJustId,
+    transacaoOrigemId: options?.transacaoOrigemId,
+    descricao: `Estorno de penalidade por reversão da falta — Aula de ${dataFalta || 'data registrada'}`,
+    autorId: options?.autorId,
+    autorNome: options?.autorNome || 'Administrador',
+    motivo: options?.motivo || 'Falta revertida para presença pelo administrador',
   }, dbClient);
 }
 

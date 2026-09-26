@@ -739,7 +739,7 @@ export function calculateGamificationProfile(
   // Calculate Total XP (Autoridade Máxima: Official Ledger Balances do backend)
   const calculatedFallbackXP = historicoXP.reduce((sum, item) => sum + item.xp, 0);
   const xpTotal = officialBalances?.xpProgressaoValido !== undefined
-    ? Math.max(0, Number(officialBalances.xpProgressaoValido) || 0)
+    ? (Number(officialBalances.xpProgressaoValido) || 0)
     : calculatedFallbackXP;
 
   // Determine Level
@@ -754,19 +754,21 @@ export function calculateGamificationProfile(
     }
   }
 
-  const xpNivelAtual = Math.max(0, xpTotal - currentLevel.minXP);
+  const xpNivelAtual = xpTotal < 0 ? 0 : Math.max(0, xpTotal - currentLevel.minXP);
   const xpProximoNivel = currentLevel.maxXP < 999999 ? (currentLevel.maxXP - currentLevel.minXP + 1) : 1000;
-  const progressoNivelPercent = officialBalances?.progressoNivelPct !== undefined
-    ? Number(officialBalances.progressoNivelPct) || 0
-    : Math.min(100, Math.round((xpNivelAtual / xpProximoNivel) * 100));
+  const progressoNivelPercent = xpTotal < 0
+    ? 0
+    : (officialBalances?.progressoNivelPct !== undefined
+      ? Number(officialBalances.progressoNivelPct) || 0
+      : Math.min(100, Math.round((xpNivelAtual / xpProximoNivel) * 100)));
 
   return {
     alunoId: student.id,
     alunoNome: student.nome,
     xpTotal,
-    xpDisponivel: officialBalances?.xpDisponivel !== undefined ? Number(officialBalances.xpDisponivel) || 0 : xpTotal,
-    xpGasto: officialBalances?.xpGasto !== undefined ? Number(officialBalances.xpGasto) || 0 : 0,
-    xpReservado: officialBalances?.xpReservado !== undefined ? Number(officialBalances.xpReservado) || 0 : 0,
+    xpDisponivel: officialBalances?.xpDisponivel !== undefined ? Math.max(0, Number(officialBalances.xpDisponivel) || 0) : Math.max(0, xpTotal),
+    xpGasto: officialBalances?.xpGasto !== undefined ? Math.max(0, Number(officialBalances.xpGasto) || 0) : 0,
+    xpReservado: officialBalances?.xpReservado !== undefined ? Math.max(0, Number(officialBalances.xpReservado) || 0) : 0,
     nivel: officialBalances?.nivel ?? currentLevel.nivel,
     nivelTitulo: officialBalances?.tituloNivel || currentLevel.titulo,
     nivelIcone: officialBalances?.iconeNivel || currentLevel.icone,

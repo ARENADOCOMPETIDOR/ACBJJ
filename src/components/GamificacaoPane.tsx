@@ -54,6 +54,7 @@ import {
   ArrowDown,
   Settings,
   AlertCircle,
+  AlertTriangle,
   Save,
   Package,
   ListOrdered,
@@ -599,20 +600,21 @@ export default function GamificacaoPane({
       const xpProximoNivel = (currentLevelObj?.maxXP && currentLevelObj.maxXP < 999999)
         ? (currentLevelObj.maxXP - minXP + 1)
         : 1000;
-      const progressoNivelPct = ledgerBalances.progressoNivelPct !== undefined
+      const rawProgressoPct = ledgerBalances.progressoNivelPct !== undefined
         ? Number(ledgerBalances.progressoNivelPct) || 0
         : Math.min(100, Math.round((xpNivelAtual / xpProximoNivel) * 100));
+      const progressoNivelPct = xpValido < 0 ? 0 : rawProgressoPct;
 
       return {
         ...baseProfile,
         xpTotal: xpValido,
-        xpDisponivel: Number(ledgerBalances.xpDisponivel ?? xpValido) || 0,
+        xpDisponivel: Math.max(0, Number(ledgerBalances.xpDisponivel ?? 0)),
         xpGasto: Number(ledgerBalances.xpGasto) || 0,
         xpReservado: Number(ledgerBalances.xpReservado) || 0,
         nivel: Number(ledgerBalances.nivel) || baseProfile.nivel || 1,
         nivelTitulo: ledgerBalances.tituloNivel || baseProfile.nivelTitulo || 'Iniciante',
         nivelIcone: ledgerBalances.iconeNivel || baseProfile.nivelIcone || '🥋',
-        xpNivelAtual,
+        xpNivelAtual: xpValido < 0 ? 0 : xpNivelAtual,
         xpProximoNivel,
         progressoNivelPercent: isNaN(progressoNivelPct) ? 0 : progressoNivelPct,
       };
@@ -2093,25 +2095,78 @@ export default function GamificacaoPane({
       {/* ========================================================================= */}
       {activeTab === 'visao_geral' && profile && (
         <div className="space-y-6">
+          {/* URGENT NEGATIVE XP WARNING BANNER */}
+          {profile.xpTotal < 0 && (
+            <div
+              id="banner-xp-negativo-alerta"
+              className="relative overflow-hidden p-5 sm:p-6 rounded-3xl bg-gradient-to-r from-red-950/95 via-rose-950/90 to-red-950/95 border-2 border-red-500 shadow-[0_0_40px_rgba(239,68,68,0.55)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4 animate-pulse"
+            >
+              <div className="flex items-start sm:items-center gap-4">
+                <div className="relative p-3.5 bg-red-600/30 text-red-400 rounded-2xl border border-red-500/60 shadow-lg shrink-0">
+                  <AlertTriangle className="w-8 h-8 text-red-400 animate-bounce" />
+                  <span className="absolute -top-1 -right-1 flex h-4 w-4">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-4 w-4 bg-red-500"></span>
+                  </span>
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider animate-pulse shadow-sm">
+                      URGENTE • PUNIÇÃO ATIVA
+                    </span>
+                    <h4 className="text-sm sm:text-base font-black text-red-100 tracking-wide uppercase">
+                      XP NEGATIVO — REGULARIZE SUAS FALTAS
+                    </h4>
+                  </div>
+                  <p className="text-xs text-red-200/90 mt-1 max-w-2xl leading-relaxed">
+                    Seu saldo oficial de XP está negativo (<strong className="text-white font-black text-sm">{profile.xpTotal.toLocaleString('pt-BR')} XP</strong>) devido a penalidades de <strong>-100 XP por falta oficializada sem justificativa</strong>. Justifique ausências futuras dentro do prazo de 24h ou procure a coordenação para regularização.
+                  </p>
+                </div>
+              </div>
+              <button
+                id="btn-ver-extrato-xp-negativo-banner"
+                type="button"
+                onClick={() => setIsXpLedgerModalOpen(true)}
+                className="shrink-0 w-full md:w-auto px-4 py-2.5 bg-red-600 hover:bg-red-500 text-white text-xs font-black rounded-xl transition-all shadow-lg shadow-red-600/50 active:scale-95 cursor-pointer flex items-center justify-center gap-2"
+              >
+                <FileText className="w-4 h-4" />
+                <span>Ver Extrato de Penalidades</span>
+              </button>
+            </div>
+          )}
+
           {/* Level Progress Hero Card */}
-          <div className="relative overflow-hidden bg-gradient-to-br from-[#1c1c1c] via-[#161616] to-[#0f0f0f] p-6 sm:p-8 rounded-3xl border border-neutral-800 shadow-2xl">
-            <div className="absolute top-0 right-0 w-80 h-80 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
+          <div className={`relative overflow-hidden p-6 sm:p-8 rounded-3xl border shadow-2xl transition-all ${
+            profile.xpTotal < 0
+              ? 'bg-gradient-to-br from-[#220d0d] via-[#1a0f0f] to-[#120a0a] border-red-500/60 shadow-[0_0_30px_rgba(239,68,68,0.25)]'
+              : 'bg-gradient-to-br from-[#1c1c1c] via-[#161616] to-[#0f0f0f] border-neutral-800'
+          }`}>
+            <div className={`absolute top-0 right-0 w-80 h-80 rounded-full blur-3xl pointer-events-none ${
+              profile.xpTotal < 0 ? 'bg-red-600/15' : 'bg-orange-500/10'
+            }`} />
             <div className="absolute bottom-0 left-0 w-60 h-60 bg-red-500/10 rounded-full blur-3xl pointer-events-none" />
 
             <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
               {/* Student Level & Badge */}
               <div className="flex items-center gap-4">
                 <div className="relative">
-                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center text-3xl sm:text-4xl shadow-xl shadow-orange-500/30 border-2 border-orange-400">
+                  <div className={`w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex items-center justify-center text-3xl sm:text-4xl shadow-xl border-2 ${
+                    profile.xpTotal < 0
+                      ? 'bg-gradient-to-br from-red-600 to-rose-700 shadow-red-600/40 border-red-400 animate-pulse'
+                      : 'bg-gradient-to-br from-orange-500 to-red-600 shadow-orange-500/30 border-orange-400'
+                  }`}>
                     {profile.nivelIcone || '🥋'}
                   </div>
-                  <div className="absolute -bottom-2 -right-2 bg-black text-orange-400 font-black text-[10px] px-2 py-0.5 rounded-full border border-orange-500/50 shadow-md">
+                  <div className={`absolute -bottom-2 -right-2 bg-black font-black text-[10px] px-2 py-0.5 rounded-full border shadow-md ${
+                    profile.xpTotal < 0 ? 'text-red-400 border-red-500/60' : 'text-orange-400 border-orange-500/50'
+                  }`}>
                     LVL {profile.nivel}
                   </div>
                 </div>
-
                 <div>
-                  <span className="text-[10px] uppercase font-black tracking-widest text-orange-400 block">
+                  <span className={`text-[10px] uppercase font-black tracking-widest block ${
+                    profile.xpTotal < 0 ? 'text-red-400' : 'text-orange-400'
+                  }`}>
                     Nível de Experiência no Tatame
                   </span>
                   <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight">
@@ -2124,27 +2179,53 @@ export default function GamificacaoPane({
               </div>
 
               {/* Total Progression XP Card */}
-              <div className="bg-neutral-950/90 border border-orange-500/30 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 shrink-0 shadow-lg">
+              <div className={`p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 shrink-0 shadow-lg transition-all ${
+                profile.xpTotal < 0
+                  ? 'bg-red-950/90 border-2 border-red-500 shadow-[0_0_25px_rgba(239,68,68,0.4)] animate-pulse'
+                  : 'bg-neutral-950/90 border border-orange-500/30'
+              }`}>
                 <div className="flex items-center gap-4">
-                  <div className="p-3 bg-orange-500/15 text-orange-400 rounded-xl border border-orange-500/30 shrink-0">
-                    <Zap className="w-6 h-6" />
+                  <div className={`p-3 rounded-xl shrink-0 ${
+                    profile.xpTotal < 0
+                      ? 'bg-red-500/20 text-red-400 border border-red-500/50'
+                      : 'bg-orange-500/15 text-orange-400 border border-orange-500/30'
+                  }`}>
+                    {profile.xpTotal < 0 ? <AlertTriangle className="w-6 h-6 animate-bounce" /> : <Zap className="w-6 h-6" />}
                   </div>
                   <div>
-                    <span className="text-[10px] uppercase font-black text-neutral-400 block tracking-wider">XP de Progressão</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] uppercase font-black text-neutral-400 block tracking-wider">
+                        XP de Progressão
+                      </span>
+                      {profile.xpTotal < 0 && (
+                        <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-red-600 text-white animate-pulse">
+                          NEGATIVO
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-baseline gap-1">
-                      <span className="text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-yellow-400">
+                      <span className={`text-2xl sm:text-3xl font-black ${
+                        profile.xpTotal < 0
+                          ? 'text-red-400 drop-shadow-[0_0_12px_rgba(239,68,68,0.8)]'
+                          : 'text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-yellow-400'
+                      }`}>
                         {profile.xpTotal.toLocaleString('pt-BR')}
                       </span>
-                      <span className="text-xs font-bold text-orange-400">XP</span>
+                      <span className={`text-xs font-bold ${profile.xpTotal < 0 ? 'text-red-400' : 'text-orange-400'}`}>
+                        XP
+                      </span>
                     </div>
                   </div>
                 </div>
-
                 <button
                   id="btn-ver-extrato-xp-progressao"
                   type="button"
                   onClick={() => setIsXpLedgerModalOpen(true)}
-                  className="sm:ml-auto flex items-center justify-center gap-1.5 px-3 py-1.5 bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/40 hover:border-orange-500/60 text-orange-400 hover:text-orange-300 text-xs font-extrabold rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer"
+                  className={`sm:ml-auto flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-extrabold rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer ${
+                    profile.xpTotal < 0
+                      ? 'bg-red-600/30 hover:bg-red-600/50 border border-red-500 text-red-200 hover:text-white'
+                      : 'bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/40 hover:border-orange-500/60 text-orange-400 hover:text-orange-300'
+                  }`}
                   title="Ver extrato detalhado de XP de Progressão auditado pelo livro-razão"
                 >
                   <FileText className="w-3.5 h-3.5" />
@@ -2158,23 +2239,45 @@ export default function GamificacaoPane({
               <div 
                 id="card-xp-progressao-pilar"
                 onClick={() => setIsXpLedgerModalOpen(true)}
-                className="p-3.5 bg-[#121212] rounded-2xl border border-neutral-800/90 hover:border-orange-500/50 cursor-pointer transition-all group relative"
+                className={`p-3.5 rounded-2xl cursor-pointer transition-all group relative ${
+                  profile.xpTotal < 0
+                    ? 'bg-red-950/40 border-2 border-red-500/80 shadow-[0_0_18px_rgba(239,68,68,0.3)] animate-pulse'
+                    : 'bg-[#121212] border border-neutral-800/90 hover:border-orange-500/50'
+                }`}
                 title="Clique para ver o extrato detalhado de XP de Progressão"
               >
                 <div className="flex items-center justify-between gap-1 mb-1">
                   <div className="flex items-center gap-2">
-                    <Zap className="w-3.5 h-3.5 text-orange-400 group-hover:scale-110 transition-transform" />
-                    <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 group-hover:text-orange-300">XP Progressão</span>
+                    {profile.xpTotal < 0 ? (
+                      <AlertTriangle className="w-3.5 h-3.5 text-red-400 group-hover:scale-110 transition-transform animate-bounce" />
+                    ) : (
+                      <Zap className="w-3.5 h-3.5 text-orange-400 group-hover:scale-110 transition-transform" />
+                    )}
+                    <span className={`text-[10px] font-black uppercase tracking-wider ${
+                      profile.xpTotal < 0 ? 'text-red-400' : 'text-neutral-400 group-hover:text-orange-300'
+                    }`}>
+                      XP Progressão {profile.xpTotal < 0 ? '⚠️' : ''}
+                    </span>
                   </div>
-                  <span className="text-[9px] font-bold text-orange-400 opacity-80 group-hover:opacity-100 flex items-center gap-0.5">
+                  <span className={`text-[9px] font-bold opacity-80 group-hover:opacity-100 flex items-center gap-0.5 ${
+                    profile.xpTotal < 0 ? 'text-red-400' : 'text-orange-400'
+                  }`}>
                     Extrato →
                   </span>
                 </div>
-                <div className="text-lg sm:text-xl font-black text-white group-hover:text-orange-400 transition-colors">
+                <div className={`text-lg sm:text-xl font-black transition-colors ${
+                  profile.xpTotal < 0
+                    ? 'text-red-400'
+                    : 'text-white group-hover:text-orange-400'
+                }`}>
                   {profile.xpTotal.toLocaleString('pt-BR')}
-                  <span className="text-[10px] text-orange-400 ml-1">XP</span>
+                  <span className={`text-[10px] ml-1 ${profile.xpTotal < 0 ? 'text-red-400' : 'text-orange-400'}`}>XP</span>
                 </div>
-                <p className="text-[9px] text-neutral-500 mt-0.5 group-hover:text-neutral-400">Ver origem dos lançamentos</p>
+                <p className={`text-[9px] mt-0.5 ${
+                  profile.xpTotal < 0 ? 'text-red-300 font-semibold' : 'text-neutral-500 group-hover:text-neutral-400'
+                }`}>
+                  {profile.xpTotal < 0 ? 'Penalidade de faltas ativa' : 'Ver origem dos lançamentos'}
+                </p>
               </div>
 
               <div className="p-3.5 bg-[#121212] rounded-2xl border border-emerald-500/30">
@@ -3826,7 +3929,9 @@ export default function GamificacaoPane({
                       {/* Score Value depending on Criteria */}
                       <td className="py-3 px-4 text-right font-black">
                         {rankingCriterio === 'xp' && (
-                          <span className="text-orange-400 text-sm">{st.xpTotal.toLocaleString('pt-BR')} XP</span>
+                          <span className={st.xpTotal < 0 ? "text-red-400 text-sm font-black animate-pulse" : "text-orange-400 text-sm"}>
+                            {st.xpTotal.toLocaleString('pt-BR')} XP
+                          </span>
                         )}
                         {rankingCriterio === 'competicao' && (
                           <span className="text-yellow-400 text-sm">{st.pontosCompeticao} pts</span>
