@@ -2,7 +2,7 @@ import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { computeAbsenceDeadline } from './absence-countdown-service.js';
 import { calculateStudentCutoffDate, SYSTEM_LAUNCH_DATE } from './ghost-absences-service.js';
-import { registerPenalidadeFaltaLedger } from './gamification-ledger-service.js';
+import { registerPenalidadeFaltaLedger, syncUnpenalizedAbsencesToLedger } from './gamification-ledger-service.js';
 
 export const MOTIVO_FALTA_OFICIALIZADA_AUTOMATICA = '[Falta Oficializada Automaticamente - Prazo de Justificativa Expirado]';
 
@@ -626,6 +626,18 @@ export async function runServerAbsenceReconciliation(
     console.log(
       `[Absence Reconciliation] Oficializadas automaticamente ${toInsert.length} faltas expiradas (24h) no servidor.`
     );
+  }
+
+  // 8. Garantir sincronização contínua de quaisquer faltas rejeitadas pendentes de débito no ledger
+  if (isDatabaseUrlConfigured) {
+    try {
+      await syncUnpenalizedAbsencesToLedger({
+        authorId: 'system_auto_sync',
+        authorNome: 'Sistema Oficial (Reconciliação Automática)',
+      });
+    } catch (syncErr) {
+      console.warn('[Absence Reconciliation] Aviso na sincronização complementar do ledger:', syncErr);
+    }
   }
 
   const durationMs = Date.now() - startTime;

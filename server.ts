@@ -170,6 +170,20 @@ import crypto from 'crypto';
       console.warn('[Startup] Turmas dedup check notice:', dedupErr);
     }
 
+    // Run unpenalized absences ledger sync on startup to guarantee full coverage
+    try {
+      const { syncUnpenalizedAbsencesToLedger } = await import('./api/_lib/gamification-ledger-service.js');
+      const syncRes = await syncUnpenalizedAbsencesToLedger({
+        authorId: 'startup_sync',
+        authorNome: 'Sistema (Inicialização do Servidor)',
+      });
+      if (syncRes.penalidadesInseridas > 0) {
+        console.log(`[Startup] Sincronização de faltas: ${syncRes.penalidadesInseridas} penalidades de -100 XP aplicadas no ledger.`);
+      }
+    } catch (syncErr) {
+      console.warn('[Startup] Gamification absences sync check notice:', syncErr);
+    }
+
     const existingUsers = await db.select().from(schema.users);
     const existingConfigs = await db.select().from(schema.systemConfigs);
     if (existingUsers.length === 0 && existingConfigs.length === 0) {

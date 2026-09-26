@@ -2204,6 +2204,109 @@ export async function registerPenalidadeFaltaLedger(
 }
 
 /**
+ * Sincroniza em lote todas as faltas oficializadas (status = 'rejeitada') que ainda não possuem
+ * débito de -100 XP registrado no ledger contábil.
+ * Execução idempotente, segura e de alta performance.
+ */
+export async function syncUnpenalizedAbsencesToLedger(options?: {
+  authorId?: string;
+  authorNome?: string;
+}): Promise<{
+  analisados: number;
+  penalidadesInseridas: number;
+  jaEstavamCoerentes: number;
+  falhas: number;
+}> {
+  if (!isDatabaseUrlConfigured) {
+    return { analisados: 0, penalidadesInseridas: 0, jaEstavamCoerentes: 0, falhas: 0 };
+  }
+
+  try {
+    // 1. Buscar todas as faltas rejeitadas/oficializadas
+    const faltasRejeitadas = await db
+      .select({
+        id: schema.justificativasFaltas.id,
+        alunoId: schema.justificativasFaltas.alunoId,
+        dataFalta: schema.justificativasFaltas.dataFalta,
+        motivo: schema.justificativasFaltas.motivo,
+      })
+      .from(schema.justificativasFaltas)
+      .where(eq(schema.justificativasFaltas.status, 'rejeitada'));
+
+    if (faltasRejeitadas.length === 0) {
+      return { analisados: 0, penalidadesInseridas: 0, jaEstavamCoerentes: 0, falhas: 0 };
+    }
+
+    // 2. Mapear penalidades existentes no ledger
+    const existingPenalties = await db
+      .select({
+        idempotencyKey: schema.xpLedger.idempotencyKey,
+        referenciaId: schema.xpLedger.referenciaId,
+      })
+      .from(schema.xpLedger)
+      .where(eq(schema.xpLedger.tipoEvento, 'PENALIDADE_FALTA'));
+
+    const existingKeys = new Set<string>();
+    const existingRefIds = new Set<string>();
+    for (const p of existingPenalties) {
+      if (p.idempotencyKey) existingKeys.add(p.idempotencyKey);
+      if (p.referenciaId) existingRefIds.add(p.referenciaId);
+    }
+
+    let penalidadesInseridas = 0;
+    let jaEstavamCoerentes = 0;
+    let falhas = 0;
+
+    for (const f of faltasRejeitadas) {
+      const aid = String(f.alunoId || '').trim();
+      if (!aid) continue;
+
+      const cleanData = f.dataFalta ? String(f.dataFalta).trim() : String(f.id);
+      const idempotencyKey = `penalidade_falta:${aid}:${cleanData}`;
+
+      if (existingKeys.has(idempotencyKey) || (f.id && existingRefIds.has(String(f.id)))) {
+        jaEstavamCoerentes++;
+        continue;
+      }
+
+      try {
+        await registerPenalidadeFaltaLedger(
+          aid,
+          String(f.id),
+          f.dataFalta || undefined,
+          {
+            autorId: options?.authorId || 'system_auto_sync',
+            autorNome: options?.authorNome || 'Sistema (Sincronização Automática)',
+            motivo: f.motivo || 'Falta oficializada sem justificativa regulamentar',
+          }
+        );
+        penalidadesInseridas++;
+        existingKeys.add(idempotencyKey);
+        if (f.id) existingRefIds.add(String(f.id));
+      } catch (err) {
+        falhas++;
+        console.warn(`[Sync Absences Ledger] Falha ao penalizar falta ${f.id}:`, err);
+      }
+    }
+
+    if (penalidadesInseridas > 0) {
+      console.log(`[Sync Absences Ledger] Sincronizadas ${penalidadesInseridas} faltas pendentes com débito de -100 XP.`);
+    }
+
+    return {
+      analisados: faltasRejeitadas.length,
+      penalidadesInseridas,
+      jaEstavamCoerentes,
+      falhas,
+    };
+  } catch (err) {
+    console.error('[Sync Absences Ledger] Erro crítico na sincronização:', err);
+    return { analisados: 0, penalidadesInseridas: 0, jaEstavamCoerentes: 0, falhas: 1 };
+  }
+}
+
+
+/**
  * Registra o estorno da penalidade de -100 XP quando uma falta é revertida pelo Administrador (crédito de +100 XP).
  */
 export async function registerEstornoPenalidadeFaltaLedger(
