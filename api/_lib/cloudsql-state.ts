@@ -16,6 +16,7 @@ import {
   INITIAL_REWARDS,
 } from './initial-data.js';
 import { CONTRATOS_INICIAIS } from '../../src/data/contratosOficiais.js';
+import { runServerAbsenceReconciliation } from './absence-reconciliation-service.js';
 
 export const defaultState: Record<string, any> = {
   usuarios: INITIAL_USERS,
@@ -1448,6 +1449,13 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           criadoEm: r.createdAt ? new Date(r.createdAt).toISOString() : raw.criadoEm || new Date().toISOString(),
         };
       });
+    }
+
+    // 7. Reconciliação server-side de faltas expiradas (prazo de 24h sem justificativa) para todos os alunos
+    try {
+      await runServerAbsenceReconciliation(state);
+    } catch (absErr) {
+      console.warn('[CloudSQL State] Aviso na reconciliação server-side de faltas expiradas:', absErr);
     }
 
     return sanitizeStateForFastOriginTransfer(state);
