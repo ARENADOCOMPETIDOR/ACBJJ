@@ -71,6 +71,10 @@ export default function AbaConfiguracoes({
   // Delete Criterion Confirmation Modal state
   const [deletingCrit, setDeletingCrit] = useState<{ id: string; nome: string } | null>(null);
 
+  // Restore Official Criteria Modal state (bonito e elegante)
+  const [showRestaurarModal, setShowRestaurarModal] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+
   // Reopen Cycle Confirmation Modal state
   const [cicloToReopen, setCicloToReopen] = useState<EvaluationCycle | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
@@ -96,7 +100,10 @@ export default function AbaConfiguracoes({
       criterios: criteriosProtegidos,
     });
 
-    alert('Configurações de Avaliação salvas com sucesso!');
+    setSaveSuccess(true);
+    setTimeout(() => {
+      setSaveSuccess(false);
+    }, 4000);
   };
 
   const handleAddCrit = () => {
@@ -105,18 +112,23 @@ export default function AbaConfiguracoes({
       ...criterios,
       novoCrit,
     ]);
+    setConfigError(null);
   };
 
   const handleRestaurarOficiais = () => {
-    if (window.confirm('Deseja restaurar os 3 critérios oficiais (Média Técnica, Desenvolvimento e Disciplina) e remover critérios manuais adicionais?')) {
-      setCriterios(restaurarCriteriosOficiais());
-    }
+    setShowRestaurarModal(true);
+  };
+
+  const handleConfirmRestaurar = () => {
+    setCriterios(restaurarCriteriosOficiais());
+    setShowRestaurarModal(false);
+    setConfigError(null);
   };
 
   const handleConfirmRemoveCrit = () => {
     if (!deletingCrit) return;
     if (criterios.length <= 1) {
-      alert('Você deve manter ao menos um critério!');
+      setConfigError('Você deve manter ao menos um critério de avaliação!');
       setDeletingCrit(null);
       return;
     }
@@ -370,6 +382,16 @@ export default function AbaConfiguracoes({
             </div>
           )}
 
+          {saveSuccess && (
+            <div className="p-3.5 bg-emerald-950/60 border border-emerald-500/40 rounded-2xl text-xs text-emerald-400 flex items-center gap-2.5 animate-fade-in shadow-lg">
+              <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />
+              <div>
+                <strong className="block font-bold">Parâmetros Salvos com Sucesso!</strong>
+                <span className="text-[11px] text-emerald-300/80">Critérios de avaliação atualizados e sincronizados no sistema.</span>
+              </div>
+            </div>
+          )}
+
           {isAdmin && (
             <button
               type="submit"
@@ -559,6 +581,89 @@ export default function AbaConfiguracoes({
               >
                 <Trash2 className="w-4 h-4" />
                 <span>Sim, Excluir</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* MODAL ELEGANTE DE RESTAURAÇÃO DOS CRITÉRIOS OFICIAIS */}
+      {showRestaurarModal && createPortal(
+        <div className="fixed inset-0 z-[999999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in select-none">
+          <div className="bg-[#141414] border border-emerald-500/30 rounded-3xl w-full max-w-lg p-6 space-y-5 shadow-2xl text-left">
+            <div className="flex items-center gap-3 border-b border-neutral-800 pb-4">
+              <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-2xl shrink-0">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-white uppercase tracking-wider">
+                  Restaurar Critérios Oficiais
+                </h3>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Blindagem e redefinição padrão do sistema ACBJJ
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-neutral-300 leading-relaxed">
+              Deseja restaurar os <strong className="text-white font-extrabold">3 critérios oficiais</strong> da Arena do Competidor? Quaisquer critérios criados manualmente fora da regra oficial serão removidos.
+            </p>
+
+            <div className="bg-[#181818] p-4 rounded-2xl border border-neutral-850 space-y-2.5">
+              <span className="text-[10px] font-black uppercase text-neutral-500 tracking-wider block">
+                Critérios Oficiais que serão ativados:
+              </span>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2.5 bg-neutral-900/80 p-2.5 rounded-xl border border-neutral-800">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <span className="text-xs font-bold text-white block">1. Média Técnica & Posições</span>
+                    <span className="text-[11px] text-neutral-400 block truncate">Avaliação de domínio técnico e execução das posições fundamentais</span>
+                  </div>
+                  <span className="px-2 py-0.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-black rounded uppercase shrink-0">Oficial</span>
+                </div>
+
+                <div className="flex items-center gap-2.5 bg-neutral-900/80 p-2.5 rounded-xl border border-neutral-800">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <span className="text-xs font-bold text-white block">2. Desenvolvimento & Postura</span>
+                    <span className="text-[11px] text-neutral-400 block truncate">Evolução constante, maturidade desportiva e atitude no tatame</span>
+                  </div>
+                  <span className="px-2 py-0.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-black rounded uppercase shrink-0">Oficial</span>
+                </div>
+
+                <div className="flex items-center gap-2.5 bg-neutral-900/80 p-2.5 rounded-xl border border-neutral-800">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <span className="text-xs font-bold text-white block">3. Disciplina & Assiduidade</span>
+                    <span className="text-[11px] text-neutral-400 block truncate">Respeito à doutrina marcial, colegas, pontualidade e assiduidade</span>
+                  </div>
+                  <span className="px-2 py-0.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-black rounded uppercase shrink-0">Oficial</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-300/90 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+              <span>Esta ação redefine a lista ativa exclusivamente para os 3 oficiais protegidos. Lançamentos arquivados de ciclos passados permanecem inalterados.</span>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-850">
+              <button
+                type="button"
+                onClick={() => setShowRestaurarModal(false)}
+                className="px-4 py-2.5 rounded-xl border border-neutral-700 text-neutral-300 text-xs font-bold hover:bg-neutral-800 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRestaurar}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs font-extrabold shadow-lg transition cursor-pointer flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Sim, Restaurar Oficiais</span>
               </button>
             </div>
           </div>
