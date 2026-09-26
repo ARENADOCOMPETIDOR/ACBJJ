@@ -127,6 +127,10 @@ export default function AbaConfiguracoes({
 
   const handleConfirmRemoveCrit = () => {
     if (!deletingCrit) return;
+    if (isCriterioOficial(deletingCrit.id)) {
+      setDeletingCrit(null);
+      return;
+    }
     if (criterios.length <= 1) {
       setConfigError('Você deve manter ao menos um critério de avaliação!');
       setDeletingCrit(null);
@@ -359,12 +363,12 @@ export default function AbaConfiguracoes({
                         className="w-full bg-[#121212] border border-neutral-800 rounded-xl px-3 py-1.5 text-[11px] text-neutral-300 placeholder-neutral-550 focus:border-orange-500/70 outline-none disabled:opacity-50"
                       />
                     </div>
-                    {isAdmin && (
+                    {isAdmin && !isOficial && (
                       <button
                         type="button"
                         onClick={() => setDeletingCrit({ id: c.id, nome: c.nome })}
                         className="p-2 text-neutral-500 hover:text-red-400 transition cursor-pointer shrink-0 mt-1"
-                        title="Excluir critério"
+                        title="Excluir critério manual"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
