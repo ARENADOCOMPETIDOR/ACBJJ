@@ -10981,6 +10981,72 @@ router.delete('/evaluation-cycles/:id', requireStrictAdmin, async (req: AuthRequ
 });
 
 // --- CONFIGURAÇÕES DE AVALIAÇÃO (EVALUATION SETTINGS) ENDPOINTS ---
+function sanitizeServerEvaluationCriteria(rawList: any[]) {
+  const OFFICIAL_CRITERIA = [
+    { id: 'tecnica', nome: 'Média Técnica & Posições', peso: 1, descricao: 'Avaliação de domínio técnico e execução das posições fundamentais' },
+    { id: 'desenvolvimento', nome: 'Desenvolvimento & Postura', peso: 1, descricao: 'Evolução constante, maturidade desportiva e atitude no tatame' },
+    { id: 'disciplina', nome: 'Disciplina & Assiduidade', peso: 1, descricao: 'Respeito à doutrina marcial, colegas, pontualidade e assiduidade' },
+  ];
+  const FORBIDDEN_IDS = new Set(['defesa', 'pratica', 'prática']);
+
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return OFFICIAL_CRITERIA.map(o => ({ ...o }));
+  }
+
+  const result: any[] = [];
+  const seenIds = new Set<string>();
+  const officialIdsFound = new Set<string>();
+
+  for (const c of rawList) {
+    if (!c || typeof c !== 'object') continue;
+    const id = String(c.id || '').trim().toLowerCase();
+    const nome = String(c.nome || '').trim().toLowerCase();
+
+    // Expulsa os 2 critérios errados permanentemente
+    if (FORBIDDEN_IDS.has(id) || nome.includes('defesa pessoal') || nome.includes('sparring / luta') || nome.includes('sparring/luta')) {
+      continue;
+    }
+
+    if (!id || seenIds.has(id)) continue;
+
+    if (id === 'tecnica' || id === 'desenvolvimento' || id === 'disciplina') {
+      const oficial = OFFICIAL_CRITERIA.find(o => o.id === id)!;
+      result.push({
+        id: oficial.id,
+        nome: oficial.nome,
+        peso: Number.isFinite(Number(c.peso)) && Number(c.peso) > 0 ? Number(c.peso) : oficial.peso,
+        descricao: typeof c.descricao === 'string' && c.descricao.trim() ? c.descricao.trim() : oficial.descricao,
+      });
+      seenIds.add(id);
+      officialIdsFound.add(id);
+    } else {
+      // Critério manual criado pelo usuário: preserva
+      const nomeLimpo = String(c.nome || '').trim();
+      if (!nomeLimpo) continue;
+      result.push({
+        id: c.id,
+        nome: nomeLimpo,
+        peso: Number.isFinite(Number(c.peso)) && Number(c.peso) > 0 ? Number(c.peso) : 1,
+        descricao: typeof c.descricao === 'string' ? c.descricao.trim() : '',
+      });
+      seenIds.add(id);
+    }
+  }
+
+  for (const oficial of OFFICIAL_CRITERIA) {
+    if (!officialIdsFound.has(oficial.id)) {
+      result.unshift({ ...oficial });
+      seenIds.add(oficial.id);
+    }
+  }
+
+  // Ordena os 3 oficiais no topo
+  const orderMap: Record<string, number> = { tecnica: 1, desenvolvimento: 2, disciplina: 3 };
+  result.sort((a, b) => (orderMap[a.id] || 999) - (orderMap[b.id] || 999));
+
+  return result;
+}
+
 router.get('/evaluation-settings', async (req: Request, res: Response) => {
   try {
     const records = await db.select().from(schema.evaluationSettings);
@@ -10990,24 +11056,37 @@ router.get('/evaluation-settings', async (req: Request, res: Response) => {
         settings: {
           notaMinima: 7.0,
           frequenciaMinima: 75,
-          criterios: [
-            { id: 'tecnica', nome: 'Média Técnica & Posições', peso: 1, descricao: 'Avaliação de domínio técnico e execução das posições' },
-            { id: 'defesa', nome: 'Defesa Pessoal & Tática', peso: 1, descricao: 'Conhecimento de saídas e contra-ataques fundamentais' },
-            { id: 'desenvolvimento', nome: 'Desenvolvimento & Postura', peso: 1, descricao: 'Evolução constante e atitude no tatame' },
-            { id: 'disciplina', nome: 'Disciplina & Assiduidade', peso: 1, descricao: 'Respeito aos colegas, pontualidade e freqüência' },
-            { id: 'pratica', nome: 'Prática & Sparring / Luta', peso: 1, descricao: 'Desempenho em lutas de treino e aplicação prática' },
-          ],
+          criterios: sanitizeServerEvaluationCriteria([]),
         },
       });
     }
     const rec = records[0];
     const raw = (rec.rawSettings as any) || {};
+    const uncleanedCriteria = raw.criterios || rec.criterios || [];
+    const cleanedCriteria = sanitizeServerEvaluationCriteria(uncleanedCriteria);
+
     const settings = {
       ...raw,
       notaMinima: Number(raw.notaMinima ?? rec.notaMinima ?? 7.0),
       frequenciaMinima: Number(raw.frequenciaMinima ?? rec.frequenciaMinima ?? 75),
-      criterios: raw.criterios || rec.criterios || [],
+      criterios: cleanedCriteria,
     };
+
+    // Se havia critérios incorretos salvos no banco, corrige silenciosamente em segundo plano
+    if (JSON.stringify(uncleanedCriteria) !== JSON.stringify(cleanedCriteria)) {
+      try {
+        await db.update(schema.evaluationSettings)
+          .set({
+            criterios: cleanedCriteria,
+            rawSettings: settings,
+            updatedAt: new Date().toISOString(),
+          })
+          .where(eq(schema.evaluationSettings.id, rec.id));
+      } catch (patchErr) {
+        console.warn('Silently failed to auto-clean evaluation settings in PostgreSQL:', patchErr);
+      }
+    }
+
     res.json({ success: true, settings });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch evaluation settings', details: error instanceof Error ? error.message : String(error) });
@@ -11021,10 +11100,13 @@ router.post('/evaluation-settings/save', requireStrictAdmin, async (req: AuthReq
       return res.status(400).json({ error: 'Settings data is required' });
     }
 
+    const protectedCriteria = sanitizeServerEvaluationCriteria(settingsData.criterios);
+
     const fullSettings = {
       ...settingsData,
       notaMinima: Number(settingsData.notaMinima ?? 7.0),
       frequenciaMinima: Number(settingsData.frequenciaMinima ?? 75),
+      criterios: protectedCriteria,
       updatedAt: new Date().toISOString(),
     };
 
@@ -11033,7 +11115,7 @@ router.post('/evaluation-settings/save', requireStrictAdmin, async (req: AuthReq
         id: 'global',
         notaMinima: String(fullSettings.notaMinima),
         frequenciaMinima: String(fullSettings.frequenciaMinima),
-        criterios: fullSettings.criterios || [],
+        criterios: protectedCriteria,
         rawSettings: fullSettings,
         updatedAt: fullSettings.updatedAt,
       })
@@ -11042,7 +11124,7 @@ router.post('/evaluation-settings/save', requireStrictAdmin, async (req: AuthReq
         set: {
           notaMinima: String(fullSettings.notaMinima),
           frequenciaMinima: String(fullSettings.frequenciaMinima),
-          criterios: fullSettings.criterios || [],
+          criterios: protectedCriteria,
           rawSettings: fullSettings,
           updatedAt: fullSettings.updatedAt,
         },

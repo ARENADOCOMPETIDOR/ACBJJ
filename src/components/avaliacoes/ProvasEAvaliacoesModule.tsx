@@ -14,6 +14,7 @@ import {
   DEFAULT_EVALUATION_SETTINGS,
   DEFAULT_INITIAL_CYCLE,
   safeStorageParse,
+  sanitizarEProtegerCriterios,
 } from './evaluationUtils';
 import {
   canAccessProvasTeoricas,
@@ -131,7 +132,7 @@ export default function ProvasEAvaliacoesModule({
       ...raw,
       notaMinima: Number(raw?.notaMinima ?? 7.0),
       frequenciaMinima: Number(raw?.frequenciaMinima ?? 75),
-      criterios: raw?.criterios?.length ? raw.criterios : DEFAULT_EVALUATION_SETTINGS.criterios,
+      criterios: sanitizarEProtegerCriterios(raw?.criterios),
     };
   });
 
@@ -173,7 +174,7 @@ export default function ProvasEAvaliacoesModule({
               ...raw,
               notaMinima: Number(raw.notaMinima ?? 7.0),
               frequenciaMinima: Number(raw.frequenciaMinima ?? 75),
-              criterios: raw.criterios?.length ? raw.criterios : DEFAULT_EVALUATION_SETTINGS.criterios,
+              criterios: sanitizarEProtegerCriterios(raw.criterios),
             });
           }
         }
@@ -261,7 +262,7 @@ export default function ProvasEAvaliacoesModule({
       ...newSettings,
       notaMinima: Number(newSettings.notaMinima ?? 7.0),
       frequenciaMinima: Number(newSettings.frequenciaMinima ?? 75),
-      criterios: newSettings.criterios?.length ? newSettings.criterios : DEFAULT_EVALUATION_SETTINGS.criterios,
+      criterios: sanitizarEProtegerCriterios(newSettings.criterios),
     };
     setSettings(safe);
 

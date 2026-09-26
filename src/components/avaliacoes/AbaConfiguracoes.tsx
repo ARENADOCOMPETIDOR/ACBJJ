@@ -18,6 +18,13 @@ import {
   Sparkles,
   Calendar,
 } from 'lucide-react';
+import {
+  sanitizarEProtegerCriterios,
+  isCriterioOficial,
+  criarCriterioManual,
+  restaurarCriteriosOficiais,
+  CRITERIOS_OFICIAIS,
+} from './criteriosProtegidos';
 
 interface AbaConfiguracoesProps {
   currentUser: User;
@@ -40,19 +47,19 @@ export default function AbaConfiguracoes({
 }: AbaConfiguracoesProps) {
   const isAdmin = currentUser?.tipo === 'admin';
 
-  // Settings Local State
-  const [notaMinima, setNotaMinima] = useState<number>(Number(settings.notaMinima ?? 7.0));
+  // Settings Local State (protegido contra os 2 critérios errados e garantindo os 3 oficiais)
+  const [notaMinima, setNotaMinima] = useState<number>(Number(settings?.notaMinima ?? 7.0));
   const [frequenciaMinima, setFrequenciaMinima] = useState<number>(
-    Number(settings.frequenciaMinima ?? 75)
+    Number(settings?.frequenciaMinima ?? 75)
   );
-  const [criterios, setCriterios] = useState(settings.criterios || []);
+  const [criterios, setCriterios] = useState(() => sanitizarEProtegerCriterios(settings?.criterios));
 
   useEffect(() => {
     if (settings) {
       setNotaMinima(Number(settings.notaMinima ?? 7.0));
       setFrequenciaMinima(Number(settings.frequenciaMinima ?? 75));
       if (Array.isArray(settings.criterios)) {
-        setCriterios(settings.criterios);
+        setCriterios(sanitizarEProtegerCriterios(settings.criterios));
       }
     }
   }, [settings]);
@@ -72,27 +79,38 @@ export default function AbaConfiguracoes({
     e.preventDefault();
     if (!isAdmin) return;
 
-    if (criterios.length === 0) {
+    const criteriosProtegidos = sanitizarEProtegerCriterios(criterios);
+
+    if (criteriosProtegidos.length === 0) {
       setConfigError('Você deve manter ao menos um critério de avaliação!');
       return;
     }
     setConfigError(null);
 
+    // Garante que o estado local reflita os critérios protegidos
+    setCriterios(criteriosProtegidos);
+
     onUpdateSettings({
       notaMinima: Number(notaMinima),
       frequenciaMinima: Number(frequenciaMinima),
-      criterios,
+      criterios: criteriosProtegidos,
     });
 
     alert('Configurações de Avaliação salvas com sucesso!');
   };
 
   const handleAddCrit = () => {
-    const id = `crit-${Date.now()}`;
+    const novoCrit = criarCriterioManual('Novo Critério');
     setCriterios([
       ...criterios,
-      { id, nome: 'Novo Critério', peso: 1, descricao: '' },
+      novoCrit,
     ]);
+  };
+
+  const handleRestaurarOficiais = () => {
+    if (window.confirm('Deseja restaurar os 3 critérios oficiais (Média Técnica, Desenvolvimento e Disciplina) e remover critérios manuais adicionais?')) {
+      setCriterios(restaurarCriteriosOficiais());
+    }
   };
 
   const handleConfirmRemoveCrit = () => {
@@ -209,69 +227,139 @@ export default function AbaConfiguracoes({
           </div>
 
           {/* CRITERIA LIST */}
+          {/* CRITERIA LIST COM PROTEÇÃO BLINDADA */}
           <div className="space-y-3 pt-2">
             <div className="flex items-center justify-between border-b border-neutral-850 pb-2">
-              <h4 className="text-xs font-extrabold text-white uppercase tracking-wider">
-                Critérios do Lançamento ({criterios.length})
-              </h4>
+              <div>
+                <h4 className="text-xs font-extrabold text-white uppercase tracking-wider flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  Critérios do Lançamento ({criterios.length})
+                </h4>
+                <p className="text-[11px] text-neutral-400 mt-0.5">
+                  Protegido: apenas os 3 critérios oficiais são padrão. Novos critérios apenas se adicionados manualmente.
+                </p>
+              </div>
               {isAdmin && (
-                <button
-                  type="button"
-                  onClick={handleAddCrit}
-                  className="px-3 py-1 bg-neutral-800 hover:bg-neutral-700 text-orange-400 text-xs font-bold rounded-lg transition flex items-center gap-1 cursor-pointer border border-neutral-700"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Adicionar Critério
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRestaurarOficiais}
+                    title="Restaurar apenas os 3 critérios oficiais"
+                    className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white text-xs font-bold rounded-lg transition flex items-center gap-1 cursor-pointer border border-neutral-700"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-orange-400" /> Restaurar Oficiais
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddCrit}
+                    className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-orange-400 text-xs font-bold rounded-lg transition flex items-center gap-1 cursor-pointer border border-neutral-700"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Adicionar Critério
+                  </button>
+                </div>
               )}
             </div>
 
+            {/* BARRA DESTATUS DOS 3 CRITÉRIOS OFICIAIS */}
+            <div className="p-3 bg-neutral-900/90 border border-neutral-800 rounded-2xl flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-neutral-300">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span>
+                  <strong className="text-white">3 Oficiais Ativos:</strong> Média Técnica & Posições • Desenvolvimento & Postura • Disciplina & Assiduidade
+                </span>
+              </div>
+              <span className="text-[10px] text-neutral-500 uppercase font-black">
+                Arquivo .ts Protegido
+              </span>
+            </div>
+
             <div className="space-y-3">
-              {criterios.map((c, idx) => (
-                <div
-                  key={c.id}
-                  className="bg-[#181818] border border-neutral-850 p-3.5 rounded-2xl flex items-start gap-3"
-                >
-                  <span className="text-xs font-black text-neutral-500 pt-2 w-5 shrink-0">
-                    #{idx + 1}
-                  </span>
-                  <div className="flex-1 space-y-2 min-w-0">
-                    <input
-                      type="text"
-                      disabled={!isAdmin}
-                      value={c.nome}
-                      placeholder="Nome do critério"
-                      onChange={(e) => {
-                        const copy = [...criterios];
-                        copy[idx].nome = e.target.value;
-                        setCriterios(copy);
-                      }}
-                      className="w-full bg-black border border-neutral-800 rounded-xl px-3 py-2 text-xs font-bold text-white focus:border-orange-500 outline-none disabled:opacity-50"
-                    />
-                    <input
-                      type="text"
-                      disabled={!isAdmin}
-                      value={c.descricao || ''}
-                      placeholder="Descrição do critério (ex: Avaliação técnica de postura e execuções)..."
-                      onChange={(e) => {
-                        const copy = [...criterios];
-                        copy[idx].descricao = e.target.value;
-                        setCriterios(copy);
-                      }}
-                      className="w-full bg-[#121212] border border-neutral-800 rounded-xl px-3 py-1.5 text-[11px] text-neutral-300 placeholder-neutral-550 focus:border-orange-500/70 outline-none disabled:opacity-50"
-                    />
+              {criterios.map((c, idx) => {
+                const isOficial = isCriterioOficial(c.id);
+                return (
+                  <div
+                    key={c.id}
+                    className="bg-[#181818] border border-neutral-850 p-3.5 rounded-2xl flex items-start gap-3 transition-colors hover:border-neutral-750"
+                  >
+                    <span className="text-xs font-black text-neutral-500 pt-2 w-5 shrink-0">
+                      #{idx + 1}
+                    </span>
+                    <div className="flex-1 space-y-2 min-w-0">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2">
+                          {isOficial ? (
+                            <span className="px-2 py-0.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-extrabold rounded-md uppercase flex items-center gap-1">
+                              <ShieldCheck className="w-3 h-3" /> Oficial Blindado
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 bg-orange-500/10 border border-orange-500/20 text-orange-400 text-[10px] font-extrabold rounded-md uppercase flex items-center gap-1">
+                              <Plus className="w-3 h-3" /> Adicionado Manualmente
+                            </span>
+                          )}
+                          <span className="text-[10px] font-mono text-neutral-500">
+                            id: {c.id}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          disabled={!isAdmin}
+                          value={c.nome}
+                          placeholder="Nome do critério"
+                          onChange={(e) => {
+                            const copy = [...criterios];
+                            copy[idx].nome = e.target.value;
+                            setCriterios(copy);
+                          }}
+                          className="flex-1 bg-black border border-neutral-800 rounded-xl px-3 py-2 text-xs font-bold text-white focus:border-orange-500 outline-none disabled:opacity-50"
+                        />
+                        <div className="w-24 shrink-0 flex items-center gap-1 bg-black border border-neutral-800 rounded-xl px-2 py-1.5" title="Peso do critério no cálculo da média ponderada">
+                          <span className="text-[10px] font-bold text-neutral-500 uppercase">Peso:</span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="10"
+                            step="1"
+                            disabled={!isAdmin}
+                            value={c.peso || 1}
+                            onChange={(e) => {
+                              const copy = [...criterios];
+                              copy[idx].peso = Math.max(1, parseInt(e.target.value, 10) || 1);
+                              setCriterios(copy);
+                            }}
+                            className="w-full bg-transparent text-xs font-bold text-white focus:outline-none text-center disabled:opacity-50"
+                          />
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        disabled={!isAdmin}
+                        value={c.descricao || ''}
+                        placeholder="Descrição do critério (ex: Avaliação técnica de postura e execuções)..."
+                        onChange={(e) => {
+                          const copy = [...criterios];
+                          copy[idx].descricao = e.target.value;
+                          setCriterios(copy);
+                        }}
+                        className="w-full bg-[#121212] border border-neutral-800 rounded-xl px-3 py-1.5 text-[11px] text-neutral-300 placeholder-neutral-550 focus:border-orange-500/70 outline-none disabled:opacity-50"
+                      />
+                    </div>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setDeletingCrit({ id: c.id, nome: c.nome })}
+                        className="p-2 text-neutral-500 hover:text-red-400 transition cursor-pointer shrink-0 mt-1"
+                        title="Excluir critério"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setDeletingCrit({ id: c.id, nome: c.nome })}
-                      className="p-2 text-neutral-500 hover:text-red-400 transition cursor-pointer shrink-0 mt-1"
-                      title="Excluir critério"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

@@ -9,17 +9,28 @@ import {
 } from '../../types';
 import { getSaoPauloDateInfo } from '../../utils/scheduleUtils';
 import { getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE } from '../../utils/operationalEligibility';
+import {
+  CRITERIOS_OFICIAIS,
+  sanitizarEProtegerCriterios,
+  isCriterioOficial,
+  isCriterioExpurgado,
+  criarCriterioManual,
+  restaurarCriteriosOficiais,
+} from './criteriosProtegidos';
+
+export {
+  CRITERIOS_OFICIAIS,
+  sanitizarEProtegerCriterios,
+  isCriterioOficial,
+  isCriterioExpurgado,
+  criarCriterioManual,
+  restaurarCriteriosOficiais,
+};
 
 export const DEFAULT_EVALUATION_SETTINGS: EvaluationSettings = {
   notaMinima: 7.0,
   frequenciaMinima: 75,
-  criterios: [
-    { id: 'tecnica', nome: 'Média Técnica & Posições', peso: 1, descricao: 'Avaliação de domínio técnico e execução das posições' },
-    { id: 'defesa', nome: 'Defesa Pessoal & Tática', peso: 1, descricao: 'Conhecimento de saídas e contra-ataques fundamentais' },
-    { id: 'desenvolvimento', nome: 'Desenvolvimento & Postura', peso: 1, descricao: 'Evolução constante e atitude no tatame' },
-    { id: 'disciplina', nome: 'Disciplina & Assiduidade', peso: 1, descricao: 'Respeito aos colegas, pontualidade e freqüência' },
-    { id: 'pratica', nome: 'Prática & Sparring / Luta', peso: 1, descricao: 'Desempenho em lutas de treino e aplicação prática' },
-  ],
+  criterios: [...CRITERIOS_OFICIAIS],
 };
 
 export const DEFAULT_INITIAL_CYCLE: EvaluationCycle = {
@@ -326,7 +337,7 @@ export const calculateMediaFinal = (
   settings: EvaluationSettings,
   teoriaConceitosNota?: any
 ): number => {
-  const criterios = settings?.criterios?.length ? settings.criterios : DEFAULT_EVALUATION_SETTINGS.criterios;
+  const criterios = sanitizarEProtegerCriterios(settings?.criterios);
 
   let soma = 0;
   let totalPeso = 0;

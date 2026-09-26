@@ -16,6 +16,7 @@ import {
   evaluateApproval,
   formatGrade,
   DEFAULT_EVALUATION_SETTINGS,
+  sanitizarEProtegerCriterios,
 } from './evaluationUtils';
 import { isInstructor } from '../../utils/authorizationUtils';
 import { getSaoPauloDateInfo } from '../../utils/scheduleUtils';
@@ -79,7 +80,7 @@ export default function EvaluationModal({
       ...settings,
       notaMinima: Number.isFinite(rawNotaMin) && !isNaN(rawNotaMin) ? rawNotaMin : 7.0,
       frequenciaMinima: Number.isFinite(rawFreqMin) && !isNaN(rawFreqMin) ? rawFreqMin : 75,
-      criterios: settings?.criterios?.length ? settings.criterios : DEFAULT_EVALUATION_SETTINGS.criterios,
+      criterios: sanitizarEProtegerCriterios(settings?.criterios),
     };
   }, [settings]);
 
