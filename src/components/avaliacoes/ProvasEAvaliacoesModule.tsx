@@ -125,7 +125,14 @@ export default function ProvasEAvaliacoesModule({
 
   // Settings State
   const [settings, setSettings] = useState<EvaluationSettings>(() => {
-    return safeStorageParse('arena_avaliacoes_config', DEFAULT_EVALUATION_SETTINGS);
+    const raw = safeStorageParse('arena_avaliacoes_config', DEFAULT_EVALUATION_SETTINGS);
+    return {
+      ...DEFAULT_EVALUATION_SETTINGS,
+      ...raw,
+      notaMinima: Number(raw?.notaMinima ?? 7.0),
+      frequenciaMinima: Number(raw?.frequenciaMinima ?? 75),
+      criterios: raw?.criterios?.length ? raw.criterios : DEFAULT_EVALUATION_SETTINGS.criterios,
+    };
   });
 
   // Evaluation Records State
@@ -150,10 +157,24 @@ export default function ProvasEAvaliacoesModule({
             setCycles(cyclesRes.cycles);
           }
           if (evalsRes?.evaluations && Array.isArray(evalsRes.evaluations) && evalsRes.evaluations.length > 0) {
-            setRecords(evalsRes.evaluations);
+            const sanitized = evalsRes.evaluations.map((ev: any) => ({
+              ...ev,
+              alunoId: Number(ev.alunoId),
+              mediaFinal: Number(ev.mediaFinal || 0),
+              frequenciaPercent: Number(ev.frequenciaPercent || 0),
+              teoriaConceitosNota: ev.teoriaConceitosNota !== undefined && ev.teoriaConceitosNota !== null ? Number(ev.teoriaConceitosNota) : undefined,
+            }));
+            setRecords(sanitized);
           }
           if (settingsRes?.settings && typeof settingsRes.settings === 'object') {
-            setSettings(settingsRes.settings);
+            const raw = settingsRes.settings;
+            setSettings({
+              ...DEFAULT_EVALUATION_SETTINGS,
+              ...raw,
+              notaMinima: Number(raw.notaMinima ?? 7.0),
+              frequenciaMinima: Number(raw.frequenciaMinima ?? 75),
+              criterios: raw.criterios?.length ? raw.criterios : DEFAULT_EVALUATION_SETTINGS.criterios,
+            });
           }
         }
       } catch (err) {
@@ -203,37 +224,51 @@ export default function ProvasEAvaliacoesModule({
     rec: StudentEvaluationRecord,
     andNext?: boolean
   ) => {
+    const sanitizedRec: StudentEvaluationRecord = {
+      ...rec,
+      alunoId: Number(rec.alunoId),
+      mediaFinal: Number(rec.mediaFinal || 0),
+      frequenciaPercent: Number(rec.frequenciaPercent || 0),
+      teoriaConceitosNota: rec.teoriaConceitosNota !== undefined && rec.teoriaConceitosNota !== null ? Number(rec.teoriaConceitosNota) : undefined,
+    };
+
     setRecords((prev) => {
-      const idx = prev.findIndex((r) => r.id === rec.id || (r.alunoId === rec.alunoId && r.cicloId === rec.cicloId));
+      const idx = prev.findIndex((r) => r.id === sanitizedRec.id || (r.alunoId === sanitizedRec.alunoId && r.cicloId === sanitizedRec.cicloId));
       if (idx !== -1) {
         const copy = [...prev];
-        copy[idx] = rec;
+        copy[idx] = sanitizedRec;
         return copy;
       }
-      return [rec, ...prev];
+      return [sanitizedRec, ...prev];
     });
 
     // Save directly to Cloud SQL
     fetch('/api/cloudsql/evaluations/save', {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify(rec),
+      body: JSON.stringify(sanitizedRec),
     }).catch((err) => console.error('Error saving evaluation in Cloud SQL:', err));
 
     // Keep legacy App.tsx state in sync so student list mediaGeral updates
     if (onSaveAvaliacaoLegacy) {
-      onSaveAvaliacaoLegacy(rec.alunoId, rec.mediaFinal, rec);
+      onSaveAvaliacaoLegacy(sanitizedRec.alunoId, sanitizedRec.mediaFinal, sanitizedRec);
     }
   };
 
   // Handle Updating Settings
   const handleUpdateSettings = (newSettings: EvaluationSettings) => {
-    setSettings(newSettings);
+    const safe: EvaluationSettings = {
+      ...newSettings,
+      notaMinima: Number(newSettings.notaMinima ?? 7.0),
+      frequenciaMinima: Number(newSettings.frequenciaMinima ?? 75),
+      criterios: newSettings.criterios?.length ? newSettings.criterios : DEFAULT_EVALUATION_SETTINGS.criterios,
+    };
+    setSettings(safe);
 
     fetch('/api/cloudsql/evaluation-settings/save', {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify(newSettings),
+      body: JSON.stringify(safe),
     }).catch((err) => console.error('Error saving evaluation settings in Cloud SQL:', err));
   };
 

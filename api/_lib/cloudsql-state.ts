@@ -50,8 +50,8 @@ export const defaultState: Record<string, any> = {
   evaluationCycles: [],
   studentEvaluations: [],
   evaluationSettings: {
-    notaMinima: '7.0',
-    frequenciaMinima: '75',
+    notaMinima: 7.0,
+    frequenciaMinima: 75,
     criterios: [],
   },
   mensalidades: [],
@@ -308,6 +308,12 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           turmas: Array.isArray(raw.turmas) ? raw.turmas : [],
           historicoGraduacoes: Array.isArray(raw.historicoGraduacoes) ? raw.historicoGraduacoes : [],
           historicoProvas: Array.isArray(raw.historicoProvas) ? raw.historicoProvas : [],
+          notaAvaliacao: raw.notaAvaliacao !== undefined && raw.notaAvaliacao !== null && raw.notaAvaliacao !== '' && Number.isFinite(Number(typeof raw.notaAvaliacao === 'string' ? raw.notaAvaliacao.replace(',', '.') : raw.notaAvaliacao))
+            ? Number(typeof raw.notaAvaliacao === 'string' ? raw.notaAvaliacao.replace(',', '.') : raw.notaAvaliacao)
+            : null,
+          mediaGeral: raw.mediaGeral !== undefined && raw.mediaGeral !== null && raw.mediaGeral !== '' && Number.isFinite(Number(typeof raw.mediaGeral === 'string' ? raw.mediaGeral.replace(',', '.') : raw.mediaGeral))
+            ? Number(typeof raw.mediaGeral === 'string' ? raw.mediaGeral.replace(',', '.') : raw.mediaGeral)
+            : 0,
         };
       });
     }
@@ -1238,10 +1244,13 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (settingsRows && settingsRows.length > 0 && settingsRows[0]) {
-      state.evaluationSettings = settingsRows[0].rawSettings || {
-        notaMinima: settingsRows[0].notaMinima,
-        frequenciaMinima: settingsRows[0].frequenciaMinima,
-        criterios: settingsRows[0].criterios,
+      const rec = settingsRows[0];
+      const raw: any = rec.rawSettings || {};
+      state.evaluationSettings = {
+        ...raw,
+        notaMinima: Number(raw.notaMinima ?? rec.notaMinima ?? 7.0),
+        frequenciaMinima: Number(raw.frequenciaMinima ?? rec.frequenciaMinima ?? 75),
+        criterios: raw.criterios || rec.criterios || [],
       };
     }
 

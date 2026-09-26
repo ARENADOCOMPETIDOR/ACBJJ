@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   EvaluationCycle,
@@ -41,11 +41,21 @@ export default function AbaConfiguracoes({
   const isAdmin = currentUser?.tipo === 'admin';
 
   // Settings Local State
-  const [notaMinima, setNotaMinima] = useState<number>(settings.notaMinima ?? 7.0);
+  const [notaMinima, setNotaMinima] = useState<number>(Number(settings.notaMinima ?? 7.0));
   const [frequenciaMinima, setFrequenciaMinima] = useState<number>(
-    settings.frequenciaMinima ?? 75
+    Number(settings.frequenciaMinima ?? 75)
   );
   const [criterios, setCriterios] = useState(settings.criterios || []);
+
+  useEffect(() => {
+    if (settings) {
+      setNotaMinima(Number(settings.notaMinima ?? 7.0));
+      setFrequenciaMinima(Number(settings.frequenciaMinima ?? 75));
+      if (Array.isArray(settings.criterios)) {
+        setCriterios(settings.criterios);
+      }
+    }
+  }, [settings]);
 
   // Encerrar Ciclo Modal state
   const [showEncerrarModal, setShowEncerrarModal] = useState(false);

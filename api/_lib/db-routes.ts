@@ -3601,6 +3601,16 @@ router.post('/students/save', requireAuth, async (req: AuthRequest, res: Respons
       if (updatedRawStudent && typeof updatedRawStudent === 'object') {
         updatedRawStudent.fotoPerfil = effectiveStudentFoto;
         if (updatedRawStudent.foto !== undefined) updatedRawStudent.foto = effectiveStudentFoto;
+        if (updatedRawStudent.notaAvaliacao !== undefined && updatedRawStudent.notaAvaliacao !== null) {
+          const clean = typeof updatedRawStudent.notaAvaliacao === 'string' ? updatedRawStudent.notaAvaliacao.trim().replace(',', '.') : updatedRawStudent.notaAvaliacao;
+          const n = Number(clean);
+          updatedRawStudent.notaAvaliacao = Number.isFinite(n) && !isNaN(n) ? n : null;
+        }
+        if (updatedRawStudent.mediaGeral !== undefined && updatedRawStudent.mediaGeral !== null) {
+          const clean = typeof updatedRawStudent.mediaGeral === 'string' ? updatedRawStudent.mediaGeral.trim().replace(',', '.') : updatedRawStudent.mediaGeral;
+          const m = Number(clean);
+          updatedRawStudent.mediaGeral = Number.isFinite(m) && !isNaN(m) ? m : 0;
+        }
       }
 
       const result = await db.insert(schema.alunos)
@@ -10576,7 +10586,20 @@ router.delete('/exams/:id', requireProfessorOrAdmin, async (req: AuthRequest, re
 router.get('/evaluations', async (req: Request, res: Response) => {
   try {
     const records = await db.select().from(schema.studentEvaluations);
-    const evaluations = records.map((r) => (r.rawEvaluation as any) || r);
+    const evaluations = records.map((r) => {
+      const raw = (r.rawEvaluation as any) || r;
+      const numMedia = Number(typeof raw.mediaFinal === 'string' ? raw.mediaFinal.replace(',', '.') : (raw.mediaFinal ?? r.mediaFinal ?? 0));
+      const numFreq = Number(typeof raw.frequenciaPercent === 'string' ? raw.frequenciaPercent.replace(',', '.') : (raw.frequenciaPercent ?? r.frequenciaPercent ?? 0));
+      return {
+        ...raw,
+        alunoId: Number(raw.alunoId ?? r.alunoId),
+        mediaFinal: Number.isFinite(numMedia) && !isNaN(numMedia) ? numMedia : 0,
+        frequenciaPercent: Number.isFinite(numFreq) && !isNaN(numFreq) ? numFreq : 0,
+        teoriaConceitosNota: raw.teoriaConceitosNota !== undefined && raw.teoriaConceitosNota !== null && raw.teoriaConceitosNota !== ''
+          ? Number(typeof raw.teoriaConceitosNota === 'string' ? raw.teoriaConceitosNota.replace(',', '.') : raw.teoriaConceitosNota)
+          : (r.notaTeorica !== null && r.notaTeorica !== undefined ? Number(r.notaTeorica) : undefined),
+      };
+    });
     res.json({ success: true, evaluations });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch evaluations', details: error instanceof Error ? error.message : String(error) });
@@ -10704,14 +10727,21 @@ router.post('/evaluations/save', requireAuth, async (req: AuthRequest, res: Resp
 
     const isPartial = isInstructorUser ? true : Boolean(evalData.avaliacaoParcial ?? false);
 
+    const numMedia = Number(typeof evalData.mediaFinal === 'string' ? evalData.mediaFinal.replace(',', '.') : (evalData.mediaFinal ?? 0));
+    const safeMediaFinal = Number.isFinite(numMedia) && !isNaN(numMedia) ? numMedia : 0;
+    const numFreq = Number(typeof evalData.frequenciaPercent === 'string' ? evalData.frequenciaPercent.replace(',', '.') : (evalData.frequenciaPercent ?? 0));
+    const safeFreq = Number.isFinite(numFreq) && !isNaN(numFreq) ? numFreq : 0;
+
     const fullEval = {
       ...(existingRecord || {}),
       ...evalData,
       id,
-      alunoId: evalData.alunoId,
+      alunoId: evalData.alunoId ? Number(evalData.alunoId) : null,
       cicloId: evalData.cicloId,
       professorId,
       professorNome,
+      mediaFinal: safeMediaFinal,
+      frequenciaPercent: safeFreq,
       createdById: existingRecord?.createdById || authUid,
       createdByName: existingRecord?.createdByName || authName,
       createdByType: existingRecord?.createdByType || authTipo,
@@ -10970,7 +11000,14 @@ router.get('/evaluation-settings', async (req: Request, res: Response) => {
         },
       });
     }
-    const settings = (records[0].rawSettings as any) || records[0];
+    const rec = records[0];
+    const raw = (rec.rawSettings as any) || {};
+    const settings = {
+      ...raw,
+      notaMinima: Number(raw.notaMinima ?? rec.notaMinima ?? 7.0),
+      frequenciaMinima: Number(raw.frequenciaMinima ?? rec.frequenciaMinima ?? 75),
+      criterios: raw.criterios || rec.criterios || [],
+    };
     res.json({ success: true, settings });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch evaluation settings', details: error instanceof Error ? error.message : String(error) });
@@ -10986,14 +11023,16 @@ router.post('/evaluation-settings/save', requireStrictAdmin, async (req: AuthReq
 
     const fullSettings = {
       ...settingsData,
+      notaMinima: Number(settingsData.notaMinima ?? 7.0),
+      frequenciaMinima: Number(settingsData.frequenciaMinima ?? 75),
       updatedAt: new Date().toISOString(),
     };
 
     await db.insert(schema.evaluationSettings)
       .values({
         id: 'global',
-        notaMinima: String(fullSettings.notaMinima ?? 7.0),
-        frequenciaMinima: String(fullSettings.frequenciaMinima ?? 75),
+        notaMinima: String(fullSettings.notaMinima),
+        frequenciaMinima: String(fullSettings.frequenciaMinima),
         criterios: fullSettings.criterios || [],
         rawSettings: fullSettings,
         updatedAt: fullSettings.updatedAt,
@@ -11001,8 +11040,8 @@ router.post('/evaluation-settings/save', requireStrictAdmin, async (req: AuthReq
       .onConflictDoUpdate({
         target: schema.evaluationSettings.id,
         set: {
-          notaMinima: String(fullSettings.notaMinima ?? 7.0),
-          frequenciaMinima: String(fullSettings.frequenciaMinima ?? 75),
+          notaMinima: String(fullSettings.notaMinima),
+          frequenciaMinima: String(fullSettings.frequenciaMinima),
           criterios: fullSettings.criterios || [],
           rawSettings: fullSettings,
           updatedAt: fullSettings.updatedAt,

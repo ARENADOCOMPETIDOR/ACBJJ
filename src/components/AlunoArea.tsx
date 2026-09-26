@@ -1585,8 +1585,8 @@ export default function AlunoArea({
   // Helper Stats
   const totalTreinos = currentStudent?.checkins?.length || 0;
   const pontosCompeticao = currentStudent?.pontosCompeticao || 0;
-  const mediaAvaliacao = currentStudent?.notaAvaliacao !== null && currentStudent?.notaAvaliacao !== undefined
-    ? currentStudent.notaAvaliacao.toFixed(1)
+  const mediaAvaliacao = currentStudent?.notaAvaliacao !== null && currentStudent?.notaAvaliacao !== undefined && !isNaN(Number(currentStudent.notaAvaliacao))
+    ? Number(currentStudent.notaAvaliacao).toFixed(1)
     : 'N/A';
 
   const meses = MONTH_NAMES_PTBR;

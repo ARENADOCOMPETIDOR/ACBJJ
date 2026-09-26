@@ -686,7 +686,11 @@ export default function AbaAvaliacoes({
         <EvaluationModal
           student={evaluatingStudent}
           activeCycle={activeCycle}
-          settings={settings}
+          settings={{
+            ...settings,
+            notaMinima: Number(settings?.notaMinima ?? 7.0),
+            frequenciaMinima: Number(settings?.frequenciaMinima ?? 75),
+          }}
           existingRecord={recordMap.get(evaluatingStudent.id)}
           checkinsConfirmados={checkinsConfirmados}
           provasEnviadas={provasEnviadas}

@@ -322,25 +322,33 @@ export const calculateStudentAttendance = (
  * Computes average grade based on active criteria and weights, including automatic Teoria & Conceitos.
  */
 export const calculateMediaFinal = (
-  notas: Record<string, number>,
+  notas: Record<string, any>,
   settings: EvaluationSettings,
-  teoriaConceitosNota?: number
+  teoriaConceitosNota?: any
 ): number => {
-  const criterios = settings.criterios || DEFAULT_EVALUATION_SETTINGS.criterios;
+  const criterios = settings?.criterios?.length ? settings.criterios : DEFAULT_EVALUATION_SETTINGS.criterios;
 
   let soma = 0;
   let totalPeso = 0;
 
   criterios.forEach((crit) => {
-    const val = Number(notas[crit.id] ?? 8);
-    const peso = crit.peso || 1;
-    soma += val * peso;
-    totalPeso += peso;
+    const rawVal = notas ? notas[crit.id] : undefined;
+    const cleanVal = typeof rawVal === 'string' ? rawVal.trim().replace(',', '.') : rawVal;
+    const val = Number(cleanVal ?? 8);
+    const safeVal = !Number.isFinite(val) || isNaN(val) ? 8 : Math.max(0, Math.min(10, val));
+    const rawPeso = Number(crit.peso || 1);
+    const safePeso = !Number.isFinite(rawPeso) || isNaN(rawPeso) || rawPeso <= 0 ? 1 : rawPeso;
+    soma += safeVal * safePeso;
+    totalPeso += safePeso;
   });
 
-  if (typeof teoriaConceitosNota === 'number' && !isNaN(teoriaConceitosNota)) {
-    soma += teoriaConceitosNota * 1;
-    totalPeso += 1;
+  if (teoriaConceitosNota !== undefined && teoriaConceitosNota !== null && String(teoriaConceitosNota).trim() !== '') {
+    const cleanTeoria = typeof teoriaConceitosNota === 'string' ? teoriaConceitosNota.trim().replace(',', '.') : teoriaConceitosNota;
+    const numTeoria = Number(cleanTeoria);
+    if (Number.isFinite(numTeoria) && !isNaN(numTeoria)) {
+      soma += Math.max(0, Math.min(10, numTeoria)) * 1;
+      totalPeso += 1;
+    }
   }
 
   if (totalPeso <= 0) return 0;
@@ -359,30 +367,46 @@ export const evaluateApproval = (
   aprovado: boolean;
   motivoReprovacao: string;
 } => {
-  const notaMin = settings.notaMinima ?? 7.0;
-  const freqMin = settings.frequenciaMinima ?? 75;
+  const rawNotaMin = Number(typeof settings?.notaMinima === 'string' ? String(settings.notaMinima).trim().replace(',', '.') : (settings?.notaMinima ?? 7.0));
+  const rawFreqMin = Number(typeof settings?.frequenciaMinima === 'string' ? String(settings.frequenciaMinima).trim().replace(',', '.') : (settings?.frequenciaMinima ?? 75));
+  const rawMedia = Number(typeof mediaFinal === 'string' ? String(mediaFinal).trim().replace(',', '.') : (mediaFinal ?? 0));
+  const rawFreq = Number(typeof frequenciaPercent === 'string' ? String(frequenciaPercent).trim().replace(',', '.') : (frequenciaPercent ?? 0));
 
-  const passedNota = mediaFinal >= notaMin;
-  const passedFreq = frequenciaPercent >= freqMin;
+  const notaMin = !Number.isFinite(rawNotaMin) || isNaN(rawNotaMin) ? 7.0 : rawNotaMin;
+  const freqMin = !Number.isFinite(rawFreqMin) || isNaN(rawFreqMin) ? 75 : rawFreqMin;
+  const safeMedia = !Number.isFinite(rawMedia) || isNaN(rawMedia) ? 0 : rawMedia;
+  const safeFreq = !Number.isFinite(rawFreq) || isNaN(rawFreq) ? 0 : rawFreq;
+
+  const passedNota = safeMedia >= notaMin;
+  const passedFreq = safeFreq >= freqMin;
 
   const aprovado = passedNota && passedFreq;
 
   let motivoReprovacao = '';
   if (!aprovado) {
+    const formattedMedia = safeMedia.toFixed(1).replace('.', ',');
+    const formattedNotaMin = notaMin.toFixed(1).replace('.', ',');
+    const formattedFreq = safeFreq.toFixed(0);
+    const formattedFreqMin = freqMin.toFixed(0);
+
     if (!passedNota && !passedFreq) {
-      motivoReprovacao = `Média e Frequência insuficientes (Nota: ${mediaFinal.toFixed(1).replace('.', ',')} < ${notaMin.toFixed(1).replace('.', ',')}; Frequência: ${frequenciaPercent}% < ${freqMin}%)`;
+      motivoReprovacao = `Média e Frequência insuficientes (Nota: ${formattedMedia} < ${formattedNotaMin}; Frequência: ${formattedFreq}% < ${formattedFreqMin}%)`;
     } else if (!passedNota) {
-      motivoReprovacao = `Nota insuficiente (Média: ${mediaFinal.toFixed(1).replace('.', ',')} < ${notaMin.toFixed(1).replace('.', ',')})`;
+      motivoReprovacao = `Nota insuficiente (Média: ${formattedMedia} < ${formattedNotaMin})`;
     } else {
-      motivoReprovacao = `Frequência insuficiente (Frequência: ${frequenciaPercent}% < ${freqMin}%)`;
+      motivoReprovacao = `Frequência insuficiente (Frequência: ${formattedFreq}% < ${formattedFreqMin}%)`;
     }
   }
 
   return { aprovado, motivoReprovacao };
 };
 
-export const formatGrade = (num?: number | null): string => {
-  if (num === null || num === undefined || isNaN(Number(num))) return '—';
-  if (Number(num) === 10) return '10,00';
-  return Number(num).toFixed(2).replace('.', ',');
+export const formatGrade = (num?: unknown): string => {
+  if (num === null || num === undefined) return '—';
+  if (typeof num === 'string' && num.trim() === '') return '—';
+  const clean = typeof num === 'string' ? num.trim().replace(',', '.') : num;
+  const val = Number(clean);
+  if (!Number.isFinite(val) || isNaN(val)) return '—';
+  if (val === 10) return '10,00';
+  return val.toFixed(2).replace('.', ',');
 };

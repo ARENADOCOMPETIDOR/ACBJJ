@@ -408,7 +408,7 @@ export default function EvolucaoEmpresarialPane({
   // Calculate ranking items
   const rankingList = approvedAlunos.map((aluno) => {
     const checkinCount = aluno.checkins?.length || 0;
-    const examScore = aluno.notaAvaliacao || aluno.mediaGeral || 0;
+    const examScore = Number(aluno.notaAvaliacao || aluno.mediaGeral || 0);
     const gold = aluno.medalhasOuro || 0;
     const silver = aluno.medalhasPrata || 0;
     const bronze = aluno.medalhasBronze || 0;
@@ -485,7 +485,8 @@ export default function EvolucaoEmpresarialPane({
   const handleGenerateAiAnalysis = () => {
     if (!currentStudent) return;
     const checkinCount = currentStudent.checkins?.length || 0;
-    const grade = currentStudent.notaAvaliacao || currentStudent.mediaGeral || 8.5;
+    const rawGrade = Number(currentStudent.notaAvaliacao || currentStudent.mediaGeral || 8.5);
+    const grade = isNaN(rawGrade) ? 8.5 : rawGrade;
     const riskScore = checkinCount < 3 ? 85 : checkinCount < 8 ? 40 : 10;
     const readyGraduation = checkinCount >= 15 && grade >= 8.0;
 
@@ -903,7 +904,7 @@ export default function EvolucaoEmpresarialPane({
             <div className="bg-neutral-950 p-5 rounded-2xl border border-neutral-850 space-y-2">
               <span className="text-xs font-black text-neutral-400 uppercase tracking-wider block">Média Técnica Avaliativa</span>
               <div className="text-3xl font-black text-emerald-400">
-                {(currentStudent?.notaAvaliacao || currentStudent?.mediaGeral || 8.5).toFixed(1)} / 10
+                {(Number(currentStudent?.notaAvaliacao ?? currentStudent?.mediaGeral ?? 8.5) || 8.5).toFixed(1)} / 10
               </div>
               <p className="text-[11px] text-neutral-400">Nota técnica atribuída pelas provas e testes práticos.</p>
             </div>
@@ -1062,7 +1063,7 @@ export default function EvolucaoEmpresarialPane({
                       <td className="p-3 font-extrabold text-white">{item.aluno.nome}</td>
                       <td className="p-3">{item.aluno.faixa}</td>
                       <td className="p-3 font-mono text-emerald-400 font-bold">{item.checkinCount} treinos</td>
-                      <td className="p-3 font-mono">{item.examScore.toFixed(1)}</td>
+                      <td className="p-3 font-mono">{Number(item.examScore || 0).toFixed(1)}</td>
                       <td className="p-3 font-black text-white text-sm font-mono">{item.totalPoints} pts</td>
                     </tr>
                   ))}

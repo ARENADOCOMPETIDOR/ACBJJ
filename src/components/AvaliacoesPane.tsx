@@ -24,9 +24,14 @@ import {
   X,
 } from 'lucide-react';
 
-const formatNota = (nota: number) => {
-  if (nota === 10) return '10,00';
-  return nota.toFixed(2).replace('.', ',');
+const formatNota = (nota?: unknown): string => {
+  if (nota === null || nota === undefined) return '0,00';
+  if (typeof nota === 'string' && nota.trim() === '') return '0,00';
+  const clean = typeof nota === 'string' ? nota.trim().replace(',', '.') : nota;
+  const val = Number(clean);
+  if (!Number.isFinite(val) || isNaN(val)) return '0,00';
+  if (val === 10) return '10,00';
+  return val.toFixed(2).replace('.', ',');
 };
 
 interface AvaliacoesPaneProps {
@@ -289,26 +294,43 @@ export default function AvaliacoesPane({
   };
 
   // Status Styling
-  const getStatusColor = (nota: number) => {
-    if (nota >= 7) return 'text-emerald-400 bg-emerald-500/15 border-emerald-500/30';
-    if (nota >= 5) return 'text-amber-400 bg-amber-500/15 border-amber-500/30';
+  const getStatusColor = (nota?: unknown) => {
+    const clean = typeof nota === 'string' ? nota.trim().replace(',', '.') : nota;
+    const val = Number(clean);
+    const safe = Number.isFinite(val) && !isNaN(val) ? safeClamp(val) : 0;
+    if (safe >= 7) return 'text-emerald-400 bg-emerald-500/15 border-emerald-500/30';
+    if (safe >= 5) return 'text-amber-400 bg-amber-500/15 border-amber-500/30';
     return 'text-red-400 bg-red-500/15 border-red-500/30';
   };
 
-  const getStatusLabel = (nota: number) => {
-    if (nota >= 7) return 'APROVADO';
-    if (nota >= 5) return 'RECUPERAÇÃO';
+  const safeClamp = (n: number) => Math.max(0, Math.min(10, n));
+
+  const getStatusLabel = (nota?: unknown) => {
+    const clean = typeof nota === 'string' ? nota.trim().replace(',', '.') : nota;
+    const val = Number(clean);
+    const safe = Number.isFinite(val) && !isNaN(val) ? safeClamp(val) : 0;
+    if (safe >= 7) return 'APROVADO';
+    if (safe >= 5) return 'RECUPERAÇÃO';
     return 'REPROVADO';
   };
 
-  const getBarColorClass = (nota: number) => {
-    if (nota >= 8) return 'from-emerald-500 to-teal-500';
-    if (nota >= 6) return 'from-yellow-500 to-amber-500';
-    if (nota >= 4) return 'from-orange-500 to-red-500';
+  const getBarColorClass = (nota?: unknown) => {
+    const clean = typeof nota === 'string' ? nota.trim().replace(',', '.') : nota;
+    const val = Number(clean);
+    const safe = Number.isFinite(val) && !isNaN(val) ? safeClamp(val) : 0;
+    if (safe >= 8) return 'from-emerald-500 to-teal-500';
+    if (safe >= 6) return 'from-yellow-500 to-amber-500';
+    if (safe >= 4) return 'from-orange-500 to-red-500';
     return 'from-red-600 to-red-900';
   };
 
-  const evaluatedAlunos = alunos.filter((a) => a.notaAvaliacao !== null);
+  const evaluatedAlunos = alunos.filter((a) => {
+    const rawNota = a.notaAvaliacao as unknown;
+    if (rawNota === null || rawNota === undefined || rawNota === '') return false;
+    const clean = typeof rawNota === 'string' ? (rawNota as string).trim().replace(',', '.') : rawNota;
+    const n = Number(clean);
+    return Number.isFinite(n) && !isNaN(n);
+  });
 
   return (
     <div className="space-y-6 text-left animate-fade-in">
@@ -409,7 +431,7 @@ export default function AvaliacoesPane({
               <div className="space-y-1.5 pt-1">
                 <div className="flex justify-between items-center text-[11px]">
                   <span className="text-neutral-400 font-medium">
-                    Frequência Efetiva: <strong className="text-white">{presenceCalc.frequenciaPercent.toFixed(1)}%</strong>
+                    Frequência Efetiva: <strong className="text-white">{(Number.isFinite(Number(presenceCalc.frequenciaPercent)) ? Number(presenceCalc.frequenciaPercent) : 0).toFixed(1)}%</strong>
                   </span>
                   <span className="text-neutral-400 font-medium">
                     Mínimo exigido: <strong className="text-neutral-300">75,0%</strong>
@@ -423,7 +445,7 @@ export default function AvaliacoesPane({
                         ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
                         : 'bg-gradient-to-r from-amber-500 to-red-500'
                     }`}
-                    style={{ width: `${presenceCalc.frequenciaPercent}%` }}
+                    style={{ width: `${Math.min(100, Math.max(0, Number(presenceCalc.frequenciaPercent) || 0))}%` }}
                   />
                 </div>
               </div>
@@ -437,7 +459,7 @@ export default function AvaliacoesPane({
                       ⚠️ Atenção: Frequência Abaixo do Mínimo Exigido
                     </strong>
                     <p className="text-[11px] text-red-300/90 mt-0.5">
-                      O atleta possui <strong>{presenceCalc.frequenciaPercent.toFixed(1)}%</strong> de frequência ({presenceCalc.presencasConfirmadas} presenças confirmadas em {presenceCalc.totalAulasRealizadas} aulas). O mínimo exigido pela academia é de 75,0%.
+                      O atleta possui <strong>{(Number.isFinite(Number(presenceCalc.frequenciaPercent)) ? Number(presenceCalc.frequenciaPercent) : 0).toFixed(1)}%</strong> de frequência ({presenceCalc.presencasConfirmadas} presenças confirmadas em {presenceCalc.totalAulasRealizadas} aulas). O mínimo exigido pela academia é de 75,0%.
                     </p>
                   </div>
                 </div>
@@ -652,7 +674,10 @@ export default function AvaliacoesPane({
             <div className="space-y-4 max-h-[460px] overflow-y-auto pr-1">
               {evaluatedAlunos.length > 0 ? (
                 evaluatedAlunos.map((aluno) => {
-                  const nota = aluno.notaAvaliacao || 0;
+                  const rawNota = aluno.notaAvaliacao as unknown;
+                  const cleanNota = typeof rawNota === 'string' ? (rawNota as string).trim().replace(',', '.') : rawNota;
+                  const numNota = Number(cleanNota || 0);
+                  const nota = Number.isFinite(numNota) && !isNaN(numNota) ? Math.max(0, Math.min(10, numNota)) : 0;
                   return (
                     <div
                       key={aluno.id}
@@ -691,7 +716,7 @@ export default function AvaliacoesPane({
                             className={`h-full bg-gradient-to-r rounded-full transition-all duration-1000 ${getBarColorClass(
                               nota
                             )}`}
-                            style={{ width: `${Math.min(100, nota * 10)}%` }}
+                            style={{ width: `${Math.min(100, Math.max(0, nota * 10))}%` }}
                           />
                         </div>
                       </div>

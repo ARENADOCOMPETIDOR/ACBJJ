@@ -65,7 +65,7 @@ export default function AbaDashboard({
 
   const mediaGeral = useMemo(() => {
     if (activeRecords.length === 0) return 0;
-    const sum = activeRecords.reduce((acc, r) => acc + (r.mediaFinal || 0), 0);
+    const sum = activeRecords.reduce((acc, r) => acc + Number(r.mediaFinal || 0), 0);
     return Math.round((sum / activeRecords.length) * 100) / 100;
   }, [activeRecords]);
 
@@ -126,7 +126,7 @@ export default function AbaDashboard({
       const rec = recordMap.get(a.id);
       if (rec) {
         data.avaliados += 1;
-        data.sumMedia += rec.mediaFinal || 0;
+        data.sumMedia += Number(rec.mediaFinal) || 0;
         if (rec.aprovado) data.aprovados += 1;
         else data.reprovados += 1;
       }
@@ -226,7 +226,7 @@ export default function AbaDashboard({
             <span className="text-2xl font-black text-red-400">{reprovados}</span>
           </div>
           <span className="text-[10px] text-neutral-500 font-medium">
-            Critérios: Nota ≥ {settings.notaMinima} e Freq ≥ {settings.frequenciaMinima}%
+            Critérios: Nota ≥ {Number(settings.notaMinima ?? 7.0)} e Freq ≥ {Number(settings.frequenciaMinima ?? 75)}%
           </span>
         </div>
 

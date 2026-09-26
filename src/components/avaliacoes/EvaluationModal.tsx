@@ -15,6 +15,7 @@ import {
   calculateTeoriaConceitosGrade,
   evaluateApproval,
   formatGrade,
+  DEFAULT_EVALUATION_SETTINGS,
 } from './evaluationUtils';
 import { isInstructor } from '../../utils/authorizationUtils';
 import { getSaoPauloDateInfo } from '../../utils/scheduleUtils';
@@ -69,16 +70,38 @@ export default function EvaluationModal({
 }: EvaluationModalProps) {
   const isInst = isInstructor(currentUser);
 
+  // Normalize settings with strict numeric coercion to prevent string/type errors
+  const safeSettings = useMemo(() => {
+    const rawNotaMin = Number(typeof settings?.notaMinima === 'string' ? String(settings.notaMinima).trim().replace(',', '.') : (settings?.notaMinima ?? 7.0));
+    const rawFreqMin = Number(typeof settings?.frequenciaMinima === 'string' ? String(settings.frequenciaMinima).trim().replace(',', '.') : (settings?.frequenciaMinima ?? 75));
+    return {
+      ...DEFAULT_EVALUATION_SETTINGS,
+      ...settings,
+      notaMinima: Number.isFinite(rawNotaMin) && !isNaN(rawNotaMin) ? rawNotaMin : 7.0,
+      frequenciaMinima: Number.isFinite(rawFreqMin) && !isNaN(rawFreqMin) ? rawFreqMin : 75,
+      criterios: settings?.criterios?.length ? settings.criterios : DEFAULT_EVALUATION_SETTINGS.criterios,
+    };
+  }, [settings]);
+
+  // Helper to extract clean numeric grades record
+  const buildInitialGrades = (recNotas?: Record<string, any>) => {
+    const result: Record<string, number> = {};
+    safeSettings.criterios.forEach((c) => {
+      const existingVal = recNotas ? recNotas[c.id] : undefined;
+      if (existingVal !== undefined && existingVal !== null && existingVal !== '') {
+        const clean = typeof existingVal === 'string' ? existingVal.trim().replace(',', '.') : existingVal;
+        const num = Number(clean);
+        result[c.id] = Number.isFinite(num) && !isNaN(num) ? Math.max(0, Math.min(10, num)) : 8.0;
+      } else {
+        result[c.id] = 8.0;
+      }
+    });
+    return result;
+  };
+
   // Initialize criterion grades state
   const [grades, setGrades] = useState<Record<string, number>>(() => {
-    if (existingRecord?.notas) {
-      return { ...existingRecord.notas };
-    }
-    const initial: Record<string, number> = {};
-    settings.criterios.forEach((c) => {
-      initial[c.id] = 8.0;
-    });
-    return initial;
+    return buildInitialGrades(existingRecord?.notas);
   });
 
   const [observacoes, setObservacoes] = useState<string>(
@@ -87,17 +110,9 @@ export default function EvaluationModal({
 
   // Re-sync if student changes
   useEffect(() => {
-    if (existingRecord?.notas) {
-      setGrades({ ...existingRecord.notas });
-    } else {
-      const initial: Record<string, number> = {};
-      settings.criterios.forEach((c) => {
-        initial[c.id] = 8.0;
-      });
-      setGrades(initial);
-    }
+    setGrades(buildInitialGrades(existingRecord?.notas));
     setObservacoes(existingRecord?.observacoes || '');
-  }, [student.id, existingRecord]);
+  }, [student.id, existingRecord, safeSettings]);
 
   // Attendance calculation
   const attendance = useMemo(() => {
@@ -111,16 +126,18 @@ export default function EvaluationModal({
 
   // Computed Media Final (including Teoria & Conceitos only if valid grade exists)
   const mediaFinal = useMemo(() => {
-    return calculateMediaFinal(grades, settings, teoriaConceitos.notaMedia ?? undefined);
-  }, [grades, settings, teoriaConceitos.notaMedia]);
+    return calculateMediaFinal(grades, safeSettings, teoriaConceitos.notaMedia ?? undefined);
+  }, [grades, safeSettings, teoriaConceitos.notaMedia]);
 
   // Computed Approval Status
   const approval = useMemo(() => {
-    return evaluateApproval(mediaFinal, attendance.frequenciaPercent, settings);
-  }, [mediaFinal, attendance.frequenciaPercent, settings]);
+    return evaluateApproval(mediaFinal, attendance.frequenciaPercent, safeSettings);
+  }, [mediaFinal, attendance.frequenciaPercent, safeSettings]);
 
-  const handleGradeChange = (critId: string, value: number) => {
-    const clamped = Math.max(0, Math.min(10, value));
+  const handleGradeChange = (critId: string, value: any) => {
+    const clean = typeof value === 'string' ? value.trim().replace(',', '.') : value;
+    const num = Number(clean);
+    const clamped = Number.isFinite(num) && !isNaN(num) ? Math.max(0, Math.min(10, num)) : 0;
     setGrades((prev) => ({ ...prev, [critId]: clamped }));
   };
 
@@ -137,8 +154,8 @@ export default function EvaluationModal({
       professorNome: currentUserNome || student.professorResponsavelNome || 'Professor Responsável',
       dataAvaliacao: getSaoPauloDateInfo().dateStr,
       notas: grades,
-      teoriaConceitosNota: teoriaConceitos.notaMedia !== null ? teoriaConceitos.notaMedia : undefined,
-      mediaFinal,
+      teoriaConceitosNota: teoriaConceitos.notaMedia !== null && Number.isFinite(teoriaConceitos.notaMedia) ? teoriaConceitos.notaMedia : undefined,
+      mediaFinal: Number.isFinite(mediaFinal) ? mediaFinal : 0,
       presencasConfirmadas: attendance.presencasConfirmadas,
       totalAulasRealizadas: attendance.totalAulasRealizadas,
       frequenciaPercent: attendance.frequenciaPercent,
@@ -234,7 +251,7 @@ export default function EvaluationModal({
               </div>
               <span
                 className={`text-sm font-black ${
-                  attendance.frequenciaPercent >= (settings.frequenciaMinima || 75)
+                  attendance.frequenciaPercent >= (safeSettings.frequenciaMinima || 75)
                     ? 'text-emerald-400'
                     : 'text-red-400'
                 }`}
@@ -246,7 +263,7 @@ export default function EvaluationModal({
             <div className="w-full bg-neutral-900 h-2 rounded-full overflow-hidden border border-neutral-800">
               <div
                 className={`h-full transition-all duration-300 ${
-                  attendance.frequenciaPercent >= (settings.frequenciaMinima || 75)
+                  attendance.frequenciaPercent >= (safeSettings.frequenciaMinima || 75)
                     ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
                     : 'bg-gradient-to-r from-red-500 to-rose-600'
                 }`}
@@ -262,7 +279,7 @@ export default function EvaluationModal({
                 Aulas Realizadas na Turma: <strong>{attendance.totalAulasRealizadas}</strong>
               </span>
               <span>
-                Mínimo Exigido: <strong>{settings.frequenciaMinima || 75}%</strong>
+                Mínimo Exigido: <strong>{safeSettings.frequenciaMinima || 75}%</strong>
               </span>
             </div>
           </div>
@@ -363,8 +380,9 @@ export default function EvaluationModal({
             </div>
 
             <div className="space-y-3">
-              {settings.criterios.map((crit) => {
+              {safeSettings.criterios.map((crit) => {
                 const currentVal = Number(grades[crit.id] ?? 8.0);
+                const safeVal = Number.isFinite(currentVal) && !isNaN(currentVal) ? currentVal : 8.0;
                 return (
                   <div
                     key={crit.id}
@@ -383,7 +401,7 @@ export default function EvaluationModal({
                           )}
                         </div>
                         <span className="text-xs font-extrabold text-orange-400 font-mono ml-2">
-                          {formatGrade(currentVal)}
+                          {formatGrade(safeVal)}
                         </span>
                       </div>
                       <input
@@ -391,7 +409,7 @@ export default function EvaluationModal({
                         min="0"
                         max="10"
                         step="0.5"
-                        value={currentVal}
+                        value={safeVal}
                         onChange={(e) =>
                           handleGradeChange(crit.id, parseFloat(e.target.value))
                         }
@@ -403,7 +421,7 @@ export default function EvaluationModal({
                       min="0"
                       max="10"
                       step="0.5"
-                      value={currentVal}
+                      value={safeVal}
                       onChange={(e) =>
                         handleGradeChange(
                           crit.id,

@@ -5845,10 +5845,14 @@ export default function App() {
 
   // Admin: Saved evaluations saver
   const handleSaveAvaliacao = (alunoId: number, media: number, detalheAvaliacao?: any) => {
+    const cleanMedia = typeof media === 'string' ? String(media).trim().replace(',', '.') : media;
+    const numMedia = Number(cleanMedia);
+    const safeMedia = Number.isFinite(numMedia) && !isNaN(numMedia) ? numMedia : 0;
+
     setAlunos((prev) =>
       prev.map((a) => {
         if (a.id === alunoId) {
-          const updated = { ...a, notaAvaliacao: media, mediaGeral: media };
+          const updated = { ...a, notaAvaliacao: safeMedia, mediaGeral: safeMedia };
           fetch('/api/cloudsql/students/save', {
             method: 'POST',
             headers: getAuthHeaders(),
@@ -5862,10 +5866,11 @@ export default function App() {
 
     const alunoTarget = alunos.find((a) => a.id === alunoId);
     if (alunoTarget) {
+      const mediaStr = safeMedia.toFixed(2).replace('.', ',');
       setNotificacoes((prev) => [
         {
           id: Date.now().toString(),
-          texto: `🥋 AVALIAÇÃO DE TATAME CONCLUÍDA! Sua Média Geral de Tatame foi lançada: ${media.toFixed(2).replace('.', ',')}. Acesse o portal para ver os detalhes do seu desempenho!`,
+          texto: `🥋 AVALIAÇÃO DE TATAME CONCLUÍDA! Sua Média Geral de Tatame foi lançada: ${mediaStr}. Acesse o portal para ver os detalhes do seu desempenho!`,
           data: new Date().toLocaleString('pt-BR'),
           para: alunoTarget.nome,
           de: 'PROFESSOR YURI CRUZ',
