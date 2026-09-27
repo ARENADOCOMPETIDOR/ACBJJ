@@ -2,7 +2,7 @@ import React from 'react';
 import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
 import { User, Student, CarteirinhaConfig, UserCarteirinhaData } from '../types';
-import { Shield, User as UserIcon, Printer, Eye, QrCode, Layers, RotateCw, Crown } from 'lucide-react';
+import { Shield, ShieldCheck, User as UserIcon, Printer, Eye, QrCode, Layers, RotateCw, Crown } from 'lucide-react';
 import {
   getPerfilCarteirinhaLabel,
   getCarteirinhaConfig,
@@ -34,6 +34,8 @@ interface CarteirinhaCardProps {
   isSimulatedAvatar?: boolean;
   turmas?: any[];
   isGoldEdition?: boolean;
+  fixedSide?: 'frente' | 'verso' | 'ambos';
+  customSideTitle?: string;
 }
 
 export const BrazilFlagSvg = () => (
@@ -60,13 +62,25 @@ export default function CarteirinhaCard({
   isSimulatedAvatar = false,
   turmas,
   isGoldEdition: isGoldEditionProp,
+  fixedSide,
+  customSideTitle,
 }: CarteirinhaCardProps) {
   const [currentConfig, setCurrentConfig] = React.useState<CarteirinhaConfig>(() => ({
     ...getCarteirinhaConfig(),
     ...initialConfig,
   }));
 
-  const [activeSide, setActiveSide] = React.useState<'frente' | 'verso' | 'ambos'>('frente');
+  const [activeSide, setActiveSide] = React.useState<'frente' | 'verso' | 'ambos'>(
+    fixedSide || 'frente'
+  );
+
+  React.useEffect(() => {
+    if (fixedSide) {
+      setActiveSide(fixedSide);
+    }
+  }, [fixedSide]);
+
+  const effectiveSide = fixedSide || activeSide;
 
   React.useEffect(() => {
     const handleConfigUpdate = () => {
@@ -248,44 +262,55 @@ export default function CarteirinhaCard({
 
   return (
     <div className="space-y-4">
-      {/* Side Switcher Control Tabs */}
-      <div className="flex bg-[#111111] p-1 rounded-2xl border border-neutral-800 max-w-xs mx-auto">
-        <button
-          onClick={() => setActiveSide('frente')}
-          className={`flex-1 py-1.5 px-3 rounded-xl font-extrabold text-[11px] transition-all cursor-pointer ${
-            activeSide === 'frente'
-              ? 'bg-orange-500 text-white shadow-md'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          Frente
-        </button>
-        <button
-          onClick={() => setActiveSide('verso')}
-          className={`flex-1 py-1.5 px-3 rounded-xl font-extrabold text-[11px] transition-all cursor-pointer ${
-            activeSide === 'verso'
-              ? 'bg-orange-500 text-white shadow-md'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          Verso
-        </button>
-        <button
-          onClick={() => setActiveSide('ambos')}
-          className={`flex-1 py-1.5 px-3 rounded-xl font-extrabold text-[11px] transition-all cursor-pointer ${
-            activeSide === 'ambos'
-              ? 'bg-orange-500 text-white shadow-md'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          Ambos
-        </button>
-      </div>
+      {/* Side Switcher Control Tabs or Fixed Institutional Header */}
+      {fixedSide === 'ambos' ? (
+        <div className="flex justify-center max-w-xs mx-auto">
+          <div className="bg-[#111111] p-1 rounded-2xl border border-neutral-800 w-full flex items-center justify-center shadow-md">
+            <div className="w-full py-1.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-md text-center flex items-center justify-center gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0 text-white" />
+              <span>{customSideTitle || 'CARTEIRINHA INSTITUCIONAL'}</span>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex bg-[#111111] p-1 rounded-2xl border border-neutral-800 max-w-xs mx-auto">
+          <button
+            onClick={() => setActiveSide('frente')}
+            className={`flex-1 py-1.5 px-3 rounded-xl font-extrabold text-[11px] transition-all cursor-pointer ${
+              effectiveSide === 'frente'
+                ? 'bg-orange-500 text-white shadow-md'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            Frente
+          </button>
+          <button
+            onClick={() => setActiveSide('verso')}
+            className={`flex-1 py-1.5 px-3 rounded-xl font-extrabold text-[11px] transition-all cursor-pointer ${
+              effectiveSide === 'verso'
+                ? 'bg-orange-500 text-white shadow-md'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            Verso
+          </button>
+          <button
+            onClick={() => setActiveSide('ambos')}
+            className={`flex-1 py-1.5 px-3 rounded-xl font-extrabold text-[11px] transition-all cursor-pointer ${
+              effectiveSide === 'ambos'
+                ? 'bg-orange-500 text-white shadow-md'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            Ambos
+          </button>
+        </div>
+      )}
 
       {/* PHYSICAL DIGITAL CARDS VIEW */}
       <div className="space-y-4">
         {/* FRONT CARD */}
-        {(activeSide === 'frente' || activeSide === 'ambos') && (
+        {(effectiveSide === 'frente' || effectiveSide === 'ambos') && (
           <div
             style={
               isGoldEdition
@@ -628,7 +653,7 @@ export default function CarteirinhaCard({
         )}
 
         {/* BACK CARD */}
-        {(activeSide === 'verso' || activeSide === 'ambos') && (
+        {(effectiveSide === 'verso' || effectiveSide === 'ambos') && (
           <CarteirinhaBack
             user={user}
             student={student}

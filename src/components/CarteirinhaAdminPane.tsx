@@ -1115,7 +1115,7 @@ export default function CarteirinhaAdminPane({
                     </span>
                   </div>
 
-                  {/* RENDER OFICIAL DA CARTEIRINHA (IDÊNTICO À ABA USUÁRIOS) */}
+                  {/* RENDER OFICIAL DA CARTEIRINHA INSTITUCIONAL (FRENTE E VERSO UNIFICADOS) */}
                   <div className="flex justify-center pt-2">
                     <CarteirinhaCard
                       user={selectedVisualizacaoPerson.user}
@@ -1126,11 +1126,13 @@ export default function CarteirinhaAdminPane({
                       isSimulatedAvatar={false}
                       turmas={turmas}
                       isGoldEdition={isCarteirinhaGoldActive(selectedVisualizacaoPerson.user, selectedVisualizacaoPerson.student)}
+                      fixedSide="ambos"
+                      customSideTitle="CARTEIRINHA INSTITUCIONAL"
                     />
                   </div>
 
                   <p className="text-[10px] text-neutral-500 text-center leading-relaxed pt-2 border-t border-neutral-900">
-                    Visualização oficial da credencial individual. Use os botões no próprio cartão para alternar entre Frente e Verso ou Imprimir / Gerar PDF.
+                    Visualização oficial da carteirinha institucional (frente e verso unificados). Use as ações no cartão para Imprimir ou Gerar PDF.
                   </p>
                 </div>
               ) : (
