@@ -146,9 +146,21 @@ export default function AdminSupportPane({ notificacoes, onUpdateNotificacoes, o
   // Diagnostic Orphan & Integrity Scan State (Etapa 1)
   const [orphanScanLoading, setOrphanScanLoading] = useState<boolean>(false);
   const [orphanScanReport, setOrphanScanReport] = useState<any | null>(null);
-  const [selectedTableDetails, setSelectedTableDetails] = useState<string | null>(null);
+  const [expandedTableKeys, setExpandedTableKeys] = useState<Set<string>>(new Set());
   const [orphanScanError, setOrphanScanError] = useState<string | null>(null);
   const [copySuccessNotice, setCopySuccessNotice] = useState<boolean>(false);
+
+  const toggleTableDetails = (tableKey: string) => {
+    setExpandedTableKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(tableKey)) {
+        next.delete(tableKey);
+      } else {
+        next.add(tableKey);
+      }
+      return next;
+    });
+  };
 
   // Inteligência de Prompt com Gemini (Item, Tabela e Geral)
   const [generatingPromptKey, setGeneratingPromptKey] = useState<string | null>(null);
@@ -2679,207 +2691,240 @@ AÇÕES RECOMENDADAS PARA A EQUIPE DE DESENVOLVIMENTO:
                   </div>
                 )}
 
-                {/* TABLES BREAKDOWN GRID */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-black text-neutral-400 uppercase tracking-wider block">
-                      Detalhamento das Tabelas Descobertas:
-                    </span>
-                    <span className="text-[10px] text-neutral-500 font-mono">
-                      {Object.keys(orphanScanReport.tables || {}).length} tabelas no catálogo
-                    </span>
-                  </div>
+                {/* TABLES BREAKDOWN GRID (INDEPENDENT COLUMNS - NO HEIGHT COUPLING) */}
+                {(() => {
+                  const allTableKeys = Object.keys(orphanScanReport.tables || {});
+                  const col1Keys = allTableKeys.filter((_, idx) => idx % 2 === 0);
+                  const col2Keys = allTableKeys.filter((_, idx) => idx % 2 === 1);
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {Object.keys(orphanScanReport.tables || {}).map((tableKey) => {
-                      const t = orphanScanReport.tables[tableKey];
-                      const isSelected = selectedTableDetails === tableKey;
-                      const hasIssues = t.issuesCount > 0;
-                      const isTableGenerating = generatingPromptKey === `table:${tableKey}`;
-                      const hasTablePrompt = Boolean(promptCache[`table:${tableKey}`]);
+                  const renderTableCard = (tableKey: string) => {
+                    const t = orphanScanReport.tables[tableKey];
+                    if (!t) return null;
+                    const isSelected = expandedTableKeys.has(tableKey);
+                    const hasIssues = t.issuesCount > 0;
+                    const isTableGenerating = generatingPromptKey === `table:${tableKey}`;
+                    const hasTablePrompt = Boolean(promptCache[`table:${tableKey}`]);
 
-                      return (
-                        <div
-                          key={tableKey}
-                          className={`p-4 rounded-xl border transition cursor-pointer ${
-                            hasIssues
-                              ? 'bg-rose-500/5 border-rose-500/30 hover:border-rose-500/50'
-                              : 'bg-[#121212] border-neutral-800 hover:border-neutral-700'
-                          }`}
-                          onClick={() => setSelectedTableDetails(isSelected ? null : tableKey)}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-xs font-black text-white">{t.tableName}</span>
-                              <span className="text-[10px] font-mono text-neutral-500 bg-neutral-900 px-2 py-0.5 rounded border border-neutral-800">
-                                {t.totalRecords} reg.
+                    return (
+                      <div
+                        key={tableKey}
+                        className={`p-4 rounded-xl border transition cursor-pointer self-start w-full ${
+                          hasIssues
+                            ? 'bg-rose-500/5 border-rose-500/30 hover:border-rose-500/50'
+                            : 'bg-[#121212] border-neutral-800 hover:border-neutral-700'
+                        }`}
+                        onClick={() => toggleTableDetails(tableKey)}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-black text-white">{t.tableName}</span>
+                            <span className="text-[10px] font-mono text-neutral-500 bg-neutral-900 px-2 py-0.5 rounded border border-neutral-800">
+                              {t.totalRecords} reg.
+                            </span>
+                            {t.category && (
+                              <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400">
+                                {t.category}
                               </span>
-                              {t.category && (
-                                <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400">
-                                  {t.category}
-                                </span>
+                            )}
+                          </div>
+
+                          <span
+                            className={`text-[10px] font-black uppercase px-2 py-0.5 rounded border ${
+                              hasIssues
+                                ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                                : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                            }`}
+                          >
+                            {hasIssues ? `${t.issuesCount} anomalia(s)` : 'Íntegro'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-4 mt-2 text-[11px] text-neutral-400">
+                          <span>Órfãos: <strong className={t.orphansCount > 0 ? 'text-amber-400' : 'text-neutral-300'}>{t.orphansCount}</strong></span>
+                          <span>Corrompidos: <strong className={t.corruptedCount > 0 ? 'text-rose-400' : 'text-neutral-300'}>{t.corruptedCount}</strong></span>
+                          <span className="text-orange-400 text-[10px] font-bold ml-auto">
+                            {isSelected ? 'Ocultar ▲' : 'Ver Detalhes ▼'}
+                          </span>
+                        </div>
+
+                        {/* TABLE PROMPT ACTIONS */}
+                        {hasIssues && (
+                          <div className="mt-3 pt-2.5 border-t border-neutral-800/80 flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
+                            <span className="text-[10px] font-bold text-neutral-400">
+                              Prompt da Tabela ({t.issuesCount} itens):
+                            </span>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => handleGeneratePrompt({ scope: 'table', tableName: t.tableName, items: t.items })}
+                                disabled={isTableGenerating}
+                                className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/40 text-[10px] font-bold uppercase tracking-wider transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <Sparkles className={`w-3 h-3 ${isTableGenerating ? 'animate-spin' : ''}`} />
+                                <span>{isTableGenerating ? 'Gerando...' : hasTablePrompt ? 'Ver Prompt' : 'Gerar Prompt'}</span>
+                              </button>
+
+                              {hasTablePrompt && (
+                                <button
+                                  onClick={() => handleCopyPromptText(promptCache[`table:${tableKey}`].prompt, `table:${tableKey}`)}
+                                  className="px-2 py-1 rounded-lg bg-neutral-850 hover:bg-neutral-800 text-neutral-300 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
+                                  title="Copiar prompt da tabela"
+                                >
+                                  {copiedPromptKey === `table:${tableKey}` ? (
+                                    <Check className="w-3 h-3 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="w-3 h-3 text-neutral-400" />
+                                  )}
+                                  <span>{copiedPromptKey === `table:${tableKey}` ? 'Copiado!' : 'Copiar'}</span>
+                                </button>
                               )}
                             </div>
-
-                            <span
-                              className={`text-[10px] font-black uppercase px-2 py-0.5 rounded border ${
-                                hasIssues
-                                  ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                                  : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                              }`}
-                            >
-                              {hasIssues ? `${t.issuesCount} anomalia(s)` : 'Íntegro'}
-                            </span>
                           </div>
+                        )}
 
-                          <div className="flex items-center gap-4 mt-2 text-[11px] text-neutral-400">
-                            <span>Órfãos: <strong className={t.orphansCount > 0 ? 'text-amber-400' : 'text-neutral-300'}>{t.orphansCount}</strong></span>
-                            <span>Corrompidos: <strong className={t.corruptedCount > 0 ? 'text-rose-400' : 'text-neutral-300'}>{t.corruptedCount}</strong></span>
-                            <span className="text-orange-400 text-[10px] font-bold ml-auto">
-                              {isSelected ? 'Ocultar ▲' : 'Ver Detalhes ▼'}
-                            </span>
-                          </div>
+                        {/* EXPANDED ITEMS LIST */}
+                        {isSelected && (
+                          <div className="mt-4 pt-3 border-t border-neutral-800/80 space-y-2.5">
+                            {t.items.length === 0 ? (
+                              <p className="text-[11px] text-emerald-400 flex items-center gap-1.5">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                                Nenhum registro órfão ou corrompido encontrado nesta tabela.
+                              </p>
+                            ) : (
+                              t.items.map((item: any, itemIdx: number) => {
+                                const itemId = item.identifier || item.id;
+                                const isItemGenerating = generatingPromptKey === `item:${itemId}`;
+                                const hasItemPrompt = Boolean(promptCache[`item:${itemId}`]);
 
-                          {/* TABLE PROMPT ACTIONS */}
-                          {hasIssues && (
-                            <div className="mt-3 pt-2.5 border-t border-neutral-800/80 flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
-                              <span className="text-[10px] font-bold text-neutral-400">
-                                Prompt da Tabela ({t.issuesCount} itens):
-                              </span>
-
-                              <div className="flex items-center gap-2">
-                                <button
-                                  onClick={() => handleGeneratePrompt({ scope: 'table', tableName: t.tableName, items: t.items })}
-                                  disabled={isTableGenerating}
-                                  className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/40 text-[10px] font-bold uppercase tracking-wider transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                >
-                                  <Sparkles className={`w-3 h-3 ${isTableGenerating ? 'animate-spin' : ''}`} />
-                                  <span>{isTableGenerating ? 'Gerando...' : hasTablePrompt ? 'Ver Prompt' : 'Gerar Prompt'}</span>
-                                </button>
-
-                                {hasTablePrompt && (
-                                  <button
-                                    onClick={() => handleCopyPromptText(promptCache[`table:${tableKey}`].prompt, `table:${tableKey}`)}
-                                    className="px-2 py-1 rounded-lg bg-neutral-850 hover:bg-neutral-800 text-neutral-300 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
-                                    title="Copiar prompt da tabela"
+                                return (
+                                  <div
+                                    key={itemIdx}
+                                    className="bg-black/50 p-3.5 rounded-xl border border-neutral-800 space-y-2 text-xs"
+                                    onClick={(e) => e.stopPropagation()}
                                   >
-                                    {copiedPromptKey === `table:${tableKey}` ? (
-                                      <Check className="w-3 h-3 text-emerald-400" />
-                                    ) : (
-                                      <Copy className="w-3 h-3 text-neutral-400" />
-                                    )}
-                                    <span>{copiedPromptKey === `table:${tableKey}` ? 'Copiado!' : 'Copiar'}</span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* EXPANDED ITEMS LIST */}
-                          {isSelected && (
-                            <div className="mt-4 pt-3 border-t border-neutral-800/80 space-y-2.5">
-                              {t.items.length === 0 ? (
-                                <p className="text-[11px] text-emerald-400 flex items-center gap-1.5">
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                                  Nenhum registro órfão ou corrompido encontrado nesta tabela.
-                                </p>
-                              ) : (
-                                t.items.map((item: any, itemIdx: number) => {
-                                  const itemId = item.identifier || item.id;
-                                  const isItemGenerating = generatingPromptKey === `item:${itemId}`;
-                                  const hasItemPrompt = Boolean(promptCache[`item:${itemId}`]);
-
-                                  return (
-                                    <div
-                                      key={itemIdx}
-                                      className="bg-black/50 p-3.5 rounded-xl border border-neutral-800 space-y-2 text-xs"
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="font-mono text-orange-400 font-bold text-[11px]">
-                                          ID: {itemId}
-                                        </span>
-                                        <div className="flex items-center gap-1.5">
-                                          {item.severity && (
-                                            <span
-                                              className={`text-[9px] uppercase font-black px-1.5 py-0.5 rounded border ${
-                                                item.severity === 'CRITICAL'
-                                                  ? 'bg-rose-500/20 text-rose-400 border-rose-500/30'
-                                                  : item.severity === 'HIGH'
-                                                  ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
-                                                  : 'bg-blue-500/20 text-blue-400 border-blue-500/30'
-                                              }`}
-                                            >
-                                              {item.severity}
-                                            </span>
-                                          )}
-                                          <span className="text-[9px] uppercase font-black px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                                            {item.issueType}
-                                          </span>
-                                        </div>
-                                      </div>
-
-                                      {item.name && (
-                                        <p className="text-white font-medium text-xs">
-                                          Nome: <strong>{item.name}</strong>
-                                        </p>
-                                      )}
-
-                                      {item.humanSummary && (
-                                        <p className="text-neutral-200 text-[11px] leading-relaxed">
-                                          <strong className="text-orange-400">Diagnóstico:</strong> {item.humanSummary}
-                                        </p>
-                                      )}
-
-                                      <p className="text-neutral-400 text-[11px]">{item.details}</p>
-
-                                      {item.relationalContext?.brokenRelation && (
-                                        <p className="text-neutral-500 font-mono text-[10px]">
-                                          Relação: {item.relationalContext.brokenRelation} (esperado em {item.relationalContext.expectedParent})
-                                        </p>
-                                      )}
-
-                                      {item.foreignKeyRef && (
-                                        <p className="text-neutral-500 font-mono text-[10px]">{item.foreignKeyRef}</p>
-                                      )}
-
-                                      {/* ANOMALY ACTIONS BAR */}
-                                      <div className="pt-2 border-t border-neutral-850 flex items-center justify-end gap-2">
-                                        <button
-                                          onClick={() => handleGeneratePrompt({ scope: 'item', tableName: t.tableName, item })}
-                                          disabled={isItemGenerating}
-                                          className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/40 text-[10px] font-bold uppercase tracking-wider transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                        >
-                                          <Sparkles className={`w-3 h-3 ${isItemGenerating ? 'animate-spin' : ''}`} />
-                                          <span>{isItemGenerating ? 'Gerando...' : hasItemPrompt ? 'Ver Prompt' : 'Criar Prompt com IA'}</span>
-                                        </button>
-
-                                        {hasItemPrompt && (
-                                          <button
-                                            onClick={() => handleCopyPromptText(promptCache[`item:${itemId}`].prompt, `item:${itemId}`)}
-                                            className="px-2.5 py-1 rounded-lg bg-neutral-850 hover:bg-neutral-800 text-neutral-300 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
-                                            title="Copiar prompt da anomalia"
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-mono text-orange-400 font-bold text-[11px]">
+                                        ID: {itemId}
+                                      </span>
+                                      <div className="flex items-center gap-1.5">
+                                        {item.severity && (
+                                          <span
+                                            className={`text-[9px] uppercase font-black px-1.5 py-0.5 rounded border ${
+                                              item.severity === 'CRITICAL'
+                                                ? 'bg-rose-500/20 text-rose-400 border-rose-500/30'
+                                                : item.severity === 'HIGH'
+                                                ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                                                : 'bg-blue-500/20 text-blue-400 border-blue-500/30'
+                                            }`}
                                           >
-                                            {copiedPromptKey === `item:${itemId}` ? (
-                                              <Check className="w-3 h-3 text-emerald-400" />
-                                            ) : (
-                                              <Copy className="w-3 h-3 text-neutral-400" />
-                                            )}
-                                            <span>{copiedPromptKey === `item:${itemId}` ? 'Copiado!' : 'Copiar'}</span>
-                                          </button>
+                                            {item.severity}
+                                          </span>
                                         )}
+                                        <span className="text-[9px] uppercase font-black px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                                          {item.issueType}
+                                        </span>
                                       </div>
                                     </div>
-                                  );
-                                })
-                              )}
-                            </div>
+
+                                    {item.name && (
+                                      <p className="text-white font-medium text-xs">
+                                        Nome: <strong>{item.name}</strong>
+                                      </p>
+                                    )}
+
+                                    {item.humanSummary && (
+                                      <p className="text-neutral-200 text-[11px] leading-relaxed">
+                                        <strong className="text-orange-400">Diagnóstico:</strong> {item.humanSummary}
+                                      </p>
+                                    )}
+
+                                    <p className="text-neutral-400 text-[11px]">{item.details}</p>
+
+                                    {item.relationalContext?.brokenRelation && (
+                                      <p className="text-neutral-500 font-mono text-[10px]">
+                                        Relação: {item.relationalContext.brokenRelation} (esperado em {item.relationalContext.expectedParent})
+                                      </p>
+                                    )}
+
+                                    {item.foreignKeyRef && (
+                                      <p className="text-neutral-500 font-mono text-[10px]">{item.foreignKeyRef}</p>
+                                    )}
+
+                                    {/* ANOMALY ACTIONS BAR */}
+                                    <div className="pt-2 border-t border-neutral-850 flex items-center justify-end gap-2">
+                                      <button
+                                        onClick={() => handleGeneratePrompt({ scope: 'item', tableName: t.tableName, item })}
+                                        disabled={isItemGenerating}
+                                        className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/40 text-[10px] font-bold uppercase tracking-wider transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                      >
+                                        <Sparkles className={`w-3 h-3 ${isItemGenerating ? 'animate-spin' : ''}`} />
+                                        <span>{isItemGenerating ? 'Gerando...' : hasItemPrompt ? 'Ver Prompt' : 'Criar Prompt com IA'}</span>
+                                      </button>
+
+                                      {hasItemPrompt && (
+                                        <button
+                                          onClick={() => handleCopyPromptText(promptCache[`item:${itemId}`].prompt, `item:${itemId}`)}
+                                          className="px-2.5 py-1 rounded-lg bg-neutral-850 hover:bg-neutral-800 text-neutral-300 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
+                                          title="Copiar prompt da anomalia"
+                                        >
+                                          {copiedPromptKey === `item:${itemId}` ? (
+                                            <Check className="w-3 h-3 text-emerald-400" />
+                                          ) : (
+                                            <Copy className="w-3 h-3 text-neutral-400" />
+                                          )}
+                                          <span>{copiedPromptKey === `item:${itemId}` ? 'Copiado!' : 'Copiar'}</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
+
+                  return (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black text-neutral-400 uppercase tracking-wider block">
+                          Detalhamento das Tabelas Descobertas:
+                        </span>
+                        <div className="flex items-center gap-2.5">
+                          {expandedTableKeys.size > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedTableKeys(new Set())}
+                              className="text-[10px] font-bold text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 px-2.5 py-1 rounded-lg transition cursor-pointer"
+                            >
+                              Recolher Todas ({expandedTableKeys.size})
+                            </button>
                           )}
+                          <span className="text-[10px] text-neutral-500 font-mono">
+                            {allTableKeys.length} tabelas no catálogo
+                          </span>
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
+                      </div>
+
+                      {/* MOBILE (1 COLUMN) */}
+                      <div className="flex flex-col gap-3 md:hidden">
+                        {allTableKeys.map(renderTableCard)}
+                      </div>
+
+                      {/* DESKTOP (2 INDEPENDENT COLUMNS - ZERO HEIGHT INTERFERENCE) */}
+                      <div className="hidden md:grid md:grid-cols-2 gap-3 items-start">
+                        <div className="flex flex-col gap-3 items-stretch">
+                          {col1Keys.map(renderTableCard)}
+                        </div>
+                        <div className="flex flex-col gap-3 items-stretch">
+                          {col2Keys.map(renderTableCard)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
