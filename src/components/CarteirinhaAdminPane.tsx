@@ -726,67 +726,79 @@ export default function CarteirinhaAdminPane({
   return (
     <div className="space-y-6 text-left animate-fade-in">
       {/* HEADER SECTION */}
-      <div className="bg-gradient-to-r from-neutral-900 via-[#181818] to-neutral-900 p-5 sm:p-6 rounded-3xl border border-neutral-800 shadow-xl flex flex-col xl:flex-row justify-between items-stretch xl:items-center gap-5">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center shadow-lg shadow-orange-500/20 shrink-0">
-            <Wallet className="w-6 h-6 text-white" />
-          </div>
-          <div>
-            <h2 className="text-lg sm:text-xl font-black text-white uppercase tracking-wider">
-              Módulo de Gestão das Carteiras Virtuais
-            </h2>
-            <p className="text-xs text-neutral-400 mt-0.5">
-              Administração completa, personalização sem código e controle de validade
-            </p>
+      <div className="bg-gradient-to-r from-neutral-900 via-[#181818] to-neutral-900 p-5 sm:p-6 rounded-3xl border border-neutral-800 shadow-xl space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center shadow-lg shadow-orange-500/20 shrink-0">
+              <Wallet className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-white uppercase tracking-wider">
+                Módulo de Gestão das Carteiras Virtuais
+              </h2>
+              <p className="text-xs text-neutral-400 mt-0.5">
+                Administração completa, emissão oficial e controle de validade
+              </p>
+            </div>
           </div>
         </div>
 
-        {/* SUB-TABS SELECTOR */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-neutral-950 p-2 rounded-2xl border border-neutral-800 w-full xl:w-auto shrink-0">
-          <button
-            onClick={() => setActiveSubTab('dashboard')}
-            className={`px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-center ${
-              activeSubTab === 'dashboard'
-                ? 'bg-orange-500 text-white shadow-md'
-                : 'text-neutral-400 hover:text-white hover:bg-neutral-900/50'
-            }`}
-          >
-            <Sliders className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Painel & Métricas</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab('visualizacao')}
-            className={`px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-center ${
-              activeSubTab === 'visualizacao'
-                ? 'bg-orange-500 text-white shadow-md'
-                : 'text-neutral-400 hover:text-white hover:bg-neutral-900/50'
-            }`}
-          >
-            <Eye className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Visualização Carteirinha</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab('usuarios')}
-            className={`px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-center ${
-              activeSubTab === 'usuarios'
-                ? 'bg-orange-500 text-white shadow-md'
-                : 'text-neutral-400 hover:text-white hover:bg-neutral-900/50'
-            }`}
-          >
-            <Users className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Atletas e Emissões</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab('validacao')}
-            className={`px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-center ${
-              activeSubTab === 'validacao'
-                ? 'bg-orange-500 text-white shadow-md'
-                : 'text-neutral-400 hover:text-white hover:bg-neutral-900/50'
-            }`}
-          >
-            <QrCode className="w-4 h-4 shrink-0 text-emerald-400" />
-            <span className="whitespace-nowrap">Validar QR Code</span>
-          </button>
+        {/* SUB-TABS SELECTOR - ROBUST, FULL-WIDTH & CONTAINED */}
+        <div className="bg-neutral-950/90 p-1.5 sm:p-2 rounded-2xl border border-neutral-800/80 w-full overflow-hidden">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 w-full">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('dashboard')}
+              title="Painel & Métricas"
+              className={`min-w-0 w-full px-2.5 sm:px-4 py-2.5 rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-center overflow-hidden ${
+                activeSubTab === 'dashboard'
+                  ? 'bg-orange-500 text-white shadow-md'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+              }`}
+            >
+              <Sliders className="w-4 h-4 shrink-0" />
+              <span className="truncate">Painel & Métricas</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('visualizacao')}
+              title="Visualização Carteirinha"
+              className={`min-w-0 w-full px-2.5 sm:px-4 py-2.5 rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-center overflow-hidden ${
+                activeSubTab === 'visualizacao'
+                  ? 'bg-orange-500 text-white shadow-md'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+              }`}
+            >
+              <Eye className="w-4 h-4 shrink-0" />
+              <span className="truncate">Visualização Carteirinha</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('usuarios')}
+              title="Atletas e Emissões"
+              className={`min-w-0 w-full px-2.5 sm:px-4 py-2.5 rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-center overflow-hidden ${
+                activeSubTab === 'usuarios'
+                  ? 'bg-orange-500 text-white shadow-md'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+              }`}
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span className="truncate">Atletas e Emissões</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('validacao')}
+              title="Validar QR Code"
+              className={`min-w-0 w-full px-2.5 sm:px-4 py-2.5 rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-center overflow-hidden ${
+                activeSubTab === 'validacao'
+                  ? 'bg-orange-500 text-white shadow-md'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+              }`}
+            >
+              <QrCode className="w-4 h-4 shrink-0 text-emerald-400" />
+              <span className="truncate">Validar QR Code</span>
+            </button>
+          </div>
         </div>
       </div>
 
