@@ -48,8 +48,10 @@ import {
   isUserAdminAccount,
   isAdminCarteirinhaGoldActive,
   setAdminCarteirinhaGoldActive,
+  isCarteirinhaGoldActive,
 } from '../utils/carteirinhaUtils';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 
 interface CarteirinhaAdminPaneProps {
   usuarios: User[];
@@ -70,7 +72,14 @@ export default function CarteirinhaAdminPane({
   onUpdateAluno,
   onUpdateUsuario,
 }: CarteirinhaAdminPaneProps) {
-  const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'personalizacao' | 'usuarios' | 'validacao'>('dashboard');
+  const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'personalizacao' | 'visualizacao' | 'usuarios' | 'validacao'>('dashboard');
+
+  // Redirecionar 'personalizacao' para 'dashboard' ao carregar para não deixar a tela em branco
+  React.useEffect(() => {
+    if ((activeSubTab as string) === 'personalizacao') {
+      setActiveSubTab('dashboard');
+    }
+  }, [activeSubTab]);
 
   // Config state
   const [config, setConfig] = useState<CarteirinhaConfig>(getCarteirinhaConfig);
@@ -121,6 +130,11 @@ export default function CarteirinhaAdminPane({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterRole, setFilterRole] = useState('todos');
   const [filterStatus, setFilterStatus] = useState('todos');
+
+  // Visualização Carteirinha sub-tab state
+  const [visualizacaoSearch, setVisualizacaoSearch] = useState('');
+  const [visualizacaoRoleFilter, setVisualizacaoRoleFilter] = useState<'todos' | 'aluno' | 'professor' | 'instrutor' | 'admin'>('todos');
+  const [selectedVisualizacaoId, setSelectedVisualizacaoId] = useState<string>('');
 
   // Guard check: Non-admins cannot access administration of carteirinhas
   if (currentUser?.tipo !== 'admin') {
@@ -568,6 +582,147 @@ export default function CarteirinhaAdminPane({
     return matchSearch && matchRole && matchStatus;
   });
 
+  // Unified list of all registered people for Visualizacao Carteirinha
+  const allVisualizacaoPeople = React.useMemo(() => {
+    const list: Array<{
+      id: string;
+      nome: string;
+      email: string;
+      cpf: string;
+      tipo: 'aluno' | 'professor' | 'instrutor' | 'admin';
+      perfilLabel: string;
+      turmaNome: string;
+      user: User;
+      student: Student | null;
+      fotoPerfil?: string;
+    }> = [];
+    const seenStudentIds = new Set<number>();
+    const seenUserIds = new Set<number | string>();
+
+    // 1. Process valid approved users (Admin, Professores, Instrutores, Alunos com conta)
+    for (const u of validApprovedUsers) {
+      if (!u || !u.id) continue;
+      const uidKey = String(u.id);
+      if (seenUserIds.has(uidKey)) continue;
+      seenUserIds.add(uidKey);
+
+      const matchedStudent = findCanonicalStudentForUser(u, alunos);
+      if (matchedStudent && matchedStudent.id) {
+        seenStudentIds.add(matchedStudent.id);
+      }
+
+      const isAdmin = isUserAdminAccount(u, matchedStudent);
+      const rawRole = (u.tipo || 'aluno').toLowerCase();
+      let roleType: 'aluno' | 'professor' | 'instrutor' | 'admin' = 'aluno';
+      if (isAdmin) {
+        roleType = 'admin';
+      } else if (rawRole === 'professor' || rawRole === 'mestre') {
+        roleType = 'professor';
+      } else if (rawRole === 'instrutor' || rawRole === 'instrutor auxiliar') {
+        roleType = 'instrutor';
+      } else {
+        roleType = 'aluno';
+      }
+
+      const perfilLabel = getPerfilCarteirinhaLabel(roleType, u.perfilLabel || (matchedStudent as any)?.perfilLabel);
+
+      let turmaNome = '—';
+      if (matchedStudent?.turma) {
+        turmaNome = matchedStudent.turma;
+      } else if (u.turmas && u.turmas.length > 0) {
+        turmaNome = Array.isArray(u.turmas) ? u.turmas.join(', ') : String(u.turmas);
+      } else if (u.turma) {
+        turmaNome = u.turma;
+      }
+
+      list.push({
+        id: `user-${u.id}`,
+        nome: u.nome || matchedStudent?.nome || 'Sem Nome',
+        email: u.email || matchedStudent?.email || '',
+        cpf: u.cpf || matchedStudent?.cpf || '',
+        tipo: roleType,
+        perfilLabel,
+        turmaNome,
+        user: u,
+        student: matchedStudent || null,
+        fotoPerfil: u.fotoPerfil || matchedStudent?.fotoPerfil || '',
+      });
+    }
+
+    // 2. Add remaining alunos (students without a distinct user account)
+    for (const a of (alunos || [])) {
+      if (!a || !a.id || seenStudentIds.has(a.id)) continue;
+      seenStudentIds.add(a.id);
+
+      const syntheticUser = {
+        id: a.id,
+        uid: String(a.id),
+        nome: a.nome,
+        email: a.email || '',
+        senha: '',
+        tipo: 'aluno' as const,
+        cpf: a.cpf || '',
+        fotoPerfil: a.fotoPerfil || '',
+        faixa: a.faixa || 'Branca',
+        turmaId: a.turmaId,
+        turmas: a.turmas || (a.turma ? [a.turma] : []),
+        turma: a.turma || '',
+        aprovado: true,
+        status: 'ativo',
+        whatsapp: (a as any).whatsapp || '',
+        endereco: (a as any).endereco || '',
+        tipoSangue: (a as any).tipoSangue || '',
+        alergico: (a as any).alergico || '',
+        dataNascimento: (a as any).dataNascimento || '',
+      } as any as User;
+
+      const matchedTurma = turmas?.find((t) => t.id === a.turmaId);
+      const turmaNome = a.turma || matchedTurma?.nome || '—';
+
+      list.push({
+        id: `student-${a.id}`,
+        nome: a.nome,
+        email: a.email || '',
+        cpf: a.cpf || '',
+        tipo: 'aluno',
+        perfilLabel: 'Atleta / Competidor',
+        turmaNome,
+        user: syntheticUser,
+        student: a,
+        fotoPerfil: a.fotoPerfil || '',
+      });
+    }
+
+    return list.sort((a, b) => a.nome.localeCompare(b.nome));
+  }, [validApprovedUsers, alunos, turmas]);
+
+  // Filtered people for Visualizacao Carteirinha
+  const filteredVisualizacaoPeople = React.useMemo(() => {
+    const term = visualizacaoSearch.trim().toLowerCase();
+    const cleanDigits = term.replace(/\D/g, '');
+    return allVisualizacaoPeople.filter((p) => {
+      if (visualizacaoRoleFilter !== 'todos' && p.tipo !== visualizacaoRoleFilter) {
+        return false;
+      }
+      if (!term) return true;
+      const matchNome = p.nome.toLowerCase().includes(term);
+      const matchEmail = p.email.toLowerCase().includes(term);
+      const matchTurma = p.turmaNome.toLowerCase().includes(term);
+      const matchPerfil = p.perfilLabel.toLowerCase().includes(term);
+      const matchCpf = cleanDigits.length >= 3 && p.cpf.replace(/\D/g, '').includes(cleanDigits);
+      return matchNome || matchEmail || matchTurma || matchPerfil || matchCpf;
+    });
+  }, [allVisualizacaoPeople, visualizacaoSearch, visualizacaoRoleFilter]);
+
+  // Selected person for Visualizacao Carteirinha
+  const selectedVisualizacaoPerson = React.useMemo(() => {
+    if (selectedVisualizacaoId) {
+      const found = allVisualizacaoPeople.find((p) => p.id === selectedVisualizacaoId);
+      if (found) return found;
+    }
+    return filteredVisualizacaoPeople[0] || allVisualizacaoPeople[0] || null;
+  }, [selectedVisualizacaoId, filteredVisualizacaoPeople, allVisualizacaoPeople]);
+
   return (
     <div className="space-y-6 text-left animate-fade-in">
       {/* HEADER SECTION */}
@@ -600,15 +755,15 @@ export default function CarteirinhaAdminPane({
             <span className="whitespace-nowrap">Painel & Métricas</span>
           </button>
           <button
-            onClick={() => setActiveSubTab('personalizacao')}
+            onClick={() => setActiveSubTab('visualizacao')}
             className={`px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-center ${
-              activeSubTab === 'personalizacao'
+              activeSubTab === 'visualizacao'
                 ? 'bg-orange-500 text-white shadow-md'
                 : 'text-neutral-400 hover:text-white hover:bg-neutral-900/50'
             }`}
           >
-            <Palette className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Personalização</span>
+            <Eye className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">Visualização Carteirinha</span>
           </button>
           <button
             onClick={() => setActiveSubTab('usuarios')}
@@ -771,6 +926,211 @@ export default function CarteirinhaAdminPane({
                 Todas as carteirinhas estão com validades vigentes e regulares.
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB: VISUALIZAÇÃO CARTEIRINHA (BUSCA POR NOME/PERFIL E RENDERIZAÇÃO OFICIAL) */}
+      {activeSubTab === 'visualizacao' && (
+        <div className="space-y-6 animate-fade-in">
+          {/* HEADER / INTRO */}
+          <div className="bg-[#141414] p-5 sm:p-6 rounded-3xl border border-neutral-800 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl">
+            <div className="space-y-1">
+              <span className="text-[10px] uppercase font-bold text-orange-400 tracking-wider flex items-center gap-1.5">
+                <Eye className="w-3.5 h-3.5" />
+                Consulta e Visualização Oficial
+              </span>
+              <h3 className="text-base sm:text-lg font-black text-white">
+                Visualização de Carteirinhas Oficiais
+              </h3>
+              <p className="text-xs text-neutral-400">
+                Busque por nome, e-mail ou CPF para visualizar a credencial oficial ativa de qualquer atleta, professor, instrutor ou administrador.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs">
+              <span className="px-3 py-1.5 bg-neutral-900 border border-neutral-800 text-neutral-300 font-bold rounded-xl flex items-center gap-2">
+                <Users className="w-4 h-4 text-orange-400" />
+                <span>{allVisualizacaoPeople.length} Membros Cadastrados</span>
+              </span>
+            </div>
+          </div>
+
+          {/* TWO-COLUMN GRID: SEARCH LIST & CARD DISPLAY */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* LEFT COLUMN: SEARCH & SELECTION LIST (5 COLS) */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="bg-[#141414] p-4 sm:p-5 rounded-3xl border border-neutral-800 space-y-4 shadow-xl">
+                {/* SEARCH INPUT */}
+                <div className="relative">
+                  <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Buscar por nome, e-mail ou CPF..."
+                    value={visualizacaoSearch}
+                    onChange={(e) => setVisualizacaoSearch(e.target.value)}
+                    className="w-full bg-neutral-900 border border-neutral-800 text-white text-xs pl-10 pr-9 py-2.5 rounded-2xl outline-none focus:border-orange-500 transition"
+                  />
+                  {visualizacaoSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setVisualizacaoSearch('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white p-0.5 cursor-pointer"
+                      title="Limpar busca"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* ROLE FILTER BUTTONS */}
+                <div className="flex flex-wrap gap-1.5">
+                  {(['todos', 'aluno', 'professor', 'instrutor', 'admin'] as const).map((r) => {
+                    const labels: Record<string, string> = {
+                      todos: 'Todos',
+                      aluno: 'Atletas',
+                      professor: 'Professores',
+                      instrutor: 'Instrutores',
+                      admin: 'Admin',
+                    };
+                    const isActive = visualizacaoRoleFilter === r;
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setVisualizacaoRoleFilter(r)}
+                        className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer border ${
+                          isActive
+                            ? 'bg-orange-500/20 text-orange-400 border-orange-500/40 shadow-sm'
+                            : 'bg-neutral-900/80 text-neutral-400 border-neutral-800 hover:text-white hover:border-neutral-700'
+                        }`}
+                      >
+                        {labels[r]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* LIST OF PEOPLE */}
+                <div className="space-y-2 max-h-[580px] overflow-y-auto pr-1">
+                  {filteredVisualizacaoPeople.length > 0 ? (
+                    filteredVisualizacaoPeople.map((person) => {
+                      const isSelected = selectedVisualizacaoPerson?.id === person.id;
+                      const roleBadgeStyles: Record<string, string> = {
+                        admin: 'bg-amber-500/10 text-amber-400 border-amber-500/30',
+                        professor: 'bg-purple-500/10 text-purple-400 border-purple-500/30',
+                        instrutor: 'bg-blue-500/10 text-blue-400 border-blue-500/30',
+                        aluno: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
+                      };
+
+                      return (
+                        <div
+                          key={person.id}
+                          onClick={() => setSelectedVisualizacaoId(person.id)}
+                          className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 text-left ${
+                            isSelected
+                              ? 'bg-orange-500/10 border-orange-500/50 shadow-md ring-1 ring-orange-500/30'
+                              : 'bg-neutral-900/60 border-neutral-800/80 hover:bg-neutral-900 hover:border-neutral-700'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-full bg-neutral-800 border border-neutral-700 flex items-center justify-center font-bold text-white text-xs overflow-hidden shrink-0">
+                              {person.fotoPerfil ? (
+                                <img src={person.fotoPerfil} alt={person.nome} className="w-full h-full object-cover" />
+                              ) : (
+                                person.nome.charAt(0)
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <span className="font-extrabold text-white text-xs block truncate">
+                                {person.nome}
+                              </span>
+                              <div className="flex items-center gap-2 mt-0.5 text-[10px] text-neutral-400 truncate">
+                                <span className={`px-1.5 py-0.5 rounded font-bold uppercase border text-[9px] ${roleBadgeStyles[person.tipo] || 'bg-neutral-800 text-neutral-300 border-neutral-700'}`}>
+                                  {person.perfilLabel}
+                                </span>
+                                {person.turmaNome !== '—' && (
+                                  <span className="truncate text-neutral-500">
+                                    • {person.turmaNome}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 flex items-center">
+                            {isSelected ? (
+                              <div className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-pulse"></div>
+                            ) : (
+                              <Eye className="w-4 h-4 text-neutral-600 hover:text-neutral-400" />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="py-12 text-center text-neutral-500 space-y-2">
+                      <Search className="w-6 h-6 mx-auto text-neutral-600" />
+                      <p className="text-xs font-bold text-neutral-400">Nenhum resultado encontrado</p>
+                      <p className="text-[11px] text-neutral-500">Tente buscar por outro termo ou limpe o filtro.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN: CARTEIRINHA RENDER (7 COLS) */}
+            <div className="lg:col-span-7 space-y-4">
+              {selectedVisualizacaoPerson ? (
+                <div className="bg-[#141414] p-5 sm:p-6 rounded-3xl border border-neutral-800 space-y-4 shadow-2xl sticky top-24">
+                  <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-400 shrink-0">
+                        <Eye className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <span className="text-xs font-black text-white uppercase tracking-wider block">
+                          {selectedVisualizacaoPerson.nome}
+                        </span>
+                        <span className="text-[10px] text-neutral-400 block font-medium">
+                          {selectedVisualizacaoPerson.perfilLabel} {selectedVisualizacaoPerson.turmaNome !== '—' ? `• ${selectedVisualizacaoPerson.turmaNome}` : ''}
+                        </span>
+                      </div>
+                    </div>
+
+                    <span className="text-[9px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-md font-mono font-bold uppercase">
+                      Carteirinha Oficial
+                    </span>
+                  </div>
+
+                  {/* RENDER OFICIAL DA CARTEIRINHA (IDÊNTICO À ABA USUÁRIOS) */}
+                  <div className="flex justify-center pt-2">
+                    <CarteirinhaCard
+                      user={selectedVisualizacaoPerson.user}
+                      student={selectedVisualizacaoPerson.student}
+                      config={config}
+                      userCardData={getUserCarteirinhaData(selectedVisualizacaoPerson.user.id, selectedVisualizacaoPerson.user)}
+                      showPrintButton={true}
+                      isSimulatedAvatar={false}
+                      turmas={turmas}
+                      isGoldEdition={isCarteirinhaGoldActive(selectedVisualizacaoPerson.user, selectedVisualizacaoPerson.student)}
+                    />
+                  </div>
+
+                  <p className="text-[10px] text-neutral-500 text-center leading-relaxed pt-2 border-t border-neutral-900">
+                    Visualização oficial da credencial individual. Use os botões no próprio cartão para alternar entre Frente e Verso ou Imprimir / Gerar PDF.
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-[#141414] p-12 rounded-3xl border border-neutral-800 text-center space-y-3 shadow-xl">
+                  <Users className="w-8 h-8 mx-auto text-neutral-600" />
+                  <h4 className="text-sm font-extrabold text-white">Nenhum membro selecionado</h4>
+                  <p className="text-xs text-neutral-400 max-w-sm mx-auto">
+                    Selecione uma pessoa na lista de busca ao lado para visualizar a carteirinha oficial.
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
