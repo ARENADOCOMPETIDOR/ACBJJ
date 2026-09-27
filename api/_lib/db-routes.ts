@@ -9285,6 +9285,28 @@ router.post('/presencas/save', requireAuth, async (req: AuthRequest, res: Respon
       const profDisplayName = matchedUser?.name || rawNome || 'Professor / Instrutor';
       const cargoLabel = rawTipo === 'instrutor' ? 'Instrutor' : 'Professor';
 
+      // Validação estrita referencial contra órfãos (Fase 4 / Regras 2 e 4)
+      if (!matchedStudent && !matchedUser && item.origem !== 'admin_seed') {
+        return res.status(404).json({
+          success: false,
+          code: 'USER_NOT_FOUND',
+          message: 'CADASTRO NÃO LOCALIZADO: Usuário ou atleta não encontrado no banco de dados para registrar presença.',
+        });
+      }
+
+      if (isProfOrInstr) {
+        // Validação estrita: confirmar se o usuário existe em users e possui perfil compatível (Regra 2)
+        const userType = String(matchedUser?.tipo || '').toLowerCase();
+        const isValidDocente = userType === 'professor' || userType === 'instrutor' || userType === 'admin';
+        if (!matchedUser || !isValidDocente) {
+          return res.status(403).json({
+            success: false,
+            code: 'INVALID_PROFESSOR_PROFILE',
+            message: 'PERFIL INVÁLIDO: Registro de presença docente permitido apenas para professores, instrutores ou administradores cadastrados.',
+          });
+        }
+      }
+
       // 2. Idempotency & Duplicate Check by canonical ID or date
       const existingPresencaById = await db
         .select()

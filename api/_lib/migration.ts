@@ -1079,7 +1079,7 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
             .values({
               id,
               contratoId: a.documentoId ? String(a.documentoId) : null,
-              userId: a.usuarioId ? String(a.usuarioId) : null,
+              userId: a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : null),
               dataAceite: a.dataHora || new Date().toISOString(),
               rawAceite: a,
             })
@@ -1087,7 +1087,7 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
               target: schema.contratoAceites.id,
               set: {
                 contratoId: a.documentoId ? String(a.documentoId) : null,
-                userId: a.usuarioId ? String(a.usuarioId) : null,
+                userId: a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : null),
                 dataAceite: a.dataHora || new Date().toISOString(),
                 rawAceite: a,
               },

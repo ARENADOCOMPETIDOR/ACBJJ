@@ -974,26 +974,54 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
 
   // --- SCAN 9: PRESENCAS ---
   for (const pr of presencasRows) {
-    const hasValidStudent = isPersonValid(pr.alunoId);
-    if (!hasValidStudent) {
+    const raw = (pr.rawPresenca as any) || {};
+    const isProfPresence =
+      pr.tipo === 'professor' ||
+      pr.tipo === 'instrutor' ||
+      (pr.id && String(pr.id).startsWith('pres-prof-'));
+
+    let hasValidParent = false;
+    let expectedParentDesc = 'alunos';
+    let brokenRelationDesc = 'presencas.aluno_id -> alunos.id';
+    let lookupVal: any = pr.alunoId;
+
+    if (isProfPresence) {
+      expectedParentDesc = 'users ou professores';
+      brokenRelationDesc = 'presencas.user_id/uid -> users.uid/id';
+      lookupVal = pr.userId || pr.uid || raw.userId || raw.uid;
+      hasValidParent = isProfessorValid(lookupVal) || isPersonValid(lookupVal);
+    } else {
+      lookupVal = pr.alunoId || raw.alunoId || pr.userId || raw.userId;
+      hasValidParent = isPersonValid(lookupVal);
+    }
+
+    if (!hasValidParent) {
       addIssue('presencas', {
         id: `presenca-${pr.id}-orphan`,
         tableName: 'presencas',
         identifier: pr.id,
-        foreignKeyRef: `aluno_id="${pr.alunoId}"`,
+        foreignKeyRef: isProfPresence
+          ? `user_id="${pr.userId}", uid="${pr.uid}"`
+          : `aluno_id="${pr.alunoId}"`,
         issueType: 'ORPHAN_NO_PARENT',
         severity: 'HIGH',
-        details: `Presença órfã #${pr.id}: Aluno inexistente no banco (aluno_id="${pr.alunoId}").`,
-        humanSummary: `Presença computada para um aluno que não consta no banco de dados.`,
+        details: isProfPresence
+          ? `Presença docente órfã #${pr.id}: Professor/instrutor não localizado no banco (user_id="${pr.userId}", uid="${pr.uid}").`
+          : `Presença órfã #${pr.id}: Aluno inexistente no banco (aluno_id="${pr.alunoId}").`,
+        humanSummary: isProfPresence
+          ? `Presença computada para um professor/instrutor que não consta no banco de dados.`
+          : `Presença computada para um aluno que não consta no banco de dados.`,
         relationalContext: {
-          brokenRelation: 'presencas.aluno_id -> alunos.id',
-          expectedParent: 'alunos',
-          parentLookupValue: pr.alunoId,
+          brokenRelation: brokenRelationDesc,
+          expectedParent: expectedParentDesc,
+          parentLookupValue: lookupVal,
         },
-        probableCause: 'Aluno excluído sem cascata para a tabela presencas.',
+        probableCause: isProfPresence
+          ? 'Professor/instrutor excluído sem cascata para a tabela presencas.'
+          : 'Aluno excluído sem cascata para a tabela presencas.',
         probableImpact: 'Contagem incorreta de frequência geral da academia.',
-        correctionGuidance: 'Remover o registro órfão em presencas.',
-        rawSnapshot: { id: pr.id, alunoId: pr.alunoId, data: pr.data },
+        correctionGuidance: 'Remover o registro órfão em presencas ou associar ao docente correto.',
+        rawSnapshot: { id: pr.id, alunoId: pr.alunoId, userId: pr.userId, data: pr.data },
       });
     }
   }
@@ -1150,9 +1178,14 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
   // --- SCAN 15: CONTRATOS ACEITES ---
   for (const ca of contratoAceitesRows) {
     const raw = (ca.rawAceite as any) || {};
-    const refUserId = ca.userId || raw.userId;
+    const refUserId = ca.userId || raw.userId || raw.usuarioId;
     const refAlunoId = ca.alunoId || raw.alunoId;
-    if (refUserId && !isPersonValid(refUserId) && !isPersonValid(refAlunoId)) {
+    const rawCpf = raw.usuarioCpf || raw.cpf;
+    const cleanCpf = rawCpf ? String(rawCpf).replace(/\D/g, '') : '';
+    const hasCpfMatch = cleanCpf && cleanCpf.length === 11 && (validUserCpfs.has(cleanCpf) || validAlunoCpfs.has(cleanCpf));
+    const hasValidParent = isPersonValid(refUserId) || isPersonValid(refAlunoId) || hasCpfMatch;
+
+    if (refUserId && !hasValidParent) {
       addIssue('contrato_aceites', {
         id: `ca-${ca.id}-orphan`,
         tableName: 'contrato_aceites',
