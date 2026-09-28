@@ -15,6 +15,8 @@ import {
   isValidMeetUrl,
   getExternalStreamUrl,
   formatExternalUrl,
+  ARENA_STUDIO_LIVEKIT_ENABLED,
+  ARENA_STUDIO_RECORDING_ENABLED,
 } from '../utils/liveStreamProviderUtils';
 import {
   PlayCircle,
@@ -123,7 +125,7 @@ export default function VideosPane({
   const [isLiveSponsorsDrawerOpen, setIsLiveSponsorsDrawerOpen] = useState(false);
   const [activeRoomTab, setActiveRoomTab] = useState<'chat' | 'participants' | 'logs'>('chat');
   const [streamQualityMode, setStreamQualityMode] = useState<'1080p' | '720p' | '480p'>('1080p');
-  const [isRecording, setIsRecording] = useState(true);
+  const [isRecording, setIsRecording] = useState(false);
   const [activeParticipantsList, setActiveParticipantsList] = useState<string[]>([]);
   const [handRaisedUsers, setHandRaisedUsers] = useState<string[]>([]);
   const [mutedParticipants, setMutedParticipants] = useState<string[]>([]);
@@ -140,7 +142,7 @@ export default function VideosPane({
   const [liveChatMessages, setLiveChatMessages] = useState<
     { id: string; sender: string; text: string; time: string; isAdmin?: boolean }[]
   >([
-    { id: '1', sender: 'Sistema Arena', text: 'Bem-vindo ao Estúdio Arena! Transmissão ao vivo em tempo real iniciada.', time: 'Agora', isAdmin: true },
+    { id: '1', sender: 'Sistema Arena', text: 'Bem-vindo ao Estúdio Arena (Modo Experimental — Pré-visualização local).', time: 'Agora', isAdmin: true },
   ]);
   const [chatInputText, setChatInputText] = useState('');
 
@@ -269,7 +271,7 @@ export default function VideosPane({
           {
             id: `join-${selectedActiveViewerStream.id}-${userName}`,
             sender: 'Estúdio Arena',
-            text: `👋 ${userName} (${roleLabel}) entrou no Estúdio Arena.`,
+            text: `👋 ${userName} (${roleLabel}) acessou o ambiente local do Estúdio Arena.`,
             time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
             isAdmin: true,
           },
@@ -280,17 +282,20 @@ export default function VideosPane({
         const set = new Set([
           userName,
           selectedActiveViewerStream.professorNome || 'Mestre Responsável',
-          'Mestre Carlos (Coordenador)',
-          'Prof. Felipe (Instrutor)',
-          'Atleta Gabriel (Competidor)',
+          'Mestre Carlos (Coordenador) — Simulado',
+          'Prof. Felipe (Instrutor) — Simulado',
+          'Atleta Gabriel (Competidor) — Simulado',
           ...prev,
         ]);
         return Array.from(set).filter(Boolean);
       });
 
       const arenaRoom = getArenaRoomId(selectedActiveViewerStream);
-      addTechnicalLog(`📡 Conectado ao Estúdio Arena (${selectedActiveViewerStream.titulo}). Sala: ${arenaRoom}. Perfil: ${userName} [${roleLabel}]`, 'success');
-      addTechnicalLog(`🎥 Mídia inicial configurada: Câmera ${user.tipo === 'admin' ? 'Ativada' : 'Desativada (Modo Espectador)'}`, 'info');
+      addTechnicalLog(`📡 Ambiente do Estúdio Arena aberto (${selectedActiveViewerStream.titulo}). Sala interna: ${arenaRoom}. Usuário local: ${userName} [${roleLabel}]`, 'info');
+      addTechnicalLog(`🎥 Câmera local: ${user.tipo === 'admin' ? 'Ativada (Pré-visualização)' : 'Desativada (Modo Espectador)'}`, 'info');
+      if (!ARENA_STUDIO_LIVEKIT_ENABLED) {
+        addTechnicalLog('ℹ️ Servidor WebRTC SFU (LiveKit) desativado — Operando em modo de pré-visualização local.', 'warn');
+      }
     }
   }, [selectedActiveViewerStream?.id]);
 
@@ -336,7 +341,7 @@ export default function VideosPane({
         if (videoMediaRef.current) {
           videoMediaRef.current.srcObject = stream;
         }
-        addTechnicalLog('🎥 Câmera ativada e transmitindo no Estúdio Arena.', 'success');
+        addTechnicalLog('🎥 Câmera local ativada (pré-visualização local).', 'info');
       }
     } catch (err) {
       addTechnicalLog(`⚠️ Falha na permissão da câmera: ${(err as Error).message}`, 'error');
@@ -394,12 +399,12 @@ export default function VideosPane({
     setConfirmModal({
       open: true,
       type: 'end_stream',
-      title: '🔴 Encerrar Transmissão no Estúdio Arena?',
-      message: 'Esta ação irá desconectar todos os participantes da sala, finalizar a gravação em tempo real e armazená-la automaticamente na biblioteca de vídeo aulas.',
+      title: '🔴 Encerrar Sessão do Estúdio Arena?',
+      message: 'Esta ação encerrará a sessão do Estúdio Arena e fechará o ambiente experimental desta transmissão.',
       confirmAction: () => {
         if (selectedActiveViewerStream) {
           handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
-          addTechnicalLog('🔴 Transmissão encerrada e salva na biblioteca.', 'warn');
+          addTechnicalLog('🔴 Sessão do Estúdio Arena encerrada.', 'warn');
         }
         setConfirmModal({ open: false, type: null });
       },
@@ -664,17 +669,29 @@ export default function VideosPane({
     const stream = liveStreams.find((s) => s.id === streamId);
     if (!stream) return;
 
+    const isArena = isArenaStudio(stream);
+
     const updatedList = liveStreams.map((s) => {
       if (s.id === streamId) {
         let gravacaoStatus = s.gravacaoStatus;
         let dataExpiracaoGravacao = s.dataExpiracaoGravacao;
 
+        // Na Etapa 0, o Estúdio Arena NÃO possui gravação real.
+        // Apenas fluxos com integração real ou provedores com gravação de fato recebem status.
         if (newStatus === 'encerrada') {
-          // Automatic recording storage in Arena Cloud + 15 days retention policy
-          gravacaoStatus = 'disponivel';
-          const expirationDate = new Date();
-          expirationDate.setDate(expirationDate.getDate() + (s.diasRetencao || 15));
-          dataExpiracaoGravacao = expirationDate.toISOString();
+          if (isArena) {
+            // Estúdio Arena: não gerar gravação falsa nem data de expiração fictícia
+            gravacaoStatus = undefined;
+            dataExpiracaoGravacao = undefined;
+          } else if (s.driveFileId || s.gravacaoUrl) {
+            // Provedores externos com arquivo real no Drive ou URL de gravação existente
+            gravacaoStatus = 'disponivel';
+            if (!dataExpiracaoGravacao) {
+              const expirationDate = new Date();
+              expirationDate.setDate(expirationDate.getDate() + (s.diasRetencao || 15));
+              dataExpiracaoGravacao = expirationDate.toISOString();
+            }
+          }
         }
 
         return {
@@ -691,7 +708,7 @@ export default function VideosPane({
 
     // Notify users when started
     if (newStatus === 'ao_vivo' && onAddNotification) {
-      const notifText = `🔴 AULA AO VIVO INICIADA AGORA: "${stream.titulo}" com ${stream.professorNome}. Clique em VÍDEO AULAS / AO VIVO para entrar na sala do Estúdio Arena!`;
+      const notifText = `🔴 AULA AO VIVO INICIADA AGORA: "${stream.titulo}" com ${stream.professorNome}. Clique em VÍDEO AULAS / AO VIVO para entrar na transmissão!`;
       onAddNotification(notifText, 'Todos os alunos');
     }
   };
@@ -1306,7 +1323,7 @@ export default function VideosPane({
                                 </span>
                               </div>
                               <span className="text-[10px] font-extrabold uppercase tracking-wider bg-orange-500/10 text-orange-400 px-2 py-0.5 rounded border border-orange-500/20 shrink-0">
-                                WebRTC
+                                Experimental
                               </span>
                             </div>
                           )}
@@ -1645,7 +1662,7 @@ export default function VideosPane({
                     <div className="flex items-center justify-between">
                       <p className="text-xs text-orange-300 font-bold flex items-center gap-2">
                         <Radio className="w-4 h-4 text-orange-400 shrink-0" />
-                        Modo Estúdio Arena Selecionado (WebRTC Integrado)
+                        Modo Estúdio Arena Selecionado (Estúdio Arena — Experimental)
                       </p>
                       <span className="text-[10px] bg-orange-500/20 text-orange-300 font-bold px-2 py-0.5 rounded border border-orange-500/30">
                         Sala Exclusiva
@@ -1856,8 +1873,8 @@ export default function VideosPane({
             {/* ROOM VIEW BADGE */}
             <div className="flex items-center gap-2">
               <div className="flex items-center bg-orange-500/10 px-3 py-1.5 rounded-xl border border-orange-500/30 text-orange-400 font-black text-xs gap-2">
-                <Video className="w-4 h-4 text-red-500 animate-pulse" />
-                <span>Estúdio Arena (Nativo HD)</span>
+                <Video className="w-4 h-4 text-orange-400" />
+                <span>Estúdio Arena — Experimental</span>
                 <span className="text-[10px] text-neutral-400 font-mono hidden sm:inline border-l border-orange-500/20 pl-2">
                   {getArenaRoomId(selectedActiveViewerStream)}
                 </span>
@@ -1999,7 +2016,7 @@ export default function VideosPane({
 
                                 <div className="z-10 max-w-lg space-y-1">
                                   <span className="text-[10px] font-black text-orange-400 uppercase tracking-widest bg-orange-500/10 px-3 py-1 rounded-full border border-orange-500/30 inline-block mb-1">
-                                    ESTÚDIO DIGITAL ARENA — SALA ATIVA ({streamQualityMode})
+                                    ESTÚDIO ARENA — PRÉ-VISUALIZAÇÃO LOCAL ({streamQualityMode})
                                   </span>
                                   <h4 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
                                     {selectedActiveViewerStream.titulo}
@@ -2026,14 +2043,14 @@ export default function VideosPane({
                                       className="bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition shadow-lg cursor-pointer flex items-center gap-2"
                                     >
                                       <Video className="w-4 h-4" />
-                                      Transmitir Câmera Ao Vivo
+                                      Ativar Câmera Local
                                     </button>
                                     <button
                                       onClick={handleEnableScreenShare}
                                       className="bg-neutral-800 hover:bg-neutral-700 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer flex items-center gap-2 border border-neutral-700"
                                     >
                                       <Monitor className="w-4 h-4 text-orange-400" />
-                                      Compartilhar Tela / Slides
+                                      Compartilhar Tela Local
                                     </button>
                                   </div>
                                 )}
@@ -2053,7 +2070,7 @@ export default function VideosPane({
                               </div>
                             )}
 
-                            {/* LIVE BADGE & REAL PARTICIPANTS COUNT */}
+                            {/* LIVE BADGE & PARTICIPANTS COUNT */}
                             <div className="absolute top-4 left-4 flex flex-wrap items-center gap-2 z-10">
                               <span className="bg-red-600 text-white font-black text-[10px] uppercase tracking-widest py-1 px-3 rounded-full flex items-center gap-1.5 shadow-lg">
                                 <span className="w-2 h-2 rounded-full bg-white animate-ping" />
@@ -2061,7 +2078,7 @@ export default function VideosPane({
                               </span>
                               <span className="bg-black/70 backdrop-blur-md text-neutral-300 font-bold text-[10px] py-1 px-2.5 rounded-full border border-neutral-800 flex items-center gap-1.5 shadow">
                                 <Users className="w-3.5 h-3.5 text-orange-400" />
-                                {activeParticipantsList.length} {activeParticipantsList.length === 1 ? 'pessoa na sala' : 'pessoas reais'}
+                                {activeParticipantsList.length} participantes (modo experimental)
                               </span>
                             </div>
 
@@ -2250,22 +2267,24 @@ export default function VideosPane({
                   </div>
                   <div className="space-y-2">
                     <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400 bg-emerald-500/10 py-1 px-3 rounded-full border border-emerald-500/20">
-                      TRANSMISSÃO ENCERRADA E SALVA
+                      SESSÃO ENCERRADA
                     </span>
                     <h3 className="text-xl font-black text-white uppercase tracking-wider">ARENA DO COMPETIDOR</h3>
                   </div>
 
                   <div className="p-6 bg-neutral-950 rounded-2xl border border-neutral-850 space-y-3 text-xs text-neutral-300 max-w-lg mx-auto">
                     <p className="text-base font-bold text-white leading-relaxed">
-                      "Esta vídeo aula foi encerrada. Agradecemos sua participação. Nos vemos na próxima!"
+                      "Esta sessão foi encerrada. O ambiente experimental do Estúdio Arena está fechado."
                     </p>
                     <p className="text-neutral-400">Arena do Competidor — Tradição & Competitividade</p>
-                    <div className="pt-3 border-t border-neutral-900 text-left space-y-2">
-                      <p className="text-[11px] text-emerald-400 font-bold flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4" />
-                        Gravação armazenada e disponível na biblioteca do sistema.
-                      </p>
-                    </div>
+                    {selectedActiveViewerStream.gravacaoStatus === 'disponivel' && (
+                      <div className="pt-3 border-t border-neutral-900 text-left space-y-2">
+                        <p className="text-[11px] text-emerald-400 font-bold flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4" />
+                          Gravação disponível no Google Drive institucional.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -2275,7 +2294,7 @@ export default function VideosPane({
             <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-4 flex flex-col justify-between h-full min-h-[420px]">
               <div>
                 <div className="flex items-center justify-between pb-3 border-b border-neutral-850 mb-3">
-                  <div className="flex items-center gap-1 bg-neutral-900 p-1 rounded-xl border border-neutral-800 w-full">
+                  <div className="flex items-center gap-1 bg-neutral-900 p-1 rounded-xl border border-neutral-850 w-full">
                     <button
                       onClick={() => setActiveRoomTab('chat')}
                       className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] sm:text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1 ${
@@ -2285,7 +2304,7 @@ export default function VideosPane({
                       }`}
                     >
                       <MessageSquare className="w-3.5 h-3.5" />
-                      <span>Chat</span>
+                      <span>Chat Local</span>
                     </button>
                     <button
                       onClick={() => setActiveRoomTab('participants')}
@@ -2305,7 +2324,7 @@ export default function VideosPane({
                           ? 'bg-orange-500 text-white shadow'
                           : 'text-neutral-400 hover:text-white'
                       }`}
-                      title="Logs Técnicos da Conexão WebRTC"
+                      title="Logs Técnicos e Diagnóstico Local"
                     >
                       <Terminal className="w-3.5 h-3.5" />
                       <span>Logs</span>
@@ -2318,7 +2337,7 @@ export default function VideosPane({
                   <div className="space-y-2 max-h-80 overflow-y-auto pr-1 text-xs">
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">
-                        Integrantes na Chamada
+                        Participantes (Modo Experimental)
                       </span>
                       {user.tipo === 'admin' && (
                         <button
@@ -2436,21 +2455,26 @@ export default function VideosPane({
 
               {/* CHAT INPUT FORM */}
               {activeRoomTab !== 'logs' && (
-                <form onSubmit={handleSendLiveChatMessage} className="pt-3 border-t border-neutral-850 flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="Digite sua mensagem ou dúvida..."
-                    value={chatInputText}
-                    onChange={(e) => setChatInputText(e.target.value)}
-                    className="flex-1 bg-neutral-900 border border-neutral-800 text-white rounded-xl py-2 px-3 text-xs outline-none focus:border-orange-500"
-                  />
-                  <button
-                    type="submit"
-                    className="bg-orange-500 hover:bg-orange-600 text-white p-2 rounded-xl transition cursor-pointer"
-                  >
-                    <Send className="w-4 h-4" />
-                  </button>
-                </form>
+                <div className="pt-3 border-t border-neutral-850 space-y-1.5">
+                  <form onSubmit={handleSendLiveChatMessage} className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Digite sua mensagem no chat local..."
+                      value={chatInputText}
+                      onChange={(e) => setChatInputText(e.target.value)}
+                      className="flex-1 bg-neutral-900 border border-neutral-800 text-white rounded-xl py-2 px-3 text-xs outline-none focus:border-orange-500"
+                    />
+                    <button
+                      type="submit"
+                      className="bg-orange-500 hover:bg-orange-600 text-white p-2 rounded-xl transition cursor-pointer"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </form>
+                  <p className="text-[9px] text-neutral-500 italic text-center">
+                    💬 Chat experimental (estado local da sessão).
+                  </p>
+                </div>
               )}
             </div>
           </div>

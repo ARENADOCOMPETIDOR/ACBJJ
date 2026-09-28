@@ -18,6 +18,19 @@ export const KNOWN_STREAM_PROVIDERS: readonly LiveStreamProviderType[] = [
 ] as const;
 
 /**
+ * Feature flag indicando se a integração real com servidor LiveKit SFU está ativada.
+ * Na Etapa 0, está desativada por padrão (modo experimental / pré-visualização local).
+ */
+export const ARENA_STUDIO_LIVEKIT_ENABLED = false;
+
+/**
+ * Indica se a gravação automatizada no Estúdio Arena está disponível.
+ * Na Etapa 0, a gravação do Estúdio Arena ainda não existe.
+ */
+export const ARENA_STUDIO_RECORDING_ENABLED = false;
+
+
+/**
  * Normaliza e identifica com segurança o provedor de uma transmissão ou string.
  * Retorna 'google_meet' por padrão se indefinido ou não reconhecido.
  */
