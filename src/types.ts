@@ -529,9 +529,12 @@ export interface LiveStreamItem {
   
   // Transmission Provider Architecture
   tipoProvedor?: 'google_meet' | 'estudio_arena' | 'zoom' | 'teams' | 'youtube' | 'vimeo';
+
+  // Arena Studio Internal Room Identifier (for native WebRTC / future LiveKit SFU)
+  arenaRoomId?: string;
   
   // Google Meet integration
-  meetUrl: string; // Google Meet URI
+  meetUrl?: string; // Google Meet URI (or external stream URI)
   meetSpaceName?: string;
   
   // Google Drive & Recording

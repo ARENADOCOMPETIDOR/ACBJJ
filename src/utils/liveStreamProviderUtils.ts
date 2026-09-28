@@ -1,0 +1,208 @@
+import { LiveStreamItem } from '../types';
+
+export type LiveStreamProviderType =
+  | 'google_meet'
+  | 'estudio_arena'
+  | 'zoom'
+  | 'teams'
+  | 'youtube'
+  | 'vimeo';
+
+export const KNOWN_STREAM_PROVIDERS: readonly LiveStreamProviderType[] = [
+  'google_meet',
+  'estudio_arena',
+  'zoom',
+  'teams',
+  'youtube',
+  'vimeo',
+] as const;
+
+/**
+ * Normaliza e identifica com segurança o provedor de uma transmissão ou string.
+ * Retorna 'google_meet' por padrão se indefinido ou não reconhecido.
+ */
+export function getStreamProvider(
+  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+): LiveStreamProviderType {
+  if (!target) return 'google_meet';
+
+  const rawProvider =
+    typeof target === 'string'
+      ? target.trim().toLowerCase()
+      : (target.tipoProvedor || '').trim().toLowerCase();
+
+  if (KNOWN_STREAM_PROVIDERS.includes(rawProvider as LiveStreamProviderType)) {
+    return rawProvider as LiveStreamProviderType;
+  }
+
+  return 'google_meet';
+}
+
+/**
+ * Verifica se a transmissão utiliza o Google Meet como provedor.
+ */
+export function isGoogleMeet(
+  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+): boolean {
+  return getStreamProvider(target) === 'google_meet';
+}
+
+/**
+ * Verifica se a transmissão utiliza o Estúdio Arena nativo.
+ */
+export function isArenaStudio(
+  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+): boolean {
+  return getStreamProvider(target) === 'estudio_arena';
+}
+
+/**
+ * Verifica se a transmissão utiliza outro provedor externo (Zoom, Teams, YouTube, Vimeo).
+ */
+export function isExternalProvider(
+  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+): boolean {
+  const provider = getStreamProvider(target);
+  return provider !== 'google_meet' && provider !== 'estudio_arena';
+}
+
+/**
+ * Retorna o nome amigável e legível do provedor para exibição na interface.
+ */
+export function getProviderDisplayName(
+  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+): string {
+  const provider = getStreamProvider(target);
+  switch (provider) {
+    case 'google_meet':
+      return 'Google Meet';
+    case 'estudio_arena':
+      return 'Estúdio Arena';
+    case 'zoom':
+      return 'Zoom';
+    case 'teams':
+      return 'Microsoft Teams';
+    case 'youtube':
+      return 'YouTube Live';
+    case 'vimeo':
+      return 'Vimeo';
+    default:
+      return 'Google Meet';
+  }
+}
+
+/**
+ * Gera um identificador opaco, seguro e estável para a sala interna do Estúdio Arena.
+ * - Formato: arena-live-<identificador-opaco>
+ * - Não contém nomes, emails, CPFs ou quaisquer dados pessoais.
+ * - Não contém credenciais, segredos ou senhas de SFU/LiveKit.
+ * - Não reutiliza títulos ou nomes editáveis de transmissão.
+ */
+export function generateArenaRoomId(): string {
+  const randomSuffix = Math.random().toString(36).substring(2, 9);
+  const timeSuffix = Date.now().toString(36);
+  return `arena-live-${timeSuffix}-${randomSuffix}`;
+}
+
+/**
+ * Obtém o identificador da sala do Estúdio Arena de uma transmissão existente.
+ * Se a transmissão for do Estúdio Arena mas não tiver `arenaRoomId` (ex.: registros legados),
+ * produz um identificador opaco derivado estavelmente do id para evitar divergência entre renders.
+ */
+export function getArenaRoomId(stream?: Partial<LiveStreamItem> | null): string {
+  if (!stream) return generateArenaRoomId();
+  if (stream.arenaRoomId && stream.arenaRoomId.trim().length > 0) {
+    return stream.arenaRoomId.trim();
+  }
+  if (stream.id) {
+    const cleanId = String(stream.id).replace(/[^a-zA-Z0-9]/g, '');
+    return `arena-live-legacy-${cleanId || 'studio'}`;
+  }
+  return generateArenaRoomId();
+}
+
+/**
+ * Garante que uma transmissão do tipo Estúdio Arena possua um arenaRoomId estável.
+ */
+export function ensureArenaRoomId(stream: Partial<LiveStreamItem>): string {
+  if (stream.arenaRoomId && stream.arenaRoomId.trim().length > 0) {
+    return stream.arenaRoomId.trim();
+  }
+  return generateArenaRoomId();
+}
+
+/**
+ * Validação de URL do Google Meet.
+ */
+export function isValidMeetUrl(urlStr?: string | null): boolean {
+  if (!urlStr || urlStr.trim().length < 8) return false;
+  const clean = urlStr.trim().toLowerCase();
+  return (
+    clean.includes('meet.google.com') ||
+    clean.startsWith('http://') ||
+    clean.startsWith('https://')
+  );
+}
+
+/**
+ * Formata URLs externas garantindo protocolo https://.
+ */
+export function formatExternalUrl(urlStr?: string | null): string {
+  if (!urlStr) return '';
+  const clean = urlStr.trim();
+  if (!clean) return '';
+  if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
+    return 'https://' + clean;
+  }
+  return clean;
+}
+
+/**
+ * Obtém a URL externa de transmissão quando aplicável (Google Meet ou outros provedores externos).
+ * Para Estúdio Arena, retorna string vazia pois a transmissão é nativa interna via arenaRoomId.
+ */
+export function getExternalStreamUrl(stream?: Partial<LiveStreamItem> | null): string {
+  if (!stream) return '';
+  if (isArenaStudio(stream)) return '';
+  return formatExternalUrl(stream.meetUrl);
+}
+
+export interface LiveStreamValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+/**
+ * Valida os dados de formulário de criação/edição conforme o provedor selecionado.
+ * Google Meet: exige link do Google Meet válido.
+ * Estúdio Arena: NÃO exige meetUrl nem link externo (utiliza arenaRoomId interno).
+ * Outros provedores externos: opcionalmente valida o link se fornecido.
+ */
+export function validateLiveStreamForm(
+  provider: LiveStreamProviderType,
+  data: { titulo?: string; customMeetUrl?: string }
+): LiveStreamValidationResult {
+  const titulo = (data.titulo || '').trim();
+  if (!titulo) {
+    return { valid: false, error: 'Preencha o título da transmissão!' };
+  }
+
+  if (provider === 'google_meet') {
+    const meetUrl = (data.customMeetUrl || '').trim();
+    if (!meetUrl) {
+      return {
+        valid: false,
+        error: '⚠️ Por favor, informe o Link da Reunião do Google Meet para esta transmissão.',
+      };
+    }
+    if (!isValidMeetUrl(meetUrl)) {
+      return {
+        valid: false,
+        error:
+          '⚠️ O link inserido não possui um formato válido do Google Meet. Exemplo de link válido: https://meet.google.com/xxx-xxxx-xxx',
+      };
+    }
+  }
+
+  return { valid: true };
+}

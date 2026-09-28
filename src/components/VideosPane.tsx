@@ -3,6 +3,20 @@ import { createPortal } from 'react-dom';
 import { VideoItem, User, LiveStreamItem, LiveSponsor, Student, ClassUnit } from '../types';
 import { getSaoPauloDateTimeLocal } from '../utils/scheduleUtils';
 import {
+  isGoogleMeet,
+  isArenaStudio,
+  isExternalProvider,
+  getStreamProvider,
+  getProviderDisplayName,
+  generateArenaRoomId,
+  getArenaRoomId,
+  ensureArenaRoomId,
+  validateLiveStreamForm,
+  isValidMeetUrl,
+  getExternalStreamUrl,
+  formatExternalUrl,
+} from '../utils/liveStreamProviderUtils';
+import {
   PlayCircle,
   Video,
   Plus,
@@ -156,40 +170,24 @@ export default function VideosPane({
     customMeetUrl: '',
   });
 
-  // URL Validation Helper for Google Meet Links
-  const isValidMeetUrl = (urlStr: string) => {
-    if (!urlStr || urlStr.trim().length < 8) return false;
-    const clean = urlStr.trim().toLowerCase();
-    return clean.includes('meet.google.com') || clean.startsWith('http://') || clean.startsWith('https://');
-  };
-
   // Handler for Participants to Enter Stream
   const handleEnterStream = (stream: LiveStreamItem) => {
-    const provider = stream.tipoProvedor || 'google_meet';
-
-    if (provider === 'google_meet') {
-      if (!stream.meetUrl || stream.meetUrl.trim().length === 0) {
-        alert('⚠️ O link do Google Meet para esta transmissão ainda não foi configurado pelo Administrador ou Professor responsável.');
-        return;
-      }
-      let urlToOpen = stream.meetUrl.trim();
-      if (!urlToOpen.startsWith('http://') && !urlToOpen.startsWith('https://')) {
-        urlToOpen = 'https://' + urlToOpen;
-      }
-      window.open(urlToOpen, '_blank', 'noopener,noreferrer');
-    } else if (provider === 'estudio_arena') {
+    if (isArenaStudio(stream)) {
       setSelectedActiveViewerStream(stream);
-    } else {
-      if (stream.meetUrl && stream.meetUrl.trim().length > 0) {
-        let urlToOpen = stream.meetUrl.trim();
-        if (!urlToOpen.startsWith('http://') && !urlToOpen.startsWith('https://')) {
-          urlToOpen = 'https://' + urlToOpen;
-        }
-        window.open(urlToOpen, '_blank', 'noopener,noreferrer');
-      } else {
-        alert('⚠️ O link para a transmissão externa ainda não foi configurado.');
-      }
+      return;
     }
+
+    const streamUrl = getExternalStreamUrl(stream);
+    if (!streamUrl) {
+      if (isGoogleMeet(stream)) {
+        alert('⚠️ O link do Google Meet para esta transmissão ainda não foi configurado pelo Administrador ou Professor responsável.');
+      } else {
+        alert(`⚠️ O link para a transmissão externa (${getProviderDisplayName(stream)}) ainda não foi configurado.`);
+      }
+      return;
+    }
+
+    window.open(streamUrl, '_blank', 'noopener,noreferrer');
   };
 
   // Handler for Admin to Edit Stream
@@ -207,8 +205,8 @@ export default function VideosPane({
       usuariosTargetIds: stream.usuariosTargetIds || [],
       isCampeonato: !!stream.isCampeonato,
       campeonatoId: stream.campeonatoId ? String(stream.campeonatoId) : '',
-      tipoProvedor: stream.tipoProvedor || 'google_meet',
-      customMeetUrl: stream.meetUrl || '',
+      tipoProvedor: getStreamProvider(stream),
+      customMeetUrl: isArenaStudio(stream) ? '' : (stream.meetUrl || ''),
     });
     setIsCreatingStreamModal(true);
   };
@@ -290,7 +288,8 @@ export default function VideosPane({
         return Array.from(set).filter(Boolean);
       });
 
-      addTechnicalLog(`📡 Conectado ao Estúdio Arena (${selectedActiveViewerStream.titulo}). Perfil: ${userName} [${roleLabel}]`, 'success');
+      const arenaRoom = getArenaRoomId(selectedActiveViewerStream);
+      addTechnicalLog(`📡 Conectado ao Estúdio Arena (${selectedActiveViewerStream.titulo}). Sala: ${arenaRoom}. Perfil: ${userName} [${roleLabel}]`, 'success');
       addTechnicalLog(`🎥 Mídia inicial configurada: Câmera ${user.tipo === 'admin' ? 'Ativada' : 'Desativada (Modo Espectador)'}`, 'info');
     }
   }, [selectedActiveViewerStream?.id]);
@@ -548,38 +547,29 @@ export default function VideosPane({
   // Create / Edit Live Stream
   const handleSaveStreamSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!streamForm.titulo) {
-      alert('Preencha o título da transmissão!');
+
+    const provider = getStreamProvider(streamForm.tipoProvedor);
+    const validation = validateLiveStreamForm(provider, {
+      titulo: streamForm.titulo,
+      customMeetUrl: streamForm.customMeetUrl,
+    });
+
+    if (!validation.valid) {
+      alert(validation.error || 'Por favor, revise os dados da transmissão.');
       return;
     }
 
-    if (streamForm.tipoProvedor === 'google_meet') {
-      if (!streamForm.customMeetUrl || streamForm.customMeetUrl.trim().length === 0) {
-        alert('⚠️ Por favor, informe o Link da Reunião do Google Meet para esta transmissão.');
-        return;
-      }
-      if (!isValidMeetUrl(streamForm.customMeetUrl)) {
-        alert('⚠️ O link inserido não possui um formato válido do Google Meet. Exemplo de link válido: https://meet.google.com/xxx-xxxx-xxx');
-        return;
-      }
-    }
-
-    const cleanMeetUrl = () => {
-      let clean = (streamForm.customMeetUrl || '').trim();
-      if (!clean) return 'https://meet.new';
-      if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
-        clean = 'https://' + clean;
-      }
-      return clean;
-    };
-
     const targetChamp = confrontoCampeonatos.find((c) => String(c.id) === String(streamForm.campeonatoId));
-    const finalMeetUrl = cleanMeetUrl();
+    const isArena = isArenaStudio(provider);
+    const externalUrl = isArena ? '' : formatExternalUrl(streamForm.customMeetUrl);
 
     if (editingStreamId) {
       // Edit existing
       const updatedList = liveStreams.map((s) => {
         if (s.id === editingStreamId) {
+          // Keep existing arenaRoomId stable if arena studio, or assign one if missing
+          const stableArenaRoomId = isArena ? ensureArenaRoomId(s) : s.arenaRoomId;
+
           return {
             ...s,
             titulo: streamForm.titulo,
@@ -594,8 +584,9 @@ export default function VideosPane({
             isCampeonato: streamForm.isCampeonato,
             campeonatoId: streamForm.campeonatoId,
             campeonatoNome: targetChamp?.title || '',
-            tipoProvedor: streamForm.tipoProvedor,
-            meetUrl: finalMeetUrl,
+            tipoProvedor: provider,
+            arenaRoomId: stableArenaRoomId,
+            meetUrl: isArena ? '' : (externalUrl || s.meetUrl || ''),
           };
         }
         return s;
@@ -616,9 +607,10 @@ export default function VideosPane({
         turmaTarget: streamForm.turmaTarget,
         categoriaTarget: streamForm.categoriaTarget,
         usuariosTargetIds: streamForm.usuariosTargetIds,
-        tipoProvedor: streamForm.tipoProvedor,
-        meetUrl: finalMeetUrl,
-        meetSpaceName: `spaces/arena-${Date.now()}`,
+        tipoProvedor: provider,
+        arenaRoomId: isArena ? generateArenaRoomId() : undefined,
+        meetUrl: isArena ? '' : externalUrl,
+        meetSpaceName: isArena ? undefined : `spaces/arena-${Date.now()}`,
         diasRetencao: 15,
         isCampeonato: streamForm.isCampeonato,
         campeonatoId: streamForm.campeonatoId,
@@ -632,7 +624,7 @@ export default function VideosPane({
 
       // Trigger automatic notification for targeted audience
       if (onAddNotification) {
-        const providerName = newStream.tipoProvedor === 'google_meet' ? 'Google Meet' : 'Estúdio Arena';
+        const providerName = getProviderDisplayName(newStream);
         const notifText = `🔴 NOVA TRANSMISSÃO AGENDADA (${providerName}): "${newStream.titulo}" para ${new Date(newStream.dataHoraAgendada).toLocaleString('pt-BR')} com ${newStream.professorNome}.`;
         const targetAudienceLabel =
           newStream.publicoAlvo === 'todos'
@@ -1232,13 +1224,17 @@ export default function VideosPane({
                             </span>
 
                             {/* PROVIDER BADGE */}
-                            {provider === 'google_meet' ? (
+                            {isGoogleMeet(stream) ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
                                 <Video className="w-3 h-3 text-emerald-400" /> Google Meet
                               </span>
-                            ) : (
+                            ) : isArenaStudio(stream) ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-500/20 text-orange-300 border border-orange-500/30 flex items-center gap-1">
                                 <Radio className="w-3 h-3 text-orange-400" /> Estúdio Arena
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/30 flex items-center gap-1">
+                                <ExternalLink className="w-3 h-3 text-blue-400" /> {getProviderDisplayName(stream)}
                               </span>
                             )}
                           </div>
@@ -1276,8 +1272,8 @@ export default function VideosPane({
                             </span>
                           </div>
 
-                          {/* GOOGLE MEET LINK PREVIEW BOX (WHEN GOOGLE MEET) */}
-                          {provider === 'google_meet' && (
+                          {/* LINK PREVIEW BOX (GOOGLE MEET OU EXTERNO) */}
+                          {isGoogleMeet(stream) && (
                             <div className="mt-2.5 p-3 bg-neutral-950/80 rounded-xl border border-neutral-850 flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 truncate">
                                 <Video className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1297,6 +1293,43 @@ export default function VideosPane({
                                   <Copy className="w-3.5 h-3.5" />
                                 </button>
                               )}
+                            </div>
+                          )}
+
+                          {/* ARENA STUDIO INTERNAL ROOM BOX (ESTÚDIO ARENA) */}
+                          {isArenaStudio(stream) && (
+                            <div className="mt-2.5 p-3 bg-neutral-950/80 rounded-xl border border-orange-500/20 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 truncate">
+                                <Radio className="w-4 h-4 text-orange-400 shrink-0" />
+                                <span className="text-xs text-neutral-300 font-mono truncate">
+                                  Sala Interna: <strong className="text-orange-400">{getArenaRoomId(stream)}</strong>
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider bg-orange-500/10 text-orange-400 px-2 py-0.5 rounded border border-orange-500/20 shrink-0">
+                                WebRTC
+                              </span>
+                            </div>
+                          )}
+
+                          {/* EXTERNAL PROVIDER LINK BOX */}
+                          {isExternalProvider(stream) && stream.meetUrl && (
+                            <div className="mt-2.5 p-3 bg-neutral-950/80 rounded-xl border border-neutral-850 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 truncate">
+                                <ExternalLink className="w-4 h-4 text-blue-400 shrink-0" />
+                                <span className="text-xs text-neutral-300 font-mono truncate">{stream.meetUrl}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigator.clipboard.writeText(stream.meetUrl!);
+                                  alert('✅ Link de transmissão copiado para a área de transferência!');
+                                }}
+                                className="p-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-400 hover:text-white rounded-lg transition shrink-0 cursor-pointer border border-neutral-800"
+                                title="Copiar Link Externo"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           )}
 
@@ -1323,7 +1356,7 @@ export default function VideosPane({
                       {/* CARD ACTIONS */}
                       <div className="mt-5 pt-4 border-t border-neutral-900 flex flex-wrap items-center justify-between gap-2">
                         {/* USER MAIN LAUNCH / ENTER BUTTON */}
-                        {provider === 'google_meet' ? (
+                        {isGoogleMeet(stream) ? (
                           <button
                             type="button"
                             onClick={() => handleEnterStream(stream)}
@@ -1332,7 +1365,7 @@ export default function VideosPane({
                             <ExternalLink className="w-4 h-4" />
                             <span>{isLive ? 'ENTRAR NA AULA NO GOOGLE MEET ↗' : 'ABRIR GOOGLE MEET ↗'}</span>
                           </button>
-                        ) : (
+                        ) : isArenaStudio(stream) ? (
                           <button
                             type="button"
                             onClick={() => handleEnterStream(stream)}
@@ -1340,6 +1373,15 @@ export default function VideosPane({
                           >
                             <Radio className="w-4 h-4" />
                             <span>{isLive ? 'ENTRAR NO ESTÚDIO ARENA (EXPERIMENTAL)' : 'ACESSAR ESTÚDIO ARENA'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleEnterStream(stream)}
+                            className="flex-1 font-black text-xs py-3 px-4 rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:brightness-110 text-white shadow-blue-600/20"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                            <span>ACESSAR VIA {getProviderDisplayName(stream).toUpperCase()} ↗</span>
                           </button>
                         )}
 
@@ -1600,13 +1642,23 @@ export default function VideosPane({
                   </div>
                 ) : (
                   <div className="mt-3 p-4 bg-[#181818] rounded-xl border border-orange-500/30 space-y-2">
-                    <p className="text-xs text-orange-300 font-semibold flex items-center gap-2">
-                      <Radio className="w-4 h-4 text-orange-400 shrink-0" />
-                      Modo Estúdio Arena Selecionado (Recurso Nativo WebRTC)
-                    </p>
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs text-orange-300 font-bold flex items-center gap-2">
+                        <Radio className="w-4 h-4 text-orange-400 shrink-0" />
+                        Modo Estúdio Arena Selecionado (WebRTC Integrado)
+                      </p>
+                      <span className="text-[10px] bg-orange-500/20 text-orange-300 font-bold px-2 py-0.5 rounded border border-orange-500/30">
+                        Sala Exclusiva
+                      </span>
+                    </div>
                     <p className="text-[11px] text-neutral-400 leading-relaxed">
-                      A aula será transmitida pela sala integrada do Estúdio Arena. Nota: Para turmas muito grandes, recomendamos usar o Google Meet para maior estabilidade de banda.
+                      A aula será transmitida pela sala interna dedicada da Arena. <strong>Não requer link do Google Meet</strong> — o identificador seguro da sala é gerenciado automaticamente pela plataforma.
                     </p>
+                    {editingStreamId && (
+                      <p className="text-[10px] text-neutral-500 font-mono pt-1">
+                        🔒 Identificador da sala: {getArenaRoomId(liveStreams.find((s) => s.id === editingStreamId))}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -1806,6 +1858,9 @@ export default function VideosPane({
               <div className="flex items-center bg-orange-500/10 px-3 py-1.5 rounded-xl border border-orange-500/30 text-orange-400 font-black text-xs gap-2">
                 <Video className="w-4 h-4 text-red-500 animate-pulse" />
                 <span>Estúdio Arena (Nativo HD)</span>
+                <span className="text-[10px] text-neutral-400 font-mono hidden sm:inline border-l border-orange-500/20 pl-2">
+                  {getArenaRoomId(selectedActiveViewerStream)}
+                </span>
               </div>
 
               {/* ADMIN PATROCINADORES TOGGLE */}
