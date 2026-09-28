@@ -80,6 +80,22 @@ export function isExternalProvider(
 }
 
 /**
+ * Determina se a transmissão possui gravação disponível para exibição na interface.
+ * REGRA ESTRITA ETAPA 0:
+ * - Para Estúdio Arena: NUNCA exibe gravação como disponível nesta etapa (ignora gravacaoStatus/gravacaoUrl legados).
+ * - Para Google Meet / Outros provedores: exibe quando houver indicação real de gravação (status 'disponivel').
+ */
+export function hasStreamAvailableRecording(stream?: Partial<LiveStreamItem> | null): boolean {
+  if (!stream) return false;
+  // Estúdio Arena: a gravação ainda não existe nesta etapa (ARENA_STUDIO_RECORDING_ENABLED = false).
+  // Ignora gravacaoStatus e gravacaoUrl legados para evitar exibir dados contaminados na interface.
+  if (isArenaStudio(stream) && !ARENA_STUDIO_RECORDING_ENABLED) {
+    return false;
+  }
+  return stream.gravacaoStatus === 'disponivel';
+}
+
+/**
  * Retorna o nome amigável e legível do provedor para exibição na interface.
  */
 export function getProviderDisplayName(

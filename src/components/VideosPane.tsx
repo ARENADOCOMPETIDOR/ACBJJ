@@ -15,6 +15,7 @@ import {
   isValidMeetUrl,
   getExternalStreamUrl,
   formatExternalUrl,
+  hasStreamAvailableRecording,
   ARENA_STUDIO_LIVEKIT_ENABLED,
   ARENA_STUDIO_RECORDING_ENABLED,
 } from '../utils/liveStreamProviderUtils';
@@ -676,11 +677,11 @@ export default function VideosPane({
         let gravacaoStatus = s.gravacaoStatus;
         let dataExpiracaoGravacao = s.dataExpiracaoGravacao;
 
-        // Na Etapa 0, o Estúdio Arena NÃO possui gravação real.
+        // Na Etapa 0, o Estúdio Arena NÃO possui gravação real (ARENA_STUDIO_RECORDING_ENABLED = false).
         // Apenas fluxos com integração real ou provedores com gravação de fato recebem status.
         if (newStatus === 'encerrada') {
-          if (isArena) {
-            // Estúdio Arena: não gerar gravação falsa nem data de expiração fictícia
+          if (isArena && !ARENA_STUDIO_RECORDING_ENABLED) {
+            // Estúdio Arena com gravação desativada na Etapa 0: não gerar gravação falsa nem data de expiração fictícia
             gravacaoStatus = undefined;
             dataExpiracaoGravacao = undefined;
           } else if (s.driveFileId || s.gravacaoUrl) {
@@ -1350,8 +1351,8 @@ export default function VideosPane({
                             </div>
                           )}
 
-                          {/* GOOGLE DRIVE RECORDING METADATA */}
-                          {isEnded && stream.gravacaoStatus === 'disponivel' && (
+                          {/* GOOGLE DRIVE RECORDING METADATA (APENAS SE PROVEDOR SUPORTAR GRAVAÇÃO REAL) */}
+                          {isEnded && hasStreamAvailableRecording(stream) && (
                             <div className="mt-3 p-3 bg-neutral-950 rounded-xl border border-neutral-850 space-y-1.5">
                               <div className="flex items-center justify-between text-[11px]">
                                 <span className="text-emerald-400 font-bold flex items-center gap-1">
@@ -2277,7 +2278,7 @@ export default function VideosPane({
                       "Esta sessão foi encerrada. O ambiente experimental do Estúdio Arena está fechado."
                     </p>
                     <p className="text-neutral-400">Arena do Competidor — Tradição & Competitividade</p>
-                    {selectedActiveViewerStream.gravacaoStatus === 'disponivel' && (
+                    {hasStreamAvailableRecording(selectedActiveViewerStream) && (
                       <div className="pt-3 border-t border-neutral-900 text-left space-y-2">
                         <p className="text-[11px] text-emerald-400 font-bold flex items-center gap-1.5">
                           <CheckCircle2 className="w-4 h-4" />
@@ -2545,7 +2546,11 @@ export default function VideosPane({
               </p>
               <p className="text-orange-400 font-bold">"{deletingStreamConfirmItem.titulo}"</p>
               <p className="text-neutral-400 leading-relaxed pt-2 border-t border-neutral-900">
-                ⚠️ Esta ação removerá os registros da plataforma, a sala do Google Meet associada e cancelará os arquivos de gravação no Google Drive institucional de forma irreversível.
+                {isGoogleMeet(deletingStreamConfirmItem)
+                  ? '⚠️ Esta ação removerá os registros da plataforma, o vínculo com a reunião do Google Meet e os arquivos de gravação associados no Google Drive de forma irreversível.'
+                  : isArenaStudio(deletingStreamConfirmItem)
+                  ? '⚠️ Esta ação removerá permanentemente os registros desta transmissão do Estúdio Arena da plataforma de forma irreversível.'
+                  : `⚠️ Esta ação removerá permanentemente os registros desta transmissão (${getProviderDisplayName(deletingStreamConfirmItem)}) da plataforma.`}
               </p>
             </div>
 
@@ -2572,7 +2577,9 @@ export default function VideosPane({
                 ) : (
                   <>
                     <Trash2 className="w-4 h-4" />
-                    Sim, Excluir do Drive e do Sistema
+                    {isArenaStudio(deletingStreamConfirmItem)
+                      ? 'Sim, Excluir Transmissão'
+                      : 'Sim, Excluir do Drive e do Sistema'}
                   </>
                 )}
               </button>
