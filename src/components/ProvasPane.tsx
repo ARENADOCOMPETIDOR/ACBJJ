@@ -427,34 +427,36 @@ export default function ProvasPane({
                     key={p.id}
                     className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800 text-left hover:border-neutral-700 transition space-y-2 relative"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setExamToDelete(p);
-                        setDeleteConfirmText('');
-                      }}
-                      className="absolute top-4 right-4 text-neutral-500 hover:text-red-500 transition cursor-pointer"
-                      title="Remover Prova"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[9px] font-extrabold text-orange-500 uppercase tracking-widest bg-orange-500/10 py-0.5 px-2 rounded-md">
-                        {p.tipo === 'objetiva' ? 'Objetiva' : 'Discursiva'}
-                      </span>
-                      {isExamExpired(p) ? (
-                        <span className="text-[9px] font-black text-red-400 uppercase tracking-wider bg-red-500/10 border border-red-500/20 py-0.5 px-2 rounded-md">
-                          Prazo Encerrado
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[9px] font-extrabold text-orange-500 uppercase tracking-widest bg-orange-500/10 py-0.5 px-2 rounded-md">
+                          {p.tipo === 'objetiva' ? 'Objetiva' : 'Discursiva'}
                         </span>
-                      ) : (
-                        <span className="text-[9px] font-semibold text-emerald-400 uppercase tracking-wider bg-emerald-500/10 border border-emerald-500/20 py-0.5 px-2 rounded-md">
-                          Ativa ({getExamDateRange(p).limitFormatted})
-                        </span>
-                      )}
+                        {isExamExpired(p) ? (
+                          <span className="text-[9px] font-black text-red-400 uppercase tracking-wider bg-red-500/10 border border-red-500/20 py-0.5 px-2 rounded-md">
+                            Prazo Encerrado
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-semibold text-emerald-400 uppercase tracking-wider bg-emerald-500/10 border border-emerald-500/20 py-0.5 px-2 rounded-md">
+                            Ativa ({getExamDateRange(p).limitFormatted})
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExamToDelete(p);
+                          setDeleteConfirmText('');
+                        }}
+                        className="p-1 text-neutral-500 hover:text-red-500 hover:bg-red-500/10 rounded-md transition cursor-pointer shrink-0"
+                        title="Remover Prova"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
 
-                    <h4 className="font-bold text-white text-sm pt-1">{p.tituloProva}</h4>
+                    <h4 className="font-bold text-white text-sm pt-0.5">{p.tituloProva}</h4>
 
                     <div className="text-xs text-neutral-400 space-y-0.5">
                       <p>Para: <strong className="text-neutral-300">{targetAluno}</strong></p>
