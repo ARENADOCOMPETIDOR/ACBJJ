@@ -7,6 +7,21 @@ import { buildServerCountdownPayload } from './absence-countdown-service.js';
  */
 export async function handleAbsenceDeadlineStatus(req: Request, res: Response) {
   try {
+    const isTimeOnly =
+      req.query.timeOnly === '1' ||
+      req.query.timeOnly === 'true' ||
+      req.query.clock === '1' ||
+      req.query.clock === 'true';
+
+    if (isTimeOnly) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      return res.status(200).json({
+        success: true,
+        serverTimeMs: Date.now(),
+      });
+    }
+
     const rawDates = req.query.dates || req.query.date || req.query.d;
     let datesList: string[] = [];
 

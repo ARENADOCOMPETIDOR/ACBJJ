@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote, AulaCancelada } from '../types';
 import { checkWeeklyClassCancellation, isClassOccurrenceAttendanceRequired, getCancelledClassesForStudent, StudentCancelledClassItem } from '../utils/aulasCanceladasUtils';
-import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin, CalendarX, Camera, Lock } from 'lucide-react';
+import { Home, ClipboardList, Trophy, Calendar, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin, CalendarX, Camera, Lock, BookOpen, Play, Sparkles } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
 import VideosPane from './VideosPane';
@@ -42,7 +42,9 @@ import {
 } from '../utils/notificationUtils';
 import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText, getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE, findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { formatProfessorDisplayName, getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
-import { isExamExpired, getExamDateRange, applyExpiredExamZeroGrades } from '../utils/examUtils';
+import { isExamExpired, getExamDateRange, applyExpiredExamZeroGrades, getExamDeadlineMs } from '../utils/examUtils';
+import { useServerNow, getServerNow } from '../hooks/useServerClock';
+import { ExamCountdown } from './avaliacoes/ExamCountdown';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 import PasswordStrengthMeter from './PasswordStrengthMeter';
 
@@ -1540,6 +1542,7 @@ export default function AlunoArea({
     setAnsweringExam(examToStart);
     setStudentAnswers({});
     setLockedQuestions({});
+    setActiveTab('provas');
   };
 
   const handleCancelStartExam = () => {
@@ -1595,6 +1598,32 @@ export default function AlunoArea({
   const personalExams = currentStudent
     ? provasEnviadas.filter((p) => p.alunoId === 'todos' || p.alunoId === currentStudent.id)
     : [];
+
+  // Filter pending exams (unsolved or retake granted) with countdown for student dashboard
+  const pendingExams = React.useMemo(() => {
+    if (!currentStudent || !personalExams) return [];
+    return personalExams
+      .filter((p) => {
+        const solved = p.respostas && p.respostas[currentStudent.id] !== undefined;
+        const retakeInfo = p.refazerLiberadoFlags && p.refazerLiberadoFlags[currentStudent.id];
+        const isRetake = Boolean(retakeInfo && retakeInfo.vezesLiberadas >= 1);
+        if (solved && !isRetake) return false;
+        const deadlineMs = getExamDeadlineMs(p);
+        // Do not clutter dashboard with exams expired more than 48 hours ago
+        if (deadlineMs !== null && Date.now() - deadlineMs > 48 * 60 * 60 * 1000) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const da = getExamDeadlineMs(a);
+        const db = getExamDeadlineMs(b);
+        if (da !== null && db !== null) return da - db;
+        if (da !== null) return -1;
+        if (db !== null) return 1;
+        return 0;
+      });
+  }, [personalExams, currentStudent]);
 
   // Official ledger balances from Cloud SQL (Source of Truth)
   const [officialBalances, setOfficialBalances] = useState<OfficialLedgerBalances | null>(null);
@@ -2292,6 +2321,129 @@ export default function AlunoArea({
           {/* INICIO TAB */}
           {activeTab === 'inicio' && (
             <div className="space-y-6 animate-fade-in text-left">
+              {/* DESTAQUE DE PROVAS/DESAFIOS PENDENTES COM CONTAGEM REGRESSIVA */}
+              {pendingExams.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <div className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-ping" />
+                      <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                        <ClipboardList className="w-4 h-4 text-orange-500" />
+                        <span>Desafios & Provas Pendentes</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-500/20 text-orange-400 border border-orange-500/30">
+                          {pendingExams.length}
+                        </span>
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('provas')}
+                      className="text-[11px] font-bold text-neutral-400 hover:text-orange-400 transition flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Ver todas</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3">
+                    {pendingExams.map((exam) => {
+                      const deadlineMs = getExamDeadlineMs(exam);
+                      const isExpired = isExamExpired(exam);
+                      const retakeInfo = exam.refazerLiberadoFlags && currentStudent && exam.refazerLiberadoFlags[currentStudent.id];
+                      const isRetake = Boolean(retakeInfo && retakeInfo.vezesLiberadas >= 1);
+                      const { limitFormatted } = getExamDateRange(exam);
+
+                      return (
+                        <div
+                          key={exam.id}
+                          className={`p-4 sm:p-5 rounded-2xl border transition-all ${
+                            isExpired
+                              ? 'bg-neutral-900/60 border-red-500/30'
+                              : 'bg-gradient-to-r from-[#171717] via-[#141414] to-[#1a1412] border-orange-500/30 shadow-lg shadow-orange-950/10 hover:border-orange-500/50'
+                          } flex flex-col lg:flex-row lg:items-center justify-between gap-4`}
+                        >
+                          {/* INFORMAÇÕES DA PROVA */}
+                          <div className="space-y-1.5 flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[9px] font-extrabold uppercase tracking-widest bg-neutral-900 text-neutral-300 py-0.5 px-2 rounded-md border border-neutral-800">
+                                {exam.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}
+                              </span>
+
+                              {isRetake && (
+                                <span className="text-[9px] font-black uppercase tracking-wider bg-orange-500/20 text-orange-400 py-0.5 px-2 rounded-md border border-orange-500/30 flex items-center gap-1 animate-pulse">
+                                  <RotateCcw className="w-3 h-3" /> 2ª Tentativa Liberada
+                                </span>
+                              )}
+
+                              {isExpired ? (
+                                <span className="text-[9px] font-black uppercase tracking-wider bg-red-500/20 text-red-400 py-0.5 px-2 rounded-md border border-red-500/40 flex items-center gap-1">
+                                  <Lock className="w-3 h-3" /> Prazo Encerrado
+                                </span>
+                              ) : (
+                                <span className="text-[9px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-400 py-0.5 px-2 rounded-md border border-amber-500/30 flex items-center gap-1">
+                                  <Sparkles className="w-3 h-3" /> Pendente de Envio
+                                </span>
+                              )}
+                            </div>
+
+                            <h4 className="text-sm sm:text-base font-black text-white truncate" title={exam.tituloProva}>
+                              {exam.tituloProva}
+                            </h4>
+
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-400">
+                              <span>
+                                Questões: <strong className="text-neutral-200">{exam.questoes?.length || 0}</strong>
+                              </span>
+                              <span>•</span>
+                              <span>
+                                Pontuação: <strong className="text-neutral-200">{exam.pontuacaoTotal || 0} pts</strong>
+                              </span>
+                              {exam.enviadoPor && (
+                                <>
+                                  <span>•</span>
+                                  <span className="truncate">
+                                    Por: <strong className="text-neutral-200">{exam.enviadoPor}</strong>
+                                  </span>
+                                </>
+                              )}
+                              {exam.prazoDias && (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-neutral-400">
+                                    Limite: <strong className="text-orange-400">{limitFormatted}</strong>
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* CONTAGEM REGRESSIVA + BOTÃO DE AÇÃO */}
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                            <ExamCountdown deadlineMs={deadlineMs} variant="banner" />
+
+                            {isExpired ? (
+                              <div className="px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 font-bold text-xs flex items-center justify-center gap-1.5 shrink-0">
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>Encerrado</span>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleStartExam(exam)}
+                                className="bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 active:scale-95 text-white font-black text-xs sm:text-sm py-2.5 px-5 rounded-xl shadow-lg shadow-orange-500/20 flex items-center justify-center gap-2 cursor-pointer transition shrink-0"
+                              >
+                                {isRetake ? <RotateCcw className="w-4 h-4" /> : <Play className="w-4 h-4 fill-white" />}
+                                <span>{isRetake ? 'Refazer Desafio' : 'Responder Agora'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* 1. FREQUENCY SUMMARY */}
                 <div className="bg-[#141414] p-5 rounded-2xl border border-neutral-800 shadow-md space-y-4 text-left">
@@ -3743,6 +3895,11 @@ export default function AlunoArea({
                                   <Clock className="w-3.5 h-3.5 text-orange-400" />
                                   <span>Disponível até: <strong className="text-neutral-300">{limitFormatted}</strong></span>
                                 </p>
+                              )}
+                              {!solved && (
+                                <div className="pt-1">
+                                  <ExamCountdown deadlineMs={getExamDeadlineMs(p)} variant="card" />
+                                </div>
                               )}
                               {solved && (
                                 p.antifraudeFlags && p.antifraudeFlags[currentStudent.id] ? (

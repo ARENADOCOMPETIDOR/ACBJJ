@@ -1,16 +1,17 @@
 import { SentExam, Student } from '../types';
 
 /**
- * Checks whether an exam has expired based on dataLimiteISO or parsed date + prazoDias fallback.
+ * Returns the exact deadline timestamp in milliseconds, or null if no deadline is defined.
  */
-export function isExamExpired(exam?: SentExam | null, referenceDate: Date = new Date()): boolean {
-  if (!exam) return false;
+export function getExamDeadlineMs(exam?: SentExam | null): number | null {
+  if (!exam) return null;
 
   // 1. Exact ISO deadline
   if (exam.dataLimiteISO) {
     const limitDate = new Date(exam.dataLimiteISO);
-    if (!isNaN(limitDate.getTime())) {
-      return referenceDate.getTime() > limitDate.getTime();
+    const time = limitDate.getTime();
+    if (!isNaN(time)) {
+      return time;
     }
   }
 
@@ -32,12 +33,22 @@ export function isExamExpired(exam?: SentExam | null, referenceDate: Date = new 
     }
 
     if (baseTime > 0) {
-      const limitTime = baseTime + exam.prazoDias * 24 * 60 * 60 * 1000;
-      return referenceDate.getTime() > limitTime;
+      return baseTime + exam.prazoDias * 24 * 60 * 60 * 1000;
     }
   }
 
-  return false;
+  return null;
+}
+
+/**
+ * Checks whether an exam has expired based on dataLimiteISO or parsed date + prazoDias fallback.
+ */
+export function isExamExpired(exam?: SentExam | null, referenceDate: Date | number = new Date()): boolean {
+  if (!exam) return false;
+  const deadlineMs = getExamDeadlineMs(exam);
+  if (deadlineMs === null) return false;
+  const refTime = typeof referenceDate === 'number' ? referenceDate : referenceDate.getTime();
+  return refTime > deadlineMs;
 }
 
 /**
