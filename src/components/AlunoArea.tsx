@@ -124,6 +124,7 @@ interface AlunoAreaProps {
   onRequestDocument?: (alunoId: number, tipoDoc: string, categoria: CategoriaDocumentoAluno, obrigatorio: boolean, instrucoes?: string, dataLimite?: string) => void;
   onRegistrarCliquePublicidade?: (id: string, pagina: string) => void;
   onRegistrarVisualizacaoPublicidade?: (id: string) => void;
+  onRegisterAcceptance?: (record: Omit<ContractAcceptanceRecord, 'id'>) => void;
   onLogout?: () => void;
   onPendingAbsenceBlockChange?: (blocked: boolean) => void;
 }
@@ -171,6 +172,7 @@ export default function AlunoArea({
   onRemoverVariasNotificacoes,
   onRegistrarCliquePublicidade,
   onRegistrarVisualizacaoPublicidade,
+  onRegisterAcceptance,
   onLogout,
   onPendingAbsenceBlockChange,
 }: AlunoAreaProps) {
@@ -4111,6 +4113,9 @@ export default function AlunoArea({
                 user={user}
                 currentStudent={currentStudent}
                 studentDocuments={studentDocuments}
+                contratosOficiais={contratosOficiais}
+                aceitesContratos={aceitesContratos}
+                onRegisterAcceptance={onRegisterAcceptance}
                 onSaveDocument={onSaveDocument}
                 themeKey="orange"
               />
@@ -4143,6 +4148,7 @@ export default function AlunoArea({
                 certificados={certificados}
                 contratosOficiais={contratosOficiais}
                 aceitesContratos={aceitesContratos}
+                onRegisterAcceptance={onRegisterAcceptance}
               />
               {publicidadePosicao === 'topo' ? renderNormalCarousel() : renderPublicidade()}
             </div>

@@ -26,7 +26,13 @@ import {
   ExternalLink,
   Shield,
   FileCode,
-  Check
+  Check,
+  BookOpen,
+  Printer,
+  Sparkles,
+  ChevronRight,
+  Award,
+  Bookmark
 } from 'lucide-react';
 import {
   User as UserType,
@@ -40,6 +46,7 @@ import {
 } from '../types';
 import { uploadDocumentFile } from '../services/documentService';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { CONTRATOS_INICIAIS, verificarAceiteDocumento } from '../data/contratosOficiais';
 
 interface CentralDocumentosPaneProps {
   currentUser: UserType;
@@ -53,6 +60,7 @@ interface CentralDocumentosPaneProps {
   onApproveDocument?: (docId: string, aprovadoPor: string) => void;
   onRejectDocument?: (docId: string, motivo: string) => void;
   onRequestDocument?: (alunoId: number, tipoDoc: string, categoria: CategoriaDocumentoAluno, obrigatorio: boolean, instrucoes?: string, dataLimite?: string) => void;
+  onRegisterAcceptance?: (record: Omit<ContractAcceptanceRecord, 'id'>) => void;
   themeKey?: string;
 }
 
@@ -78,6 +86,7 @@ export default function CentralDocumentosPane({
   onApproveDocument,
   onRejectDocument,
   onRequestDocument,
+  onRegisterAcceptance,
   themeKey = 'orange',
 }: CentralDocumentosPaneProps) {
   const isAdmin = currentUser.tipo === 'admin';
@@ -86,6 +95,17 @@ export default function CentralDocumentosPane({
   const currentStudent = !isStaff
     ? alunos.find((a) => a.usuarioId === currentUser.id || a.email === currentUser.email || a.cpf === currentUser.cpf || a.id === currentUser.id)
     : null;
+
+  // Primary Section Tab: Alunos Docs vs Regulamentos Oficiais
+  const [centralSection, setCentralSection] = useState<'documentos_alunos' | 'regulamentos_oficiais'>('documentos_alunos');
+
+  // Official Contracts Filters & Modals
+  const [regSearch, setRegSearch] = useState('');
+  const [regCategory, setRegCategory] = useState<string>('todas');
+  const [regContext, setRegContext] = useState<string>('todos');
+  const [regTipo, setRegTipo] = useState<string>('todos');
+  const [selectedContractForView, setSelectedContractForView] = useState<OfficialContract | null>(null);
+  const [contractAcceptanceAgreed, setContractAcceptanceAgreed] = useState(false);
 
   // View Filter states
   const [selectedStudentFilter, setSelectedStudentFilter] = useState<string>(
@@ -210,6 +230,58 @@ export default function CentralDocumentosPane({
 
     return { total, aprovados, pendentes, rejeitados, vencidos };
   }, [documents, isStaff, currentUser]);
+
+  // Official Contracts list & filtering
+  const effectiveContratos: OfficialContract[] = useMemo(() => {
+    return contratosOficiais && contratosOficiais.length > 0 ? contratosOficiais : CONTRATOS_INICIAIS;
+  }, [contratosOficiais]);
+
+  const filteredOfficialContracts = useMemo(() => {
+    return effectiveContratos.filter((doc) => {
+      if (regCategory !== 'todas' && doc.categoria !== regCategory) return false;
+      if (regContext !== 'todos' && doc.contextoAplicacao !== regContext && doc.contextoAplicacao !== 'geral') return false;
+      if (regTipo !== 'todos' && doc.tipo !== regTipo) return false;
+      if (regSearch.trim()) {
+        const q = regSearch.toLowerCase();
+        const inTitle = doc.titulo.toLowerCase().includes(q);
+        const inDesc = doc.descricao?.toLowerCase().includes(q);
+        const inSub = doc.subtitulo?.toLowerCase().includes(q);
+        const inChap = doc.capitulos?.some((c) => c.titulo.toLowerCase().includes(q) || c.conteudo.toLowerCase().includes(q));
+        if (!inTitle && !inDesc && !inSub && !inChap) return false;
+      }
+      return true;
+    }).sort((a, b) => (a.ordemApresentacao || 99) - (b.ordemApresentacao || 99));
+  }, [effectiveContratos, regCategory, regContext, regTipo, regSearch]);
+
+  const handleSignOfficialContractInPane = (doc: OfficialContract) => {
+    if (!onRegisterAcceptance) {
+      alert('Função de aceite não disponível nesta sessão.');
+      return;
+    }
+    const dev = typeof navigator !== 'undefined' ? `${navigator.platform || 'Web'}` : 'Web Client';
+    const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
+    const cpfClean = currentUser.cpf || currentStudent?.cpf || '';
+
+    onRegisterAcceptance({
+      usuarioId: currentUser.id,
+      usuarioNome: currentUser.nome,
+      usuarioCpf: cpfClean,
+      documentoId: doc.id,
+      documentoTitulo: doc.titulo,
+      versao: doc.versao,
+      dataHora: new Date().toLocaleString('pt-BR'),
+      ip: 'Acesso Autenticado',
+      dispositivo: dev,
+      navegador: userAgentStr,
+      hashAssinatura: doc.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+      origem: 'central_documentos',
+    });
+
+    setSuccessToast(`Documento "${doc.titulo}" assinado digitalmente com sucesso!`);
+    setTimeout(() => setSuccessToast(null), 4000);
+    setSelectedContractForView(null);
+    setContractAcceptanceAgreed(false);
+  };
 
   // Handle File Input Selection
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -517,8 +589,45 @@ export default function CentralDocumentosPane({
         </div>
       </div>
 
-      {/* KPI Stats Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      {/* TABS DE NAVEGAÇÃO DA CENTRAL DE DOCUMENTOS */}
+      <div className="flex border-b border-neutral-800 gap-2 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => setCentralSection('documentos_alunos')}
+          className={`flex items-center gap-2 py-3 px-4 rounded-xl text-xs font-black uppercase tracking-wider transition ${
+            centralSection === 'documentos_alunos'
+              ? 'bg-orange-500 text-black shadow-md shadow-orange-500/20'
+              : 'text-neutral-400 hover:text-white bg-[#141414] border border-neutral-800'
+          }`}
+        >
+          <FileText className="w-4 h-4" />
+          <span>Documentos dos Alunos (Saúde, RG & Comprovantes)</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] ${centralSection === 'documentos_alunos' ? 'bg-black/20 text-black font-extrabold' : 'bg-neutral-800 text-neutral-300'}`}>
+            {stats.total}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCentralSection('regulamentos_oficiais')}
+          className={`flex items-center gap-2 py-3 px-4 rounded-xl text-xs font-black uppercase tracking-wider transition ${
+            centralSection === 'regulamentos_oficiais'
+              ? 'bg-orange-500 text-black shadow-md shadow-orange-500/20'
+              : 'text-neutral-400 hover:text-white bg-[#141414] border border-neutral-800'
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4 text-emerald-400" />
+          <span>Regulamentos, Contratos & Governança Oficial</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] ${centralSection === 'regulamentos_oficiais' ? 'bg-black/20 text-black font-extrabold' : 'bg-neutral-800 text-neutral-300'}`}>
+            {effectiveContratos.length}
+          </span>
+        </button>
+      </div>
+
+      {centralSection === 'documentos_alunos' && (
+        <>
+          {/* KPI Stats Bar */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <div className="p-4 bg-[#141414] border border-neutral-800 rounded-xl space-y-1">
           <span className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">Total</span>
           <p className="text-2xl font-black text-white">{stats.total}</p>
@@ -773,6 +882,282 @@ export default function CentralDocumentosPane({
           </div>
         )}
       </div>
+    </>
+  )}
+
+  {centralSection === 'regulamentos_oficiais' && (
+    <div className="space-y-6 animate-fade-in">
+      {/* BANNER INSTITUCIONAL DE GOVERNANÇA */}
+      <div className="bg-gradient-to-r from-[#181818] via-[#1a1614] to-[#20150f] p-6 rounded-2xl border border-orange-500/20 shadow-xl space-y-5">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-500 shrink-0">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white tracking-tight flex items-center gap-2">
+                Governança Institucional & Regulamentos Oficiais
+                <span className="text-[10px] uppercase font-black px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
+                  Vigentes 2026
+                </span>
+              </h3>
+              <p className="text-xs text-neutral-400 mt-0.5 max-w-2xl leading-relaxed">
+                Normas e diretrizes jurídicas da Arena do Competidor: Matrícula, Código de Conduta Geral, Privacidade LGPD, Cessão de Imagem, Saúde e Aptidão Física, Proteção ao Menor, Graduação, Campeonato O Confronto, Frequência, Carteirinha, Gamificação XP e Transmissões.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs text-neutral-400">
+            <span className="px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 font-mono text-[11px] text-neutral-300">
+              SHA-256 Validado
+            </span>
+          </div>
+        </div>
+
+        {/* METRICS OFICIAIS */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-neutral-850">
+          <div className="p-3 bg-[#121212]/80 rounded-xl border border-neutral-800">
+            <span className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider block">Documentos Oficiais</span>
+            <span className="text-xl font-black text-white mt-0.5 block">{effectiveContratos.length}</span>
+          </div>
+          <div className="p-3 bg-[#121212]/80 rounded-xl border border-neutral-800">
+            <span className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider block">Capítulos Regulamentares</span>
+            <span className="text-xl font-black text-orange-400 mt-0.5 block">
+              {effectiveContratos.reduce((acc, c) => acc + (c.capitulos?.length || 0), 0)}
+            </span>
+          </div>
+          <div className="p-3 bg-[#121212]/80 rounded-xl border border-neutral-800">
+            <span className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider block">Obrigatórios na Matrícula</span>
+            <span className="text-xl font-black text-amber-400 mt-0.5 block">
+              {effectiveContratos.filter((c) => c.obrigatorio).length}
+            </span>
+          </div>
+          <div className="p-3 bg-[#121212]/80 rounded-xl border border-neutral-800">
+            <span className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider block">Total de Aceites Registrados</span>
+            <span className="text-xl font-black text-emerald-400 mt-0.5 block">
+              {aceitesContratos.length}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* BARRA DE FILTROS DOS REGULAMENTOS */}
+      <div className="p-4 bg-[#141414] border border-neutral-800 rounded-2xl space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Busca */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Buscar termo ou capítulo..."
+              value={regSearch}
+              onChange={(e) => setRegSearch(e.target.value)}
+              className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-none focus:border-orange-500"
+            />
+          </div>
+
+          {/* Categoria */}
+          <div>
+            <select
+              value={regCategory}
+              onChange={(e) => setRegCategory(e.target.value)}
+              className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
+            >
+              <option value="todas">Todas as Categorias</option>
+              <option value="matricula">Matrícula & Prestação Desportiva</option>
+              <option value="regulamento">Regulamentos Gerais & Ética</option>
+              <option value="lgpd">Privacidade & LGPD</option>
+              <option value="imagem">Uso de Imagem & Voz</option>
+              <option value="saude">Saúde, Riscos & Aptidão</option>
+              <option value="menor">Menores & Responsável Legal</option>
+              <option value="graduacao">Graduação & Avaliações</option>
+              <option value="campeonato">Competições & O Confronto</option>
+              <option value="frequencia">Frequência & Portaria</option>
+              <option value="carteirinha">Carteirinha Digital</option>
+              <option value="recompensas">Gamificação & Recompensas</option>
+              <option value="transmissao">Transmissões & Estúdio Arena</option>
+            </select>
+          </div>
+
+          {/* Contexto de Aplicação */}
+          <div>
+            <select
+              value={regContext}
+              onChange={(e) => setRegContext(e.target.value)}
+              className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
+            >
+              <option value="todos">Todos os Contextos</option>
+              <option value="cadastro">Cadastro & Ingresso</option>
+              <option value="presenca">Presença & Acesso Físico</option>
+              <option value="saude">Saúde & Integridade</option>
+              <option value="graduacao">Graduação & Exames</option>
+              <option value="campeonato">Competições Oficiais</option>
+              <option value="recompensas">Gamificação & XP</option>
+              <option value="transmissao">Transmissão & Aulas Ao Vivo</option>
+              <option value="geral">Governança Geral</option>
+            </select>
+          </div>
+
+          {/* Tipo de Documento */}
+          <div>
+            <select
+              value={regTipo}
+              onChange={(e) => setRegTipo(e.target.value)}
+              className="w-full bg-[#1c1c1c] border border-neutral-750 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
+            >
+              <option value="todos">Todos os Tipos</option>
+              <option value="contrato">Contratos</option>
+              <option value="regulamento">Regulamentos</option>
+              <option value="termo">Termos de Adesão/Consentimento</option>
+              <option value="politica">Políticas Institucionais</option>
+              <option value="anexo">Anexos Técnicos</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* GRID DE CARDS DOS REGULAMENTOS OFICIAIS */}
+      {filteredOfficialContracts.length === 0 ? (
+        <div className="p-12 text-center text-neutral-500 bg-[#141414] border border-neutral-800 rounded-2xl space-y-2">
+          <FileText className="w-10 h-10 mx-auto text-neutral-600" />
+          <p className="text-sm font-semibold text-neutral-300">Nenhum documento encontrado para estes filtros.</p>
+          <p className="text-xs text-neutral-500">Tente limpar a pesquisa ou selecionar "Todas as Categorias".</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filteredOfficialContracts.map((doc) => {
+            const userAceite = verificarAceiteDocumento(
+              doc.id,
+              currentUser.id,
+              currentUser.cpf || currentStudent?.cpf,
+              aceitesContratos
+            );
+            const isAssinado = Boolean(userAceite);
+            const docTotalAceites = aceitesContratos.filter((a) => a.documentoId === doc.id).length;
+
+            return (
+              <div
+                key={doc.id}
+                className={`bg-[#141414] p-5 rounded-2xl border transition-all flex flex-col justify-between space-y-4 shadow-lg group relative overflow-hidden ${
+                  isAssinado
+                    ? 'border-neutral-800 hover:border-emerald-500/40'
+                    : doc.obrigatorio && !isStaff
+                    ? 'border-amber-500/40 hover:border-amber-500/70 bg-gradient-to-b from-[#141414] to-amber-950/10'
+                    : 'border-neutral-800 hover:border-orange-500/40'
+                }`}
+              >
+                <div className="space-y-3">
+                  {/* Top Badges */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-neutral-900 border border-neutral-800 text-orange-400">
+                      {doc.tipo ? doc.tipo.toUpperCase() : 'DOCUMENTO'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                        v{doc.versao}
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-neutral-900 border border-neutral-800 text-neutral-400">
+                        {doc.capitulos?.length || 0} {doc.capitulos?.length === 1 ? 'Capítulo' : 'Capítulos'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Title & Subtitle */}
+                  <div>
+                    <h4 className="font-black text-white text-sm group-hover:text-orange-400 transition leading-snug">
+                      {doc.titulo}
+                    </h4>
+                    {doc.subtitulo && (
+                      <p className="text-[11px] text-neutral-400 mt-0.5 font-medium line-clamp-1">
+                        {doc.subtitulo}
+                      </p>
+                    )}
+                    <p className="text-xs text-neutral-400 mt-2 line-clamp-3 leading-relaxed">
+                      {doc.descricao}
+                    </p>
+                  </div>
+
+                  {/* Meta Information */}
+                  <div className="pt-2 border-t border-neutral-850 space-y-1.5 text-[11px] text-neutral-400">
+                    <div className="flex justify-between items-center">
+                      <span>Aplicabilidade:</span>
+                      <strong className="text-neutral-300 capitalize">
+                        {doc.aplicabilidade === 'menores'
+                          ? 'Menores de 18 Anos'
+                          : doc.aplicabilidade === 'competidores'
+                          ? 'Competidores'
+                          : doc.aplicabilidade === 'professores'
+                          ? 'Professores / Instrutores'
+                          : 'Todos os Alunos'}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span>Contexto:</span>
+                      <strong className="text-neutral-300 capitalize">{doc.contextoAplicacao || 'Geral'}</strong>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span>Vigência:</span>
+                      <strong className="text-emerald-400 font-bold">Vigente (Desde 2026)</strong>
+                    </div>
+
+                    {/* Status for Staff vs Student */}
+                    {isStaff ? (
+                      <div className="flex justify-between items-center pt-1 border-t border-neutral-900">
+                        <span>Adesões Registradas:</span>
+                        <strong className="text-orange-400 font-bold">{docTotalAceites} praticantes</strong>
+                      </div>
+                    ) : (
+                      <div className="pt-1.5 border-t border-neutral-900">
+                        {isAssinado ? (
+                          <div className="flex items-center justify-between text-emerald-400">
+                            <span className="flex items-center gap-1 font-bold text-[11px]">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Assinado Digitalmente
+                            </span>
+                            <span className="text-[10px] text-neutral-400">{userAceite.dataHora?.split(' ')[0]}</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between text-amber-400">
+                            <span className="flex items-center gap-1 font-bold text-[11px]">
+                              <AlertCircle className="w-3.5 h-3.5" />
+                              {doc.obrigatorio ? 'Assinatura Pendente (Obrigatória)' : 'Consulta Disponível'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Action Buttons */}
+                <div className="pt-3 border-t border-neutral-850 flex gap-2">
+                  <button
+                    onClick={() => setSelectedContractForView(doc)}
+                    className="flex-1 bg-neutral-900 hover:bg-neutral-800 text-neutral-200 border border-neutral-750 text-xs font-bold py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-orange-400" />
+                    <span>Ver Regulamento</span>
+                  </button>
+
+                  {!isStaff && !isAssinado && (
+                    <button
+                      onClick={() => {
+                        setSelectedContractForView(doc);
+                        setContractAcceptanceAgreed(true);
+                      }}
+                      className="bg-orange-500 hover:bg-orange-600 text-black font-extrabold text-xs py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-orange-500/20"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Assinar</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  )}
 
       {/* MODAL: Upload / Add Document */}
       {showUploadModal && createPortal(
@@ -1266,6 +1651,149 @@ export default function CentralDocumentosPane({
                 </span>
               )}
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* MODAL: Leitura e Assinatura de Regulamento Oficial */}
+      {selectedContractForView && createPortal(
+        <div className="fixed inset-0 z-[9999] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+          <div className="w-full max-w-4xl bg-[#141414] border border-neutral-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-left">
+            {/* Header */}
+            <div className="p-4 sm:p-5 border-b border-neutral-800 flex items-center justify-between bg-[#181818] gap-4">
+              <div className="space-y-0.5">
+                <span className="text-[10px] font-black uppercase tracking-wider text-orange-500">
+                  {selectedContractForView.cabecalhoInstitucional || 'ARENA DO COMPETIDOR — REGULAMENTO OFICIAL'}
+                </span>
+                <h3 className="text-base sm:text-lg font-black text-white leading-snug">
+                  {selectedContractForView.titulo}
+                </h3>
+                <div className="flex items-center gap-2 text-[11px] text-neutral-400 flex-wrap">
+                  <span>Versão {selectedContractForView.versao}</span>
+                  <span>•</span>
+                  <span>Atualizado: {selectedContractForView.dataAtualizacao}</span>
+                  <span>•</span>
+                  <span>{selectedContractForView.responsavelNome}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 bg-neutral-900 border border-neutral-750 hover:text-white text-neutral-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  title="Imprimir ou Salvar em PDF"
+                >
+                  <Printer className="w-3.5 h-3.5 text-orange-400" />
+                  <span className="hidden sm:inline">Imprimir</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setSelectedContractForView(null);
+                    setContractAcceptanceAgreed(false);
+                  }}
+                  className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Document Content */}
+            <div className="flex-1 p-5 sm:p-8 bg-[#0f0f0f] overflow-y-auto space-y-6 text-neutral-200">
+              {/* Ementa */}
+              <div className="p-4 rounded-2xl bg-[#141414] border border-neutral-800 text-xs text-neutral-300 leading-relaxed italic">
+                <strong className="text-white block not-italic mb-1 font-bold">EMENTA / OBJETO DO DOCUMENTO:</strong>
+                {selectedContractForView.descricao}
+              </div>
+
+              {/* Capítulos */}
+              <div className="space-y-6">
+                {selectedContractForView.capitulos?.map((cap) => (
+                  <div key={cap.id} className="p-5 rounded-2xl bg-[#141414] border border-neutral-850 space-y-3">
+                    <div>
+                      <span className="text-[10px] font-black uppercase text-orange-400 tracking-wider">
+                        {cap.titulo}
+                      </span>
+                      {cap.subtitulo && (
+                        <h4 className="text-sm font-bold text-white mt-0.5">
+                          {cap.subtitulo}
+                        </h4>
+                      )}
+                    </div>
+                    <div className="text-xs text-neutral-300 leading-relaxed whitespace-pre-wrap font-sans">
+                      {cap.conteudo}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Histórico de Versões */}
+              {selectedContractForView.historicoVersoes && selectedContractForView.historicoVersoes.length > 0 && (
+                <div className="p-4 rounded-2xl bg-[#141414] border border-neutral-850 space-y-2 text-xs">
+                  <span className="text-[10px] font-black uppercase text-neutral-400 tracking-wider block">
+                    Histórico de Revisões e Controle de Versão
+                  </span>
+                  <div className="space-y-1.5">
+                    {selectedContractForView.historicoVersoes.map((hist, idx) => (
+                      <div key={idx} className="flex justify-between items-center text-[11px] text-neutral-400 border-b border-neutral-900 pb-1">
+                        <span>v{hist.versao} — {hist.descricaoAlteracoes || 'Revisão oficial'}</span>
+                        <span className="font-mono text-[10px] text-neutral-500">{hist.data}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Rodapé e Carimbo Criptográfico */}
+              <div className="p-4 rounded-2xl bg-[#141414] border border-neutral-850 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-neutral-400">
+                <div className="space-y-0.5">
+                  <span className="font-bold text-neutral-300 block">
+                    {selectedContractForView.rodapeInstitucional || 'Documento Oficial Auditado e Registrado.'}
+                  </span>
+                  <span className="text-[10px] text-neutral-500 font-mono block">
+                    Hash SHA-256: {selectedContractForView.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[11px] font-bold">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>Autenticação Oficial</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer with Electronic Signing if Student */}
+            {!isStaff && (
+              <div className="p-4 sm:p-5 bg-[#181818] border-t border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                {verificarAceiteDocumento(selectedContractForView.id, currentUser.id, currentUser.cpf || currentStudent?.cpf, aceitesContratos) ? (
+                  <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Você já assinou digitalmente este documento.</span>
+                  </div>
+                ) : (
+                  <>
+                    <label className="flex items-start gap-2.5 cursor-pointer max-w-lg">
+                      <input
+                        type="checkbox"
+                        checked={contractAcceptanceAgreed}
+                        onChange={(e) => setContractAcceptanceAgreed(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
+                      />
+                      <span className="text-xs text-neutral-300 leading-snug">
+                        Declaro que li, compreendi e concordo integralmente com todas as cláusulas e condições deste regulamento oficial.
+                      </span>
+                    </label>
+
+                    <button
+                      disabled={!contractAcceptanceAgreed}
+                      onClick={() => handleSignOfficialContractInPane(selectedContractForView)}
+                      className="px-5 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:opacity-40 disabled:cursor-not-allowed text-black font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shadow-md shadow-orange-500/20 shrink-0"
+                    >
+                      Confirmar Assinatura Digital
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>,
         document.body

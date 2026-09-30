@@ -794,6 +794,84 @@ export default function LoginScreen({
       };
     }
 
+    const docMatricula = contratosOficiais.find((c) => c.id === 'doc_matricula_regulamento') || CONTRATOS_INICIAIS[0];
+    const docLgpd = contratosOficiais.find((c) => c.id === 'doc_lgpd_privacidade') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_lgpd_privacidade') || CONTRATOS_INICIAIS[2];
+    const docImagem = contratosOficiais.find((c) => c.id === 'doc_imagem_voz') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_imagem_voz') || CONTRATOS_INICIAIS[3];
+    const docResponsavel = contratosOficiais.find((c) => c.id === 'doc_responsavel_legal') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_responsavel_legal');
+
+    const acceptancesList: any[] = [];
+    const dev = typeof navigator !== 'undefined' ? `${navigator.platform || 'Web'}` : 'Web Client';
+    const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
+    const nowStr = new Date().toLocaleString('pt-BR');
+
+    if (aceitouMatricula && docMatricula) {
+      acceptancesList.push({
+        usuarioId: novoId,
+        usuarioNome: cadNome,
+        usuarioCpf: finalCpf,
+        documentoId: docMatricula.id,
+        documentoTitulo: docMatricula.titulo,
+        versao: docMatricula.versao,
+        dataHora: nowStr,
+        ip: 'Registro Web',
+        dispositivo: dev,
+        navegador: userAgentStr,
+        hashAssinatura: docMatricula.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+        origem: 'cadastro',
+      });
+    }
+
+    if (aceitouLgpd && docLgpd) {
+      acceptancesList.push({
+        usuarioId: novoId,
+        usuarioNome: cadNome,
+        usuarioCpf: finalCpf,
+        documentoId: docLgpd.id,
+        documentoTitulo: docLgpd.titulo,
+        versao: docLgpd.versao,
+        dataHora: nowStr,
+        ip: 'Registro Web',
+        dispositivo: dev,
+        navegador: userAgentStr,
+        hashAssinatura: docLgpd.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+        origem: 'cadastro',
+      });
+    }
+
+    if (aceitouImagem && docImagem) {
+      acceptancesList.push({
+        usuarioId: novoId,
+        usuarioNome: cadNome,
+        usuarioCpf: finalCpf,
+        documentoId: docImagem.id,
+        documentoTitulo: docImagem.titulo,
+        versao: docImagem.versao,
+        dataHora: nowStr,
+        ip: 'Registro Web',
+        dispositivo: dev,
+        navegador: userAgentStr,
+        hashAssinatura: docImagem.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+        origem: 'cadastro',
+      });
+    }
+
+    if (isMinor && docResponsavel) {
+      acceptancesList.push({
+        usuarioId: novoId,
+        usuarioNome: `${cadNome} (Resp: ${cadResponsavelNome.trim()})`,
+        usuarioCpf: finalCpf,
+        documentoId: docResponsavel.id,
+        documentoTitulo: docResponsavel.titulo,
+        versao: docResponsavel.versao,
+        dataHora: nowStr,
+        ip: 'Registro Web',
+        dispositivo: dev,
+        navegador: userAgentStr,
+        hashAssinatura: docResponsavel.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+        origem: 'cadastro',
+      });
+    }
+
     try {
       const res = await fetch('/api/cloudsql/register', {
         method: 'POST',
@@ -801,6 +879,7 @@ export default function LoginScreen({
         body: JSON.stringify({
           user: novoUsuario,
           student: novoAluno,
+          acceptances: acceptancesList,
         }),
       });
 
@@ -810,6 +889,13 @@ export default function LoginScreen({
         const errorMsg = data.error || data.message || data.details || `Erro ${res.status} ao realizar cadastro.`;
         alert(`⚠️ Erro ao realizar cadastro: ${errorMsg}`);
         return;
+      }
+
+      // Propagate registered contract acceptances to local state
+      if (onRegisterAcceptance && acceptancesList.length > 0) {
+        for (const acc of acceptancesList) {
+          onRegisterAcceptance(acc);
+        }
       }
 
       // Set registration info and open the pending modal
@@ -1914,89 +2000,115 @@ export default function LoginScreen({
                   5. Aceite Obrigatório de Documentos Oficiais *
                 </span>
 
-                {/* DOCUMENTO 1: MATRÍCULA E REGULAMENTO */}
-                <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
-                  <div className="flex items-start gap-2.5">
-                    <input
-                      type="checkbox"
-                      id="chk-matricula-cad"
-                      required
-                      checked={aceitouMatricula}
-                      onChange={(e) => setAceitouMatricula(e.target.checked)}
-                      className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
-                    />
-                    <label htmlFor="chk-matricula-cad" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
-                      Li e aceito o <strong className="text-white">Contrato Oficial de Matrícula e Regulamento Geral da Arena (v1.0)</strong>.
-                    </label>
-                  </div>
+                {/* RESOLUÇÃO DINÂMICA DOS DOCUMENTOS OFICIAIS VIGENTES */}
+                {(() => {
+                  const docMatricula = contratosOficiais.find((c) => c.id === 'doc_matricula_regulamento') || CONTRATOS_INICIAIS[0];
+                  const docLgpd = contratosOficiais.find((c) => c.id === 'doc_lgpd_privacidade') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_lgpd_privacidade') || CONTRATOS_INICIAIS[2];
+                  const docImagem = contratosOficiais.find((c) => c.id === 'doc_imagem_voz') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_imagem_voz') || CONTRATOS_INICIAIS[3];
+                  const docResponsavel = contratosOficiais.find((c) => c.id === 'doc_responsavel_legal') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_responsavel_legal');
+                  const userAge = cadNascimento ? calculateAge(cadNascimento) : null;
+                  const isMinor = userAge !== null && userAge < 18;
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const docObj = contratosOficiais.find((c) => c.id === 'doc_matricula_regulamento') || CONTRATOS_INICIAIS[0];
-                      setDocumentoParaVisualizar(docObj);
-                    }}
-                    className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" /> Visualizar Documento Completo
-                  </button>
-                </div>
+                  return (
+                    <div className="space-y-3">
+                      {/* DOCUMENTO 1: MATRÍCULA E PRESTAÇÃO DE SERVIÇOS */}
+                      <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            id="chk-matricula-cad"
+                            required
+                            checked={aceitouMatricula}
+                            onChange={(e) => setAceitouMatricula(e.target.checked)}
+                            className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
+                          />
+                          <label htmlFor="chk-matricula-cad" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
+                            Li e aceito o <strong className="text-white">{docMatricula.titulo} (v{docMatricula.versao})</strong>.
+                          </label>
+                        </div>
 
-                {/* DOCUMENTO 2: PRIVACIDADE E LGPD */}
-                <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
-                  <div className="flex items-start gap-2.5">
-                    <input
-                      type="checkbox"
-                      id="chk-lgpd-cad"
-                      required
-                      checked={aceitouLgpd}
-                      onChange={(e) => setAceitouLgpd(e.target.checked)}
-                      className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
-                    />
-                    <label htmlFor="chk-lgpd-cad" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
-                      Li e concordo com o <strong className="text-white">Termo de Consentimento para Tratamento de Dados (LGPD v1.0)</strong>.
-                    </label>
-                  </div>
+                        <button
+                          type="button"
+                          onClick={() => setDocumentoParaVisualizar(docMatricula)}
+                          className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> Visualizar Documento Completo
+                        </button>
+                      </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const docObj = contratosOficiais.find((c) => c.id === 'doc_lgpd_privacidade') || CONTRATOS_INICIAIS[1];
-                      setDocumentoParaVisualizar(docObj);
-                    }}
-                    className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" /> Visualizar Termo de Privacidade
-                  </button>
-                </div>
+                      {/* DOCUMENTO 2: PRIVACIDADE E LGPD */}
+                      <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            id="chk-lgpd-cad"
+                            required
+                            checked={aceitouLgpd}
+                            onChange={(e) => setAceitouLgpd(e.target.checked)}
+                            className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
+                          />
+                          <label htmlFor="chk-lgpd-cad" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
+                            Li e concordo com a <strong className="text-white">{docLgpd.titulo} (v{docLgpd.versao})</strong>.
+                          </label>
+                        </div>
 
-                {/* DOCUMENTO 3: AUTORIZAÇÃO DE USO DE IMAGEM, VOZ E TRANSMISSÃO */}
-                <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
-                  <div className="flex items-start gap-2.5">
-                    <input
-                      type="checkbox"
-                      id="chk-imagem-cad"
-                      required
-                      checked={aceitouImagem}
-                      onChange={(e) => setAceitouImagem(e.target.checked)}
-                      className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
-                    />
-                    <label htmlFor="chk-imagem-cad" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
-                      Li e aceito o <strong className="text-white">Termo de Autorização de Uso de Imagem, Voz e Transmissão (v1.0)</strong>.
-                    </label>
-                  </div>
+                        <button
+                          type="button"
+                          onClick={() => setDocumentoParaVisualizar(docLgpd)}
+                          className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> Visualizar Política de Privacidade
+                        </button>
+                      </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const docObj = contratosOficiais.find((c) => c.id === 'doc_imagem_voz') || CONTRATOS_INICIAIS[2];
-                      setDocumentoParaVisualizar(docObj);
-                    }}
-                    className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" /> Visualizar Termo de Uso de Imagem
-                  </button>
-                </div>
+                      {/* DOCUMENTO 3: AUTORIZAÇÃO DE USO DE IMAGEM, VOZ E TRANSMISSÃO */}
+                      <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            id="chk-imagem-cad"
+                            required
+                            checked={aceitouImagem}
+                            onChange={(e) => setAceitouImagem(e.target.checked)}
+                            className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
+                          />
+                          <label htmlFor="chk-imagem-cad" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
+                            Li e aceito o <strong className="text-white">{docImagem.titulo} (v{docImagem.versao})</strong>.
+                          </label>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setDocumentoParaVisualizar(docImagem)}
+                          className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> Visualizar Termo de Uso de Imagem
+                        </button>
+                      </div>
+
+                      {/* TERMO DE RESPONSABILIDADE DO RESPONSÁVEL LEGAL (QUANDO ATLETA MENOR DE IDADE) */}
+                      {isMinor && docResponsavel && (
+                        <div className="bg-amber-500/10 p-3 rounded-xl border border-amber-500/30 space-y-1.5 text-left animate-fade-in">
+                          <div className="flex items-center gap-2 text-amber-400 text-xs font-bold">
+                            <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                            <span>Atleta Menor de Idade — Representação Legal</span>
+                          </div>
+                          <p className="text-[11px] text-neutral-300 leading-relaxed">
+                            Ao prosseguir com o cadastro, o Responsável Legal qualificado declara ciência e concordância integral com o{' '}
+                            <strong className="text-white">{docResponsavel.titulo} (v{docResponsavel.versao})</strong> em nome do menor.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setDocumentoParaVisualizar(docResponsavel)}
+                            className="text-[11px] font-bold text-amber-400 hover:text-amber-300 underline flex items-center gap-1 transition cursor-pointer pt-0.5"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Visualizar Termo do Responsável Legal
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="text-left text-xs bg-orange-500/5 border border-orange-500/15 rounded-xl p-3 text-neutral-400 leading-relaxed font-medium animate-fade-in">

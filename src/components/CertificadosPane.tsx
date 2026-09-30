@@ -4,6 +4,7 @@ import { Award, FileText, Download, Plus, Trash2, ShieldAlert, Eye, X, Upload, F
 import ContractLogoModal from './ContractLogoModal';
 import { ContractLogoHeader } from './ContractLogoHeader';
 import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
+import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
 
 interface CertificadosPaneProps {
   user: User;
@@ -15,6 +16,7 @@ interface CertificadosPaneProps {
   onRemoverCertificado?: (id: number) => void;
   onSaveContract?: (contract: OfficialContract) => void;
   onPublishContractVersion?: (contractId: string, novaVersao: string, alteracoesDescricao: string) => void;
+  onRegisterAcceptance?: (record: Omit<ContractAcceptanceRecord, 'id'>) => void;
   themeKey?: string;
 }
 
@@ -28,6 +30,7 @@ export default function CertificadosPane({
   onRemoverCertificado = () => {},
   onSaveContract = () => {},
   onPublishContractVersion = () => {},
+  onRegisterAcceptance,
   themeKey,
 }: CertificadosPaneProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -84,42 +87,45 @@ export default function CertificadosPane({
     });
   }, [isUserAdmin, certificados, user, alunos]);
 
-  // User scoped signed contracts
+  // Effective Official Contracts (fallback to CONTRATOS_INICIAIS if empty)
+  const effectiveContratos = React.useMemo(() => {
+    return contratosOficiais && contratosOficiais.length > 0 ? contratosOficiais : CONTRATOS_INICIAIS;
+  }, [contratosOficiais]);
+
+  // User scoped signed contracts with genuine acceptance status (no fabricated data)
   const userContratosAssinados = React.useMemo(() => {
-    const userAcceptances = (aceitesContratos || []).filter(
-      (a) =>
-        Number(a.usuarioId) === Number(user.id) ||
-        (a.usuarioCpf && user.cpf && a.usuarioCpf.replace(/\D/g, '') === user.cpf.replace(/\D/g, '')) ||
-        a.usuarioNome?.trim().toLowerCase() === user.nome?.trim().toLowerCase()
-    );
+    const userCpfClean = user.cpf ? user.cpf.replace(/\D/g, '') : '';
+    const userIdStr = user.id != null ? String(user.id) : '';
+    const userUidStr = user.uid ? String(user.uid) : '';
 
-    const initialDocs = (contratosOficiais || []).filter((c) => c.status === 'publicado');
+    const userAcceptances = (aceitesContratos || []).filter((a) => {
+      if (userIdStr && (String(a.usuarioId) === userIdStr || String(a.userId) === userIdStr)) return true;
+      if (userUidStr && (String(a.usuarioId) === userUidStr || String(a.userId) === userUidStr)) return true;
+      if (userCpfClean && a.usuarioCpf && a.usuarioCpf.replace(/\D/g, '') === userCpfClean) return true;
+      if (a.usuarioNome && user.nome && a.usuarioNome.trim().toLowerCase() === user.nome.trim().toLowerCase()) return true;
+      return false;
+    });
 
-    const resultList = initialDocs.map((doc) => {
+    const publishedDocs = effectiveContratos.filter((c) => c.status === 'publicado');
+
+    const resultList: Array<{
+      doc: OfficialContract;
+      acceptance?: ContractAcceptanceRecord;
+      isAssinado: boolean;
+    }> = publishedDocs.map((doc) => {
       const matchedAcceptance = userAcceptances.find((a) => a.documentoId === doc.id);
       return {
         doc,
-        acceptance: matchedAcceptance || {
-          id: `acceptance-${user.id}-${doc.id}`,
-          usuarioId: user.id,
-          usuarioNome: user.nome,
-          usuarioCpf: user.cpf || '000.000.000-00',
-          documentoId: doc.id,
-          documentoTitulo: doc.titulo,
-          versao: doc.versao,
-          dataHora: doc.dataAtualizacao || '26/07/2026',
-          ip: '189.120.45.12',
-          dispositivo: 'Navegador Web Autenticado',
-          navegador: 'Navegador Web Autenticado',
-          hashAssinatura: doc.hashSHA256 || 'a7b8c9d0e1f234567890abcdef1234567890abcdef1234567890abcdef123456',
-          origem: 'cadastro' as const,
-        },
+        acceptance: matchedAcceptance,
+        isAssinado: Boolean(matchedAcceptance),
       };
     });
 
+    // Incluir eventuais aceites históricos de documentos arquivados/customizados
     userAcceptances.forEach((acc) => {
       if (!resultList.some((r) => r.doc.id === acc.documentoId)) {
-        const doc = (contratosOficiais || []).find((c) => c.id === acc.documentoId) || {
+        const found = effectiveContratos.find((c) => c.id === acc.documentoId);
+        const doc: OfficialContract = found || {
           id: acc.documentoId,
           titulo: acc.documentoTitulo,
           descricao: 'Termo Contratual Registrado e Assinado Eletronicamente.',
@@ -139,12 +145,40 @@ export default function CertificadosPane({
             },
           ],
         };
-        resultList.push({ doc, acceptance: acc });
+        resultList.push({ doc, acceptance: acc, isAssinado: true });
       }
     });
 
     return resultList;
-  }, [aceitesContratos, contratosOficiais, user]);
+  }, [aceitesContratos, effectiveContratos, user]);
+
+  const handleConfirmDigitalSign = (doc: OfficialContract) => {
+    if (!onRegisterAcceptance) {
+      alert('⚠️ Função de registro de aceite não disponível nesta sessão.');
+      return;
+    }
+
+    const dev = typeof navigator !== 'undefined' ? `${navigator.platform || 'Web'}` : 'Web Client';
+    const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
+
+    onRegisterAcceptance({
+      usuarioId: user.id,
+      usuarioNome: user.nome,
+      usuarioCpf: user.cpf || '',
+      documentoId: doc.id,
+      documentoTitulo: doc.titulo,
+      versao: doc.versao,
+      dataHora: new Date().toLocaleString('pt-BR'),
+      ip: 'Acesso Autenticado',
+      dispositivo: dev,
+      navegador: userAgentStr,
+      hashAssinatura: doc.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+      origem: 'plataforma',
+    });
+
+    alert(`✅ Documento "${doc.titulo}" (v${doc.versao}) assinado digitalmente com sucesso!`);
+    setPreviewContract(null);
+  };
 
   // Publish version modal
   const [showPublishModal, setShowPublishModal] = useState<boolean>(false);
@@ -509,7 +543,7 @@ export default function CertificadosPane({
             <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 shadow space-y-1 text-left">
               <span className="text-[10px] font-black uppercase text-neutral-400 tracking-wider block">Documentos Publicados</span>
               <span className="text-2xl font-black text-emerald-400">
-                {contratosOficiais.filter((c) => c.status === 'publicado').length}
+                {effectiveContratos.filter((c) => c.status === 'publicado').length}
               </span>
               <span className="text-[10px] text-neutral-500 block">Vigentes na Plataforma</span>
             </div>
@@ -517,7 +551,7 @@ export default function CertificadosPane({
             <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 shadow space-y-1 text-left">
               <span className="text-[10px] font-black uppercase text-neutral-400 tracking-wider block">Em Rascunho</span>
               <span className="text-2xl font-black text-amber-400">
-                {contratosOficiais.filter((c) => c.status === 'rascunho').length}
+                {effectiveContratos.filter((c) => c.status === 'rascunho').length}
               </span>
               <span className="text-[10px] text-neutral-500 block">Aguardando Publicação</span>
             </div>
@@ -595,7 +629,7 @@ export default function CertificadosPane({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {contratosOficiais.map((doc) => {
+              {effectiveContratos.map((doc) => {
                 const docAceitesCount = aceitesContratos.filter((a) => a.documentoId === doc.id).length;
                 return (
                   <div
@@ -698,10 +732,16 @@ export default function CertificadosPane({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {userContratosAssinados.map(({ doc, acceptance }) => (
+                {userContratosAssinados.map(({ doc, acceptance, isAssinado }) => (
                   <div
                     key={doc.id}
-                    className="bg-[#1a1a1a] p-5 rounded-2xl border border-neutral-800 hover:border-orange-500/50 transition flex flex-col justify-between space-y-4 shadow-lg group relative overflow-hidden"
+                    className={`bg-[#1a1a1a] p-5 rounded-2xl border transition flex flex-col justify-between space-y-4 shadow-lg group relative overflow-hidden ${
+                      isAssinado
+                        ? 'border-neutral-800 hover:border-emerald-500/50'
+                        : doc.obrigatorio
+                        ? 'border-amber-500/40 hover:border-amber-500/70 bg-gradient-to-b from-[#1a1a1a] to-amber-950/10'
+                        : 'border-neutral-800 hover:border-orange-500/50'
+                    }`}
                   >
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
@@ -712,9 +752,19 @@ export default function CertificadosPane({
                           <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20">
                             v{doc.versao}
                           </span>
-                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" /> ASSINADO
-                          </span>
+                          {isAssinado ? (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3" /> ASSINADO
+                            </span>
+                          ) : doc.obrigatorio ? (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center gap-1">
+                              <AlertCircle className="w-3 h-3" /> PENDENTE
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-neutral-800 text-neutral-400 border border-neutral-700 flex items-center gap-1">
+                              <FileText className="w-3 h-3" /> DISPONÍVEL
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -727,38 +777,74 @@ export default function CertificadosPane({
                         </p>
                       </div>
 
-                      <div className="pt-2 border-t border-neutral-800/80 space-y-1 text-[11px] text-neutral-400">
-                        <div className="flex justify-between">
-                          <span>Assinado em:</span>
-                          <strong className="text-neutral-300">{acceptance.dataHora}</strong>
+                      {isAssinado && acceptance ? (
+                        <div className="pt-2 border-t border-neutral-800/80 space-y-1 text-[11px] text-neutral-400">
+                          <div className="flex justify-between">
+                            <span>Assinado em:</span>
+                            <strong className="text-neutral-300">{acceptance.dataHora}</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Assinante:</span>
+                            <strong className="text-neutral-300 truncate max-w-[150px]">{acceptance.usuarioNome}</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Hash SHA-256:</span>
+                            <strong className="text-emerald-400 font-mono text-[10px] truncate max-w-[140px]" title={acceptance.hashAssinatura}>
+                              {acceptance.hashAssinatura?.slice(0, 14)}...
+                            </strong>
+                          </div>
                         </div>
-                        <div className="flex justify-between">
-                          <span>Assinante:</span>
-                          <strong className="text-neutral-300 truncate max-w-[150px]">{acceptance.usuarioNome}</strong>
+                      ) : (
+                        <div className="pt-2 border-t border-neutral-800/80 space-y-1 text-[11px] text-neutral-400">
+                          <div className="flex justify-between">
+                            <span>Status Jurídico:</span>
+                            <strong className={doc.obrigatorio ? 'text-amber-400 font-bold' : 'text-neutral-300'}>
+                              {doc.obrigatorio ? 'Aceite Obrigatório' : 'Consulta e Adesão'}
+                            </strong>
+                          </div>
+                          <p className="text-[10px] text-neutral-400 leading-tight pt-1">
+                            {doc.obrigatorio
+                              ? 'Adesão formal exigida pela diretoria da Arena do Competidor.'
+                              : 'Regulamento oficial disponível para consulta e download.'}
+                          </p>
                         </div>
-                        <div className="flex justify-between">
-                          <span>Hash SHA-256:</span>
-                          <strong className="text-emerald-400 font-mono text-[10px] truncate max-w-[140px]" title={acceptance.hashAssinatura}>
-                            {acceptance.hashAssinatura?.slice(0, 14)}...
-                          </strong>
-                        </div>
-                      </div>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-neutral-800">
-                      <button
-                        onClick={() => setSelectedSignedContract({ doc, acceptance })}
-                        className="bg-neutral-900 hover:bg-neutral-800 text-neutral-200 border border-neutral-800 text-[11px] font-bold py-2 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-orange-500" /> Visualizar PDF
-                      </button>
+                      {isAssinado && acceptance ? (
+                        <>
+                          <button
+                            onClick={() => setSelectedSignedContract({ doc, acceptance })}
+                            className="bg-neutral-900 hover:bg-neutral-800 text-neutral-200 border border-neutral-800 text-[11px] font-bold py-2 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-orange-500" /> Comprovante
+                          </button>
 
-                      <button
-                        onClick={() => setSelectedSignedContract({ doc, acceptance })}
-                        className="bg-emerald-600/15 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-600/20 text-[11px] font-bold py-2 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1"
-                      >
-                        <Download className="w-3.5 h-3.5" /> Baixar PDF
-                      </button>
+                          <button
+                            onClick={() => setSelectedSignedContract({ doc, acceptance })}
+                            className="bg-emerald-600/15 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-600/20 text-[11px] font-bold py-2 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1"
+                          >
+                            <Download className="w-3.5 h-3.5" /> Baixar PDF
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => setPreviewContract(doc)}
+                            className="bg-neutral-900 hover:bg-neutral-800 text-neutral-200 border border-neutral-800 text-[11px] font-bold py-2 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-blue-400" /> Ler Termo
+                          </button>
+
+                          <button
+                            onClick={() => handleConfirmDigitalSign(doc)}
+                            className="bg-orange-500 hover:bg-orange-600 text-black font-extrabold text-[11px] py-2 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1 shadow-md shadow-orange-500/15"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" /> Assinar Agora
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1127,7 +1213,18 @@ export default function CertificadosPane({
               </div>
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-neutral-800">
+            <div className="flex justify-between items-center pt-2 border-t border-neutral-800">
+              <div className="flex items-center gap-2">
+                {!isUserAdmin && !userContratosAssinados.some((c) => c.doc.id === previewContract.id && c.isAssinado) && (
+                  <button
+                    onClick={() => handleConfirmDigitalSign(previewContract)}
+                    className="bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2 px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-lg shadow-orange-500/20"
+                  >
+                    <ShieldCheck className="w-4 h-4" /> Confirmar Aceite e Assinatura Digital
+                  </button>
+                )}
+              </div>
+
               <button
                 onClick={() => setPreviewContract(null)}
                 className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs py-2 px-5 rounded-xl transition cursor-pointer"
@@ -1403,7 +1500,9 @@ export default function CertificadosPane({
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-neutral-500 uppercase block">Origem do Aceite:</span>
-                    <strong className="text-neutral-900 uppercase">{selectedSignedContract.acceptance.origem} ({selectedSignedContract.acceptance.ip || '189.120.45.12'})</strong>
+                    <strong className="text-neutral-900 uppercase">
+                      {selectedSignedContract.acceptance.origem} {selectedSignedContract.acceptance.ip ? `(${selectedSignedContract.acceptance.ip})` : ''}
+                    </strong>
                   </div>
                 </div>
 

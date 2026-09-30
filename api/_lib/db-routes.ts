@@ -1188,7 +1188,7 @@ export const inMemoryRegisteredUsers: any[] = [];
 
 router.post('/register', async (req: Request, res: Response) => {
   try {
-    const { user, student } = req.body || {};
+    const { user, student, acceptances } = req.body || {};
     const newUser = user || req.body;
     if (!newUser || !newUser.nome) {
       return res.status(400).json({ success: false, error: 'Dados de usuário inválidos' });
@@ -1391,6 +1391,32 @@ router.post('/register', async (req: Request, res: Response) => {
 
         // Synchronize usuario_turmas
         await syncUsuarioTurmasServer([baseUid, sId], regTurmaIds, regTurmaNames);
+
+        // Persist contract acceptances if provided
+        if (Array.isArray(acceptances) && acceptances.length > 0) {
+          for (const acc of acceptances) {
+            if (!acc || !acc.documentoId) continue;
+            const accId = acc.id || `aceite-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
+            try {
+              await db.insert(schema.contratoAceites)
+                .values({
+                  id: accId,
+                  contratoId: String(acc.documentoId),
+                  userId: baseUid,
+                  dataAceite: acc.dataHora || new Date().toISOString(),
+                  rawAceite: {
+                    ...acc,
+                    id: accId,
+                    userId: baseUid,
+                    usuarioId: baseUid,
+                  },
+                })
+                .onConflictDoNothing();
+            } catch (accErr) {
+              console.warn('[Register] Non-fatal error persisting contract acceptance:', accErr);
+            }
+          }
+        }
       } catch (dbErr: any) {
         console.error('[CloudSQL Register DB Error]:', {
           message: dbErr?.message,

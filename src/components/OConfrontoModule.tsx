@@ -500,11 +500,11 @@ export default function OConfrontoModule({
           usuarioId: 0,
           usuarioNome: formData.nome,
           usuarioCpf: formData.cpf,
-          documentoId: 'doc_regulamento_campeonato',
+          documentoId: 'doc_regulamento_campeonatos_confronto',
           documentoTitulo: `Regulamento Oficial do Campeonato - ${selectedChampionship.title}`,
           versao: '1.0',
           dataHora: new Date().toLocaleString('pt-BR'),
-          ip: '189.120.45.12',
+          ip: 'Inscrição Web',
           dispositivo: dev,
           navegador: dev,
           hashAssinatura: hashReg,
@@ -515,11 +515,11 @@ export default function OConfrontoModule({
           usuarioId: 0,
           usuarioNome: formData.nome,
           usuarioCpf: formData.cpf,
-          documentoId: 'doc_autorizacao_imagem_voz',
+          documentoId: 'doc_imagem_voz',
           documentoTitulo: 'Termo de Autorização de Uso de Imagem, Voz e Transmissão Esportiva',
           versao: '1.0',
           dataHora: new Date().toLocaleString('pt-BR'),
-          ip: '189.120.45.12',
+          ip: 'Inscrição Web',
           dispositivo: dev,
           navegador: dev,
           hashAssinatura: hashImg,
@@ -1484,16 +1484,16 @@ export default function OConfrontoModule({
                     <button
                       type="button"
                       onClick={() => {
-                        const docObj = (contratosOficiais && contratosOficiais.find((c: any) => c.id === 'doc_matricula_regulamento')) || {
-                          id: 'doc_regulamento_campeonato',
+                        const docObj = (contratosOficiais && (contratosOficiais.find((c: any) => c.id === 'doc_regulamento_campeonatos_confronto') || contratosOficiais.find((c: any) => c.id === 'doc_regulamento_campeonato') || contratosOficiais.find((c: any) => c.id === 'doc_matricula_regulamento'))) || {
+                          id: 'doc_regulamento_campeonatos_confronto',
                           titulo: `Regulamento Oficial do Campeonato - ${selectedChampionship.title}`,
                           versao: '1.0',
                           dataAtualizacao: new Date().toLocaleDateString('pt-BR'),
                           descricao: 'Regulamento oficial de regras, pesos, conduta esportiva e arbitragem para campeonatos.',
                           capitulos: [
-                            { titulo: 'Capítulo I - Das Regras e Pesagem', conteudo: 'A pesagem ocorrerá estritamente no dia e horário estipulados na programação oficial. Tolerância zero para estouro de peso.' },
-                            { titulo: 'Capítulo II - Da Desclassificação', conteudo: 'Atletas que não baterem o peso serão desclassificados sumariamente sem direito a devolução do valor da taxa de inscrição.' },
-                            { titulo: 'Capítulo III - Do Comportamento Esportivo', conteudo: 'É expressamente vedada qualquer conduta antidesportiva por parte de atletas, técnicos ou torcedores nas dependências da Arena.' }
+                            { id: 'c1', numero: 1, titulo: 'Capítulo I - Das Regras e Pesagem', conteudo: 'A pesagem ocorrerá estritamente no dia e horário estipulados na programação oficial. Tolerância zero para estouro de peso.' },
+                            { id: 'c2', numero: 2, titulo: 'Capítulo II - Da Desclassificação', conteudo: 'Atletas que não baterem o peso serão desclassificados sumariamente sem direito a devolução do valor da taxa de inscrição.' },
+                            { id: 'c3', numero: 3, titulo: 'Capítulo III - Do Comportamento Esportivo', conteudo: 'É expressamente vedada qualquer conduta antidesportiva por parte de atletas, técnicos ou torcedores nas dependências da Arena.' }
                           ]
                         };
                         setDocumentoParaVisualizar(docObj);
@@ -1523,15 +1523,15 @@ export default function OConfrontoModule({
                     <button
                       type="button"
                       onClick={() => {
-                        const docObj = {
-                          id: 'doc_autorizacao_imagem_voz',
+                        const docObj = (contratosOficiais && contratosOficiais.find((c: any) => c.id === 'doc_imagem_voz')) || {
+                          id: 'doc_imagem_voz',
                           titulo: 'Termo de Autorização de Uso de Imagem, Voz e Transmissão Esportiva',
                           versao: '1.0',
                           dataAtualizacao: new Date().toLocaleDateString('pt-BR'),
                           descricao: 'Cessão de direitos de imagem, áudio e vídeo para fins de transmissão ao vivo e divulgação do evento.',
                           capitulos: [
-                            { titulo: 'Capítulo I - Da Concessão de Direitos', conteudo: 'O atleta concede à Arena do Competidor o direito de captar, gravar, exibir e transmitir sua imagem e áudio no evento.' },
-                            { titulo: 'Capítulo II - Das Transmissões e Redes Sociais', conteudo: 'As imagens e vídeos poderão ser utilizados em livestreams, materiais promocionais, matérias jornalísticas e acervos históricos sem ônus financeiro.' }
+                            { id: 'c1', numero: 1, titulo: 'Capítulo I - Da Concessão de Direitos', conteudo: 'O atleta concede à Arena do Competidor o direito de captar, gravar, exibir e transmitir sua imagem e áudio no evento.' },
+                            { id: 'c2', numero: 2, titulo: 'Capítulo II - Das Transmissões e Redes Sociais', conteudo: 'As imagens e vídeos poderão ser utilizados em livestreams, materiais promocionais, matérias jornalísticas e acervos históricos sem ônus financeiro.' }
                           ]
                         };
                         setDocumentoParaVisualizar(docObj);

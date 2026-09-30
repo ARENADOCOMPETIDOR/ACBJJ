@@ -8161,7 +8161,7 @@ export default function App() {
                 detalhes,
                 dadosAnt,
                 dadosNovos,
-                ipAddress: '127.0.0.1 (Cloud Run)',
+                ipAddress: 'Client (Web)',
               };
               setAuditLogs((prev) => [newLog, ...prev]);
             }}
@@ -8237,7 +8237,7 @@ export default function App() {
                         ...c,
                         assinado: true,
                         dataAssinatura: new Date().toLocaleString('pt-BR'),
-                        ipAssinatura: '127.0.0.1 (Cloud Run)',
+                        ipAssinatura: 'Autenticado via Web',
                       }
                     : c
                 )
@@ -8320,6 +8320,7 @@ export default function App() {
             onApproveDocument={handleApproveDocument}
             onRejectDocument={handleRejectDocument}
             onRequestDocument={handleRequestDocument}
+            onRegisterAcceptance={handleRegisterContractAcceptance}
             themeKey={themeKey}
           />
         );
@@ -9092,6 +9093,7 @@ export default function App() {
                  turmas={turmas}
                  aulasCanceladas={aulasCanceladas}
                  confrontoCampeonatos={confrontoCampeonatos}
+                 onRegisterAcceptance={handleRegisterContractAcceptance}
                  onLogout={handleLogout}
                  onPendingAbsenceBlockChange={handlePendingAbsenceBlockChange}
                  onAddNotification={(texto, para) => {

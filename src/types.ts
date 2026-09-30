@@ -998,12 +998,39 @@ export interface ContractChapter {
 export interface OfficialContract {
   id: string;
   titulo: string;
+  subtitulo?: string;
+  tipo?: 'contrato' | 'regulamento' | 'termo' | 'politica' | 'anexo';
   descricao: string;
-  categoria: 'matricula' | 'lgpd' | 'imagem' | 'campeonato' | 'outros';
+  categoria:
+    | 'matricula'
+    | 'regulamento'
+    | 'lgpd'
+    | 'imagem'
+    | 'saude'
+    | 'campeonato'
+    | 'menor'
+    | 'graduacao'
+    | 'frequencia'
+    | 'carteirinha'
+    | 'recompensas'
+    | 'transmissao'
+    | 'outros'
+    | string;
   versao: string;
-  status: 'rascunho' | 'publicado';
+  status: 'rascunho' | 'publicado' | 'arquivado';
   dataAtualizacao: string;
   responsavelNome: string;
+  obrigatorio?: boolean;
+  aplicabilidade?: 'todos' | 'menores' | 'maiores' | 'competidores' | 'professores';
+  documentoPaiId?: string;
+  documentosRelacionadosIds?: string[];
+  vigencia?: {
+    inicio: string;
+    fim?: string;
+    status?: 'vigente' | 'em_revisao' | 'revogado';
+  };
+  ordemApresentacao?: number;
+  contextoAplicacao?: 'cadastro' | 'campeonato' | 'graduacao' | 'saude' | 'geral' | 'presenca' | 'transmissao' | 'recompensas';
   cabecalhoInstitucional?: string;
   rodapeInstitucional?: string;
   capitulos: ContractChapter[];
@@ -1031,7 +1058,8 @@ export interface Campeonato {
 
 export interface ContractAcceptanceRecord {
   id: string;
-  usuarioId?: number;
+  usuarioId?: number | string;
+  userId?: number | string;
   usuarioNome: string;
   usuarioCpf?: string;
   documentoId: string;
@@ -1042,7 +1070,7 @@ export interface ContractAcceptanceRecord {
   dispositivo: string;
   navegador: string;
   hashAssinatura: string;
-  origem: 'cadastro' | 'campeonato' | 'plataforma';
+  origem: 'cadastro' | 'campeonato' | 'plataforma' | 'central_documentos' | 'area_aluno_documentos' | string;
 }
 
 // ==========================================
