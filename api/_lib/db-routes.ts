@@ -73,6 +73,15 @@ import {
 } from './carteirinha-service.js';
 import { runReconciliationAudit } from './reconciliation-service.js';
 import { runOrphanScan } from './orphan-scan-service.js';
+import {
+  registerContractAcceptance,
+  registerBatchContractAcceptance,
+  getContractAcceptanceHistory,
+} from './contract-acceptance-service.js';
+import {
+  saveOrDeduplicateDocumentFile,
+  migrateDocumentBase64DataUrls,
+} from './document-storage-service.js';
 import { runGhostAbsencesScan } from './ghost-absences-service.js';
 import { runTurmasDedupScan } from './turmas-dedup-service.js';
 import { generateAuditFixPrompt } from './audit-prompt-service.js';
@@ -1392,29 +1401,48 @@ router.post('/register', async (req: Request, res: Response) => {
         // Synchronize usuario_turmas
         await syncUsuarioTurmasServer([baseUid, sId], regTurmaIds, regTurmaNames);
 
-        // Persist contract acceptances if provided
+        // Persist contract acceptances through unified canonical engine
         if (Array.isArray(acceptances) && acceptances.length > 0) {
-          for (const acc of acceptances) {
-            if (!acc || !acc.documentoId) continue;
-            const accId = acc.id || `aceite-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
-            try {
-              await db.insert(schema.contratoAceites)
-                .values({
-                  id: accId,
-                  contratoId: String(acc.documentoId),
-                  userId: baseUid,
-                  dataAceite: acc.dataHora || new Date().toISOString(),
-                  rawAceite: {
-                    ...acc,
-                    id: accId,
-                    userId: baseUid,
-                    usuarioId: baseUid,
-                  },
-                })
-                .onConflictDoNothing();
-            } catch (accErr) {
-              console.warn('[Register] Non-fatal error persisting contract acceptance:', accErr);
+          try {
+            const rawNascimento = newUser?.dataNascimento || newUser?.nascimento || student?.dataNascimento;
+            let isMinor = false;
+            if (rawNascimento) {
+              const birthDate = new Date(rawNascimento);
+              if (!isNaN(birthDate.getTime())) {
+                const today = new Date();
+                let age = today.getFullYear() - birthDate.getFullYear();
+                const m = today.getMonth() - birthDate.getMonth();
+                if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) age--;
+                if (age < 18) isMinor = true;
+              }
             }
+            const respNome = newUser?.responsavelNome || student?.responsavelNome || null;
+            const respCpf = newUser?.responsavelCpf || student?.responsavelCpf || null;
+            if (respNome) isMinor = true;
+
+            const itemsToAccept = acceptances
+              .filter((acc: any) => acc && acc.documentoId)
+              .map((acc: any) => ({
+                documentoId: String(acc.documentoId),
+                subjectUserId: baseUid,
+                subjectNome: newUser?.nome || newUser?.name || 'Novo Aluno',
+                subjectCpf: cleanCpf || newUser?.cpf || student?.cpf || '',
+                actorUserId: baseUid,
+                actorNome: isMinor && respNome ? respNome : (newUser?.nome || newUser?.name || 'Novo Aluno'),
+                actorCpf: isMinor && respCpf ? respCpf : (cleanCpf || newUser?.cpf || student?.cpf || ''),
+                legalRepresentativeUserId: isMinor ? baseUid : null,
+                legalRepresentativeNome: isMinor ? respNome : null,
+                legalRepresentativeCpf: isMinor ? respCpf : null,
+                representanteRelacao: isMinor ? 'responsavel' : 'proprio_titular',
+                origem: 'cadastro',
+                versaoSolicitada: acc.versao,
+                termoAceito: true,
+                req,
+              }));
+
+            await registerBatchContractAcceptance(itemsToAccept);
+          } catch (accErr) {
+            console.warn('[Register] Notice processing batch contract acceptances:', accErr);
           }
         }
       } catch (dbErr: any) {
@@ -14179,6 +14207,83 @@ router.get('/gamificacao/ranking', async (req: Request, res: Response) => {
   }
 });
 
+// =========================================================================
+// 4b. MOTOR CANÔNICO CENTRALIZADO DE ACEITE DE CONTRATOS E REGULAMENTOS
+// =========================================================================
+
+router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const {
+      documentoId,
+      subjectUserId,
+      subjectNome,
+      subjectCpf,
+      actorUserId,
+      actorNome,
+      actorCpf,
+      legalRepresentativeUserId,
+      legalRepresentativeNome,
+      legalRepresentativeCpf,
+      representanteRelacao,
+      versaoSolicitada,
+      origem,
+      termoAceito,
+    } = req.body || {};
+
+    if (!documentoId) {
+      return res.status(400).json({ success: false, error: 'documentoId é obrigatório' });
+    }
+
+    const effectiveSubjectId = subjectUserId || req.body?.userId || req.body?.usuarioId;
+    if (!effectiveSubjectId) {
+      return res.status(400).json({ success: false, error: 'subjectUserId (titular do contrato) é obrigatório' });
+    }
+
+    const result = await registerContractAcceptance({
+      documentoId,
+      subjectUserId: effectiveSubjectId,
+      subjectNome: subjectNome || req.body?.usuarioNome || '',
+      subjectCpf: subjectCpf || req.body?.usuarioCpf || '',
+      actorUserId: actorUserId || effectiveSubjectId,
+      actorNome: actorNome || req.body?.usuarioNome || '',
+      actorCpf: actorCpf || req.body?.usuarioCpf || '',
+      legalRepresentativeUserId: legalRepresentativeUserId || null,
+      legalRepresentativeNome: legalRepresentativeNome || null,
+      legalRepresentativeCpf: legalRepresentativeCpf || null,
+      representanteRelacao: representanteRelacao || 'proprio_titular',
+      versaoSolicitada: versaoSolicitada || req.body?.versao,
+      origem: origem || 'plataforma',
+      termoAceito: termoAceito !== false,
+      req,
+    });
+
+    return res.status(200).json(result);
+  } catch (err: any) {
+    console.error('[Contract Acceptance API Error]:', err);
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Erro ao processar aceite digital do documento',
+    });
+  }
+});
+
+router.get(['/contracts/acceptances', '/api/cloudsql/contracts/acceptances'], async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const documentoId = req.query.documentoId as string | undefined;
+    const userId = (req.query.userId || req.query.usuarioId || req.query.subjectUserId) as string | undefined;
+    const history = await getContractAcceptanceHistory({ documentoId, userId });
+    return res.status(200).json({ success: true, acceptances: history });
+  } catch (err: any) {
+    console.error('[Contract Acceptance History API Error]:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao consultar histórico de aceites',
+    });
+  }
+});
+
 // --- 5. CENTRAL DE DOCUMENTOS: UPLOAD & PERSISTENT FILE STORAGE ENDPOINTS ---
 const UPLOAD_DOCS_DIR = path.join(process.cwd(), 'uploads', 'documents');
 try {
@@ -14189,7 +14294,7 @@ try {
   console.warn('[Doc Storage] Notice creating documents directory:', e);
 }
 
-// 5a. Upload Document File (accepts Base64, saves to persistent Cloud SQL student_document_files + local disk cache)
+// 5a. Upload Document File (saves to persistent Neon student_document_files with SHA-256 deduplication + local disk cache)
 router.post('/documents/upload', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
@@ -14199,103 +14304,28 @@ router.post('/documents/upload', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Arquivo base64 é obrigatório' });
     }
 
-    let cleanBase64 = base64;
-    let detectedMime = mimeType || 'application/octet-stream';
-
-    if (base64.startsWith('data:')) {
-      const parts = base64.split(';base64,');
-      if (parts.length === 2) {
-        detectedMime = parts[0].replace('data:', '') || detectedMime;
-        cleanBase64 = parts[1];
-      }
-    }
-
-    const buffer = Buffer.from(cleanBase64, 'base64');
-    if (buffer.length === 0) {
-      return res.status(400).json({ success: false, error: 'O arquivo enviado está vazio' });
-    }
-
-    if (buffer.length > 15 * 1024 * 1024) {
-      return res.status(413).json({ success: false, error: 'Arquivo excede o limite máximo permitido de 15MB' });
-    }
-
-    // Determine extension
-    let ext = '';
-    if (fileName && fileName.includes('.')) {
-      ext = path.extname(fileName).toLowerCase();
-    } else if (detectedMime.includes('pdf')) {
-      ext = '.pdf';
-    } else if (detectedMime.includes('jpeg') || detectedMime.includes('jpg')) {
-      ext = '.jpg';
-    } else if (detectedMime.includes('png')) {
-      ext = '.png';
-    } else if (detectedMime.includes('webp')) {
-      ext = '.webp';
-    } else {
-      ext = '.bin';
-    }
-
-    const uniqueId = `doc_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
-    const fileKey = `${uniqueId}${ext}`;
-    const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-
-    // 1. Write to local disk cache if available
-    try {
-      if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
-        fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
-      }
-      const filePath = path.join(UPLOAD_DOCS_DIR, fileKey);
-      await fs.promises.writeFile(filePath, buffer);
-    } catch (fsErr) {
-      console.warn('[Doc Storage] Disk write warning (continuing to Cloud SQL):', fsErr);
-    }
-
-    // 2. Persist in Cloud SQL (Durable across all instances, restarts, cold starts, and deploys)
-    if (isDatabaseUrlConfigured) {
-      try {
-        await db.insert(schema.studentDocumentFiles)
-          .values({
-            fileKey,
-            fileName: fileName || fileKey,
-            mimeType: detectedMime,
-            fileSize: buffer.length,
-            hashSHA256: hash,
-            dataBase64: cleanBase64,
-            createdAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: schema.studentDocumentFiles.fileKey,
-            set: {
-              fileName: fileName || fileKey,
-              mimeType: detectedMime,
-              fileSize: buffer.length,
-              hashSHA256: hash,
-              dataBase64: cleanBase64,
-            },
-          });
-      } catch (dbErr: any) {
-        console.error('[Doc Storage] Error persisting file in Cloud SQL:', dbErr);
-      }
-    }
-
-    const storageUrl = `/api/cloudsql/documents/file/${fileKey}`;
-
-    return res.status(200).json({
-      success: true,
-      storageUrl,
-      fileKey,
-      fileName: fileName || fileKey,
-      mimeType: detectedMime,
-      fileSize: buffer.length,
-      hashSHA256: hash,
-      persistent: isDatabaseUrlConfigured,
+    const result = await saveOrDeduplicateDocumentFile({
+      base64,
+      fileName,
+      mimeType,
+      alunoId,
+      documentId,
     });
+
+    return res.status(200).json(result);
   } catch (err: any) {
+    const errMsg = err?.message || String(err);
+    if (errMsg.includes('limite máximo permitido')) {
+      return res.status(413).json({ success: false, error: errMsg });
+    }
+    if (errMsg.includes('está vazio') || errMsg.includes('obrigatório')) {
+      return res.status(400).json({ success: false, error: errMsg });
+    }
     console.error('[Doc Storage] Upload error:', err);
     return res.status(500).json({
       success: false,
       error: 'Erro ao salvar arquivo no servidor de armazenamento',
-      details: err?.message || String(err),
+      details: errMsg,
     });
   }
 });
@@ -14366,158 +14396,25 @@ router.get('/documents/file/:fileKey', async (req: Request, res: Response) => {
   }
 });
 
-// 5c. Migrate legacy documents containing Base64 data URLs to persistent Cloud SQL storage
+// 5c. Migrate legacy documents containing Base64 data URLs to persistent Neon storage with SHA-256 deduplication
 router.post('/documents/migrate-base64', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const rawDocs = req.body?.documents || req.body || [];
     const docsList = Array.isArray(rawDocs) ? rawDocs : [rawDocs];
 
-    if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
-      fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
-    }
+    const { migratedCount, reusedCount, cleanedDocuments } = await migrateDocumentBase64DataUrls(docsList);
 
-    let migratedCount = 0;
-    const cleanedDocs = [];
-
-    for (const doc of docsList) {
-      if (!doc || typeof doc !== 'object') continue;
-      const copy = { ...doc };
-
-      // Check main arquivoUrl
-      if (typeof copy.arquivoUrl === 'string' && copy.arquivoUrl.startsWith('data:')) {
-        try {
-          const parts = copy.arquivoUrl.split(';base64,');
-          if (parts.length === 2) {
-            const mime = parts[0].replace('data:', '') || 'application/pdf';
-            const b64 = parts[1];
-            const buffer = Buffer.from(b64, 'base64');
-            const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-
-            let ext = '.pdf';
-            if (copy.nomeArquivo && copy.nomeArquivo.includes('.')) {
-              ext = path.extname(copy.nomeArquivo).toLowerCase();
-            } else if (mime.includes('png')) ext = '.png';
-            else if (mime.includes('jpg') || mime.includes('jpeg')) ext = '.jpg';
-            else if (mime.includes('webp')) ext = '.webp';
-
-            const fileKey = `doc_migrated_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
-            const filePath = path.join(UPLOAD_DOCS_DIR, fileKey);
-
-            // Write local cache
-            await fs.promises.writeFile(filePath, buffer);
-
-            // Persist to Cloud SQL
-            if (isDatabaseUrlConfigured) {
-              await db.insert(schema.studentDocumentFiles)
-                .values({
-                  fileKey,
-                  fileName: copy.nomeArquivo || fileKey,
-                  mimeType: mime,
-                  fileSize: buffer.length,
-                  hashSHA256: hash,
-                  dataBase64: b64,
-                  createdAt: new Date(),
-                })
-                .onConflictDoUpdate({
-                  target: schema.studentDocumentFiles.fileKey,
-                  set: {
-                    fileName: copy.nomeArquivo || fileKey,
-                    mimeType: mime,
-                    fileSize: buffer.length,
-                    hashSHA256: hash,
-                    dataBase64: b64,
-                  },
-                });
-            }
-
-            copy.arquivoUrl = `/api/cloudsql/documents/file/${fileKey}`;
-            copy.hashSHA256 = hash;
-            copy.tamanhoBytes = buffer.length;
-            migratedCount++;
-          }
-        } catch (mErr) {
-          console.warn('[Doc Migration] Error migrating document file:', mErr);
-        }
-      }
-
-      // Check historico array
-      if (Array.isArray(copy.historico)) {
-        copy.historico = await Promise.all(
-          copy.historico.map(async (hist: any) => {
-            if (hist && typeof hist.arquivoUrl === 'string' && hist.arquivoUrl.startsWith('data:')) {
-              try {
-                const parts = hist.arquivoUrl.split(';base64,');
-                if (parts.length === 2) {
-                  const mime = parts[0].replace('data:', '') || 'application/pdf';
-                  const b64 = parts[1];
-                  const buffer = Buffer.from(b64, 'base64');
-                  const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-
-                  let ext = '.pdf';
-                  if (hist.nomeArquivo && hist.nomeArquivo.includes('.')) {
-                    ext = path.extname(hist.nomeArquivo).toLowerCase();
-                  } else if (mime.includes('png')) ext = '.png';
-                  else if (mime.includes('jpg') || mime.includes('jpeg')) ext = '.jpg';
-                  else if (mime.includes('webp')) ext = '.webp';
-
-                  const fileKey = `doc_hist_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
-                  const filePath = path.join(UPLOAD_DOCS_DIR, fileKey);
-
-                  // Write local cache
-                  await fs.promises.writeFile(filePath, buffer);
-
-                  // Persist to Cloud SQL
-                  if (isDatabaseUrlConfigured) {
-                    await db.insert(schema.studentDocumentFiles)
-                      .values({
-                        fileKey,
-                        fileName: hist.nomeArquivo || fileKey,
-                        mimeType: mime,
-                        fileSize: buffer.length,
-                        hashSHA256: hash,
-                        dataBase64: b64,
-                        createdAt: new Date(),
-                      })
-                      .onConflictDoUpdate({
-                        target: schema.studentDocumentFiles.fileKey,
-                        set: {
-                          fileName: hist.nomeArquivo || fileKey,
-                          mimeType: mime,
-                          fileSize: buffer.length,
-                          hashSHA256: hash,
-                          dataBase64: b64,
-                        },
-                      });
-                  }
-
-                  return {
-                    ...hist,
-                    arquivoUrl: `/api/cloudsql/documents/file/${fileKey}`,
-                    tamanhoBytes: buffer.length,
-                  };
-                }
-              } catch (hErr) {
-                console.warn('[Doc Migration] Error migrating history file:', hErr);
-              }
-            }
-            return hist;
-          })
-        );
-      }
-
-      cleanedDocs.push(copy);
-    }
-
-    // Persist cleaned documents metadata to Cloud SQL
-    if (cleanedDocs.length > 0) {
-      await migrateDataToCloudSQL({ studentDocuments: cleanedDocs });
+    // Persist cleaned documents metadata to Cloud SQL / Neon
+    if (cleanedDocuments.length > 0) {
+      await migrateDataToCloudSQL({ studentDocuments: cleanedDocuments });
     }
 
     return res.status(200).json({
       success: true,
       migratedCount,
-      documents: cleanedDocs,
+      reusedCount,
+      documents: cleanedDocuments,
       persistent: isDatabaseUrlConfigured,
     });
   } catch (err: any) {

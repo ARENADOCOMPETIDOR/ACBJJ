@@ -1075,21 +1075,44 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
         if (!a || typeof a !== 'object') continue;
         try {
           const id = String(a.id || `aceite-${aceiteCount + 1}`);
+          const subjectId = a.subjectUserId ? String(a.subjectUserId) : (a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : null));
+          const actorId = a.actorUserId ? String(a.actorUserId) : subjectId;
+          const repId = a.legalRepresentativeUserId ? String(a.legalRepresentativeUserId) : null;
           await db.insert(schema.contratoAceites)
             .values({
               id,
-              contratoId: a.documentoId ? String(a.documentoId) : null,
-              userId: a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : null),
-              dataAceite: a.dataHora || new Date().toISOString(),
+              contratoId: a.documentoId ? String(a.documentoId) : (a.contratoId ? String(a.contratoId) : null),
+              userId: subjectId,
+              dataAceite: a.dataHora || a.dataAceite || new Date().toISOString(),
               rawAceite: a,
+              versao: a.versao || '1.0',
+              hashDocumento: a.hashDocumento || a.hashAssinatura || null,
+              subjectUserId: subjectId,
+              actorUserId: actorId,
+              legalRepresentativeUserId: repId,
+              representanteRelacao: a.representanteRelacao || (repId ? 'responsavel' : 'proprio_titular'),
+              ipAddress: a.ipAddress || a.ip || null,
+              userAgent: a.userAgent || a.navegador || a.dispositivo || null,
+              origem: a.origem || 'plataforma',
+              status: a.status || 'valido',
             })
             .onConflictDoUpdate({
               target: schema.contratoAceites.id,
               set: {
-                contratoId: a.documentoId ? String(a.documentoId) : null,
-                userId: a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : null),
-                dataAceite: a.dataHora || new Date().toISOString(),
+                contratoId: a.documentoId ? String(a.documentoId) : (a.contratoId ? String(a.contratoId) : null),
+                userId: subjectId,
+                dataAceite: a.dataHora || a.dataAceite || new Date().toISOString(),
                 rawAceite: a,
+                versao: a.versao || '1.0',
+                hashDocumento: a.hashDocumento || a.hashAssinatura || null,
+                subjectUserId: subjectId,
+                actorUserId: actorId,
+                legalRepresentativeUserId: repId,
+                representanteRelacao: a.representanteRelacao || (repId ? 'responsavel' : 'proprio_titular'),
+                ipAddress: a.ipAddress || a.ip || null,
+                userAgent: a.userAgent || a.navegador || a.dispositivo || null,
+                origem: a.origem || 'plataforma',
+                status: a.status || 'valido',
               },
             });
           aceiteCount++;

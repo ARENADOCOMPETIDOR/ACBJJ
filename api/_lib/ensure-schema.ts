@@ -278,7 +278,18 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       contrato_id TEXT,
       user_id TEXT,
       data_aceite TEXT,
-      raw_aceite JSONB
+      raw_aceite JSONB,
+      versao TEXT,
+      hash_documento TEXT,
+      subject_user_id TEXT,
+      actor_user_id TEXT,
+      legal_representative_user_id TEXT,
+      representante_relacao TEXT,
+      ip_address TEXT,
+      user_agent TEXT,
+      origem TEXT,
+      status TEXT DEFAULT 'valido',
+      created_at TIMESTAMP DEFAULT NOW()
     );`,
 
     `CREATE TABLE IF NOT EXISTS digital_contracts (
@@ -789,6 +800,21 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS professor_id TEXT;`,
     `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS instrutor_id TEXT;`,
     `ALTER TABLE training_schedules ADD COLUMN IF NOT EXISTS instrutor_nome TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS versao TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS hash_documento TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS subject_user_id TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS actor_user_id TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS legal_representative_user_id TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS representante_relacao TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS ip_address TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS user_agent TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS origem TEXT;`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'valido';`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();`,
+    `CREATE INDEX IF NOT EXISTS idx_contrato_aceites_subject ON contrato_aceites(subject_user_id);`,
+    `CREATE INDEX IF NOT EXISTS idx_contrato_aceites_doc_versao ON contrato_aceites(contrato_id, versao);`,
+    `CREATE INDEX IF NOT EXISTS idx_contrato_aceites_hash ON contrato_aceites(hash_documento);`,
+    `CREATE INDEX IF NOT EXISTS idx_student_doc_files_hash ON student_document_files(hash_sha256);`,
 
     `DO $$
     BEGIN

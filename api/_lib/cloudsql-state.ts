@@ -1276,11 +1276,31 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (aceitesRows && aceitesRows.length > 0) {
-      state.contratoAceites = aceitesRows.map((r: any) => r.rawAceite || {
-        id: r.id,
-        contratoId: r.contratoId,
-        userId: r.userId,
-        dataAceite: r.dataAceite,
+      state.contratoAceites = aceitesRows.map((r: any) => {
+        const raw = (r.rawAceite as any) || {};
+        return {
+          ...raw,
+          id: r.id,
+          contratoId: r.contratoId || raw.documentoId,
+          documentoId: r.contratoId || raw.documentoId,
+          userId: r.userId || raw.userId || raw.usuarioId,
+          usuarioId: r.userId || raw.usuarioId || raw.userId,
+          subjectUserId: r.subjectUserId || raw.subjectUserId || r.userId,
+          actorUserId: r.actorUserId || raw.actorUserId || r.userId,
+          legalRepresentativeUserId: r.legalRepresentativeUserId ?? raw.legalRepresentativeUserId ?? null,
+          legalRepresentativeNome: raw.legalRepresentativeNome ?? null,
+          representanteRelacao: r.representanteRelacao || raw.representanteRelacao || 'proprio_titular',
+          versao: r.versao || raw.versao || '1.0',
+          hashDocumento: r.hashDocumento || raw.hashDocumento || raw.hashAssinatura || '',
+          hashAssinatura: r.hashDocumento || raw.hashAssinatura || '',
+          ipAddress: r.ipAddress || raw.ip || 'indisponivel',
+          ip: r.ipAddress || raw.ip || 'indisponivel',
+          userAgent: r.userAgent || raw.userAgent || 'indisponivel',
+          origem: r.origem || raw.origem || 'plataforma',
+          status: r.status || raw.status || 'valido',
+          dataAceite: r.dataAceite || raw.dataHora || raw.dataAceite,
+          dataHora: r.dataAceite || raw.dataHora || raw.dataAceite,
+        };
       });
     }
 

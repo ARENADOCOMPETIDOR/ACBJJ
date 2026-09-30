@@ -1058,19 +1058,42 @@ export interface Campeonato {
 
 export interface ContractAcceptanceRecord {
   id: string;
+  // Canonical Subject (Titular / Beneficiário)
+  subjectUserId?: number | string;
+  subjectNome?: string;
+  subjectCpf?: string;
+  // Canonical Actor (Quem efetivamente realizou o aceite)
+  actorUserId?: number | string;
+  actorNome?: string;
+  actorCpf?: string;
+  // Representante Legal (quando aplicável)
+  legalRepresentativeUserId?: number | string | null;
+  legalRepresentativeNome?: string | null;
+  legalRepresentativeCpf?: string | null;
+  representanteRelacao?: 'pai' | 'mae' | 'tutor_legal' | 'responsavel' | 'proprio_titular' | string | null;
+  // Document details
+  documentoId: string;
+  contratoId?: string;
+  documentoTitulo: string;
+  versao: string;
+  hashDocumento?: string;
+  hashAssinatura: string;
+  // Audit details (server-side authority)
+  dataHora: string;
+  dataAceite?: string;
+  ip: string;
+  ipAddress?: string;
+  userAgent?: string;
+  dispositivo?: string;
+  navegador?: string;
+  origem: 'cadastro' | 'campeonato' | 'plataforma' | 'central_documentos' | 'area_aluno_documentos' | string;
+  status?: 'valido' | 'revogado' | 'substituido' | 'legado' | string;
+  termoAceito?: boolean;
+  // Aliases de retrocompatibilidade
   usuarioId?: number | string;
   userId?: number | string;
   usuarioNome: string;
   usuarioCpf?: string;
-  documentoId: string;
-  documentoTitulo: string;
-  versao: string;
-  dataHora: string;
-  ip: string;
-  dispositivo: string;
-  navegador: string;
-  hashAssinatura: string;
-  origem: 'cadastro' | 'campeonato' | 'plataforma' | 'central_documentos' | 'area_aluno_documentos' | string;
 }
 
 // ==========================================

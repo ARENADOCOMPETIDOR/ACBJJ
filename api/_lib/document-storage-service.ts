@@ -1,0 +1,290 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { db, isDatabaseUrlConfigured } from './db.js';
+import * as schema from './schema.js';
+
+export const UPLOAD_DOCS_DIR = path.join(process.cwd(), 'uploads', 'documents');
+
+// Garante existência segura do diretório de cache local
+try {
+  if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
+    fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+  }
+} catch (e) {
+  console.warn('[Doc Storage] Notice creating documents directory:', e);
+}
+
+export const MAX_DOCUMENT_FILE_SIZE = 15 * 1024 * 1024; // 15 MB
+
+export interface SaveDocumentFileInput {
+  base64: string;
+  fileName?: string;
+  mimeType?: string;
+  alunoId?: string | number;
+  documentId?: string;
+}
+
+export interface SaveDocumentFileResult {
+  success: boolean;
+  reused: boolean;
+  fileKey: string;
+  storageUrl: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  hashSHA256: string;
+  persistent: boolean;
+  error?: string;
+}
+
+/**
+ * Determina a extensão do arquivo a partir do nome ou MIME type.
+ */
+export function resolveFileExtension(fileName?: string, mimeType?: string): string {
+  if (fileName && fileName.includes('.')) {
+    return path.extname(fileName).toLowerCase();
+  }
+  const mime = (mimeType || '').toLowerCase();
+  if (mime.includes('pdf')) return '.pdf';
+  if (mime.includes('jpeg') || mime.includes('jpg')) return '.jpg';
+  if (mime.includes('png')) return '.png';
+  if (mime.includes('webp')) return '.webp';
+  if (mime.includes('svg')) return '.svg';
+  return '.bin';
+}
+
+/**
+ * Extrai o buffer puro e o MIME type a partir de uma string Base64 ou Data URL.
+ */
+export function parseBase64FilePayload(
+  rawBase64: string,
+  declaredMime?: string
+): { buffer: Buffer; cleanBase64: string; mimeType: string } {
+  if (!rawBase64 || typeof rawBase64 !== 'string') {
+    throw new Error('Arquivo Base64 é obrigatório');
+  }
+
+  let cleanBase64 = rawBase64;
+  let detectedMime = declaredMime || 'application/octet-stream';
+
+  if (rawBase64.startsWith('data:')) {
+    const parts = rawBase64.split(';base64,');
+    if (parts.length === 2) {
+      detectedMime = parts[0].replace('data:', '') || detectedMime;
+      cleanBase64 = parts[1];
+    }
+  }
+
+  // Remove quebras de linha e espaços acidentais no Base64
+  cleanBase64 = cleanBase64.replace(/\s+/g, '');
+
+  const buffer = Buffer.from(cleanBase64, 'base64');
+  if (buffer.length === 0) {
+    throw new Error('O arquivo enviado está vazio (0 bytes)');
+  }
+
+  if (buffer.length > MAX_DOCUMENT_FILE_SIZE) {
+    throw new Error(`Arquivo excede o limite máximo permitido de ${MAX_DOCUMENT_FILE_SIZE / (1024 * 1024)}MB`);
+  }
+
+  return { buffer, cleanBase64, mimeType: detectedMime };
+}
+
+/**
+ * SERVIÇO DE SALVAMENTO E DEDUPLICAÇÃO DE ARQUIVOS DE DOCUMENTOS NO NEON
+ * 
+ * Regra Arquitetural Obrigatória (Seções 16 e 17):
+ * O mesmo conteúdo binário NUNCA deve ser gravado repetidamente no Neon.
+ * 
+ * 1. Converte Base64 para Buffer e valida limite de 15MB
+ * 2. Calcula SHA-256 dos bytes reais
+ * 3. Procura no banco se já existe arquivo com o mesmo hash
+ * 4. Se existir, reutiliza o fileKey existente sem gravar nova cópia de Base64
+ * 5. Se não existir, gera fileKey derivado do hash e persiste
+ * 6. Grava em cache local como camada auxiliar (sem depender dele para durabilidade)
+ */
+export async function saveOrDeduplicateDocumentFile(
+  input: SaveDocumentFileInput
+): Promise<SaveDocumentFileResult> {
+  const { buffer, cleanBase64, mimeType } = parseBase64FilePayload(input.base64, input.mimeType);
+  const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+  const ext = resolveFileExtension(input.fileName, mimeType);
+  const effectiveFileName = input.fileName || `documento_${hash.substring(0, 8)}${ext}`;
+
+  // 1. Checagem de deduplicação no banco Neon
+  if (isDatabaseUrlConfigured) {
+    try {
+      const existingRows = await db
+        .select()
+        .from(schema.studentDocumentFiles)
+        .where(eq(schema.studentDocumentFiles.hashSHA256, hash))
+        .limit(1);
+
+      if (existingRows.length > 0 && existingRows[0]) {
+        const existing = existingRows[0];
+        const existingKey = existing.fileKey;
+        const filePath = path.join(UPLOAD_DOCS_DIR, path.basename(existingKey));
+
+        // Assegura cache local se estiver ausente por cold start
+        try {
+          if (!fs.existsSync(filePath)) {
+            if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
+              fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+            }
+            await fs.promises.writeFile(filePath, buffer);
+          }
+        } catch (cacheErr) {
+          console.warn('[Doc Storage] Local cache warm notice:', cacheErr);
+        }
+
+        return {
+          success: true,
+          reused: true,
+          fileKey: existingKey,
+          storageUrl: `/api/cloudsql/documents/file/${existingKey}`,
+          fileName: existing.fileName || effectiveFileName,
+          mimeType: existing.mimeType || mimeType,
+          fileSize: existing.fileSize || buffer.length,
+          hashSHA256: hash,
+          persistent: true,
+        };
+      }
+    } catch (dbErr) {
+      console.warn('[Doc Storage] Notice querying existing file hash in Neon:', dbErr);
+    }
+  }
+
+  // 2. Novo arquivo binário: chave canônica determinística derivada do SHA-256
+  const fileKey = `doc_sha256_${hash.substring(0, 16)}_${Date.now()}${ext}`;
+  const filePath = path.join(UPLOAD_DOCS_DIR, fileKey);
+
+  // Cache local em disco
+  try {
+    if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
+      fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+    }
+    await fs.promises.writeFile(filePath, buffer);
+  } catch (fsErr) {
+    console.warn('[Doc Storage] Disk write warning (continuing to Neon):', fsErr);
+  }
+
+  // Persistência canônica durável no Neon
+  let persistent = false;
+  if (isDatabaseUrlConfigured) {
+    try {
+      await db.insert(schema.studentDocumentFiles)
+        .values({
+          fileKey,
+          fileName: effectiveFileName,
+          mimeType,
+          fileSize: buffer.length,
+          hashSHA256: hash,
+          dataBase64: cleanBase64,
+          createdAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: schema.studentDocumentFiles.fileKey,
+          set: {
+            fileName: effectiveFileName,
+            mimeType,
+            fileSize: buffer.length,
+            hashSHA256: hash,
+            dataBase64: cleanBase64,
+          },
+        });
+      persistent = true;
+    } catch (persistErr: any) {
+      console.error('[Doc Storage] Error persisting file in Neon:', persistErr);
+      throw persistErr;
+    }
+  }
+
+  return {
+    success: true,
+    reused: false,
+    fileKey,
+    storageUrl: `/api/cloudsql/documents/file/${fileKey}`,
+    fileName: effectiveFileName,
+    mimeType,
+    fileSize: buffer.length,
+    hashSHA256: hash,
+    persistent,
+  };
+}
+
+/**
+ * MIGRAÇÃO IDEMPOTENTE DE DOCUMENTOS LEGADOS COM DATA URL
+ * 
+ * Transforma Data URLs em referências ao endpoint `/api/cloudsql/documents/file/<fileKey>`,
+ * reutilizando arquivos com o mesmo hash para não duplicar consumo no Neon.
+ */
+export async function migrateDocumentBase64DataUrls(documentsList: any[]): Promise<{
+  migratedCount: number;
+  reusedCount: number;
+  cleanedDocuments: any[];
+}> {
+  let migratedCount = 0;
+  let reusedCount = 0;
+  const cleanedDocuments: any[] = [];
+
+  for (const rawDoc of documentsList) {
+    if (!rawDoc || typeof rawDoc !== 'object') continue;
+    const docCopy = { ...rawDoc };
+
+    // 1. Trata campo arquivoUrl principal
+    if (typeof docCopy.arquivoUrl === 'string' && docCopy.arquivoUrl.startsWith('data:')) {
+      try {
+        const saved = await saveOrDeduplicateDocumentFile({
+          base64: docCopy.arquivoUrl,
+          fileName: docCopy.nomeArquivo,
+          mimeType: docCopy.tipoDocumento,
+          alunoId: docCopy.alunoId,
+          documentId: docCopy.id,
+        });
+
+        docCopy.arquivoUrl = saved.storageUrl;
+        docCopy.hashSHA256 = saved.hashSHA256;
+        docCopy.tamanhoBytes = saved.fileSize;
+        if (saved.reused) reusedCount++;
+        else migratedCount++;
+      } catch (err) {
+        console.warn(`[Doc Migration] Error migrating document ${docCopy.id}:`, err);
+      }
+    }
+
+    // 2. Trata histórico de versões do documento
+    if (Array.isArray(docCopy.historico)) {
+      docCopy.historico = await Promise.all(
+        docCopy.historico.map(async (hist: any) => {
+          if (hist && typeof hist.arquivoUrl === 'string' && hist.arquivoUrl.startsWith('data:')) {
+            try {
+              const savedHist = await saveOrDeduplicateDocumentFile({
+                base64: hist.arquivoUrl,
+                fileName: hist.nomeArquivo,
+                documentId: docCopy.id,
+              });
+              if (savedHist.reused) reusedCount++;
+              else migratedCount++;
+              return {
+                ...hist,
+                arquivoUrl: savedHist.storageUrl,
+                hashSHA256: savedHist.hashSHA256,
+                tamanhoBytes: savedHist.fileSize,
+              };
+            } catch (hErr) {
+              console.warn('[Doc Migration] Error migrating history entry:', hErr);
+              return hist;
+            }
+          }
+          return hist;
+        })
+      );
+    }
+
+    cleanedDocuments.push(docCopy);
+  }
+
+  return { migratedCount, reusedCount, cleanedDocuments };
+}

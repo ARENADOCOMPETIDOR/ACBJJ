@@ -189,12 +189,17 @@ export function resetSchemaVerification() {
 export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
   try {
     const res = await clientOrPool.query(
-      `SELECT EXISTS (
-        SELECT 1 FROM information_schema.tables 
-        WHERE table_schema = 'public' AND table_name = 'users'
-      ) AS has_users;`
+      `SELECT 
+        EXISTS (
+          SELECT 1 FROM information_schema.tables 
+          WHERE table_schema = 'public' AND table_name = 'users'
+        ) AS has_users,
+        EXISTS (
+          SELECT 1 FROM information_schema.columns 
+          WHERE table_schema = 'public' AND table_name = 'contrato_aceites' AND column_name = 'versao'
+        ) AS has_contrato_versao;`
     );
-    return Boolean(res.rows?.[0]?.has_users);
+    return Boolean(res.rows?.[0]?.has_users && res.rows?.[0]?.has_contrato_versao);
   } catch (err: any) {
     if (isConnectionError(err)) {
       throw err;

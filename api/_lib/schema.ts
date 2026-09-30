@@ -226,6 +226,17 @@ export const contratoAceites = pgTable('contrato_aceites', {
   userId: text('user_id'),
   dataAceite: text('data_aceite'),
   rawAceite: jsonb('raw_aceite'),
+  versao: text('versao'),
+  hashDocumento: text('hash_documento'),
+  subjectUserId: text('subject_user_id'),
+  actorUserId: text('actor_user_id'),
+  legalRepresentativeUserId: text('legal_representative_user_id'),
+  representanteRelacao: text('representante_relacao'),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  origem: text('origem'),
+  status: text('status').default('valido'),
+  createdAt: timestamp('created_at').defaultNow(),
 });
 
 // 15. DIGITAL CONTRACTS & USER DOCUMENTS
