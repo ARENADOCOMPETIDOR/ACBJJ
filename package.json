@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "test": "tsx tests/contract-acceptance-engine.test.ts",
     "reconcile:faltas": "tsx scripts/reconcile-absence-penalties.ts"
   },
   "dependencies": {

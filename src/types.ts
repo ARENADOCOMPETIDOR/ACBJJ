@@ -1063,7 +1063,7 @@ export interface ContractAcceptanceRecord {
   subjectNome?: string;
   subjectCpf?: string;
   // Canonical Actor (Quem efetivamente realizou o aceite)
-  actorUserId?: number | string;
+  actorUserId?: number | string | null;
   actorNome?: string;
   actorCpf?: string;
   // Representante Legal (quando aplicável)
@@ -1092,7 +1092,7 @@ export interface ContractAcceptanceRecord {
   // Aliases de retrocompatibilidade
   usuarioId?: number | string;
   userId?: number | string;
-  usuarioNome: string;
+  usuarioNome?: string;
   usuarioCpf?: string;
 }
 

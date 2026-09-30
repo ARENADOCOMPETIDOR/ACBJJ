@@ -2112,10 +2112,6 @@ export default function App() {
     syncState('contratosOficiais', contratosOficiais);
   }, [contratosOficiais]);
 
-  useEffect(() => {
-    syncState('contratoAceites', contratoAceites);
-  }, [contratoAceites]);
-
   const handleSaveContract = (updated: OfficialContract) => {
     setContratosOficiais(prev => prev.map(c => c.id === updated.id ? updated : c));
   };
@@ -2147,53 +2143,56 @@ export default function App() {
   };
 
   const handleRegisterContractAcceptance = async (record: Omit<ContractAcceptanceRecord, 'id'>) => {
-    try {
-      const subjectId = record.subjectUserId || record.userId || record.usuarioId || (usuarioLogado ? usuarioLogado.id : '0');
-      const response = await fetch('/api/cloudsql/contracts/accept', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          documentoId: record.documentoId || (record as any).contratoId,
-          subjectUserId: subjectId,
-          subjectNome: record.subjectNome || record.usuarioNome || usuarioLogado?.nome || '',
-          subjectCpf: record.subjectCpf || record.usuarioCpf || usuarioLogado?.cpf || '',
-          actorUserId: record.actorUserId || (usuarioLogado ? usuarioLogado.id : subjectId),
-          actorNome: record.actorNome || (usuarioLogado ? usuarioLogado.nome : (record.subjectNome || record.usuarioNome)),
-          actorCpf: record.actorCpf || (usuarioLogado ? usuarioLogado.cpf : (record.subjectCpf || record.usuarioCpf)),
-          legalRepresentativeUserId: record.legalRepresentativeUserId || null,
-          legalRepresentativeNome: record.legalRepresentativeNome || null,
-          legalRepresentativeCpf: record.legalRepresentativeCpf || null,
-          representanteRelacao: record.representanteRelacao || 'proprio_titular',
-          versaoSolicitada: record.versao,
-          origem: record.origem || 'plataforma',
-          termoAceito: true,
-        }),
-      });
+    const token = (usuarioLogado as any)?.token || (typeof localStorage !== 'undefined' ? localStorage.getItem('arena_auth_token') : null);
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
 
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success && data.record) {
-          setContratoAceites(prev => {
-            const exists = prev.some(a => a.id === data.record.id || (a.documentoId === data.record.documentoId && a.versao === data.record.versao && String(a.subjectUserId || a.usuarioId || a.userId) === String(data.record.subjectUserId)));
-            if (exists) {
-              return prev.map(a => (a.id === data.record.id || (a.documentoId === data.record.documentoId && a.versao === data.record.versao && String(a.subjectUserId || a.usuarioId || a.userId) === String(data.record.subjectUserId))) ? data.record : a);
-            }
-            return [data.record, ...prev];
-          });
-          return;
-        }
-      }
-    } catch (apiErr) {
-      console.warn('[App] Notice calling /api/cloudsql/contracts/accept (falling back to optimistic state):', apiErr);
+    const subjectId = record.subjectUserId || record.userId || record.usuarioId || (usuarioLogado ? usuarioLogado.id : '0');
+    const response = await fetch('/api/cloudsql/contracts/accept', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        documentoId: record.documentoId || (record as any).contratoId,
+        subjectUserId: subjectId,
+        subjectNome: record.subjectNome || record.usuarioNome || usuarioLogado?.nome || '',
+        subjectCpf: record.subjectCpf || record.usuarioCpf || usuarioLogado?.cpf || '',
+        actorUserId: record.actorUserId !== undefined ? record.actorUserId : (usuarioLogado ? usuarioLogado.id : null),
+        actorNome: record.actorNome || (usuarioLogado ? usuarioLogado.nome : (record.subjectNome || record.usuarioNome)),
+        actorCpf: record.actorCpf || (usuarioLogado ? usuarioLogado.cpf : (record.subjectCpf || record.usuarioCpf)),
+        legalRepresentativeUserId: record.legalRepresentativeUserId || null,
+        legalRepresentativeNome: record.legalRepresentativeNome || null,
+        legalRepresentativeCpf: record.legalRepresentativeCpf || null,
+        representanteRelacao: record.representanteRelacao || 'proprio_titular',
+        versaoSolicitada: record.versao,
+        origem: record.origem || 'plataforma',
+        termoAceito: true,
+      }),
+    });
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      const errorMsg = errData.error || `Erro HTTP ${response.status} ao registrar aceite no servidor`;
+      console.error('[App] Erro na confirmação oficial do aceite:', errorMsg);
+      throw new Error(errorMsg);
     }
 
-    // Fallback optimista caso offline ou falha de rede
-    const localRecord: ContractAcceptanceRecord = {
-      ...record,
-      id: `aceite-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-      dataHora: record.dataHora || new Date().toISOString(),
-    };
-    setContratoAceites(prev => [localRecord, ...prev]);
+    const data = await response.json();
+    if (data.success && data.record) {
+      setContratoAceites(prev => {
+        const exists = prev.some(a => a.id === data.record.id || (a.documentoId === data.record.documentoId && a.versao === data.record.versao && String(a.subjectUserId || a.usuarioId || a.userId) === String(data.record.subjectUserId)));
+        if (exists) {
+          return prev.map(a => (a.id === data.record.id || (a.documentoId === data.record.documentoId && a.versao === data.record.versao && String(a.subjectUserId || a.usuarioId || a.userId) === String(data.record.subjectUserId))) ? data.record : a);
+        }
+        return [data.record, ...prev];
+      });
+      return data.record;
+    } else {
+      const errMsg = data.error || 'Falha ao registrar aceite no servidor oficial';
+      console.error('[App] Aceite não confirmado pelo backend:', errMsg);
+      throw new Error(errMsg);
+    }
   };
 
   // --- STATE PERSISTENCE TRIGGER (CLOUD SQL) ---

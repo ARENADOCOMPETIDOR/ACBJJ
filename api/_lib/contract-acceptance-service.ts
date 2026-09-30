@@ -160,7 +160,7 @@ export interface ContractAcceptanceInput {
   subjectNome?: string;
   subjectCpf?: string;
   // Actor: Quem efetivamente clicou e assinou digitalmente
-  actorUserId?: string | number;
+  actorUserId?: string | number | null;
   actorNome?: string;
   actorCpf?: string;
   // Representante Legal (quando menor de 18 anos ou tutela)
@@ -183,7 +183,7 @@ export interface ContractAcceptanceResult {
   versao: string;
   hashDocumento: string;
   subjectUserId: string;
-  actorUserId: string;
+  actorUserId: string | null;
   legalRepresentativeUserId: string | null;
   representanteRelacao: string;
   dataHora: string;
@@ -284,29 +284,61 @@ export async function registerContractAcceptance(
   const subjectNomeStr = input.subjectNome ? String(input.subjectNome).trim() : '';
   const subjectCpfStr = input.subjectCpf ? String(input.subjectCpf).trim() : '';
 
-  // Ator padrão = próprio titular (quando adulto)
-  let actorUserIdStr = input.actorUserId != null ? String(input.actorUserId).trim() : subjectUserIdStr;
-  let actorNomeStr = input.actorNome ? String(input.actorNome).trim() : subjectNomeStr;
-  let actorCpfStr = input.actorCpf ? String(input.actorCpf).trim() : subjectCpfStr;
+  const isRepresented = Boolean(
+    input.legalRepresentativeUserId != null ||
+    input.legalRepresentativeNome ||
+    input.legalRepresentativeCpf ||
+    (input.representanteRelacao && input.representanteRelacao !== 'proprio_titular')
+  );
 
   let legalRepresentativeUserIdStr: string | null = null;
   let legalRepresentativeNomeStr: string | null = null;
   let legalRepresentativeCpfStr: string | null = null;
   let representanteRelacaoStr: string = 'proprio_titular';
 
-  if (input.legalRepresentativeUserId != null) {
-    legalRepresentativeUserIdStr = String(input.legalRepresentativeUserId).trim();
-    legalRepresentativeNomeStr = input.legalRepresentativeNome ? String(input.legalRepresentativeNome).trim() : null;
-    legalRepresentativeCpfStr = input.legalRepresentativeCpf ? String(input.legalRepresentativeCpf).trim() : null;
-    actorUserIdStr = legalRepresentativeUserIdStr;
-    actorNomeStr = legalRepresentativeNomeStr || actorNomeStr;
-    actorCpfStr = legalRepresentativeCpfStr || actorCpfStr;
+  let actorUserIdStr: string | null = null;
+  let actorNomeStr: string = subjectNomeStr;
+  let actorCpfStr: string = subjectCpfStr;
+
+  if (isRepresented) {
     representanteRelacaoStr = input.representanteRelacao ? String(input.representanteRelacao).trim() : 'responsavel';
-  } else if (actorUserIdStr !== subjectUserIdStr) {
-    legalRepresentativeUserIdStr = actorUserIdStr;
-    legalRepresentativeNomeStr = actorNomeStr;
-    legalRepresentativeCpfStr = actorCpfStr;
-    representanteRelacaoStr = input.representanteRelacao ? String(input.representanteRelacao).trim() : 'responsavel';
+    legalRepresentativeNomeStr = input.legalRepresentativeNome ? String(input.legalRepresentativeNome).trim() : (input.actorNome ? String(input.actorNome).trim() : null);
+    legalRepresentativeCpfStr = input.legalRepresentativeCpf ? String(input.legalRepresentativeCpf).trim() : (input.actorCpf ? String(input.actorCpf).trim() : null);
+
+    if (input.legalRepresentativeUserId != null && String(input.legalRepresentativeUserId).trim() !== '' && String(input.legalRepresentativeUserId).trim() !== subjectUserIdStr) {
+      legalRepresentativeUserIdStr = String(input.legalRepresentativeUserId).trim();
+      actorUserIdStr = legalRepresentativeUserIdStr;
+    } else {
+      // Menor sem conta própria do representante:
+      // REGRA CRÍTICA: NUNCA usar ID do menor como actorUserId ou legalRepresentativeUserId!
+      legalRepresentativeUserIdStr = null;
+      actorUserIdStr = null;
+    }
+
+    actorNomeStr = legalRepresentativeNomeStr || subjectNomeStr;
+    actorCpfStr = legalRepresentativeCpfStr || subjectCpfStr;
+  } else {
+    // Adulto: actorUserId ausente -> usar subjectUserId
+    if (input.actorUserId !== undefined && input.actorUserId !== null) {
+      actorUserIdStr = String(input.actorUserId).trim();
+    } else {
+      actorUserIdStr = subjectUserIdStr;
+    }
+    actorNomeStr = input.actorNome ? String(input.actorNome).trim() : subjectNomeStr;
+    actorCpfStr = input.actorCpf ? String(input.actorCpf).trim() : subjectCpfStr;
+    legalRepresentativeUserIdStr = null;
+    legalRepresentativeNomeStr = null;
+    legalRepresentativeCpfStr = null;
+    representanteRelacaoStr = 'proprio_titular';
+  }
+
+  // Validação do Ator autenticado (Seção 5)
+  if (req?.user && actorUserIdStr != null) {
+    const authUid = String(req.user.uid || req.user.id || '');
+    const isUserAdmin = Boolean(req.user.isAdmin || req.user.tipo === 'admin');
+    if (!isUserAdmin && authUid && authUid !== actorUserIdStr) {
+      throw new Error(`Não autorizado: o ator informado (${actorUserIdStr}) não corresponde ao usuário autenticado.`);
+    }
   }
 
   // 9 & 10. Checagem de Idempotência e Detecção de Reaceite por Mudança de Versão
@@ -328,11 +360,39 @@ export async function registerContractAcceptance(
         .orderBy(desc(schema.contratoAceites.dataAceite));
 
       if (existingRows.length > 0) {
-        // Procura se já existe aceite exatamente para a MESMA VERSÃO e MESMO HASH
+        // Procura se já existe aceite exatamente para a MESMA VERSÃO, MESMO HASH e MESMO CONTEXTO DE ATOR
         const identicalAcceptance = existingRows.find((r) => {
           const rowVersao = r.versao || (r.rawAceite as any)?.versao;
           const rowHash = r.hashDocumento || (r.rawAceite as any)?.hashDocumento || (r.rawAceite as any)?.hashAssinatura;
-          return rowVersao === versaoOficial && rowHash === hashOficial;
+          if (rowVersao !== versaoOficial || rowHash !== hashOficial) {
+            return false;
+          }
+
+          // Diferenciação de Ator / Representação (Problema B & Seção 6)
+          if (!isRepresented) {
+            // Caso adulto: o registro existente também deve ser próprio titular
+            const rowRel = r.representanteRelacao || (r.rawAceite as any)?.representanteRelacao;
+            const rowRepId = r.legalRepresentativeUserId || (r.rawAceite as any)?.legalRepresentativeUserId;
+            return (rowRel === 'proprio_titular' || !rowRepId);
+          } else {
+            // Caso representado:
+            if (legalRepresentativeUserIdStr != null) {
+              const rowRepId = r.legalRepresentativeUserId || (r.rawAceite as any)?.legalRepresentativeUserId;
+              const rowActorId = r.actorUserId || (r.rawAceite as any)?.actorUserId;
+              return (rowRepId === legalRepresentativeUserIdStr || rowActorId === actorUserIdStr);
+            } else {
+              // Responsável sem conta: comparar pelo CPF normalizado do responsável
+              const cleanReqCpf = (legalRepresentativeCpfStr || actorCpfStr || '').replace(/\D/g, '');
+              const rowRaw = (r.rawAceite as any) || {};
+              const cleanRowCpf = (rowRaw.legalRepresentativeCpf || rowRaw.actorCpf || r.actorUserId || '').replace(/\D/g, '');
+              if (cleanReqCpf && cleanRowCpf) {
+                return cleanReqCpf === cleanRowCpf;
+              }
+              const cleanReqNome = (legalRepresentativeNomeStr || '').toLowerCase().trim();
+              const cleanRowNome = (rowRaw.legalRepresentativeNome || rowRaw.actorNome || '').toLowerCase().trim();
+              return cleanReqNome && cleanRowNome && cleanReqNome === cleanRowNome;
+            }
+          }
         });
 
         if (identicalAcceptance) {
@@ -512,7 +572,7 @@ export async function registerBatchContractAcceptance(
         versao: '1.0',
         hashDocumento: '',
         subjectUserId: String(item.subjectUserId),
-        actorUserId: String(item.actorUserId || item.subjectUserId),
+        actorUserId: item.actorUserId != null ? String(item.actorUserId) : (item.legalRepresentativeUserId ? null : String(item.subjectUserId)),
         legalRepresentativeUserId: item.legalRepresentativeUserId ? String(item.legalRepresentativeUserId) : null,
         representanteRelacao: item.representanteRelacao || 'proprio_titular',
         dataHora: new Date().toISOString(),
@@ -528,10 +588,12 @@ export async function registerBatchContractAcceptance(
 
 /**
  * Consulta o histórico de aceites de um determinado usuário ou documento.
+ * Controla a exposição de dados sensíveis de auditoria (IP, User-Agent) via includeAuditDetails.
  */
 export async function getContractAcceptanceHistory(filter?: {
   documentoId?: string;
   userId?: string | number;
+  includeAuditDetails?: boolean;
 }): Promise<any[]> {
   if (!isDatabaseUrlConfigured) return [];
 
@@ -557,29 +619,46 @@ export async function getContractAcceptanceHistory(filter?: {
       ? await query.where(and(...conditions)).orderBy(desc(schema.contratoAceites.dataAceite))
       : await query.orderBy(desc(schema.contratoAceites.dataAceite));
 
+    const includeAudit = filter?.includeAuditDetails !== false;
+
     return rows.map((r) => {
       const raw = (r.rawAceite as any) || {};
       return {
         id: r.id,
         contratoId: r.contratoId,
         documentoId: r.contratoId,
+        documentoTitulo: raw.documentoTitulo || 'Documento Oficial',
         userId: r.userId,
         usuarioId: r.userId,
         subjectUserId: r.subjectUserId || r.userId,
-        actorUserId: r.actorUserId || r.userId,
+        subjectNome: raw.subjectNome || raw.usuarioNome,
+        subjectCpf: raw.subjectCpf || raw.usuarioCpf,
+        actorUserId: r.actorUserId,
+        actorNome: raw.actorNome,
+        actorCpf: raw.actorCpf,
         legalRepresentativeUserId: r.legalRepresentativeUserId,
+        legalRepresentativeNome: raw.legalRepresentativeNome,
+        legalRepresentativeCpf: raw.legalRepresentativeCpf,
         representanteRelacao: r.representanteRelacao,
         versao: r.versao || raw.versao || '1.0',
         hashDocumento: r.hashDocumento || raw.hashDocumento || raw.hashAssinatura,
         hashAssinatura: r.hashDocumento || raw.hashAssinatura,
-        ipAddress: r.ipAddress || raw.ip,
-        ip: r.ipAddress || raw.ip,
-        userAgent: r.userAgent || raw.userAgent,
         origem: r.origem || raw.origem,
         status: r.status || raw.status || 'valido',
         dataAceite: r.dataAceite || raw.dataHora,
         dataHora: r.dataAceite || raw.dataHora,
-        ...raw,
+        termoAceito: raw.termoAceito !== false,
+        usuarioNome: raw.subjectNome || raw.usuarioNome,
+        usuarioCpf: raw.subjectCpf || raw.usuarioCpf,
+        ...(includeAudit
+          ? {
+              ipAddress: r.ipAddress || raw.ip,
+              ip: r.ipAddress || raw.ip,
+              userAgent: r.userAgent || raw.userAgent,
+              dispositivo: raw.dispositivo || r.userAgent,
+              navegador: raw.navegador || r.userAgent,
+            }
+          : {}),
       };
     });
   } catch (err) {

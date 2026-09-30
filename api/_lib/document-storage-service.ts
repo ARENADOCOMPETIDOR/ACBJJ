@@ -5,12 +5,30 @@ import { eq } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 
-export const UPLOAD_DOCS_DIR = path.join(process.cwd(), 'uploads', 'documents');
+let customUploadDocsDir: string | null = null;
 
-// Garante existência segura do diretório de cache local
+export function getUploadDocsDir(): string {
+  if (customUploadDocsDir) return customUploadDocsDir;
+  return process.env.DOCS_UPLOAD_DIR || path.join(process.cwd(), 'uploads', 'documents');
+}
+
+export function setUploadDocsDirForTesting(dir?: string | null): void {
+  customUploadDocsDir = dir || null;
+  const targetDir = getUploadDocsDir();
+  try {
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+  } catch (e) {
+    console.warn('[Doc Storage] Notice creating test documents directory:', e);
+  }
+}
+
+export const UPLOAD_DOCS_DIR = path.join(process.cwd(), 'uploads', 'documents');
 try {
-  if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
-    fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+  const defaultDir = getUploadDocsDir();
+  if (!fs.existsSync(defaultDir)) {
+    fs.mkdirSync(defaultDir, { recursive: true });
   }
 } catch (e) {
   console.warn('[Doc Storage] Notice creating documents directory:', e);
@@ -125,13 +143,14 @@ export async function saveOrDeduplicateDocumentFile(
       if (existingRows.length > 0 && existingRows[0]) {
         const existing = existingRows[0];
         const existingKey = existing.fileKey;
-        const filePath = path.join(UPLOAD_DOCS_DIR, path.basename(existingKey));
+        const activeDir = getUploadDocsDir();
+        const filePath = path.join(activeDir, path.basename(existingKey));
 
         // Assegura cache local se estiver ausente por cold start
         try {
           if (!fs.existsSync(filePath)) {
-            if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
-              fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+            if (!fs.existsSync(activeDir)) {
+              fs.mkdirSync(activeDir, { recursive: true });
             }
             await fs.promises.writeFile(filePath, buffer);
           }
@@ -158,12 +177,13 @@ export async function saveOrDeduplicateDocumentFile(
 
   // 2. Novo arquivo binário: chave canônica determinística derivada do SHA-256
   const fileKey = `doc_sha256_${hash.substring(0, 16)}_${Date.now()}${ext}`;
-  const filePath = path.join(UPLOAD_DOCS_DIR, fileKey);
+  const activeDir = getUploadDocsDir();
+  const filePath = path.join(activeDir, fileKey);
 
   // Cache local em disco
   try {
-    if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
-      fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+    if (!fs.existsSync(activeDir)) {
+      fs.mkdirSync(activeDir, { recursive: true });
     }
     await fs.promises.writeFile(filePath, buffer);
   } catch (fsErr) {
@@ -183,19 +203,36 @@ export async function saveOrDeduplicateDocumentFile(
           hashSHA256: hash,
           dataBase64: cleanBase64,
           createdAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: schema.studentDocumentFiles.fileKey,
-          set: {
-            fileName: effectiveFileName,
-            mimeType,
-            fileSize: buffer.length,
-            hashSHA256: hash,
-            dataBase64: cleanBase64,
-          },
         });
       persistent = true;
     } catch (persistErr: any) {
+      // Proteção contra condição de corrida concorrente:
+      // Se duas requisições simultâneas tentarem inserir o mesmo hash_sha256,
+      // a restrição UNIQUE dispara código 23505.
+      const errCode = persistErr?.code || persistErr?.cause?.code;
+      if (errCode === '23505' || String(persistErr?.message).includes('unique') || String(persistErr?.message).includes('duplicate key')) {
+        console.log('[Doc Storage] Concorrência detectada em inserção de hash idêntico, reutilizando arquivo canônico:', hash);
+        const canonRows = await db
+          .select()
+          .from(schema.studentDocumentFiles)
+          .where(eq(schema.studentDocumentFiles.hashSHA256, hash))
+          .limit(1);
+
+        if (canonRows.length > 0 && canonRows[0]) {
+          const canon = canonRows[0];
+          return {
+            success: true,
+            reused: true,
+            fileKey: canon.fileKey,
+            storageUrl: `/api/cloudsql/documents/file/${canon.fileKey}`,
+            fileName: canon.fileName || effectiveFileName,
+            mimeType: canon.mimeType || mimeType,
+            fileSize: canon.fileSize || buffer.length,
+            hashSHA256: hash,
+            persistent: true,
+          };
+        }
+      }
       console.error('[Doc Storage] Error persisting file in Neon:', persistErr);
       throw persistErr;
     }
@@ -288,3 +325,62 @@ export async function migrateDocumentBase64DataUrls(documentsList: any[]): Promi
 
   return { migratedCount, reusedCount, cleanedDocuments };
 }
+
+export interface DocumentFilesDiagnostic {
+  totalFiles: number;
+  uniqueHashes: number;
+  duplicateHashes: Array<{ hash: string; count: number; fileKeys: string[] }>;
+  unreferencedFiles: string[];
+}
+
+/**
+ * ROTINA DE DIAGNÓSTICO SEGURO DE ARQUIVOS (NEON)
+ * 
+ * Identifica hashes duplicados, arquivos sem referência e inconsistências
+ * sem deletar nada de forma destrutiva.
+ */
+export async function diagnoseStudentDocumentFiles(): Promise<DocumentFilesDiagnostic> {
+  if (!isDatabaseUrlConfigured) {
+    return { totalFiles: 0, uniqueHashes: 0, duplicateHashes: [], unreferencedFiles: [] };
+  }
+
+  const allFiles = await db.select().from(schema.studentDocumentFiles);
+  const totalFiles = allFiles.length;
+
+  const hashGroups = new Map<string, string[]>();
+  for (const f of allFiles) {
+    if (!f.hashSHA256) continue;
+    const list = hashGroups.get(f.hashSHA256) || [];
+    list.push(f.fileKey);
+    hashGroups.set(f.hashSHA256, list);
+  }
+
+  const duplicateHashes: Array<{ hash: string; count: number; fileKeys: string[] }> = [];
+  for (const [hash, fileKeys] of hashGroups.entries()) {
+    if (fileKeys.length > 1) {
+      duplicateHashes.push({ hash, count: fileKeys.length, fileKeys });
+    }
+  }
+
+  // Checa referências ativas em student_documents
+  const allDocs = await db.select({ arquivoUrl: schema.studentDocuments.arquivoUrl }).from(schema.studentDocuments);
+  const referencedKeys = new Set<string>();
+  for (const doc of allDocs) {
+    if (doc.arquivoUrl && doc.arquivoUrl.includes('/documents/file/')) {
+      const key = doc.arquivoUrl.split('/documents/file/')[1]?.trim();
+      if (key) referencedKeys.add(key);
+    }
+  }
+
+  const unreferencedFiles = allFiles
+    .filter((f) => !referencedKeys.has(f.fileKey))
+    .map((f) => f.fileKey);
+
+  return {
+    totalFiles,
+    uniqueHashes: hashGroups.size,
+    duplicateHashes,
+    unreferencedFiles,
+  };
+}
+

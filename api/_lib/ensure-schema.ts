@@ -817,6 +817,49 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `CREATE INDEX IF NOT EXISTS idx_student_doc_files_hash ON student_document_files(hash_sha256);`,
 
     `DO $$
+    DECLARE
+      dup RECORD;
+      canonical_key TEXT;
+    BEGIN
+      -- Deduplica arquivos existentes com mesmo hash de forma segura antes da restrição UNIQUE
+      FOR dup IN
+        SELECT hash_sha256
+        FROM student_document_files
+        WHERE hash_sha256 IS NOT NULL AND hash_sha256 != ''
+        GROUP BY hash_sha256
+        HAVING COUNT(*) > 1
+      LOOP
+        -- Escolhe a chave canônica (registro mais antigo)
+        SELECT file_key INTO canonical_key
+        FROM student_document_files
+        WHERE hash_sha256 = dup.hash_sha256
+        ORDER BY created_at ASC, file_key ASC
+        LIMIT 1;
+
+        -- Redireciona referências em student_documents para a chave canônica
+        UPDATE student_documents
+        SET arquivo_url = '/api/cloudsql/documents/file/' || canonical_key
+        WHERE arquivo_url IN (
+          SELECT '/api/cloudsql/documents/file/' || file_key
+          FROM student_document_files
+          WHERE hash_sha256 = dup.hash_sha256 AND file_key <> canonical_key
+        );
+
+        -- Remove somente as cópias duplicadas secundárias
+        DELETE FROM student_document_files
+        WHERE hash_sha256 = dup.hash_sha256 AND file_key <> canonical_key;
+      END LOOP;
+
+      -- Adiciona restrição UNIQUE em hash_sha256 para evitar corrida de concorrência
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'student_document_files_hash_unique') THEN
+        BEGIN
+          ALTER TABLE student_document_files ADD CONSTRAINT student_document_files_hash_unique UNIQUE (hash_sha256);
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+    END $$;`,
+
+    `DO $$
     BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_uid_unique') THEN
         BEGIN

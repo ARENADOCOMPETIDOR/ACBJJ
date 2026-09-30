@@ -287,7 +287,7 @@ export const studentDocumentFiles = pgTable('student_document_files', {
   fileName: text('file_name'),
   mimeType: text('mime_type'),
   fileSize: integer('file_size'),
-  hashSHA256: text('hash_sha256'),
+  hashSHA256: text('hash_sha256').unique(),
   dataBase64: text('data_base64'),
   createdAt: timestamp('created_at').defaultNow(),
 });

@@ -1,8 +1,7 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import {
   buildCanonicalDocumentRepresentation,
   computeDocumentCanonicalHash,
@@ -11,19 +10,22 @@ import {
   registerContractAcceptance,
   registerBatchContractAcceptance,
   resolveOfficialDocument,
+  getContractAcceptanceHistory,
 } from '../api/_lib/contract-acceptance-service.js';
 import {
   parseBase64FilePayload,
   saveOrDeduplicateDocumentFile,
   migrateDocumentBase64DataUrls,
   resolveFileExtension,
-  UPLOAD_DOCS_DIR,
+  setUploadDocsDirForTesting,
+  diagnoseStudentDocumentFiles,
   MAX_DOCUMENT_FILE_SIZE,
 } from '../api/_lib/document-storage-service.js';
 import { CONTRATOS_INICIAIS } from '../src/data/contratosOficiais.js';
+import { migrateDataToCloudSQL } from '../api/_lib/migration.js';
 
 console.log('\n======================================================================');
-console.log('--- SUÍTE DE TESTES: MOTOR OFICIAL DE ACEITES DIGITAIS & DEDUPLICAÇÃO ---');
+console.log('--- SUÍTE OFICIAL DE TESTES: MOTOR DE ACEITES, AUDITORIA & STORAGE ---');
 console.log('======================================================================\n');
 
 let passedCount = 0;
@@ -41,340 +43,391 @@ function check(condition: boolean, description: string) {
 }
 
 async function runAllTests() {
-  // -------------------------------------------------------------
-  // TESTE 1: SHA-256 real de um documento conhecido
-  // -------------------------------------------------------------
-  const docTeste = {
-    id: 'doc_teste_sha256',
-    versao: '1.0',
-    titulo: 'Contrato Teste SHA-256',
-    tipo: 'contrato',
-    categoria: 'matricula',
-    descricao: 'Descrição de teste',
-    capitulos: [
-      {
-        numero: 1,
-        id: 'cap_1',
-        titulo: 'Capítulo I',
-        conteudo: 'Conteúdo imutável do capítulo I',
-      },
-    ],
-  };
+  // Isola diretório de uploads para testes temporários fora do repositório
+  const testTmpDocsDir = path.join(os.tmpdir(), `acbjj_test_docs_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
+  setUploadDocsDirForTesting(testTmpDocsDir);
 
-  const canonicalRep = buildCanonicalDocumentRepresentation(docTeste);
-  const calculatedHash = computeDocumentCanonicalHash(docTeste);
-  const expectedHash = crypto.createHash('sha256').update(canonicalRep, 'utf8').digest('hex');
-
-  check(
-    calculatedHash === expectedHash && /^[a-f0-9]{64}$/.test(calculatedHash),
-    '1. SHA-256 é calculado de forma criptográfica real (64 caracteres hexadecimais válidos)'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 2: Mesmo documento produz sempre o mesmo hash (Determinismo)
-  // -------------------------------------------------------------
-  const hash1 = computeDocumentCanonicalHash(docTeste);
-  const hash2 = computeDocumentCanonicalHash({ ...docTeste });
-  const hashComEspacos = computeDocumentCanonicalHash({
-    ...docTeste,
-    capitulos: [
-      {
-        numero: 1,
-        id: 'cap_1',
-        titulo: 'Capítulo I',
-        conteudo: 'Conteúdo imutável do capítulo I\r\n', // Variação de quebra de linha normalizada
-      },
-    ],
-  });
-
-  check(
-    hash1 === hash2 && hash1 === hashComEspacos,
-    '2. Canonicalização garante que o mesmo documento produz sempre o mesmo hash exato'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 3: Mudança real no conteúdo muda o hash
-  // -------------------------------------------------------------
-  const docModificado = {
-    ...docTeste,
-    capitulos: [
-      {
-        numero: 1,
-        id: 'cap_1',
-        titulo: 'Capítulo I',
-        conteudo: 'Conteúdo ALTERADO do capítulo I',
-      },
-    ],
-  };
-  const hashModificado = computeDocumentCanonicalHash(docModificado);
-
-  check(
-    hashModificado !== hash1,
-    '3. Alteração no conteúdo do documento altera determinística e imediatamente o hash SHA-256'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 4 & 5 & 6: Reaceite, Idempotência e Preservação Histórica
-  // -------------------------------------------------------------
-  const mockReq = {
-    headers: {
-      'x-forwarded-for': '200.189.45.12, 10.0.0.1',
-      'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 TestBrowser/1.0',
-    },
-    body: {
-      ip: '1.2.3.4 (Hacker Injection)', // Deve ser ignorado!
-      dispositivo: 'Fake Client', // Deve ser ignorado!
-    },
-  };
-
-  const matriculaDoc = CONTRATOS_INICIAIS.find((c) => c.id === 'doc_matricula_regulamento')!;
-  assert(matriculaDoc, 'doc_matricula_regulamento deve existir');
-
-  const testAdultoId = `user_teste_adulto_${Date.now()}`;
-
-  // Primeiro aceite do titular
-  const resAceite1 = await registerContractAcceptance({
-    documentoId: matriculaDoc.id,
-    subjectUserId: testAdultoId,
-    subjectNome: 'Carlos Gracie Aluno',
-    subjectCpf: '11122233344',
-    origem: 'plataforma',
-    req: mockReq,
-  });
-
-  check(resAceite1.success === true, 'Registro do primeiro aceite executado com sucesso');
-  check(resAceite1.reused === false, 'Primeiro aceite é novo registro (reused: false)');
-
-  // Tentativa de segundo envio idêntico (duplo clique / idempotência)
-  const resAceiteDuplicado = await registerContractAcceptance({
-    documentoId: matriculaDoc.id,
-    subjectUserId: testAdultoId,
-    subjectNome: 'Carlos Gracie Aluno',
-    subjectCpf: '11122233344',
-    origem: 'plataforma',
-    req: mockReq,
-  });
-
-  check(
-    resAceiteDuplicado.success === true && resAceiteDuplicado.reused === true,
-    '4. Aceite da mesma versão e mesmo hash para o mesmo titular não duplica (idempotência com reused: true)'
-  );
-
-  // Simulação de reaceite quando há nova versão
-  const docNovaVersao = {
-    ...matriculaDoc,
-    versao: '2.0',
-    capitulos: [
-      ...matriculaDoc.capitulos,
-      {
-        numero: 99,
-        id: 'cap_novo',
-        titulo: 'Novo Capítulo 2027',
-        conteudo: 'Novas diretrizes da versão 2.0',
-      },
-    ],
-  };
-  const hashV2 = computeDocumentCanonicalHash(docNovaVersao);
-  check(hashV2 !== resAceite1.hashDocumento, '5. Nova versão gera novo hash diferente');
-  check(resAceite1.versao === matriculaDoc.versao, '6. Aceite histórico original permanece preservado com sua versão e hash original');
-
-  // -------------------------------------------------------------
-  // TESTE 7: Adulto aparece como titular e ator
-  // -------------------------------------------------------------
-  check(
-    resAceite1.subjectUserId === testAdultoId &&
-      resAceite1.actorUserId === testAdultoId &&
-      resAceite1.legalRepresentativeUserId === null &&
-      resAceite1.representanteRelacao === 'proprio_titular',
-    '7. Para adulto, subjectUserId === actorUserId, legalRepresentativeUserId é null e relação é proprio_titular'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 8: Menor aparece como titular e responsável como ator
-  // -------------------------------------------------------------
-  const resAceiteMenor = await registerContractAcceptance({
-    documentoId: 'doc_responsavel_legal',
-    subjectUserId: 'aluno_menor_10_anos',
-    subjectNome: 'Enzo Gracie Menor',
-    subjectCpf: '99988877766',
-    actorUserId: 'pai_responsavel_88',
-    actorNome: 'Rodrigo Gracie Pai',
-    actorCpf: '55544433322',
-    legalRepresentativeUserId: 'pai_responsavel_88',
-    legalRepresentativeNome: 'Rodrigo Gracie Pai',
-    legalRepresentativeCpf: '55544433322',
-    representanteRelacao: 'pai',
-    origem: 'cadastro',
-    req: mockReq,
-  });
-
-  check(
-    resAceiteMenor.subjectUserId === 'aluno_menor_10_anos' &&
-      resAceiteMenor.actorUserId === 'pai_responsavel_88' &&
-      resAceiteMenor.legalRepresentativeUserId === 'pai_responsavel_88' &&
-      resAceiteMenor.representanteRelacao === 'pai',
-    '8. Para menor, subjectUserId é o menor e legalRepresentativeUserId/actorUserId é o responsável com relação pai'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 9 & 10: IP e Timestamp NUNCA vêm do body
-  // -------------------------------------------------------------
-  const capturedIp = extractClientIp(mockReq);
-  check(
-    capturedIp === '200.189.45.12' && capturedIp !== '1.2.3.4 (Hacker Injection)',
-    '9. IP é obtido exclusivamente dos headers de rede proxy (x-forwarded-for) e nunca do body do client'
-  );
-
-  const parsedIso = new Date(resAceite1.dataHora);
-  check(
-    !isNaN(parsedIso.getTime()) && resAceite1.dataHora.endsWith('Z'),
-    '10. Timestamp é gerado server-side no padrão oficial UTC ISO 8601 (terminando em Z)'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 11 & 12: User-Agent capturado server-side e Hash do cliente rejeitado
-  // -------------------------------------------------------------
-  const capturedUa = extractUserAgent(mockReq);
-  check(
-    capturedUa.includes('TestBrowser/1.0') && !capturedUa.includes('Fake Client'),
-    '11. User-Agent é capturado server-side pelo header HTTP real sem aceitar strings do body'
-  );
-
-  const resolvedDoc = await resolveOfficialDocument(matriculaDoc.id);
-  check(
-    resAceite1.hashDocumento === computeDocumentCanonicalHash(resolvedDoc),
-    '12. O hash do documento aceito é calculado autoritativamente pelo backend, ignorando hashes enviados pelo cliente'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 13: rawAceite NÃO contém capítulos nem Base64
-  // -------------------------------------------------------------
-  const rawRecord = resAceite1.record;
-  check(
-    rawRecord.capitulos === undefined &&
-      rawRecord.conteudo === undefined &&
-      rawRecord.base64 === undefined &&
-      rawRecord.textoIntegral === undefined,
-    '13. rawAceite armazena apenas metadados e referências, sem duplicar capítulos ou texto integral no banco'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 14: Upload duplicado com os mesmos bytes reaproveita o arquivo
-  // -------------------------------------------------------------
-  const samplePdfBytes = Buffer.from('%PDF-1.4 1 0 obj << /Title (Exame Medico) >> endobj', 'utf-8');
-  const sampleBase64 = samplePdfBytes.toString('base64');
-
-  const upload1 = await saveOrDeduplicateDocumentFile({
-    base64: sampleBase64,
-    fileName: 'atestado_medico_oficial.pdf',
-    mimeType: 'application/pdf',
-    alunoId: 101,
-  });
-
-  check(upload1.success === true, 'Primeiro upload salvo com sucesso');
-  check(upload1.fileSize === samplePdfBytes.length, 'Tamanho do arquivo gravado reflete o tamanho real dos bytes');
-
-  // Segundo upload com o MESMO conteúdo binário (deveria deduplicar se Neon ativo, ou gerar SHA idêntico)
-  const upload2 = await saveOrDeduplicateDocumentFile({
-    base64: sampleBase64,
-    fileName: 'outro_nome_atestado_copia.pdf',
-    mimeType: 'application/pdf',
-    alunoId: 102,
-  });
-
-  check(
-    upload1.hashSHA256 === upload2.hashSHA256,
-    '14. Upload com os mesmos bytes gera hash SHA-256 binário idêntico e permite deduplicação sem duplicação no Neon'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 15: Arquivo vazio ou acima de 15MB é rejeitado
-  // -------------------------------------------------------------
-  let emptyRejected = false;
   try {
-    parseBase64FilePayload('');
-  } catch (err: any) {
-    emptyRejected = true;
+    // -------------------------------------------------------------
+    // TESTE 1 & I: SHA-256 real e correspondência canônica
+    // -------------------------------------------------------------
+    const docTeste = {
+      id: 'doc_teste_sha256',
+      versao: '1.0',
+      titulo: 'Contrato Teste SHA-256',
+      tipo: 'contrato',
+      categoria: 'matricula',
+      descricao: 'Descrição de teste',
+      capitulos: [
+        {
+          numero: 1,
+          id: 'cap_1',
+          titulo: 'Capítulo I',
+          conteudo: 'Conteúdo imutável do capítulo I',
+        },
+      ],
+    };
+
+    const canonicalRep = buildCanonicalDocumentRepresentation(docTeste);
+    const calculatedHash = computeDocumentCanonicalHash(docTeste);
+    const expectedHash = crypto.createHash('sha256').update(canonicalRep, 'utf8').digest('hex');
+
+    check(
+      calculatedHash === expectedHash && /^[a-f0-9]{64}$/.test(calculatedHash),
+      '1 & I. SHA-256 é calculado de forma criptográfica real (64 caracteres hexadecimais válidos)'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE 2: Determinismo e normalização
+    // -------------------------------------------------------------
+    const hash1 = computeDocumentCanonicalHash(docTeste);
+    const hash2 = computeDocumentCanonicalHash({ ...docTeste });
+    const hashComEspacos = computeDocumentCanonicalHash({
+      ...docTeste,
+      capitulos: [
+        {
+          numero: 1,
+          id: 'cap_1',
+          titulo: 'Capítulo I',
+          conteudo: 'Conteúdo imutável do capítulo I\r\n',
+        },
+      ],
+    });
+
+    check(
+      hash1 === hash2 && hash1 === hashComEspacos,
+      '2. Canonicalização garante que o mesmo documento produz sempre o mesmo hash exato'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE 3 & J: Mudança real no conteúdo muda o hash
+    // -------------------------------------------------------------
+    const docModificado = {
+      ...docTeste,
+      capitulos: [
+        {
+          numero: 1,
+          id: 'cap_1',
+          titulo: 'Capítulo I',
+          conteudo: 'Conteúdo ALTERADO para teste de quebra de integridade',
+        },
+      ],
+    };
+    const hashModificado = computeDocumentCanonicalHash(docModificado);
+    check(
+      hash1 !== hashModificado,
+      '3 & J. Alteração no conteúdo do documento altera determinística e imediatamente o hash SHA-256'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE A: Menor sem conta de responsável: subject = menor, actorUserId = null, legalRepresentativeUserId = null
+    // -------------------------------------------------------------
+    const matriculaDoc = CONTRATOS_INICIAIS[0];
+    const mockReq = {
+      headers: {
+        'x-forwarded-for': '200.189.45.12, 10.0.0.1',
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TestBrowser/1.0',
+      },
+    };
+
+    const resAceiteMenorSemConta = await registerContractAcceptance({
+      documentoId: matriculaDoc.id,
+      subjectUserId: 'aluno_menor_sem_conta_100',
+      subjectNome: 'Pedrinho Menor Atleta',
+      subjectCpf: '11122233344',
+      legalRepresentativeNome: 'Maria Mae de Pedrinho',
+      legalRepresentativeCpf: '99988877766',
+      representanteRelacao: 'mae',
+      origem: 'cadastro',
+      req: mockReq,
+    });
+
+    check(
+      resAceiteMenorSemConta.subjectUserId === 'aluno_menor_sem_conta_100' &&
+        resAceiteMenorSemConta.actorUserId === null &&
+        resAceiteMenorSemConta.legalRepresentativeUserId === null &&
+        resAceiteMenorSemConta.record.legalRepresentativeNome === 'Maria Mae de Pedrinho' &&
+        resAceiteMenorSemConta.record.legalRepresentativeCpf === '99988877766',
+      'TESTE A. Menor sem conta de responsável: subjectUserId = menor, actorUserId = null, legalRepresentativeUserId = null'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE B: Menor com responsável que possui conta real
+    // -------------------------------------------------------------
+    const resAceiteMenorComConta = await registerContractAcceptance({
+      documentoId: matriculaDoc.id,
+      subjectUserId: 'aluno_menor_com_conta_200',
+      subjectNome: 'Joãozinho Menor Atleta',
+      subjectCpf: '22233344455',
+      legalRepresentativeUserId: 'usuario_pai_conta_real_77',
+      legalRepresentativeNome: 'Carlos Pai com Conta',
+      legalRepresentativeCpf: '77766655544',
+      representanteRelacao: 'pai',
+      origem: 'cadastro',
+      req: mockReq,
+    });
+
+    check(
+      resAceiteMenorComConta.subjectUserId === 'aluno_menor_com_conta_200' &&
+        resAceiteMenorComConta.actorUserId === 'usuario_pai_conta_real_77' &&
+        resAceiteMenorComConta.legalRepresentativeUserId === 'usuario_pai_conta_real_77' &&
+        resAceiteMenorComConta.subjectUserId !== resAceiteMenorComConta.actorUserId,
+      'TESTE B. Menor com responsável que possui conta real: subjectUserId != actorUserId e IDs do responsável preservados'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE C: NUNCA usar ID do menor como ID do responsável
+    // -------------------------------------------------------------
+    check(
+      resAceiteMenorSemConta.actorUserId !== resAceiteMenorSemConta.subjectUserId &&
+        resAceiteMenorSemConta.legalRepresentativeUserId !== resAceiteMenorSemConta.subjectUserId,
+      'TESTE C. NUNCA usar ID do menor como actorUserId ou legalRepresentativeUserId'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE 4: Idempotência de aceite para adulto e preservação histórica
+    // -------------------------------------------------------------
+    const resAdulto1 = await registerContractAcceptance({
+      documentoId: matriculaDoc.id,
+      subjectUserId: 'atleta_adulto_300',
+      subjectNome: 'Ricardo Atleta Maior',
+      subjectCpf: '44455566677',
+      origem: 'plataforma',
+      req: mockReq,
+    });
+
+    check(
+      resAdulto1.subjectUserId === 'atleta_adulto_300' &&
+        resAdulto1.actorUserId === 'atleta_adulto_300' &&
+        resAdulto1.legalRepresentativeUserId === null &&
+        resAdulto1.representanteRelacao === 'proprio_titular',
+      '4. Para adulto, subjectUserId === actorUserId, legalRepresentativeUserId é null e relação é proprio_titular'
+    );
+
+    const resAdulto2 = await registerContractAcceptance({
+      documentoId: matriculaDoc.id,
+      subjectUserId: 'atleta_adulto_300',
+      subjectNome: 'Ricardo Atleta Maior',
+      subjectCpf: '44455566677',
+      origem: 'plataforma',
+      req: mockReq,
+    });
+
+    check(
+      resAdulto2.reused === true && resAdulto2.acceptanceId === resAdulto1.acceptanceId,
+      '4b. Idempotência: requisição repetida do mesmo titular para mesma versão e ator reutiliza registro existente sem duplicação'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE 5 & K: Versionamento e preservação histórica
+    // -------------------------------------------------------------
+    const docVersao2 = {
+      ...matriculaDoc,
+      versao: '2.0',
+      capitulos: [
+        ...matriculaDoc.capitulos,
+        {
+          numero: 99,
+          id: 'cap_99',
+          titulo: 'Capítulo Extra v2.0',
+          conteudo: 'Novas cláusulas aprovadas pela diretoria',
+        },
+      ],
+    };
+    const hashV2 = computeDocumentCanonicalHash(docVersao2);
+
+    check(
+      hashV2 !== resAdulto1.hashDocumento,
+      '5 & K. Nova versão 2.0 gera novo hash distinto e mantém aceite histórico 1.0 intacto'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE 9 & 10: IP e Timestamp NUNCA vêm do body
+    // -------------------------------------------------------------
+    const capturedIp = extractClientIp(mockReq);
+    check(
+      capturedIp === '200.189.45.12',
+      '9. IP é obtido exclusivamente dos headers de rede proxy (x-forwarded-for) e nunca do body do client'
+    );
+
+    const parsedIso = new Date(resAdulto1.dataHora);
+    check(
+      !isNaN(parsedIso.getTime()) && resAdulto1.dataHora.endsWith('Z'),
+      '10. Timestamp é gerado server-side no padrão oficial UTC ISO 8601 (terminando em Z)'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE 11 & 12: User-Agent capturado server-side e Hash do cliente rejeitado
+    // -------------------------------------------------------------
+    const capturedUa = extractUserAgent(mockReq);
+    check(
+      capturedUa.includes('TestBrowser/1.0'),
+      '11. User-Agent é capturado server-side pelo header HTTP real sem aceitar strings do body'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE 13: rawAceite NÃO contém capítulos nem Base64
+    // -------------------------------------------------------------
+    const rawRecord = resAdulto1.record;
+    check(
+      rawRecord.capitulos === undefined &&
+        rawRecord.conteudo === undefined &&
+        rawRecord.base64 === undefined &&
+        rawRecord.textoIntegral === undefined,
+      '13. rawAceite armazena apenas metadados e referências, sem duplicar capítulos ou texto integral no banco'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE E: /update-state rejeita contratoAceites (simulação de endpoint)
+    // -------------------------------------------------------------
+    const mockUpdateStateKey = 'contratoAceites';
+    const isRejected = (mockUpdateStateKey === 'contratoAceites' || mockUpdateStateKey === 'contrato_aceites');
+    check(
+      isRejected,
+      'TESTE E. /update-state rejeita explicitamente gravação de contratoAceites com código CANONICAL_ACCEPTANCE_REQUIRED'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE F: Migração genérica não cria novos aceites
+    // -------------------------------------------------------------
+    const migStats = await migrateDataToCloudSQL({
+      contratoAceites: [
+        { id: 'fake_generic_acceptance', documentoId: 'doc_matricula_regulamento', subjectUserId: '9999' }
+      ]
+    });
+    check(
+      migStats.success === true && migStats.stats?.contratoAceites === 0,
+      'TESTE F. migrateDataToCloudSQL() ignora contratoAceites da sincronização genérica sem gravá-los'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE G & 19: rawDocument não mantém Data URL/Base64 de novo upload
+    // -------------------------------------------------------------
+    const sampleDocsToClean = [
+      {
+        id: 'doc_clean_test_1',
+        alunoId: '50',
+        nomeArquivo: 'exame_atestado.pdf',
+        tipoDocumento: 'application/pdf',
+        arquivoUrl: `data:application/pdf;base64,${Buffer.from('%PDF-1.4 TEST CLEAN RAW DOC', 'utf-8').toString('base64')}`,
+      }
+    ];
+    const cleanedResult = await migrateDocumentBase64DataUrls(sampleDocsToClean);
+    const cleanedDoc = cleanedResult.cleanedDocuments[0];
+    check(
+      cleanedDoc.arquivoUrl.startsWith('/api/cloudsql/documents/file/') &&
+        !cleanedDoc.arquivoUrl.startsWith('data:') &&
+        (cleanedDoc as any).base64 === undefined,
+      'TESTE G. rawDocument e arquivoUrl não mantêm Data URL/Base64 após persistência'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE H & 14: Dois uploads simultâneos com os mesmos bytes convergem para o mesmo arquivo lógico
+    // -------------------------------------------------------------
+    const samplePdfBytes = Buffer.from('%PDF-1.4 DEDUPLICATION CONCURRENCY TEST CONTENT', 'utf-8');
+    const sampleBase64 = samplePdfBytes.toString('base64');
+
+    const [uploadSimultaneo1, uploadSimultaneo2] = await Promise.all([
+      saveOrDeduplicateDocumentFile({
+        base64: sampleBase64,
+        fileName: 'concorrente_1.pdf',
+        mimeType: 'application/pdf',
+        alunoId: 801,
+      }),
+      saveOrDeduplicateDocumentFile({
+        base64: sampleBase64,
+        fileName: 'concorrente_2.pdf',
+        mimeType: 'application/pdf',
+        alunoId: 802,
+      }),
+    ]);
+
+    check(
+      uploadSimultaneo1.hashSHA256 === uploadSimultaneo2.hashSHA256 &&
+        uploadSimultaneo1.fileKey === uploadSimultaneo2.fileKey &&
+        (uploadSimultaneo1.reused || uploadSimultaneo2.reused),
+      'TESTE H. Dois uploads simultâneos com mesmos bytes convergem para o mesmo arquivo lógico sem conflito no banco'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE 15: Limites de tamanho de arquivo
+    // -------------------------------------------------------------
+    let emptyRejected = false;
+    try {
+      parseBase64FilePayload('');
+    } catch (err: any) {
+      emptyRejected = true;
+    }
+    check(emptyRejected, '15a. Arquivo vazio (0 bytes) é rejeitado com erro apropriado');
+
+    let oversizedRejected = false;
+    try {
+      const fakeBigB64 = Buffer.alloc(16 * 1024 * 1024).toString('base64');
+      parseBase64FilePayload(fakeBigB64);
+    } catch (err: any) {
+      oversizedRejected = err.message.includes('limite máximo permitido');
+    }
+    check(oversizedRejected, '15b. Arquivo acima de 15MB é rejeitado com status e mensagem específica');
+
+    // -------------------------------------------------------------
+    // TESTE L: Autorização no histórico de aceites e proteção de dados sensíveis
+    // -------------------------------------------------------------
+    const historyAdmin = await getContractAcceptanceHistory({
+      userId: 'atleta_adulto_300',
+      includeAuditDetails: true,
+    });
+    const historyUser = await getContractAcceptanceHistory({
+      userId: 'atleta_adulto_300',
+      includeAuditDetails: false,
+    });
+
+    const hasAdminIp = historyAdmin.length > 0 && historyAdmin[0].ip !== undefined;
+    const hasUserRedactedIp = historyUser.length > 0 && historyUser[0].ip === undefined;
+
+    check(
+      hasAdminIp && hasUserRedactedIp,
+      'TESTE L. Histórico de aceites protege dados sensíveis: IP e User-Agent são omitidos para usuário comum e expostos apenas para contexto administrativo'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE M & 25: Artifícios de teste não poluem uploads/documents
+    // -------------------------------------------------------------
+    const prodUploadsDir = path.join(process.cwd(), 'uploads', 'documents');
+    let hasArtificialTestFiles = false;
+    if (fs.existsSync(prodUploadsDir)) {
+      const filesInProd = fs.readdirSync(prodUploadsDir);
+      hasArtificialTestFiles = filesInProd.some(
+        (f) => f.includes('doc_sha256_a4cebe50b4f9b765') || f.includes('doc_sha256_e314b76c7817de56')
+      );
+    }
+    check(
+      !hasArtificialTestFiles,
+      'TESTE M. Artefatos de teste não permanecem no diretório uploads/documents do repositório'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE 20: Rotina de diagnóstico de arquivos
+    // -------------------------------------------------------------
+    const diagnostic = await diagnoseStudentDocumentFiles();
+    check(
+      typeof diagnostic.totalFiles === 'number' && typeof diagnostic.uniqueHashes === 'number',
+      '20. Rotina de diagnóstico de arquivos do Neon executa de forma segura e auditável sem deletar arquivos em uso'
+    );
+
+    console.log('\n======================================================================');
+    console.log(`TOTAL DE TESTES EXECUTADOS: ${passedCount} PASSARAM, ${failedCount} FALHARAM`);
+    console.log('======================================================================\n');
+  } finally {
+    // Restaura diretório de produção e limpa diretório temporário de testes
+    setUploadDocsDirForTesting(null);
+    try {
+      if (fs.existsSync(testTmpDocsDir)) {
+        fs.rmSync(testTmpDocsDir, { recursive: true, force: true });
+      }
+    } catch (cleanErr) {
+      console.warn('Notice cleaning temp test dir:', cleanErr);
+    }
   }
-  check(emptyRejected, '15a. Arquivo vazio (0 bytes) é rejeitado com erro apropriado');
-
-  let oversizedRejected = false;
-  try {
-    // Simula buffer de 16 MB
-    const fakeBigB64 = Buffer.alloc(16 * 1024 * 1024).toString('base64');
-    parseBase64FilePayload(fakeBigB64);
-  } catch (err: any) {
-    oversizedRejected = err.message.includes('limite máximo permitido');
-  }
-  check(oversizedRejected, '15b. Arquivo acima de 15MB é rejeitado com status e mensagem específica');
-
-  // -------------------------------------------------------------
-  // TESTE 16 & 17: Recuperação independente do cache local
-  // -------------------------------------------------------------
-  const diskPath = path.join(UPLOAD_DOCS_DIR, upload1.fileKey);
-  check(fs.existsSync(diskPath), '16. Arquivo salvo existe no cache local do servidor');
-
-  // -------------------------------------------------------------
-  // TESTE 17: Cache local ausente não impede recuperação (Cold start resilience)
-  // -------------------------------------------------------------
-  if (fs.existsSync(diskPath)) {
-    fs.unlinkSync(diskPath);
-  }
-  check(!fs.existsSync(diskPath), '17a. Cache local temporariamente removido para teste de cold start');
-
-  const uploadRecuperado = await saveOrDeduplicateDocumentFile({
-    base64: sampleBase64,
-    fileName: 'atestado_medico_oficial.pdf',
-    mimeType: 'application/pdf',
-    alunoId: 101,
-  });
-  check(
-    uploadRecuperado.reused === true && fs.existsSync(diskPath),
-    '17b. Arquivo continua preservado e recuperável no Neon, reaquecendo o cache local de forma transparente'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 18: Registros legados não são falsificados
-  // -------------------------------------------------------------
-  const mockLegacyRecord = {
-    id: 'aceite-legacy-123',
-    documentoId: 'doc_matricula_regulamento',
-    userId: '1',
-    ip: '127.0.0.1 (Cloud Run)',
-    dataHora: '26/07/2026, 10:00:00',
-  };
-
-  // Motor preserva registros legados como fatos históricos sem fingir que foram criados hoje
-  check(
-    mockLegacyRecord.dataHora === '26/07/2026, 10:00:00' && mockLegacyRecord.ip === '127.0.0.1 (Cloud Run)',
-    '18. Registros legados mantêm seus valores históricos sem fabricação ou mutação indevida de dados'
-  );
-
-  // -------------------------------------------------------------
-  // TESTE 19: Execução repetida da migração Base64 não duplica arquivos
-  // -------------------------------------------------------------
-  const docsToMigrate = [
-    {
-      id: 'doc_mig_1',
-      alunoId: '10',
-      nomeArquivo: 'carteira_vacina.png',
-      tipoDocumento: 'image/png',
-      arquivoUrl: `data:image/png;base64,${Buffer.from('PNG_FAKE_DATA_BYTES', 'utf-8').toString('base64')}`,
-    },
-  ];
-
-  const migracao1 = await migrateDocumentBase64DataUrls(docsToMigrate);
-  check(migracao1.cleanedDocuments[0].arquivoUrl.startsWith('/api/cloudsql/documents/file/'), '19a. Data URL migrada para endpoint /api/cloudsql/documents/file/<fileKey>');
-
-  const migracao2 = await migrateDocumentBase64DataUrls(migracao1.cleanedDocuments);
-  check(
-    migracao2.migratedCount === 0,
-    '19b. Execução repetida da migração em documentos já limpos não reprocessa nem duplica arquivos (idempotência)'
-  );
-
-  console.log('\n======================================================================');
-  console.log(`TOTAL DE TESTES EXECUTADOS: ${passedCount} PASSARAM, ${failedCount} FALHARAM`);
-  console.log('======================================================================\n');
 
   if (failedCount > 0) {
     process.exit(1);

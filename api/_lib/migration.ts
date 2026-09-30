@@ -1070,57 +1070,8 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
     }
 
     if (Array.isArray(sourceData.contratoAceites) && sourceData.contratoAceites.length > 0) {
-      let aceiteCount = 0;
-      for (const a of sourceData.contratoAceites) {
-        if (!a || typeof a !== 'object') continue;
-        try {
-          const id = String(a.id || `aceite-${aceiteCount + 1}`);
-          const subjectId = a.subjectUserId ? String(a.subjectUserId) : (a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : null));
-          const actorId = a.actorUserId ? String(a.actorUserId) : subjectId;
-          const repId = a.legalRepresentativeUserId ? String(a.legalRepresentativeUserId) : null;
-          await db.insert(schema.contratoAceites)
-            .values({
-              id,
-              contratoId: a.documentoId ? String(a.documentoId) : (a.contratoId ? String(a.contratoId) : null),
-              userId: subjectId,
-              dataAceite: a.dataHora || a.dataAceite || new Date().toISOString(),
-              rawAceite: a,
-              versao: a.versao || '1.0',
-              hashDocumento: a.hashDocumento || a.hashAssinatura || null,
-              subjectUserId: subjectId,
-              actorUserId: actorId,
-              legalRepresentativeUserId: repId,
-              representanteRelacao: a.representanteRelacao || (repId ? 'responsavel' : 'proprio_titular'),
-              ipAddress: a.ipAddress || a.ip || null,
-              userAgent: a.userAgent || a.navegador || a.dispositivo || null,
-              origem: a.origem || 'plataforma',
-              status: a.status || 'valido',
-            })
-            .onConflictDoUpdate({
-              target: schema.contratoAceites.id,
-              set: {
-                contratoId: a.documentoId ? String(a.documentoId) : (a.contratoId ? String(a.contratoId) : null),
-                userId: subjectId,
-                dataAceite: a.dataHora || a.dataAceite || new Date().toISOString(),
-                rawAceite: a,
-                versao: a.versao || '1.0',
-                hashDocumento: a.hashDocumento || a.hashAssinatura || null,
-                subjectUserId: subjectId,
-                actorUserId: actorId,
-                legalRepresentativeUserId: repId,
-                representanteRelacao: a.representanteRelacao || (repId ? 'responsavel' : 'proprio_titular'),
-                ipAddress: a.ipAddress || a.ip || null,
-                userAgent: a.userAgent || a.navegador || a.dispositivo || null,
-                origem: a.origem || 'plataforma',
-                status: a.status || 'valido',
-              },
-            });
-          aceiteCount++;
-        } catch (err) {
-          console.error('Error inserting contratoAceites record:', err);
-        }
-      }
-      stats.contratoAceites = aceiteCount;
+      console.warn('[Migration] Ignorando contratoAceites na sincronização genérica. Novos aceites devem usar exclusivamente o motor canônico /api/cloudsql/contracts/accept.');
+      stats.contratoAceites = 0;
     }
 
     // 15b. STUDENT DOCUMENTS
@@ -1254,3 +1205,65 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
     return { success: false, error: error instanceof Error ? error.message : String(error), stats };
   }
 }
+
+/**
+ * IMPORTAÇÃO CONTROLADA DE ACEITES LEGADOS (BACKEND / ADMIN ONLY)
+ * 
+ * Preserva estritamente dados históricos sem inventar dados faltantes,
+ * sem transformar registro legado em aceite novo e sem ser invocada por syncState().
+ */
+export async function importLegacyContractAcceptances(records: any[]): Promise<number> {
+  if (!isDatabaseUrlConfigured || !Array.isArray(records) || records.length === 0) return 0;
+  let count = 0;
+  for (const a of records) {
+    if (!a || typeof a !== 'object') continue;
+    try {
+      const id = String(a.id || `aceite-legacy-${Date.now()}-${count + 1}`);
+      const subjectId = a.subjectUserId ? String(a.subjectUserId) : (a.userId ? String(a.userId) : (a.usuarioId ? String(a.usuarioId) : null));
+      const actorId = a.actorUserId ? String(a.actorUserId) : (a.legalRepresentativeUserId ? null : subjectId);
+      const repId = a.legalRepresentativeUserId ? String(a.legalRepresentativeUserId) : null;
+      await db.insert(schema.contratoAceites)
+        .values({
+          id,
+          contratoId: a.documentoId ? String(a.documentoId) : (a.contratoId ? String(a.contratoId) : null),
+          userId: subjectId,
+          dataAceite: a.dataHora || a.dataAceite || new Date().toISOString(),
+          rawAceite: a,
+          versao: a.versao || '1.0',
+          hashDocumento: a.hashDocumento || a.hashAssinatura || null,
+          subjectUserId: subjectId,
+          actorUserId: actorId,
+          legalRepresentativeUserId: repId,
+          representanteRelacao: a.representanteRelacao || (repId ? 'responsavel' : 'proprio_titular'),
+          ipAddress: a.ipAddress || a.ip || null,
+          userAgent: a.userAgent || a.navegador || a.dispositivo || null,
+          origem: a.origem || 'legado',
+          status: a.status || 'legado',
+        })
+        .onConflictDoUpdate({
+          target: schema.contratoAceites.id,
+          set: {
+            contratoId: a.documentoId ? String(a.documentoId) : (a.contratoId ? String(a.contratoId) : null),
+            userId: subjectId,
+            dataAceite: a.dataHora || a.dataAceite || new Date().toISOString(),
+            rawAceite: a,
+            versao: a.versao || '1.0',
+            hashDocumento: a.hashDocumento || a.hashAssinatura || null,
+            subjectUserId: subjectId,
+            actorUserId: actorId,
+            legalRepresentativeUserId: repId,
+            representanteRelacao: a.representanteRelacao || (repId ? 'responsavel' : 'proprio_titular'),
+            ipAddress: a.ipAddress || a.ip || null,
+            userAgent: a.userAgent || a.navegador || a.dispositivo || null,
+            origem: a.origem || 'legado',
+            status: a.status || 'legado',
+          },
+        });
+      count++;
+    } catch (err) {
+      console.error('[Migration] Notice importing legacy contract acceptance:', err);
+    }
+  }
+  return count;
+}
+

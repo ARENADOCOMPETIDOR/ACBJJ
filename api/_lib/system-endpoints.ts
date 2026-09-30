@@ -242,6 +242,15 @@ export async function handleUpdateStateRoute(req: Request, res: Response) {
       return res.status(400).json({ error: 'Key and data are required' });
     }
 
+    // Rejeição explícita de contratoAceites: aceites são server-owned e devem usar /api/cloudsql/contracts/accept
+    if (key === 'contratoAceites' || key === 'contrato_aceites') {
+      return res.status(403).json({
+        success: false,
+        error: 'Gravação genérica de contratoAceites rejeitada. Aceites oficiais devem ser registrados exclusivamente via /api/cloudsql/contracts/accept.',
+        code: 'CANONICAL_ACCEPTANCE_REQUIRED',
+      });
+    }
+
     // Safeguard against wiping critical collections with empty arrays
     if (CRITICAL_COLLECTIONS.has(String(key)) && Array.isArray(data) && data.length === 0) {
       console.warn(`[update-state] Refusing to wipe critical collection '${key}' with empty array`);

@@ -1427,13 +1427,15 @@ router.post('/register', async (req: Request, res: Response) => {
                 subjectUserId: baseUid,
                 subjectNome: newUser?.nome || newUser?.name || 'Novo Aluno',
                 subjectCpf: cleanCpf || newUser?.cpf || student?.cpf || '',
-                actorUserId: baseUid,
+                // REGRA CRÍTICA: NUNCA utilizar o ID do menor como actorUserId ou legalRepresentativeUserId!
+                // Para menor sem conta própria do responsável, actorUserId e legalRepresentativeUserId são null.
+                actorUserId: isMinor ? null : baseUid,
                 actorNome: isMinor && respNome ? respNome : (newUser?.nome || newUser?.name || 'Novo Aluno'),
                 actorCpf: isMinor && respCpf ? respCpf : (cleanCpf || newUser?.cpf || student?.cpf || ''),
-                legalRepresentativeUserId: isMinor ? baseUid : null,
+                legalRepresentativeUserId: null,
                 legalRepresentativeNome: isMinor ? respNome : null,
                 legalRepresentativeCpf: isMinor ? respCpf : null,
-                representanteRelacao: isMinor ? 'responsavel' : 'proprio_titular',
+                representanteRelacao: isMinor ? (newUser?.responsavelParentesco || 'responsavel') : 'proprio_titular',
                 origem: 'cadastro',
                 versaoSolicitada: acc.versao,
                 termoAceito: true,
@@ -14245,7 +14247,7 @@ router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], async (req:
       subjectUserId: effectiveSubjectId,
       subjectNome: subjectNome || req.body?.usuarioNome || '',
       subjectCpf: subjectCpf || req.body?.usuarioCpf || '',
-      actorUserId: actorUserId || effectiveSubjectId,
+      actorUserId: actorUserId !== undefined ? actorUserId : null,
       actorNome: actorNome || req.body?.usuarioNome || '',
       actorCpf: actorCpf || req.body?.usuarioCpf || '',
       legalRepresentativeUserId: legalRepresentativeUserId || null,
@@ -14268,12 +14270,38 @@ router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], async (req:
   }
 });
 
-router.get(['/contracts/acceptances', '/api/cloudsql/contracts/acceptances'], async (req: Request, res: Response) => {
+router.get(['/contracts/acceptances', '/api/cloudsql/contracts/acceptances'], requireAuth, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const documentoId = req.query.documentoId as string | undefined;
-    const userId = (req.query.userId || req.query.usuarioId || req.query.subjectUserId) as string | undefined;
-    const history = await getContractAcceptanceHistory({ documentoId, userId });
+    const requestedUserId = (req.query.userId || req.query.usuarioId || req.query.subjectUserId) as string | undefined;
+
+    const currentUser = req.user;
+    const isAdmin = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin');
+    const authUid = String(currentUser?.uid || currentUser?.id || (currentUser as any)?.alunoId || '');
+
+    // Usuário comum: só pode consultar o próprio histórico (nunca de terceiros)
+    if (!isAdmin) {
+      const isSelf = requestedUserId && (
+        String(requestedUserId) === authUid ||
+        String(requestedUserId) === String(currentUser?.id) ||
+        String(requestedUserId) === String(currentUser?.uid)
+      );
+
+      if (!isSelf) {
+        return res.status(403).json({
+          success: false,
+          error: 'Acesso negado: você só pode consultar o histórico de aceites da sua própria conta.',
+          code: 'FORBIDDEN_OTHER_USER_HISTORY',
+        });
+      }
+    }
+
+    const history = await getContractAcceptanceHistory({
+      documentoId,
+      userId: requestedUserId,
+      includeAuditDetails: isAdmin,
+    });
     return res.status(200).json({ success: true, acceptances: history });
   } catch (err: any) {
     console.error('[Contract Acceptance History API Error]:', err);
@@ -14542,6 +14570,52 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
       }
     }
 
+    let finalArquivoUrl = doc.arquivoUrl || null;
+    let finalHashSHA256 = doc.hashSHA256 || null;
+    let finalTamanhoBytes = typeof doc.tamanhoBytes === 'number' ? doc.tamanhoBytes : null;
+
+    // Detectar Data URL / Base64 e persistir via deduplicação SHA-256
+    if (typeof finalArquivoUrl === 'string' && finalArquivoUrl.startsWith('data:')) {
+      try {
+        const savedFile = await saveOrDeduplicateDocumentFile({
+          base64: finalArquivoUrl,
+          fileName: doc.nomeArquivo,
+          mimeType: doc.mimeType,
+          alunoId: resolvedAlunoId || undefined,
+          documentId: id,
+        });
+        finalArquivoUrl = savedFile.storageUrl;
+        finalHashSHA256 = savedFile.hashSHA256;
+        finalTamanhoBytes = savedFile.fileSize;
+      } catch (fileErr) {
+        console.warn('[Doc Save] Notice persisting base64 data url:', fileErr);
+      }
+    }
+
+    // Limpeza profunda de Base64 em histórico para não inflar JSONB
+    const cleanHistorico = Array.isArray(doc.historico)
+      ? doc.historico.map((h: any) => {
+          if (!h || typeof h !== 'object') return h;
+          const cleanH = { ...h };
+          if (typeof cleanH.arquivoUrl === 'string' && cleanH.arquivoUrl.startsWith('data:')) {
+            cleanH.arquivoUrl = finalArquivoUrl || '/api/cloudsql/documents/file/migrated';
+          }
+          delete cleanH.base64;
+          delete cleanH.dataBase64;
+          return cleanH;
+        })
+      : [];
+
+    // Limpeza profunda de rawDocument para garantir que nenhum Base64/Data URL pesado seja salvo
+    const cleanRawDoc = { ...doc };
+    cleanRawDoc.arquivoUrl = finalArquivoUrl;
+    cleanRawDoc.hashSHA256 = finalHashSHA256;
+    cleanRawDoc.tamanhoBytes = finalTamanhoBytes;
+    cleanRawDoc.historico = cleanHistorico;
+    delete (cleanRawDoc as any).base64;
+    delete (cleanRawDoc as any).dataBase64;
+    delete (cleanRawDoc as any).conteudoBase64;
+
     if (isDatabaseUrlConfigured) {
       await db.insert(schema.studentDocuments)
         .values({
@@ -14553,9 +14627,9 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
           tipoDocumento: doc.tipoDocumento || doc.tipo || null,
           categoria: doc.categoria || 'outro',
           status: doc.status || 'pendente',
-          arquivoUrl: doc.arquivoUrl || null,
+          arquivoUrl: finalArquivoUrl,
           nomeArquivo: doc.nomeArquivo || null,
-          tamanhoBytes: typeof doc.tamanhoBytes === 'number' ? doc.tamanhoBytes : null,
+          tamanhoBytes: finalTamanhoBytes,
           dataUpload: doc.dataUpload || null,
           dataValidade: doc.dataValidade || null,
           observacoes: doc.observacoes || null,
@@ -14565,9 +14639,9 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
           dataAprovacao: doc.dataAprovacao || null,
           motivoRejeicao: doc.motivoRejeicao || null,
           versao: typeof doc.versao === 'number' ? doc.versao : 1,
-          hashSHA256: doc.hashSHA256 || null,
-          historico: doc.historico || [],
-          rawDocument: doc,
+          hashSHA256: finalHashSHA256,
+          historico: cleanHistorico,
+          rawDocument: cleanRawDoc,
           updatedAt: new Date(),
         })
         .onConflictDoUpdate({
@@ -14580,9 +14654,9 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
             tipoDocumento: doc.tipoDocumento || doc.tipo || null,
             categoria: doc.categoria || 'outro',
             status: doc.status || 'pendente',
-            arquivoUrl: doc.arquivoUrl || null,
+            arquivoUrl: finalArquivoUrl,
             nomeArquivo: doc.nomeArquivo || null,
-            tamanhoBytes: typeof doc.tamanhoBytes === 'number' ? doc.tamanhoBytes : null,
+            tamanhoBytes: finalTamanhoBytes,
             dataUpload: doc.dataUpload || null,
             dataValidade: doc.dataValidade || null,
             observacoes: doc.observacoes || null,
@@ -14592,9 +14666,9 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
             dataAprovacao: doc.dataAprovacao || null,
             motivoRejeicao: doc.motivoRejeicao || null,
             versao: typeof doc.versao === 'number' ? doc.versao : 1,
-            hashSHA256: doc.hashSHA256 || null,
-            historico: doc.historico || [],
-            rawDocument: doc,
+            hashSHA256: finalHashSHA256,
+            historico: cleanHistorico,
+            rawDocument: cleanRawDoc,
             updatedAt: new Date(),
           },
         });
@@ -14603,7 +14677,7 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
       await db.delete(schema.systemConfigs).where(inArray(schema.systemConfigs.key, ['studentDocuments', 'arena_student_documents'])).catch(() => {});
     }
 
-    return res.status(200).json({ success: true, document: doc });
+    return res.status(200).json({ success: true, document: cleanRawDoc });
   } catch (err: any) {
     console.error('[Doc Save] Error:', err);
     return res.status(500).json({ success: false, error: 'Erro ao salvar documento', details: err?.message || String(err) });
