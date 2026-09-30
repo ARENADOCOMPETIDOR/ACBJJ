@@ -512,83 +512,85 @@ export default function CompetitoresCheckinDashboard({
         </div>
       </div>
 
-      {/* FILTER & SEARCH CONTROL BAR */}
-      <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 shadow-md space-y-3">
-        <div className="text-xs font-bold text-neutral-300 flex items-center gap-2 border-b border-neutral-850 pb-2">
-          <Filter className="w-4 h-4 text-orange-500" />
-          <span>Filtros e Pesquisa de Presenças de Alunos</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {/* Search by Name */}
-          <div className="relative">
-            <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              placeholder="Buscar aluno por nome..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl pl-9 pr-3 py-2 text-xs focus:border-orange-500 outline-none transition"
-            />
+      {/* FILTER & SEARCH CONTROL BAR (Exibido apenas quando não estiver na aba de Justificativas de Ausência) */}
+      {selectedTabSection !== 'justificativas' && (
+        <div className="bg-[#141414] p-4 rounded-2xl border border-neutral-800 shadow-md space-y-3">
+          <div className="text-xs font-bold text-neutral-300 flex items-center gap-2 border-b border-neutral-850 pb-2">
+            <Filter className="w-4 h-4 text-orange-500" />
+            <span>Filtros e Pesquisa de Presenças de Alunos</span>
           </div>
 
-          {isAdmin ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {/* Search by Name */}
+            <div className="relative">
+              <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                placeholder="Buscar aluno por nome..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl pl-9 pr-3 py-2 text-xs focus:border-orange-500 outline-none transition"
+              />
+            </div>
+
+            {isAdmin ? (
+              <select
+                value={filterProfessor}
+                onChange={(e) => setFilterProfessor(e.target.value)}
+                className="bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3 py-2 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+              >
+                <option value="todos">Todos os Professores</option>
+                {availableTeachers.map((prof) => (
+                  <option key={prof.id} value={prof.id}>
+                    {formatProfessorDisplayName(prof)}
+                  </option>
+                ))}
+                <option value="sem_professor">Sem Professor Vinculado</option>
+              </select>
+            ) : (
+              <div className="bg-[#1a1a1a] text-neutral-300 border border-neutral-800 rounded-xl px-3 py-2 text-xs flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-orange-500 shrink-0" />
+                <span className="truncate">Suas Turmas / Alunos</span>
+              </div>
+            )}
+
+            {/* Filter Faixa */}
             <select
-              value={filterProfessor}
-              onChange={(e) => setFilterProfessor(e.target.value)}
+              value={filterFaixa}
+              onChange={(e) => setFilterFaixa(e.target.value)}
               className="bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3 py-2 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
             >
-              <option value="todos">Todos os Professores</option>
-              {availableTeachers.map((prof) => (
-                <option key={prof.id} value={prof.id}>
-                  {formatProfessorDisplayName(prof)}
+              <option value="todas">Todas as Faixas</option>
+              {faixasDisponiveis.map((faixa) => (
+                <option key={faixa} value={faixa}>
+                  Faixa {faixa}
                 </option>
               ))}
-              <option value="sem_professor">Sem Professor Vinculado</option>
             </select>
-          ) : (
-            <div className="bg-[#1a1a1a] text-neutral-300 border border-neutral-800 rounded-xl px-3 py-2 text-xs flex items-center gap-2">
-              <GraduationCap className="w-4 h-4 text-orange-500 shrink-0" />
-              <span className="truncate">Suas Turmas / Alunos</span>
-            </div>
-          )}
 
-          {/* Filter Faixa */}
-          <select
-            value={filterFaixa}
-            onChange={(e) => setFilterFaixa(e.target.value)}
-            className="bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3 py-2 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
-          >
-            <option value="todas">Todas as Faixas</option>
-            {faixasDisponiveis.map((faixa) => (
-              <option key={faixa} value={faixa}>
-                Faixa {faixa}
-              </option>
-            ))}
-          </select>
+            {/* Filter Status */}
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value as any)}
+              className="bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3 py-2 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+            >
+              <option value="todos">Todos os Status</option>
+              <option value="presente_hoje">Presentes Hoje ({hojeStr})</option>
+              <option value="ausente_hoje">Ausentes Hoje</option>
+              <option value="pendente">Com Solicitação Pendente</option>
+            </select>
 
-          {/* Filter Status */}
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value as any)}
-            className="bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3 py-2 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
-          >
-            <option value="todos">Todos os Status</option>
-            <option value="presente_hoje">Presentes Hoje ({hojeStr})</option>
-            <option value="ausente_hoje">Ausentes Hoje</option>
-            <option value="pendente">Com Solicitação Pendente</option>
-          </select>
-
-          {/* Filter Data */}
-          <input
-            type="date"
-            value={filterData}
-            onChange={(e) => setFilterData(e.target.value)}
-            className="bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3 py-2 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
-            title="Filtrar presenças em data específica"
-          />
+            {/* Filter Data */}
+            <input
+              type="date"
+              value={filterData}
+              onChange={(e) => setFilterData(e.target.value)}
+              className="bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl px-3 py-2 text-xs focus:border-orange-500 outline-none transition cursor-pointer"
+              title="Filtrar presenças em data específica"
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* DYNAMIC SECTION CONTENTS */}
 
