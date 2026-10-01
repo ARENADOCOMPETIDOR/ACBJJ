@@ -397,7 +397,7 @@ async function runAllTests() {
     if (fs.existsSync(prodUploadsDir)) {
       const filesInProd = fs.readdirSync(prodUploadsDir);
       hasArtificialTestFiles = filesInProd.some(
-        (f) => f.includes('doc_sha256_a4cebe50b4f9b765') || f.includes('doc_sha256_e314b76c7817de56')
+        (f) => f.includes('doc_sha256_') || f.includes('test') || f.includes('mock')
       );
     }
     check(
