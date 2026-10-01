@@ -16,8 +16,8 @@ export const CONTRATOS_INICIAIS: OfficialContract[] = [
   // 1. CONTRATO DE MATRÍCULA E PRESTAÇÃO DE SERVIÇOS ESPORTIVOS
   {
     id: 'doc_matricula_regulamento',
-    titulo: 'Contrato Oficial de Matrícula e Prestação de Serviços Esportivos',
-    subtitulo: 'Instrumento Particular de Ensino Esportivo e Formação Marcial',
+    titulo: 'Contrato Oficial de Matrícula e Prestação de Serviços de Ensino Esportivo',
+    subtitulo: 'Instrumento Particular de Prestação de Serviços Educacionais Esportivos e Formação Marcial',
     tipo: 'contrato',
     categoria: 'matricula',
     versao: '1.0',
@@ -26,87 +26,124 @@ export const CONTRATOS_INICIAIS: OfficialContract[] = [
     responsavelNome: 'Diretoria Jurídica e Administrativa Arena do Competidor',
     obrigatorio: true,
     aplicabilidade: 'todos',
-    documentosRelacionadosIds: ['doc_regulamento_geral', 'doc_lgpd_privacidade', 'doc_imagem_voz', 'doc_saude_aptidao', 'doc_responsavel_legal'],
+    documentosRelacionadosIds: [
+      'doc_regulamento_geral',
+      'doc_lgpd_privacidade',
+      'doc_imagem_voz',
+      'doc_saude_aptidao',
+      'doc_responsavel_legal',
+      'doc_politica_frequencia_checkin',
+      'doc_politica_carteirinha_acesso',
+    ],
     vigencia: {
       inicio: '2026-01-01',
       status: 'vigente',
     },
     ordemApresentacao: 1,
     contextoAplicacao: 'cadastro',
-    descricao: 'Normas contratuais de prestação de serviços de ensino esportivo, direitos e deveres do aluno, condições financeiras, prazos de cancelamento e trancamento médico.',
-    cabecalhoInstitucional: 'ARENA DO COMPETIDOR — SISTEMA OFICIAL DE GESTÃO ESPORTIVA E ARTES MARCIAIS',
-    rodapeInstitucional: 'Documento Registrado em Cofre Digital Cryptográfico SHA-256 • Validade Jurídica nos termos da MP 2.200-2/2001 e Lei 14.063/2020.',
-    hashSHA256: 'a5c8051a002ecfb23fef821287204e6e463fc0b383fe042223c24610a159aa05',
+    descricao: 'Contrato oficial de matrícula e prestação de serviços de ensino marcial e esportivo, direitos e deveres dos atletas, condições financeiras, direito de arrependimento, trancamento e integração ao Regulamento Geral.',
+    cabecalhoInstitucional: 'ARENA DO COMPETIDOR — CENTRO DE TREINAMENTO E GESTÃO ESPORTIVA (ACBJJ)',
+    rodapeInstitucional: 'Contrato de Prestação de Serviços Registrado em Cofre Digital com Hash Criptográfico SHA-256 • Eficácia Legal nos termos do Código Civil, CDC, MP 2.200-2/2001 e Lei 14.063/2020.',
+    hashSHA256: 'b6d8c55e5809f3357590dc0170bc3e0a119fadc98ff5b5a2ebcf883e4b7bd574',
     historicoVersoes: [
       {
         versao: '1.0',
         data: '26/07/2026',
         responsavel: 'Diretoria Jurídica / Arena do Competidor',
-        hash: 'a5c8051a002ecfb23fef821287204e6e463fc0b383fe042223c24610a159aa05',
-        descricaoAlteracoes: 'Consolidação do Contrato Oficial de Matrícula e Prestação de Serviços Esportivos da Arena do Competidor.',
+        hash: 'b6d8c55e5809f3357590dc0170bc3e0a119fadc98ff5b5a2ebcf883e4b7bd574',
+        descricaoAlteracoes: 'Consolidação e reestruturação jurídica integral do Contrato Oficial de Matrícula e Prestação de Serviços Esportivos, com integração ao Regulamento Geral, adequação ao CDC, direito de arrependimento e formalização eletrônica.',
       },
     ],
     capitulos: [
       {
         id: 'mat_cap_1',
         numero: 1,
-        titulo: 'CAPÍTULO I — DAS PARTES E DO OBJETO CONTRATUAL',
-        subtitulo: 'Cláusula 1ª a 3ª — Qualificação e Finalidade Esportiva',
-        conteudo: `Pelo presente instrumento particular de Prestação de Serviços de Ensino Esportivo, de um lado a ARENA DO COMPETIDOR — CENTRO DE TREINAMENTO E GESTÃO ESPORTIVA, doravante denominada simplesmente "ARENA", e de outro lado o CONTRATANTE/ATLETA (e seu Representante Legal, quando menor de 18 anos), qualificado eletronicamente no ato de seu cadastro na plataforma, acordam e ajustam as seguintes cláusulas:
+        titulo: 'CAPÍTULO I — DAS PARTES, QUALIFICAÇÃO E OBJETO CONTRATUAL',
+        subtitulo: 'Cláusula 1ª a 3ª — Identificação, Objeto Educacional e Integração Normativa',
+        conteudo: `Cláusula 1ª (Qualificação das Partes) - Pelo presente instrumento particular de prestação de serviços, de um lado a ARENA DO COMPETIDOR — CENTRO DE TREINAMENTO E GESTÃO ESPORTIVA (ACBJJ), pessoa jurídica de direito privado, doravante denominada simplesmente "ARENA", e de outro lado o(a) CONTRATANTE/ATLETA (e seu Representante Legal, quando menor de 18 anos), qualificado(a) e identificado(a) eletronicamente no ato de seu cadastro na plataforma oficial da Arena, ajustam o presente Contrato de Matrícula e Prestação de Serviços de Ensino Esportivo.
 
-Cláusula 1ª - Constitui objeto deste contrato a prestação de serviços de instrução técnica, treinamento marcial, condicionamento físico orientado e acompanhamento do desenvolvimento esportivo nas modalidades oferecidas pela Arena do Competidor.
+Cláusula 2ª (Objeto do Contrato) - Constitui objeto deste contrato a prestação continuada de serviços educacionais e de formação desportiva, compreendendo a instrução técnica em artes marciais (Jiu-Jitsu, modalidades de combate associadas e preparação esportiva orientada), condicionamento físico e desenvolvimento desportivo conforme o plano pedagógico oficial da Arena, distribuído nas turmas, horários e níveis técnicos disponibilizados no sistema.
 
-Cláusula 2ª - A adesão a este contrato dá-se por meio de confirmação de aceite eletrônico na plataforma oficial, possuindo pleno valor legal, força vinculante e eficácia executiva extrajudicial nos termos da legislação brasileira vigente.
-
-Cláusula 3ª - O atleta/contratante declara ter pleno conhecimento de que as modalidades praticadas envolvem atividades físicas intensas de combate, responsabilizando-se pela integridade de suas declarações cadastrais e de saúde.`,
+Cláusula 3ª (Unicidade e Integração Normativa) - O presente contrato é indissociável do Regulamento Geral da Arena do Competidor (doc_regulamento_geral), da Política de Privacidade e Proteção de Dados (doc_lgpd_privacidade), do Termo de Uso de Imagem e Voz (doc_imagem_voz) e dos demais regulamentos operacionais específicos, os quais o(a) Contratante declara expressamente conhecer e acatar em sua integralidade.`,
       },
       {
         id: 'mat_cap_2',
         numero: 2,
-        titulo: 'CAPÍTULO II — DOS DIREITOS E DEVERES DAS PARTES',
-        subtitulo: 'Cláusula 4ª e 5ª — Garantias da Arena e Compromissos do Aluno',
-        conteudo: `Cláusula 4ª - São Direitos do Atleta/Contratante:
-a) Receber instrução técnica de professores e instrutores habilitados e homologados pela Arena;
-b) Ter acesso ao aplicativo oficial para registro de check-in, visualização de histórico de treinos e carteirinha digital;
-c) Participar das avaliações e exames de graduação regulares, observados os requisitos regulamentares;
-d) Inscrever-se em campeonatos e eventos internos promovidos ou sediados pela Arena.
+        titulo: 'CAPÍTULO II — DA ADESÃO ELETRÔNICA, FORMALIZAÇÃO E VALOR PROBATÓRIO',
+        subtitulo: 'Cláusula 4ª e 5ª — Validade Jurídica, Integridade Digital e Força Vinculante',
+        conteudo: `Cláusula 4ª (Formalização por Meio Eletrônico) - A adesão a este contrato aperfeiçoa-se mediante confirmação de aceite eletrônico na plataforma oficial da Arena do Competidor, gerando registro em trilha auditável com identificador do usuário, data e hora no padrão UTC, endereço IP de conexão e cálculo de hash criptográfico SHA-256 no cofre digital, assegurando autenticidade, integridade e tempestividade nos termos da Medida Provisória nº 2.200-2/2001, da Lei nº 14.063/2020 e do art. 219 do Código Civil Brasileiro.
 
-Cláusula 5ª - São Deveres do Atleta/Contratante:
-a) Observar rigorosamente o Regulamento Geral da Arena, os preceitos éticos marciais e a hierarquia do dojo;
-b) Manter rigorosa pontualidade e assiduidade nas turmas matriculadas;
-c) Manter atualizados todos os seus dados cadastrais, telefones, e-mails e contatos de emergência;
-d) Utilizar os uniformes e equipamentos de proteção adequados exigidos para a modalidade.`,
+Cláusula 5ª (Eficácia Jurídica e Exigibilidade) - As partes reconhecem expressamente a plena validade formal e o valor probatório do aceite digital para vincular as partes às obrigações estipuladas. A eventual executividade de débitos e créditos decorrentes deste instrumento observará as disposições do Código de Processo Civil (Lei nº 13.105/2015, art. 784, inciso III) e a legislação de proteção do consumidor.`,
       },
       {
         id: 'mat_cap_3',
         numero: 3,
-        titulo: 'CAPÍTULO III — DAS MENSALIDADES, VENCIMENTOS E INADIMPLÊNCIA',
-        subtitulo: 'Cláusula 6ª a 8ª — Condições Financeiras e Regras de Cobrança',
-        conteudo: `Cláusula 6ª - O atleta compromete-se a efetuar o pagamento da mensalidade correspondente ao plano esportivo contratado até a data de vencimento estipulada.
+        titulo: 'CAPÍTULO III — DOS DIREITOS E DAS OBRIGAÇÕES DAS PARTES',
+        subtitulo: 'Cláusula 6ª a 8ª — Prerrogativas do Atleta e Responsabilidades Institucionais',
+        conteudo: `Cláusula 6ª (Direitos do Contratante e do Atleta) - São direitos assegurados ao Contratante/Atleta:
+I. Receber instrução técnica de professores e instrutores qualificados e homologados pela Arena;
+II. Frequentar as sessões de treino nas turmas e horários contratados;
+III. Utilizar o aplicativo oficial para registro de presenças (check-in), histórico marcial, carteirinha digital e requerimentos na Central de Atendimento;
+IV. Participar do sistema regular de graduação, exames teóricos e práticos, e inscrever-se em campeonatos e eventos internos promovidos ou sediados pela Arena, observadas as normas regulamentares;
+V. Ter assegurados seus direitos de consumidor e a proteção de seus dados pessoais.
 
-Cláusula 7ª - O inadimplemento superior a 30 (trinta) dias ensejará o bloqueio administrativo temporário do acesso aos treinos e do check-in no aplicativo até a devida regularização financeira junto à secretaria.
+Cláusula 7ª (Obrigações da Arena do Competidor) - São obrigações da Arena:
+I. Prestar os serviços de ensino desportivo com diligência profissional e respeito à integridade física dos alunos;
+II. Manter instalações adequadas, tatames higienizados e equipe técnica capacitada;
+III. Disponibilizar suporte técnico e canais institucionais para esclarecimento de dúvidas e resolução de ocorrências;
+IV. Cumprir as normas de proteção da Lei nº 8.078/1990 (Código de Defesa do Consumidor) e da Lei nº 14.597/2023 (Lei Geral do Esporte).
 
-Cláusula 8ª - A ausência do atleta às aulas não o desobriga do pagamento das mensalidades, tendo em vista a disponibilização contínua das instalações, corpo docente e vagas reservadas na grade horária.`,
+Cláusula 8ª (Obrigações do Contratante e do Atleta) - São obrigações do Contratante/Atleta:
+I. Cumprir pontualmente o Regulamento Geral da Arena, a ética marcial e as diretrizes dos professores;
+II. Manter assiduidade e pontualidade, realizando check-in presencial no terminal físico ou aplicativo;
+III. Apresentar-se com vestimenta oficial limpa (kimono ou traje No-Gi oficial) e unhas aparadas;
+IV. Manter atualizados seus dados cadastrais, telefones, contatos de emergência e informações de saúde;
+V. Efetuar pontualmente os pagamentos devidos pelas mensalidades do plano contratado.`,
       },
       {
         id: 'mat_cap_4',
         numero: 4,
-        titulo: 'CAPÍTULO IV — DO TRANCAMENTO MÉDICO E DO CANCELAMENTO',
-        subtitulo: 'Cláusula 9ª a 11ª — Prazos e Procedimentos Administrativos',
-        conteudo: `Cláusula 9ª - O trancamento temporário de matrícula por razões médicas comprovadas, mediante atestado emitido por profissional legalmente habilitado, poderá ser deferido por período de até 90 (noventa) dias sem perda da vaga na turma.
+        titulo: 'CAPÍTULO IV — DAS CONDIÇÕES FINANCEIRAS, PAGAMENTOS E INADIMPLÊNCIA',
+        subtitulo: 'Cláusula 9ª a 11ª — Planos, Vencimentos e Procedimento em Atraso',
+        conteudo: `Cláusula 9ª (Mensalidades e Vencimento) - Pela prestação dos serviços contratados, o Contratante pagará a mensalidade correspondente ao plano desportivo escolhido no ato da matrícula, com vencimento no dia acordado, através dos métodos de pagamento homologados pela Arena.
 
-Cláusula 10ª - A solicitação formal de cancelamento da matrícula deverá ser encaminhada com antecedência mínima de 15 (quinze) dias através do módulo de atendimento ou secretaria da Arena, quitando-se os valores devidos até o período de vigência.
+Cláusula 10ª (Inadimplência e Cobrança) - Em caso de atraso no pagamento, sobre a parcela vencida incidirão correção monetária, juros legais de mora de 1% (um por cento) ao mês e multa moratória não superior a 2% (dois por cento), nos termos do art. 52, § 1º do Código de Defesa do Consumidor.
+§ 1º Havendo inadimplemento superior a 30 (trinta) dias e após prévia notificação pelos canais cadastrados, a Arena poderá suspender temporariamente o acesso do atleta às dependências do dojo e o registro de novos check-ins até a regularização financeira.
+§ 2º A suspensão administrativa visa à preservação do equilíbrio econômico-contratual, não ensejando cobrança vexatória e permanecendo abertos canais amigáveis de renegociação junto à secretaria.
 
-Cláusula 11ª - A rescisão motivada por infração disciplinar grave às normas do dojo ou conduta incompatível com a dignidade esportiva ocorrerá sem direito a restituição de mensalidades já liquidadas.`,
+Cláusula 11ª (Ausências às Aulas) - A ausência voluntária do atleta às aulas regulares não o desonera do pagamento das mensalidades pactuadas, uma vez que a estrutura, corpo docente e reserva de vaga permanecem permanentemente à sua disposição.`,
       },
       {
         id: 'mat_cap_5',
         numero: 5,
-        titulo: 'CAPÍTULO V — DA ASSINATURA ELETRÔNICA E FORO',
-        subtitulo: 'Cláusula 12ª e 13ª — Validade Jurídica e Foro de Eleição',
-        conteudo: `Cláusula 12ª - As partes reconhecem expressamente como válida, autêntica e plenamente eficaz a formalização deste contrato por meio de autenticação eletrônica com registro de credenciais e hash criptográfico no cofre digital da Arena.
+        titulo: 'CAPÍTULO V — DO DIREITO DE ARREPENDIMENTO, TRANCAMENTO E RESCISÃO CONTRATUAL',
+        subtitulo: 'Cláusula 12ª a 15ª — Prazos Legais, Suspensão Médica e Rescisão',
+        conteudo: `Cláusula 12ª (Direito de Arrependimento) - Tratando-se de contratação realizada fora do estabelecimento físico da Arena (via aplicativo, website ou internet), o Contratante poderá exercer o direito de arrependimento no prazo de 7 (sete) dias corridos a contar da confirmação da matrícula, com fulcro no art. 49 do Código de Defesa do Consumidor, com restituição integral de quaisquer valores eventualmente pagos.
 
-Cláusula 13ª - Fica eleito o Foro da Comarca da sede da Arena do Competidor para dirimir quaisquer dúvidas ou litígios decorrentes do presente instrumento, com expressa renúncia a qualquer outro.`,
+Cláusula 13ª (Trancamento Médico) - Na hipótese de incapacidade física temporária para a prática desportiva devidamente comprovada mediante atestado emitido por profissional médico habilitado e protocolado na Central de Documentos, o Contratante poderá solicitar o trancamento de sua matrícula por período de até 90 (noventa) dias, com garantia de reserva de vaga e isenção de mensalidades durante o período deferido.
+
+Cláusula 14ª (Rescisão Voluntária) - O Contratante poderá rescindir a matrícula a qualquer momento mediante notificação prévia de no mínimo 15 (quinze) dias formalizada na Central de Atendimento ou na secretaria.
+§ 1º Em planos mensais com renovação regular, a rescisão operará a partir do encerramento do ciclo mensal em vigor, sem cobrança de multas rescisórias.
+§ 2º Em planos de prazo determinado ou promocionais com concessão prévia de benefícios tarifários, a rescisão antecipada motivada unicamente por conveniência do Contratante ensejará multa rescisória compensatória proporcional, limitada a 10% (dez por cento) do saldo remanescente do contrato, em estrita harmonia com a legislação consumerista.
+
+Cláusula 15ª (Rescisão por Falta Disciplinar Grave) - A Arena poderá rescindir motivadamente o presente contrato na hipótese de prática de falta disciplinar gravíssima pelo atleta (tais como agressão física dolosa, assédio, discriminação ou falsificação deliberada de registros), assegurados o contraditório, o registro circunstanciado de ocorrência e a ampla manifestação de defesa perante a Diretoria Técnica.`,
+      },
+      {
+        id: 'mat_cap_6',
+        numero: 6,
+        titulo: 'CAPÍTULO VI — DA INTEGRAÇÃO NORMATIVA, VERSIONAMENTO E PREVALÊNCIA',
+        subtitulo: 'Cláusula 16ª e 17ª — Relações Hierárquicas e Atualizações de Versão',
+        conteudo: `Cláusula 16ª (Prevalência Documental e Harmonização) - Este Contrato é integrado harmonicamente pelos regulamentos setoriais expedidos pela Arena (Regulamento Geral, Graduação, Campeonatos e Políticas Operacionais). Na hipótese de aparente conflito entre disposições, prevalecerá a interpretação mais favorável ao consumidor e ao titular de dados pessoais, interpretando-se as cláusulas em consonância com a ordem jurídica brasileira.
+
+Cláusula 17ª (Versionamento e Publicação Auditável) - Eventuais revisões e atualizações deste contrato serão formalizadas por novas versões numeradas e publicadas na plataforma digital com seus respectivos hashes criptográficos canônicos SHA-256 no histórico de versões, dando-se prévia publicidade aos atletas e contratantes sobre modificações relevantes.`,
+      },
+      {
+        id: 'mat_cap_7',
+        numero: 7,
+        titulo: 'CAPÍTULO VII — DO FORO LEGALMENTE COMPETENTE',
+        subtitulo: 'Cláusula 18ª — Resolução Pacífica e Competência Jurisdicional',
+        conteudo: `Cláusula 18ª (Foro Competente) - As partes convencionam priorizar o diálogo, a conciliação e a mediação amigável de dúvidas ou controvérsias através da Central de Atendimento e dos canais institucionais da Arena.
+Parágrafo único. Para dirimir litígios oriundos deste contrato, fica expressamente resguardado ao Contratante/Consumidor o direito de ajuizar eventuais ações no Foro da Comarca de seu domicílio, nos termos do art. 101, inciso I da Lei nº 8.078/1990 (Código de Defesa do Consumidor), ou subsidiariamente no foro legalmente competente conforme o Código de Processo Civil.`,
       },
     ],
   },
@@ -114,8 +151,8 @@ Cláusula 13ª - Fica eleito o Foro da Comarca da sede da Arena do Competidor pa
   // 2. REGULAMENTO GERAL DA ARENA DO COMPETIDOR
   {
     id: 'doc_regulamento_geral',
-    titulo: 'Regulamento Geral da Arena do Competidor',
-    subtitulo: 'Normas de Convivência, Ética Marcial, Disciplina e Segurança',
+    titulo: 'Regulamento Geral e Disciplinar da Arena do Competidor',
+    subtitulo: 'Normas de Convivência, Ética Marcial, Organização Pedagógica, Segurança e Processo Disciplinar',
     tipo: 'regulamento',
     categoria: 'regulamento',
     versao: '1.0',
@@ -131,7 +168,8 @@ Cláusula 13ª - Fica eleito o Foro da Comarca da sede da Arena do Competidor pa
       'doc_regulamento_campeonato',
       'doc_politica_frequencia_checkin',
       'doc_politica_carteirinha_acesso',
-      'doc_regulamento_gamificacao_recompensas'
+      'doc_regulamento_gamificacao_recompensas',
+      'doc_saude_aptidao',
     ],
     vigencia: {
       inicio: '2026-01-01',
@@ -139,65 +177,121 @@ Cláusula 13ª - Fica eleito o Foro da Comarca da sede da Arena do Competidor pa
     },
     ordemApresentacao: 2,
     contextoAplicacao: 'geral',
-    descricao: 'Normas operacionais de convivência no dojo, disciplina, vestimenta oficial, respeito à hierarquia, conduta com professores e colegas, uso das instalações e sanções disciplinares.',
-    cabecalhoInstitucional: 'ARENA DO COMPETIDOR — REGULAMENTO DISCIPLINAR E OPERACIONAL OFICIAL',
-    rodapeInstitucional: 'Regulamento Geral Integrado ao Sistema de Gestão Esportiva • Diretrizes Disciplinares Obrigatórias.',
-    hashSHA256: '67011a3ba22f30452c08b548cf26375bd8c3468392d64bf9b48b451ab8fd5490',
+    descricao: 'Regulamento Geral de conduta, ética marcial, assiduidade, check-in em terminal físico e digital, segurança em treinos de contato, higiene, graduações, gamificação e processo disciplinar.',
+    cabecalhoInstitucional: 'ARENA DO COMPETIDOR — REGULAMENTO GERAL E DISCIPLINA NO DOJO (ACBJJ)',
+    rodapeInstitucional: 'Regulamento Geral Integrado ao Sistema Oficial de Gestão Esportiva • Diretrizes Disciplinares, Éticas e Operacionais.',
+    hashSHA256: '5e2b6e628b460ab750a677af0b1696c593eaeb9c1f3fd6e40d286b038549a84d',
     historicoVersoes: [
       {
         versao: '1.0',
         data: '26/07/2026',
         responsavel: 'Conselho Técnico e Disciplinar',
-        hash: '67011a3ba22f30452c08b548cf26375bd8c3468392d64bf9b48b451ab8fd5490',
-        descricaoAlteracoes: 'Publicação oficial do Regulamento Geral de Conduta e Disciplina no Dojo.',
+        hash: '5e2b6e628b460ab750a677af0b1696c593eaeb9c1f3fd6e40d286b038549a84d',
+        descricaoAlteracoes: 'Reestruturação e consolidação do Regulamento Geral e Disciplinar: normas de convivência, ética marcial, assiduidade, check-in físico e digital, segurança em combate, prevenção ao assédio e devido processo disciplinar.',
       },
     ],
     capitulos: [
       {
         id: 'reg_cap_1',
         numero: 1,
-        titulo: 'CAPÍTULO I — DOS PRINCÍPIOS FUNDAMENTAIS E DA ÉTICA MARCIAL',
-        subtitulo: 'Art. 1º a 3º — Honra, Respeito e Hierarquia Desportiva',
-        conteudo: `Art. 1º - O presente Regulamento estabelece as normas disciplinares, éticas e de conduta aplicáveis a todos os alunos, competidores, instrutores e visitantes nas dependências da Arena do Competidor.
+        titulo: 'CAPÍTULO I — DOS PRINCÍPIOS FUNDAMENTAIS, ÉTICA MARCIAL E CONVIVÊNCIA',
+        subtitulo: 'Art. 1º a 3º — Âmbito de Aplicação, Filosofia e Etiqueta no Dojo',
+        conteudo: `Art. 1º - O presente Regulamento estabelece as diretrizes éticas, comportamentais, desportivas e disciplinares aplicáveis a todos os alunos, atletas, professores, instrutores, colaboradores e visitantes que frequentem as dependências físicas ou plataformas digitais da Arena do Competidor (ACBJJ).
 
-Art. 2º - A prática das artes marciais baseia-se nos princípios milenares de respeito mútuo, integridade moral, lealdade, autocontrole e disciplina. O tatame é um espaço sagrado de aprendizado e desenvolvimento pessoal.
+Art. 2º - A prática das artes marciais na Arena do Competidor rege-se pelos princípios da honra, respeito recíproco, integridade, lealdade, disciplina e fraternidade esportiva. O tatame é um espaço de evolução pessoal e desportiva onde a segurança e a dignidade de cada praticante são sagradas.
 
-Art. 3º - É dever fundamental de todo atleta saudar o dojo e os companheiros ao entrar e sair da área de luta, cumprindo com respeito as orientações dos Mestres, Professores e Instrutores responsáveis pela turma.`,
+Art. 3º - É dever de todo atleta saudar o dojo e os companheiros ao ingressar e ao retirar-se da área de treino, cumprindo com respeito e presteza as orientações dos Mestres, Professores e Instrutores responsáveis.`,
       },
       {
         id: 'reg_cap_2',
         numero: 2,
-        titulo: 'CAPÍTULO II — DA HIGIENE, VESTIMENTA E UNIFORMES OFICIAIS',
-        subtitulo: 'Art. 4º a 6º — Higidez Pessoal e Segurança Coletiva',
-        conteudo: `Art. 4º - O atleta deverá apresentar-se para os treinos devidamente uniformizado com o Kimono/No-Gi oficial em perfeito estado de conservação e limpeza.
+        titulo: 'CAPÍTULO II — DA ORGANIZAÇÃO PEDAGÓGICA, TURMAS, PROFESSORES E INSTRUTORES',
+        subtitulo: 'Art. 4º e 5º — Estrutura de Ensino, Responsabilidade Técnica e Autoridade Docente',
+        conteudo: `Art. 4º - As turmas da Arena do Competidor são estruturadas por faixa etária, nível técnico e modalidade desportiva, observando plano pedagógico unificado voltado ao desenvolvimento técnico e físico progressivo e seguro.
 
-Art. 5º - É terminantemente proibido entrar no tatame portando calçados, joias, brincos, anéis, correntes, relógios, piercings ou quaisquer adereços rígidos que possam ocasionar ferimentos aos companheiros de treino.
-
-Art. 6º - As unhas das mãos e dos pés devem ser mantidas rigorosamente cortadas e limpas. Praticantes com lesões dermatológicas ativas ou suspeitas contagiosas deverão abster-se dos treinos até liberação médica formal.`,
+Art. 5º - As sessões de treino são coordenadas exclusivamente por Professores e Instrutores qualificados e homologados pela Diretoria Técnica.
+§ 1º Compete ao corpo docente zelar pela integridade física dos praticantes, orientar a execução técnica e fiscalizar a disciplina do treinamento.
+§ 2º No ambiente de aula, a autoridade pedagógica e técnica do Professor ou Instrutor responsável é soberana para determinar pausas, trocas de parceiros de combate ou interrupção de atividades que apresentem risco.`,
       },
       {
         id: 'reg_cap_3',
         numero: 3,
-        titulo: 'CAPÍTULO III — DA DISCIPLINA, PONTUALIDADE E SEGURANÇA',
-        subtitulo: 'Art. 7º a 9º — Regras de Treino e Conduta Antidesportiva',
-        conteudo: `Art. 7º - A pontualidade é exigência primordial. O praticante que chegar após o início da sessão somente poderá adentrar o tatame com a expressa autorização do professor responsável.
+        titulo: 'CAPÍTULO III — DO CONTROLE DE ACESSO, CARTEIRINHA DIGITAL E FREQUÊNCIA',
+        subtitulo: 'Art. 6º a 8º — Identificação Esportiva, Check-in Físico e Justificativas de Ausência',
+        conteudo: `Art. 6º - A Carteirinha Digital do Atleta é o documento oficial de identificação desportiva no âmbito da Arena, expedida com fotografia, dados de graduação e código de validação, possuindo caráter estritamente pessoal e intransferível.
 
-Art. 8º - São expressamente vedadas quaisquer atitudes antidesportivas, manifestações discriminatórias (de raça, gênero, orientação, credo ou classe), agressões físicas deliberadas fora das regras desportivas e provocações verbais.
+Art. 7º - O registro de presença em cada sessão de treino é obrigatório e deve ser realizado pelo praticante no terminal físico de acesso (catraca/portaria) ou confirmação no aplicativo oficial.
+§ 1º É vedado realizar check-in por outrem ou sem estar fisicamente presente e trajado para a sessão de treino.
+§ 2º Inconsistências de leitura ou falhas operacionais no terminal devem ser comunicadas incontinenti à coordenação ou secretaria para ajuste manual idôneo.
 
-Art. 9º - Durante as lutas e treinos de combate (rolas/sparring), o atleta deve respeitar imediatamente o sinal de desistência/batida do parceiro, preservando a integridade física de todos os praticantes.`,
+Art. 8º - O atleta deve manter regularidade de frequência. Ausências justificadas por motivos médicos, acadêmicos ou profissionais deverão ser registradas via Central de Atendimento no aplicativo em até 48 (quarenta e oito) horas da aula para análise e eventual abono de assiduidade.`,
       },
       {
         id: 'reg_cap_4',
         numero: 4,
-        titulo: 'CAPÍTULO IV — DAS PENALIDADES E PROCESSO DISCIPLINAR',
-        subtitulo: 'Art. 10º e 11º — Sanções Administrativas',
-        conteudo: `Art. 10 - A inobservância das normas deste Regulamento sujeitará o infrator às seguintes sanções, aplicadas proporcionalmente à gravidade da conduta pela Diretoria Técnica:
-I. Advertência verbal instrutiva;
-II. Advertência formal por escrito registrada no prontuário do aluno;
-III. Suspensão temporária do direito de frequentar os treinos e eventos por período de 7 a 30 dias;
-IV. Desligamento e exclusão sumária da Arena do Competidor em caso de faltas gravíssimas.
+        titulo: 'CAPÍTULO IV — DA SEGURANÇA, HIGIENE, UNIFORMES E PRÁTICA MARCIAL',
+        subtitulo: 'Art. 9º a 11 — Higidez Pessoal, Vestuário Oficial e Respeito à Desistência',
+        conteudo: `Art. 9º - O atleta deve apresentar-se rigorosamente asseado para os treinos, com unhas das mãos e pés limpas e curtas. É terminantemente proibido o treino por praticantes que portem afecções dermatológicas ativas, feridas expostas ou moléstias infectocontagiosas.
 
-Art. 11 - Em qualquer caso de aplicação de penalidade formal será assegurado ao atleta ou seu responsável legal o direito de manifestação.`,
+Art. 10 - É obrigatório o uso de kimono oficial ou traje No-Gi homologado em perfeito estado de higiene.
+§ 1º É expressamente vedado entrar ou permanecer no tatame portando calçados, anéis, brincos, pulseiras, cordões, relógios, piercings ou adereços rígidos que possam lesionar os parceiros.
+§ 2º Fora da área delimitada do tatame, é obrigatório o uso de calçados ou chinelos, sendo proibido circular com pés descalços pelas áreas comuns e sanitários.
+
+Art. 11 - Durante os treinos de combate simulado (rolas ou sparrings), a salvaguarda da integridade dos parceiros é obrigação máxima e inegociável.
+§ 1º O atleta deve interromper imediata e totalmente qualquer golpe, alavanca ou imobilização ao menor sinal de desistência do parceiro (manifestado por toques no tatame/corpo ou comando verbal claro de 'bateu' ou 'para').
+§ 2º A recusa voluntária em soltar o golpe após a desistência ou o emprego de força desmedida configurará falta disciplinar gravíssima.`,
+      },
+      {
+        id: 'reg_cap_5',
+        numero: 5,
+        titulo: 'CAPÍTULO V — DA SAÚDE, APTIDÃO FÍSICA E PROTOCOLOS DE EMERGÊNCIA',
+        subtitulo: 'Art. 12 e 13 — Declaração Médica, Atestados e Atendimento de Primeiros Socorros',
+        conteudo: `Art. 12 - O atleta declara ter plena ciência das exigências físicas inerentes aos esportes de combate, responsabilizando-se pela veracidade das informações de saúde prestadas e submetendo atestado médico de aptidão física à Central de Documentos sempre que solicitado.
+
+Art. 13 - Em caso de acidente ou mal-estar nas dependências do dojo, os instrutores prestarão socorro emergencial imediato e acionarão os serviços públicos ou privados de atendimento pré-hospitalar (SAMU/Resgate), comunicando simultaneamente os contatos de emergência cadastrados no sistema.`,
+      },
+      {
+        id: 'reg_cap_6',
+        numero: 6,
+        titulo: 'CAPÍTULO VI — DAS GRADUAÇÕES, CAMPEONATOS, GAMIFICAÇÃO E PROPRIEDADE INTELECTUAL',
+        subtitulo: 'Art. 14 a 17 — Progressão Técnica, Competições, Mérito Esportivo e Direitos Autorais',
+        conteudo: `Art. 14 - A concessão de faixas e graus pauta-se pelo Regulamento de Graduação da Arena, exigindo-se frequência mínima de 75% (setenta e cinco por cento) no período, conduta ética exemplar e aprovação em exames oficiais, sendo os diplomas emitidos com autenticação digital imutável.
+
+Art. 15 - A participação em campeonatos e confrontos promovidos pela Arena observará as tabelas de categorias, pesagem oficial e o estrito acatamento às decisões dos árbitros centrais e mesários, prezando pelo espírito de fair play.
+
+Art. 16 - O sistema de mérito esportivo baseado em pontos de experiência (XP), sequências (streaks) e resgate de produtos ou experiências na Loja de Recompensas subordina-se à lisura e integridade do ledger de auditoria, sujeitando-se à perda de pontos qualquer conduta fraudulenta.
+
+Art. 17 - O material técnico, aulas transmitidas ao vivo pelo Estúdio Arena e conteúdos pedagógicos constituem propriedade intelectual exclusiva da Arena do Competidor (Lei nº 9.610/1998), sendo vedada sua reprodução, gravação local ou divulgação comercial sem autorização expressa.`,
+      },
+      {
+        id: 'reg_cap_7',
+        numero: 7,
+        titulo: 'CAPÍTULO VII — DAS INFRAÇÕES, COMBATE AO ASSÉDIO E PROCESSO DISCIPLINAR',
+        subtitulo: 'Art. 18 a 21 — Tolerância Zero, Classificação de Infrações, Sanções e Ampla Defesa',
+        conteudo: `Art. 18 - A Arena do Competidor adota rigorosa política de tolerância zero contra:
+I. Qualquer modalidade de assédio moral, sexual ou psicológico;
+II. Atos discriminatórios motivados por raça, etnia, gênero, orientação sexual, crença religiosa, deficiência ou condição social;
+III. Violência deliberada ou brigas dentro ou fora do ambiente desportivo com uso indevido de técnicas marciais;
+IV. Uso, posse ou distribuição de entorpecentes ilícitos ou substâncias dopantes proibidas.
+
+Art. 19 - As faltas disciplinares graduam-se em leves (pequenos atrasos habituais, uniformização inadequada), médias (desrespeito verbal a colegas, conduta ríspida em treinos) e graves ou gravíssimas (agressão intencional, discriminação, assédio, dano ao patrimônio ou fraude no sistema de presenças e competições).
+
+Art. 20 - Em observância aos princípios da proporcionalidade e razoabilidade, a Diretoria Técnica poderá impor as seguintes sanções:
+I. Advertência verbal e orientação pedagógica;
+II. Advertência formal por escrito registrada no prontuário do aluno;
+III. Suspensão temporária da frequência a treinos e eventos esportivos de 7 (sete) a 30 (trinta) dias;
+IV. Desligamento definitivo e rescisão da matrícula em hipóteses de faltas gravíssimas ou reincidência.
+
+Art. 21 - A instauração de processo disciplinar formal assegurará ao atleta ou a seu responsável legal o direito de ser informado sobre os fatos imputados, permitindo manifestação prévia de defesa no prazo de 5 (cinco) dias úteis perante a Diretoria Técnica antes da aplicação de sanção definitiva.`,
+      },
+      {
+        id: 'reg_cap_8',
+        numero: 8,
+        titulo: 'CAPÍTULO VIII — DA PROTEÇÃO À CRIANÇA E AO ADOLESCENTE E DISPOSIÇÕES FINAIS',
+        subtitulo: 'Art. 22 e 23 — Prioridade Integral ao Menor e Canais de Comunicação',
+        conteudo: `Art. 22 - As turmas infantis e juvenis recebem atenção pedagógica especializada voltada à proteção integral da criança e do adolescente, em total consonância com a Lei nº 8.069/1990 (Estatuto da Criança e do Adolescente) e a Lei nº 15.211/2025 (ECA Digital), assegurando um ambiente seguro, saudável e acolhedor.
+
+Art. 23 - Dúvidas, sugestões e solicitações decorrentes da aplicação deste Regulamento poderão ser encaminhadas formalmente através da Central de Atendimento da plataforma oficial ou junto à Diretoria Administrativa da Arena.`,
       },
     ],
   },
@@ -205,82 +299,147 @@ Art. 11 - Em qualquer caso de aplicação de penalidade formal será assegurado 
   // 3. POLÍTICA E TERMO DE PRIVACIDADE E PROTEÇÃO DE DADOS (LGPD)
   {
     id: 'doc_lgpd_privacidade',
-    titulo: 'Política de Privacidade e Proteção de Dados Pessoais (LGPD)',
-    subtitulo: 'Transparência, Segurança e Tratamento Legítimo de Dados nos Termos da Lei 13.709/2018',
+    titulo: 'Termo e Política de Privacidade e Tratamento de Dados Pessoais (LGPD)',
+    subtitulo: 'Governança de Dados, Transparência, Bases Legais e Garantia dos Direitos dos Titulares nos Termos da Lei nº 13.709/2018 e Regulamentações da ANPD',
     tipo: 'politica',
     categoria: 'lgpd',
     versao: '1.0',
     status: 'publicado',
     dataAtualizacao: '26/07/2026',
-    responsavelNome: 'Encarregado de Proteção de Dados (DPO) / Arena do Competidor',
+    responsavelNome: 'Encarregado de Proteção de Dados (DPO) / Diretoria de Compliance',
     obrigatorio: true,
     aplicabilidade: 'todos',
-    documentosRelacionadosIds: ['doc_matricula_regulamento', 'doc_imagem_voz', 'doc_saude_aptidao', 'doc_responsavel_legal'],
+    documentosRelacionadosIds: [
+      'doc_matricula_regulamento',
+      'doc_regulamento_geral',
+      'doc_imagem_voz',
+      'doc_saude_aptidao',
+      'doc_responsavel_legal',
+    ],
     vigencia: {
       inicio: '2026-01-01',
       status: 'vigente',
     },
     ordemApresentacao: 3,
     contextoAplicacao: 'cadastro',
-    descricao: 'Política de privacidade, retenção de dados cadastrais, dados de menores e responsáveis, prontuário esportivo, medidas de segurança da informação e bases jurídicas de tratamento da Lei nº 13.709/2018.',
-    cabecalhoInstitucional: 'ARENA DO COMPETIDOR — GOVERNANÇA DE DADOS E COMPLIANCE LGPD (LEI 13.709/2018)',
-    rodapeInstitucional: 'Política Registrada no Cofre Digital • Garantia dos Direitos dos Titulares de Dados.',
-    hashSHA256: '5a42ac694e76918e2045ef6d49ba5a8d71b16fe5d92e39e7382fc56c3b337fa8',
+    descricao: 'Política de privacidade e proteção de dados, categorias de dados pessoais e sensíveis, bases jurídicas da Lei 13.709/2018, governança de dados de menores (ECA Digital), direitos dos titulares e medidas de segurança.',
+    cabecalhoInstitucional: 'ARENA DO COMPETIDOR — GOVERNANÇA, PRIVACIDADE E PROTEÇÃO DE DADOS (LGPD)',
+    rodapeInstitucional: 'Política de Privacidade Registrada com Hash SHA-256 no Cofre Digital • Conformidade com a Lei 13.709/2018 e Resoluções da ANPD.',
+    hashSHA256: '21bd371449b5251fd00c98fd0b1e9374f48c13f4baf810e5da36438712600fe4',
     historicoVersoes: [
       {
         versao: '1.0',
         data: '26/07/2026',
-        responsavel: 'DPO / Arena do Competidor',
-        hash: '5a42ac694e76918e2045ef6d49ba5a8d71b16fe5d92e39e7382fc56c3b337fa8',
-        descricaoAlteracoes: 'Adequação integral às diretrizes da ANPD e mapeamento das bases jurídicas do ecossistema Arena.',
+        responsavel: 'DPO / Diretoria de Compliance',
+        hash: '21bd371449b5251fd00c98fd0b1e9374f48c13f4baf810e5da36438712600fe4',
+        descricaoAlteracoes: 'Adequação integral às diretrizes da LGPD (Lei 13.709/2018), mapeamento analítico de bases legais, dados sensíveis de saúde, governança de dados de menores (ECA e ECA Digital) e resoluções vigentes da ANPD.',
       },
     ],
     capitulos: [
       {
         id: 'lgpd_cap_1',
         numero: 1,
-        titulo: 'CAPÍTULO I — DOS DADOS COLETADOS E DAS BASES LEGAIS DE TRATAMENTO',
-        subtitulo: 'Fundamentação Conforme os Artigos 7º, 11 e 14 da Lei 13.709/2018',
-        conteudo: `A ARENA DO COMPETIDOR realiza o tratamento de dados pessoais de seus membros estritamente com base em hipóteses legais previstas na LGPD:
+        titulo: 'CAPÍTULO I — DOS AGENTES DE TRATAMENTO, ESCOPO E PRINCÍPIOS FUNDAMENTAIS',
+        subtitulo: 'Art. 1º e 2º — Controlador, Operadores, Encarregado (DPO) e Princípios Orientadores',
+        conteudo: `Art. 1º - O presente Termo e Política de Privacidade rege as operações de tratamento de dados pessoais no âmbito da ARENA DO COMPETIDOR — CENTRO DE TREINAMENTO E GESTÃO ESPORTIVA (ACBJJ):
+I. Controlador: ARENA DO COMPETIDOR — CENTRO DE TREINAMENTO E GESTÃO ESPORTIVA (ACBJJ), responsável pelas decisões primárias sobre o tratamento de dados pessoais de atletas, responsáveis, professores e colaboradores;
+II. Operadores: Provedores contratados de serviços de computação em nuvem e infraestrutura de tecnologia da informação que processam dados sob estritas instruções da Arena (tais como a infraestrutura de banco de dados gerenciado Neon PostgreSQL e os servidores de hospedagem de aplicação Vercel);
+III. Encarregado pelo Tratamento de Dados Pessoais (DPO): Designado para atuar como canal de comunicação entre o Controlador, os titulares dos dados e a Autoridade Nacional de Proteção de Dados (ANPD), acessível diretamente pelos titulares através do canal de privacidade integrado à Central de Atendimento da plataforma.
 
-1. Execução de Contrato (Art. 7º, V): Dados cadastrais (nome completo, CPF, e-mail, telefone, endereço, data de nascimento), matrícula em turmas, cobranças e emissão de carteirinha digital;
-2. Cumprimento de Obrigação Legal e Regulatória (Art. 7º, II): Guarda de registros fiscais e documentação esportiva exigida por entidades reguladoras do desporto;
-3. Proteção da Vida e Incolumidade Física / Dados de Saúde (Art. 11, II, 'a' e 'e'): Registro de contatos de emergência, informações médicas relevantes para primeiros socorros, tipo sanguíneo e atestados de aptidão física;
-4. Segurança e Prevenção à Fraude (Art. 11, II, 'g'): Identificação em catracas, terminais de presença física e logs de auditoria de acessos;
-5. Consentimento Específico e Destacado (Art. 14): Tratamento de dados de atletas menores de 18 anos outorgado por pelo menos um dos pais ou pelo responsável legal.`,
+Art. 2º - Todas as operações de tratamento de dados observam rigorosamente os princípios previstos no art. 6º da Lei nº 13.709/2018: finalidade específica, adequação ao contexto desportivo, necessidade (minimização), livre acesso simplificado, qualidade e exatidão dos dados, transparência ativa, segurança técnica e administrativa, prevenção contra incidentes, não discriminação e prestação de contas demonstrável.`,
       },
       {
         id: 'lgpd_cap_2',
         numero: 2,
-        titulo: 'CAPÍTULO II — DAS FINALIDADES DO PROCESSAMENTO DE DADOS',
-        subtitulo: 'Escopo Exclusivo de Gestão Desportiva e Operacional',
-        conteudo: `Os dados coletados destinam-se exclusivamente às seguintes finalidades legítimas:
-a) Autenticação de usuários no aplicativo e controle seguro de presença nos treinos;
-b) Organização de turmas, controle de frequência e homologação de graduações em faixas;
-c) Emissão e validação de autenticidade de Certificados Oficiais e Diplomas de Graduação;
-d) Inscrição, chaveamento e arbitragem em campeonatos e confrontos da Arena;
-e) Comunicação oficial de avisos de aula, calendários e informes urgentes via aplicativo e WhatsApp institucional.`,
+        titulo: 'CAPÍTULO II — DO MAPA DE TRATAMENTO DE DADOS: FINALIDADES, CATEGORIAS E BASES LEGAIS',
+        subtitulo: 'Art. 3º a 7º — Mapeamento Analítico de Dados Cadastrais, Sensíveis, Acesso, Graduações e Suporte',
+        conteudo: `Art. 3º - Dados Cadastrais e Operacionais do Vínculo Esportivo:
+I. Dados Tratados: Nome completo, número de CPF, documento de identificação (RG), data de nascimento, filiação, telefone, endereço de correio eletrônico, endereço residencial, modalidade e turma matriculada, bem como histórico financeiro de pagamentos;
+II. Finalidade: Formalização da matrícula, alocação pedagógica em turmas, cobrança e recebimento de mensalidades e emissão de carteirinha oficial;
+III. Base Legal: Execução de contrato e procedimentos preliminares a pedido do titular (art. 7º, inciso V da LGPD).
+
+Art. 4º - Dados de Saúde e Aptidão Física (Dados Pessoais Sensíveis):
+I. Dados Tratados: Questionário de prontidão física, atestados médicos de aptidão física e mental para esforço de contato, restrições ortopédicas ou cardiovasculares declaradas, histórico de lesões desportivas, tipo sanguíneo e contatos telefônicos de emergência;
+II. Natureza e Finalidade: Tratados expressamente como dados pessoais sensíveis (art. 5º, inciso II da LGPD), coletados unicamente para salvaguardar a vida e a integridade física do atleta durante treinos de artes marciais de contato e permitir socorro emergencial;
+III. Bases Legais:
+a) Proteção da vida ou da incolumidade física do titular ou de terceiros (art. 11, inciso II, alínea 'e' da LGPD), para atendimento imediato de primeiros socorros e acionamento de resgate hospitalar;
+b) Exercício regular de direitos em contrato (art. 11, inciso II, alínea 'd' da LGPD), para demonstração de higidez desportiva exigida por normas desportivas e federações;
+c) Consentimento específico e destacado (art. 11, inciso I da LGPD) manifestado no Termo de Saúde. A Arena esclarece que não realiza atos privativos de estabelecimentos de saúde, inexistindo enquadramento na hipótese de tutela da saúde em sentido estrito.
+
+Art. 5º - Dados de Identificação, Controle de Acesso e Auditoria:
+I. Dados Tratados: Código numérico individual de acesso, QR Code da carteirinha digital, identificador de crachá, data e horário de check-in em terminal físico (catraca/portaria) ou aplicativo, logs de conexão à plataforma (endereço IP, porta lógica, data e hora UTC e User-Agent) e hashes criptográficos SHA-256 de aceites de documentos;
+II. Mecanismo de Acesso: O controle de acesso físico e digital da Arena opera exclusivamente mediante apresentação de credenciais em QR Code, código ou crachá, não havendo captura obrigatória de dados biométricos dactilares ou faciais automatizados;
+III. Bases Legais: Cumprimento de obrigação legal de guarda de registros de acesso a aplicações de internet (art. 7º, inciso II da LGPD c/c art. 15 da Lei nº 12.965/2014) e garantia da segurança e prevenção à fraude (art. 11, inciso II, alínea 'g' da LGPD).
+
+Art. 6º - Dados de Graduação Marcial, Certificados e Competições:
+I. Dados Tratados: Frequência percentual apurada, histórico de faixas e graus conquistados, certificados oficiais emitidos com chaves de validação pública, inscrições em campeonatos, categorias de peso e pontuações obtidas;
+II. Finalidade: Gestão curricular marcial, emissão e validação perene de diplomas e organização de chaves de campeonatos;
+III. Bases Legais: Execução do contrato de prestação de serviços (art. 7º, inciso V da LGPD) e legítimo interesse desportivo histórico (art. 7º, inciso IX da LGPD).
+
+Art. 7º - Dados de Comunicação e Central de Atendimento:
+I. Dados Tratados: Registros de solicitações e mensagens enviadas à Central de Atendimento, notificações operacionais e avisos institucionais;
+II. Finalidade: Atendimento a requerimentos do atleta, comunicação de alterações de grade horária e suporte ao usuário;
+III. Bases Legais: Execução de contrato (art. 7º, inciso V) e legítimo interesse institucional (art. 7º, inciso IX).`,
       },
       {
         id: 'lgpd_cap_3',
         numero: 3,
-        titulo: 'CAPÍTULO III — DOS DIREITOS DO TITULAR DE DADOS',
-        subtitulo: 'Atendimento ao Artigo 18 da Lei Geral de Proteção de Dados',
-        conteudo: `O Titular dos Dados (ou seu Representante Legal) pode exercer, a qualquer tempo e sem custos, através dos canais de atendimento e da Central de Suporte:
-I. Confirmação da existência de tratamento e acesso facilitado aos dados;
-II. Correção de dados incompletos, inexatos ou desatualizados no perfil;
-III. Anonimização, bloqueio ou eliminação de dados excessivos ou tratados em desconformidade com a lei;
-IV. Informação sobre entidades públicas e privadas com as quais a Arena compartilhou dados para viabilização de torneios oficiais;
-V. Revogação de consentimentos que não impeçam o cumprimento de obrigações legais ou execução do contrato desportivo.`,
+        titulo: 'CAPÍTULO III — DO TRATAMENTO DE DADOS DE CRIANÇAS E ADOLESCENTES (ECA DIGITAL)',
+        subtitulo: 'Art. 8º e 9º — Princípio do Melhor Interesse, Consentimento Parental e ECA Digital',
+        conteudo: `Art. 8º - O tratamento de dados pessoais de crianças (menores de 12 anos) e adolescentes (entre 12 e 18 anos) na Arena do Competidor é realizado com primazia absoluta do seu melhor interesse, em estrita conformidade com o art. 14 da Lei nº 13.709/2018, com a Lei nº 8.069/1990 (Estatuto da Criança e do Adolescente) e com as diretrizes da Lei nº 15.211/2025 (ECA Digital) e do Decreto nº 12.880/2026.
+
+Art. 9º - O cadastro e a coleta de dados de praticantes menores de idade são realizados mediante a identificação e o consentimento formal de pelo menos um dos pais ou de seu representante legal, fornecido de forma específica e em destaque.
+§ 1º A coleta de informações de menores restringe-se estritamente ao necessário para a segurança física nas aulas, enturmação pedagógica adequada, pronto atendimento médico de emergência e emissão de certificados oficiais.
+§ 2º É vedado condicionar a matrícula esportiva do menor ao fornecimento de dados pessoais que excedam o estritamente indispensável para a prestação do serviço desportivo.`,
       },
       {
         id: 'lgpd_cap_4',
         numero: 4,
-        titulo: 'CAPÍTULO IV — DA SEGURANÇA, RETENÇÃO E ARMAZENAMENTO',
-        subtitulo: 'Proteção Criptográfica e Salvaguarda da Memória Desportiva',
-        conteudo: `A Arena do Competidor adota rigorosos padrões de segurança cibernética, incluindo criptografia de ponta a ponta em conexões, armazenamento protegido em banco de dados Neon PostgreSQL e cópias de segurança criptografadas.
+        titulo: 'CAPÍTULO IV — DOS DIREITOS DO TITULAR DE DADOS E CANAIS DE EXERCÍCIO',
+        subtitulo: 'Art. 10 e 11 — Prerrogativas do Artigo 18 da LGPD, Procedimento e Prazos',
+        conteudo: `Art. 10 - O titular de dados pessoais (ou seu representante legal constituído) tem assegurado o exercício facilitado e gratuito dos seguintes direitos previstos no art. 18 da Lei nº 13.709/2018:
+I. Confirmação da existência de tratamento de seus dados;
+II. Acesso completo aos dados pessoais sob custódia da Arena;
+III. Correção de dados incompletos, inexatos ou desatualizados via formulário de perfil ou solicitação;
+IV. Anonimização, bloqueio ou eliminação de dados desnecessários, excessivos ou tratados em desconformidade com a lei;
+V. Portabilidade dos dados cadastrais e do prontuário esportivo a outro fornecedor de serviço, mediante requisição expressa;
+VI. Informação sobre entidades públicas e privadas com as quais a Arena compartilhou dados;
+VII. Informação sobre a possibilidade de não fornecer consentimento e sobre as consequências de eventual recusa;
+VIII. Revogação de consentimentos concedidos, mediante manifestação gratuita e expressa, ressalvadas as hipóteses legais de conservação de dados.
 
-O histórico de graduações e títulos marciais permanece registrado na memória desportiva oficial da Arena para garantir a validação perpétua de faixas e conquistas dos atletas.`,
+Art. 11 - Os requerimentos fundados nos direitos do titular deverão ser direcionados à Central de Atendimento na plataforma oficial da Arena ou ao canal de contato do Encarregado de Dados (DPO), sendo processados e respondidos nos prazos regulamentares preconizados pela ANPD.`,
+      },
+      {
+        id: 'lgpd_cap_5',
+        numero: 5,
+        titulo: 'CAPÍTULO V — DO COMPARTILHAMENTO DE DADOS E TRANSFERÊNCIA INTERNACIONAL',
+        subtitulo: 'Art. 12 e 13 — Destinatários Autorizados, Salvaguardas Contratuais e Resoluções da ANPD',
+        conteudo: `Art. 12 - A Arena do Competidor não comercializa, não aliena e não compartilha dados pessoais para fins econômicos com terceiros alheios à sua atividade. O compartilhamento restringe-se a:
+I. Federações, confederações e ligas desportivas oficiais reconhecidas, quando o próprio atleta solicitar filiação, credenciamento ou inscrição em torneios oficiais;
+II. Fornecedores essenciais de infraestrutura de tecnologia da informação (hospedagem de sistemas, gestão de banco de dados e disparo de avisos operacionais), vinculados por contratos com deveres rigorosos de confidencialidade e segurança;
+III. Autoridades policiais, judiciárias ou administrativas competentes, em caso de requisição judicial fundada em lei ou para cumprimento de dever legal.
+
+Art. 13 - Em decorrência do emprego de plataformas modernas de computação em nuvem operadas por provedores internacionais certificados (como Neon PostgreSQL e Vercel), os dados pessoais poderão ser hospedados e processados em centros de dados situados fora do território nacional.
+Parágrafo único. Todas as transferências internacionais de dados promovidas pela Arena observam rigorosamente as exigências do art. 33 da Lei nº 13.709/2018 e as diretrizes da Resolução CD/ANPD nº 19/2024, assegurando padrões adequados de proteção de dados e cláusulas contratuais equivalentes à legislação brasileira.`,
+      },
+      {
+        id: 'lgpd_cap_6',
+        numero: 6,
+        titulo: 'CAPÍTULO VI — DA SEGURANÇA DA INFORMAÇÃO, GESTÃO DE INCIDENTES E RETENÇÃO',
+        subtitulo: 'Art. 14 a 16 — Medidas de Proteção, Comunicação de Incidentes e Ciclo de Vida dos Dados',
+        conteudo: `Art. 14 - A Arena do Competidor implementa salvaguardas técnicas, administrativas e físicas aptas a proteger os dados pessoais contra acessos não autorizados e situações acidentais ou ilícitas de destruição, perda, alteração ou difusão indevida, incluindo:
+I. Criptografia em trânsito com protocolos modernos de segurança (HTTPS / TLS 1.3);
+II. Banco de dados relacional gerenciado profissionalmente com criptografia de armazenamento em repouso;
+III. Controle de privilégios de acesso baseado em papéis (RBAC), limitando o acesso a dados pessoais exclusivamente a colaboradores que deles necessitem para o exercício de suas funções;
+IV. Geração de hashes canônicos SHA-256 para verificação da integridade inalterável de aceites contratuais e certificados desportivos;
+V. Arquitetura otimizada de imagens que opera mediante links versionados de avatares servidos diretamente por endpoints dedicados, vedando a inclusão de imagens em base64 no fluxo de estado geral da aplicação.
+
+Art. 15 - Na ocorrência de incidente de segurança que possa acarretar risco ou dano relevante aos direitos fundamentais dos titulares, a Arena adotará imediatas medidas de contenção e mitigação de danos, procedendo à notificação formal da Autoridade Nacional de Proteção de Dados (ANPD) e dos titulares afetados nos prazos e termos preconizados na Resolução CD/ANPD nº 15/2024.
+
+Art. 16 - Os dados pessoais serão mantidos durante a vigência do contrato de matrícula do atleta e, após o término do vínculo, pelos prazos estritamente necessários para:
+I. Cumprimento de prazos prescricionais legais (Código Civil e Código de Defesa do Consumidor);
+II. Cumprimento de obrigações tributárias, previdenciárias e regulatórias vigentes;
+III. Preservação do acervo histórico e memória esportiva da instituição, assegurando a comprovação contínua da autenticidade de graus, faixas, diplomas e títulos marciais conferidos. Findos os prazos de retenção ou atingida a finalidade, os dados serão descartados de forma segura ou anonimizados.`,
       },
     ],
   },
@@ -288,66 +447,103 @@ O histórico de graduações e títulos marciais permanece registrado na memóri
   // 4. TERMO DE AUTORIZAÇÃO DE USO DE IMAGEM, VOZ E TRANSMISSÃO
   {
     id: 'doc_imagem_voz',
-    titulo: 'Termo de Autorização de Uso de Imagem, Voz e Transmissão',
-    subtitulo: 'Cessão para Fins Desportivos, Transmissão de Aulas e Campeonatos',
+    titulo: 'Termo de Autorização de Uso de Imagem, Som de Voz e Transmissão Esportiva',
+    subtitulo: 'Instrumento Particular de Autorização Específica para Identificação Esportiva, Transmissões, Cobertura de Eventos e Divulgação Institucional',
     tipo: 'termo',
     categoria: 'imagem',
     versao: '1.0',
     status: 'publicado',
     dataAtualizacao: '26/07/2026',
-    responsavelNome: 'Departamento de Comunicação e Mídia Arena do Competidor',
+    responsavelNome: 'Departamento de Comunicação, Mídia e Eventos Arena do Competidor',
     obrigatorio: true,
     aplicabilidade: 'todos',
     documentoPaiId: 'doc_matricula_regulamento',
-    documentosRelacionadosIds: ['doc_matricula_regulamento', 'doc_regulamento_campeonato', 'doc_politica_transmissoes_estudio'],
+    documentosRelacionadosIds: [
+      'doc_matricula_regulamento',
+      'doc_regulamento_geral',
+      'doc_regulamento_campeonato',
+      'doc_politica_transmissoes_estudio',
+      'doc_lgpd_privacidade',
+      'doc_responsavel_legal',
+    ],
     vigencia: {
       inicio: '2026-01-01',
       status: 'vigente',
     },
     ordemApresentacao: 4,
     contextoAplicacao: 'cadastro',
-    descricao: 'Cessão de direitos de imagem, fotografia, filmagem, transmissões ao vivo de aulas e torneios, placas de pontuação e divulgação institucional da Arena do Competidor.',
-    cabecalhoInstitucional: 'ARENA DO COMPETIDOR — DIREITOS DE IMAGEM, TRANSMISSÃO E DIVULGAÇÃO ESPORTIVA',
-    rodapeInstitucional: 'Autorização Específica para Cobertura de Aulas, Eventos e Redes Oficiais da Arena.',
-    hashSHA256: '84b42358d781211bc63856fd44841f1a679de574f0a592373663a50e5ab3ef78',
+    descricao: 'Autorização específica e estruturada para fixação, transmissão e uso de imagem, som de voz, carteirinha digital, transmissões ao vivo de aulas e campeonatos, e divulgação institucional desportiva.',
+    cabecalhoInstitucional: 'ARENA DO COMPETIDOR — DIREITOS DE IMAGEM, TRANSMISSÕES E DIVULGAÇÃO ESPORTIVA (ACBJJ)',
+    rodapeInstitucional: 'Termo de Autorização Específica Registrado em Cofre Digital • Respeito aos Direitos da Personalidade e Propriedade Intelectual.',
+    hashSHA256: '77cf1ba0a18e219a088c17f12dca5424a49f791cfca900ebd2ac27003fc06577',
     historicoVersoes: [
       {
         versao: '1.0',
         data: '26/07/2026',
         responsavel: 'Depto. de Comunicação & Eventos',
-        hash: '84b42358d781211bc63856fd44841f1a679de574f0a592373663a50e5ab3ef78',
-        descricaoAlteracoes: 'Adequação para transmissões digitais, carteirinhas, streaming e redes sociais oficiais.',
+        hash: '77cf1ba0a18e219a088c17f12dca5424a49f791cfca900ebd2ac27003fc06577',
+        descricaoAlteracoes: 'Reestruturação e especificação da autorização de imagem e voz para transmissões digitais, carteirinhas, competições, redes sociais oficiais, propriedade intelectual da Arena e proteção a menores (ECA Digital).',
       },
     ],
     capitulos: [
       {
         id: 'img_cap_1',
         numero: 1,
-        titulo: 'CAPÍTULO I — DO ESCOPO DA CESSÃO DE DIREITOS',
-        subtitulo: 'Autorização Não Onerosa para Registros Audiovisuais Esportivos',
-        conteudo: `O ATLETA (ou seu Representante Legal no caso de menores) autoriza a ARENA DO COMPETIDOR a fixar, capturar, reproduzir, transmitir e veicular sua imagem, som de voz e biografia esportiva colhidos durante treinos, cerimônias de graduação, seminários, aulas ao vivo e competições desportivas.`,
+        titulo: 'CAPÍTULO I — DO OBJETO, ESCOPO E CARACTERÍSTICAS DA AUTORIZAÇÃO',
+        subtitulo: 'Cláusula 1ª e 2ª — Abrangência Material, Gratuidade e Não Onerosidade',
+        conteudo: `Cláusula 1ª (Objeto da Autorização) - Pelo presente instrumento particular, o(a) ATLETA/OUTORGANTE (ou seu Representante Legal, quando menor de 18 anos) autoriza a ARENA DO COMPETIDOR — CENTRO DE TREINAMENTO E GESTÃO ESPORTIVA (ACBJJ) a captar, fixar, reproduzir, transmitir, exibir e veicular sua imagem estática (fotografias), imagem dinâmica (filmagens, vídeos e transmissões audiovisuais) e som de voz colhidos durante treinos, seminários, cerimônias de graduação, exames técnicos, campeonatos e eventos desportivos promovidos ou apoiados pela Arena.
+
+Cláusula 2ª (Gratuidade e Ausência de Ônus) - A presente autorização é concedida a título estritamente gratuito, inexistindo qualquer obrigação pecuniária, pagamento de cachê, indenização, remuneração compensatória ou royalties presentes ou futuros em favor do atleta ou de seus representantes pelo uso institucional e desportivo aqui pactuado.`,
       },
       {
         id: 'img_cap_2',
         numero: 2,
-        titulo: 'CAPÍTULO II — DOS MEIOS E FINALIDADES DE VEICULAÇÃO',
-        subtitulo: 'Canais Oficiais e Respeito à Finalidade Desportiva',
-        conteudo: `A veiculação das imagens fica restrita às seguintes finalidades desportivas e institucionais:
-1. Carteirinha digital oficial e prontuário de atleta na plataforma;
-2. Transmissões ao vivo e reprises de aulas técnicas e campeonatos;
-3. Publicações em canais oficiais de comunicação da Arena (portal web, YouTube e redes sociais);
-4. Murais comemorativos de pódio, quadros de honra e cerimoniais de graduação.
+        titulo: 'CAPÍTULO II — DOS MEIOS DE VEICULAÇÃO, CANAIS OFICIAIS E FINALIDADES ESPECÍFICAS',
+        subtitulo: 'Cláusula 3ª a 8ª — Identificação Esportiva, Transmissões, Mídias Oficiais e Respeito à Honra',
+        conteudo: `Cláusula 3ª (Identificação Esportiva e Carteirinha Digital) - A fotografia individual do atleta coletada no ato de cadastro destina-se primordialmente à composição e emissão da Carteirinha Digital do Atleta na plataforma oficial, utilizada para controle de acesso físico nas dependências do dojo, registro de frequência e credenciamento em competições.
 
-É expressamente vedada a utilização das imagens para fins pejorativos, descontextualizados ou que atentem contra a honra do atleta.`,
+Cláusula 4ª (Registros Internos Pedagógicos e de Segurança) - As captações de imagem e vídeo durante as sessões regulares de treino destinam-se a finalidades pedagógicas de correção técnica e postural pelos professores, registro do progresso marcial do atleta e preservação da segurança no ambiente de treinamento.
+
+Cláusula 5ª (Transmissões ao Vivo e Reprises de Aulas no Estúdio Arena) - O atleta autoriza expressamente sua aparição, individual ou coletiva, em transmissões ao vivo de aulas teóricas e práticas, seminários técnicos e torneios internos realizados através do Estúdio Arena ou salas virtuais homologadas (como Google Meet), viabilizando o acompanhamento das aulas em tempo real ou sob demanda pelos demais alunos matriculados.
+
+Cláusula 6ª (Cobertura de Campeonatos, Confrontos e Eventos Desportivos) - Durante competições, confrontos e torneios desportivos, as imagens captadas poderão ser veiculadas em transmissões abertas de streaming, telões e placares eletrônicos nos recintos esportivos, súmulas públicas de arbitragem, fotografias de pódio, cerimônias de premiação e quadros de medalhas.
+
+Cláusula 7ª (Divulgação Esportiva e Institucional nos Canais Oficiais) - A veiculação das imagens e sons de voz fica restrita aos canais de comunicação oficiais da Arena do Competidor:
+I. Portal institucional na internet e aplicativo oficial da Arena;
+II. Canal oficial no YouTube destinado à publicação de resumos de lutas, seminários técnicos e cerimoniais;
+III. Perfis oficiais da Arena nas redes sociais (Instagram, Facebook e plataformas correlatas);
+IV. Materiais impressos e murais institucionais informativos instalados no interior do dojo.
+
+Cláusula 8ª (Preservação da Dignidade do Atleta) - É expressamente vedada a veiculação de imagens ou sons de voz para finalidades pejorativas, vexatórias, que atentem contra a honra, intimidade e moral do praticante, ou descontextualizadas dos fins marciais, educacionais e esportivos da instituição.`,
       },
       {
         id: 'img_cap_3',
         numero: 3,
-        titulo: 'CAPÍTULO III — DA GRATUIDADE E AUSÊNCIA DE ÔNUS',
-        subtitulo: 'Cessão Não Remunerada e Revogabilidade Razoável',
-        conteudo: `A presente cessão é outorgada a título gratuito, sem cobrança de royalties, direitos conexos ou indenizações. 
+        titulo: 'CAPÍTULO III — DA DISTINÇÃO DE DIREITOS E PROPRIEDADE INTELECTUAL',
+        subtitulo: 'Cláusula 9ª e 10ª — Direitos da Personalidade e Direitos Autorais sobre Produções',
+        conteudo: `Cláusula 9ª (Inalienabilidade dos Direitos de Personalidade) - A presente autorização de uso não constitui cessão ou alienação dos direitos fundamentais de personalidade do atleta, previstos nos arts. 11 a 21 do Código Civil Brasileiro, os quais permanecem de titularidade inalienável e privativa do participante.
 
-O titular poderá solicitar a exclusão de imagens específicas de divulgação institucional mediante requerimento fundamentado, sem que isso invalide transmissões coletivas já realizadas ou registros históricos oficiais de competições.`,
+Cláusula 10ª (Propriedade Intelectual da Arena sobre Obras Audiovisuais) - Os direitos autorais patrimoniais sobre as gravações, edições audiovisuais, transmissões, compilações didáticas, fotos profissionais e metodologias pedagógicas produzidas pela equipe da Arena pertencem de forma exclusiva à Arena do Competidor, nos termos da Lei nº 9.610/1998 (Lei de Direitos Autorais) e da Lei nº 14.597/2023 (Lei Geral do Esporte), sendo vedada sua reprodução ou apropriação comercial desautorizada por terceiros.`,
+      },
+      {
+        id: 'img_cap_4',
+        numero: 4,
+        titulo: 'CAPÍTULO IV — DO PRAZO, PROCEDIMENTO DE REVOGAÇÃO E OPOSIÇÃO',
+        subtitulo: 'Cláusula 11ª e 12ª — Vigência, Procedimento Formal de Revogação e Limites',
+        conteudo: `Cláusula 11ª (Prazo de Vigência) - A presente autorização permanecerá em vigor durante toda a vigência da matrícula do atleta, estendendo-se por prazo residual de até 2 (dois) anos após o encerramento do vínculo exclusivamente para a manutenção da memória histórica desportiva em acervos da Arena.
+
+Cláusula 12ª (Procedimento Formal para Revogação e Oposição) - O titular (ou seu representante legal) poderá solicitar formalmente a não utilização ou exclusão de fotografia ou vídeo de destaque individual em peças de divulgação institucional futura, mediante requerimento motivado protocolado na Central de Atendimento ou na secretaria da Arena.
+§ 1º Recebida a solicitação expressa, a Arena descontinuará o uso do registro específico em novas divulgações e campanhas publicitárias no prazo razoável de até 15 (quinze) dias úteis.
+§ 2º A revogação para veiculações futuras não retroagirá para invalidar materiais gráficos já impressos e distribuídos, transmissões coletivas ao vivo pretéritas, registros de disputas constantes em súmulas e placares oficiais de torneios passados ou arquivos históricos de cerimônias de graduação já consumadas.`,
+      },
+      {
+        id: 'img_cap_5',
+        numero: 5,
+        titulo: 'CAPÍTULO V — DA PROTEÇÃO ESPECIAL A CRIANÇAS E ADOLESCENTES',
+        subtitulo: 'Cláusula 13ª e 14ª — Consentimento dos Pais, ECA e ECA Digital',
+        conteudo: `Cláusula 13ª (Consentimento Específico e Melhor Interesse) - Tratando-se de praticantes menores de 18 anos, esta autorização é outorgada em caráter destacado e específico por pelo menos um de seus pais ou por seu representante legal constituído, sempre em consonância com o princípio da proteção integral e do melhor interesse do menor (art. 14 da Lei nº 13.709/2018 e Lei nº 8.069/1990 - ECA).
+
+Cláusula 14ª (Salvaguarda da Criança e do Adolescente — ECA Digital) - Em estrita observância à Lei nº 15.211/2025 (ECA Digital) e ao Decreto nº 12.880/2026, as imagens e gravações envolvendo crianças e adolescentes serão captadas e divulgadas com elevado zelo, vedada qualquer exposição inadequada, sexualizada ou contrária à integridade moral dos jovens atletas. A autorização para divulgação promocional de menores é opcional e não condiciona a regular matrícula esportiva na Arena.`,
       },
     ],
   },
