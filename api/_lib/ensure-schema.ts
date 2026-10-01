@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] Schema, Índices e Constraints de Unicidade no Neon/PostgreSQL
 import pkg from 'pg';
 const { Pool } = pkg;
 

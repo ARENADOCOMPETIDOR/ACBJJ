@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] App Principal: Eliminação de Fallback Otimista de Aceites e Estado Server-Owned
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Zap, MapPin } from 'lucide-react';

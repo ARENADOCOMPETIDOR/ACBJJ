@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] Motor Canônico de Aceites, Auditoria Criptográfica e Integridade SHA-256
 import crypto from 'node:crypto';
 import { eq, and, or, desc } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured, ensureSchema } from './db.js';

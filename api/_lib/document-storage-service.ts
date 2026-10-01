@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] Storage Unificado e Deduplicação Atômica por Hash SHA-256 no Neon
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';

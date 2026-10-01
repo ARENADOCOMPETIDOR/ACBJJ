@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] Catálogo de Documentos Homologados com Hashes SHA-256 Canônicos Reais
 import { OfficialContract } from '../types';
 
 /**

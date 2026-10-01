@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] Suíte Oficial de Testes Automatizados: Motor de Aceites, Auditoria & Storage
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -412,6 +413,28 @@ async function runAllTests() {
     check(
       typeof diagnostic.totalFiles === 'number' && typeof diagnostic.uniqueHashes === 'number',
       '20. Rotina de diagnóstico de arquivos do Neon executa de forma segura e auditável sem deletar arquivos em uso'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE N: Tentativa de usurpação de ator por usuário comum é bloqueada
+    // -------------------------------------------------------------
+    let impersonationBlocked = false;
+    try {
+      await registerContractAcceptance({
+        documentoId: 'doc_matricula_regulamento',
+        subjectUserId: 'atleta_adulto_300',
+        actorUserId: 'outro_usuario_999',
+        origem: 'plataforma',
+        req: {
+          user: { uid: 'atleta_adulto_300', isAdmin: false, tipo: 'aluno' },
+        },
+      });
+    } catch (err: any) {
+      impersonationBlocked = err.message.includes('não corresponde ao usuário autenticado');
+    }
+    check(
+      impersonationBlocked,
+      'TESTE N. Usuário não-admin é impedido de forjar actorUserId de outra pessoa'
     );
 
     console.log('\n======================================================================');

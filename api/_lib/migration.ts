@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] Migração e Sincronização Segura de Dados (Isolamento de Contratos e Aceites)
 import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq, not, inArray, like } from 'drizzle-orm';

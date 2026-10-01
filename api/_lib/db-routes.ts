@@ -14213,7 +14213,7 @@ router.get('/gamificacao/ranking', async (req: Request, res: Response) => {
 // 4b. MOTOR CANÔNICO CENTRALIZADO DE ACEITE DE CONTRATOS E REGULAMENTOS
 // =========================================================================
 
-router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], async (req: Request, res: Response) => {
+router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], requireAuth, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const {
@@ -14242,12 +14242,48 @@ router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], async (req:
       return res.status(400).json({ success: false, error: 'subjectUserId (titular do contrato) é obrigatório' });
     }
 
+    const currentUser = req.user;
+    const isAdmin = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin');
+    const authUid = String(currentUser?.uid || currentUser?.id || (currentUser as any)?.alunoId || '');
+
+    // Validação estrita do ator autenticado (Seção 4)
+    // Para usuário não-admin:
+    // 1. actorUserId informado DEVE coincidir com o usuário autenticado
+    // 2. Se for titular direto (adulto), effectiveSubjectId deve coincidir com o usuário autenticado
+    if (!isAdmin && authUid) {
+      if (actorUserId !== undefined && actorUserId !== null && String(actorUserId).trim() !== '' && String(actorUserId).trim() !== authUid) {
+        return res.status(403).json({
+          success: false,
+          error: `Não autorizado: o ator informado (${actorUserId}) não corresponde ao usuário autenticado.`,
+        });
+      }
+
+      const isRepresenting = Boolean(
+        legalRepresentativeUserId ||
+        legalRepresentativeNome ||
+        legalRepresentativeCpf ||
+        (representanteRelacao && representanteRelacao !== 'proprio_titular')
+      );
+
+      if (!isRepresenting && String(effectiveSubjectId).trim() !== authUid) {
+        return res.status(403).json({
+          success: false,
+          error: 'Não autorizado: usuário não-administrador só pode registrar aceite para si próprio ou para menores sob sua representação legal.',
+        });
+      }
+    }
+
+    // Se actorUserId não foi explicitamente fornecido por usuário comum, vincula ao autenticado
+    const resolvedActorUserId = actorUserId !== undefined && actorUserId !== null
+      ? (String(actorUserId).trim() || null)
+      : (isAdmin ? null : authUid);
+
     const result = await registerContractAcceptance({
       documentoId,
       subjectUserId: effectiveSubjectId,
       subjectNome: subjectNome || req.body?.usuarioNome || '',
       subjectCpf: subjectCpf || req.body?.usuarioCpf || '',
-      actorUserId: actorUserId !== undefined ? actorUserId : null,
+      actorUserId: resolvedActorUserId,
       actorNome: actorNome || req.body?.usuarioNome || '',
       actorCpf: actorCpf || req.body?.usuarioCpf || '',
       legalRepresentativeUserId: legalRepresentativeUserId || null,

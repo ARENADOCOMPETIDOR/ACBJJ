@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] Tipagem Oficial: Contratos, Auditoria, Aceites e Identidade
 export type UserRole = 'admin' | 'professor' | 'aluno' | 'instrutor' | 'arbitro';
 
 export function calculatePersonAge(birthDateString?: string): number {

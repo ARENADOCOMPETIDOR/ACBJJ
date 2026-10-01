@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] Tabelas Drizzle ORM: Contratos Oficiais, Aceites e Storage
 import { pgTable, serial, text, integer, boolean, timestamp, jsonb, real } from 'drizzle-orm/pg-core';
 
 // 1. USUÁRIOS

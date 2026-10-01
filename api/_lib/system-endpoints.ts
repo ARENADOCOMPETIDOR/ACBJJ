@@ -1,3 +1,4 @@
+// [ACBJJ Oficial] Proteções de Estado Global e Bloqueio de Gravação Direta de Aceites
 import type { Request, Response } from 'express';
 import crypto from 'crypto';
 import { pool, isDatabaseUrlConfigured, checkSchemaExists } from './db.js';
