@@ -688,7 +688,8 @@ export async function registerContractAcceptance(
  * processando cada documento pelo motor canônico.
  */
 export async function registerBatchContractAcceptance(
-  items: ContractAcceptanceInput[]
+  items: ContractAcceptanceInput[],
+  options?: { abortOnError?: boolean }
 ): Promise<ContractAcceptanceResult[]> {
   const results: ContractAcceptanceResult[] = [];
   for (const item of items) {
@@ -697,6 +698,9 @@ export async function registerBatchContractAcceptance(
       results.push(res);
     } catch (err: any) {
       console.error(`[AcceptanceEngine] Error registering acceptance for ${item.documentoId}:`, err);
+      if (options?.abortOnError) {
+        throw new Error(`Falha no registro obrigatório do contrato (${item.documentoId}): ${err?.message || String(err)}`);
+      }
       results.push({
         success: false,
         reused: false,
@@ -722,6 +726,7 @@ export async function registerBatchContractAcceptance(
 /**
  * Consulta o histórico de aceites de um determinado usuário ou documento.
  * Controla a exposição de dados sensíveis de auditoria (IP, User-Agent) via includeAuditDetails.
+ * O padrão é estritamente redigido (false), expondo dados apenas quando explicitamente solicitado e autorizado.
  */
 export async function getContractAcceptanceHistory(filter?: {
   documentoId?: string;
@@ -752,7 +757,7 @@ export async function getContractAcceptanceHistory(filter?: {
       ? await query.where(and(...conditions)).orderBy(desc(schema.contratoAceites.dataAceite))
       : await query.orderBy(desc(schema.contratoAceites.dataAceite));
 
-    const includeAudit = filter?.includeAuditDetails !== false;
+    const includeAudit = filter?.includeAuditDetails === true;
 
     return rows.map((r) => {
       const raw = (r.rawAceite as any) || {};

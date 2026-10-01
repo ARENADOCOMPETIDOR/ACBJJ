@@ -77,11 +77,14 @@ import {
   registerContractAcceptance,
   registerBatchContractAcceptance,
   getContractAcceptanceHistory,
+  computeDocumentCanonicalHash,
 } from './contract-acceptance-service.js';
 import {
   saveOrDeduplicateDocumentFile,
   migrateDocumentBase64DataUrls,
+  isDocumentFileReferenced,
 } from './document-storage-service.js';
+import { CONTRATOS_INICIAIS } from '../../src/data/contratosOficiais.js';
 import { runGhostAbsencesScan } from './ghost-absences-service.js';
 import { runTurmasDedupScan } from './turmas-dedup-service.js';
 import { generateAuditFixPrompt } from './audit-prompt-service.js';
@@ -1403,48 +1406,55 @@ router.post('/register', async (req: Request, res: Response) => {
 
         // Persist contract acceptances through unified canonical engine
         if (Array.isArray(acceptances) && acceptances.length > 0) {
-          try {
-            const rawNascimento = newUser?.dataNascimento || newUser?.nascimento || student?.dataNascimento;
-            let isMinor = false;
-            if (rawNascimento) {
-              const birthDate = new Date(rawNascimento);
-              if (!isNaN(birthDate.getTime())) {
-                const today = new Date();
-                let age = today.getFullYear() - birthDate.getFullYear();
-                const m = today.getMonth() - birthDate.getMonth();
-                if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) age--;
-                if (age < 18) isMinor = true;
-              }
+          const rawNascimento = newUser?.dataNascimento || newUser?.nascimento || student?.dataNascimento;
+          let isMinor = false;
+          if (rawNascimento) {
+            const birthDate = new Date(rawNascimento);
+            if (!isNaN(birthDate.getTime())) {
+              const today = new Date();
+              let age = today.getFullYear() - birthDate.getFullYear();
+              const m = today.getMonth() - birthDate.getMonth();
+              if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) age--;
+              if (age < 18) isMinor = true;
             }
-            const respNome = newUser?.responsavelNome || student?.responsavelNome || null;
-            const respCpf = newUser?.responsavelCpf || student?.responsavelCpf || null;
-            if (respNome) isMinor = true;
+          }
+          const respNome = newUser?.responsavelNome || student?.responsavelNome || null;
+          const respCpf = newUser?.responsavelCpf || student?.responsavelCpf || null;
+          if (respNome) isMinor = true;
 
-            const itemsToAccept = acceptances
-              .filter((acc: any) => acc && acc.documentoId)
-              .map((acc: any) => ({
-                documentoId: String(acc.documentoId),
-                subjectUserId: baseUid,
-                subjectNome: newUser?.nome || newUser?.name || 'Novo Aluno',
-                subjectCpf: cleanCpf || newUser?.cpf || student?.cpf || '',
-                // REGRA CRÍTICA: NUNCA utilizar o ID do menor como actorUserId ou legalRepresentativeUserId!
-                // Para menor sem conta própria do responsável, actorUserId e legalRepresentativeUserId são null.
-                actorUserId: isMinor ? null : baseUid,
-                actorNome: isMinor && respNome ? respNome : (newUser?.nome || newUser?.name || 'Novo Aluno'),
-                actorCpf: isMinor && respCpf ? respCpf : (cleanCpf || newUser?.cpf || student?.cpf || ''),
-                legalRepresentativeUserId: null,
-                legalRepresentativeNome: isMinor ? respNome : null,
-                legalRepresentativeCpf: isMinor ? respCpf : null,
-                representanteRelacao: isMinor ? (newUser?.responsavelParentesco || 'responsavel') : 'proprio_titular',
-                origem: 'cadastro',
-                versaoSolicitada: acc.versao,
-                termoAceito: true,
-                req,
-              }));
+          const itemsToAccept = acceptances
+            .filter((acc: any) => acc && acc.documentoId)
+            .map((acc: any) => ({
+              documentoId: String(acc.documentoId),
+              subjectUserId: baseUid,
+              subjectNome: newUser?.nome || newUser?.name || 'Novo Aluno',
+              subjectCpf: cleanCpf || newUser?.cpf || student?.cpf || '',
+              // REGRA CRÍTICA: NUNCA utilizar o ID do menor como actorUserId ou legalRepresentativeUserId!
+              // Para menor sem conta própria do responsável, actorUserId e legalRepresentativeUserId são null.
+              actorUserId: isMinor ? null : baseUid,
+              actorNome: isMinor && respNome ? respNome : (newUser?.nome || newUser?.name || 'Novo Aluno'),
+              actorCpf: isMinor && respCpf ? respCpf : (cleanCpf || newUser?.cpf || student?.cpf || ''),
+              legalRepresentativeUserId: null,
+              legalRepresentativeNome: isMinor ? respNome : null,
+              legalRepresentativeCpf: isMinor ? respCpf : null,
+              representanteRelacao: isMinor ? (newUser?.responsavelParentesco || 'responsavel') : 'proprio_titular',
+              origem: 'cadastro',
+              versaoSolicitada: acc.versao,
+              termoAceito: true,
+              req,
+            }));
 
-            await registerBatchContractAcceptance(itemsToAccept);
-          } catch (accErr) {
-            console.warn('[Register] Notice processing batch contract acceptances:', accErr);
+          try {
+            const batchResults = await registerBatchContractAcceptance(itemsToAccept, { abortOnError: true });
+            const failedItem = batchResults.find((r) => !r.success);
+            if (failedItem) {
+              throw new Error(`Falha no registro obrigatório do contrato (${failedItem.documentoId}): ${failedItem.error || 'Erro de persistência'}`);
+            }
+          } catch (accErr: any) {
+            console.error('[Register] Falha crítica em aceites obrigatórios, revertendo cadastro:', accErr);
+            await db.delete(schema.alunos).where(eq(schema.alunos.id, baseUid)).catch(() => {});
+            await db.delete(schema.users).where(eq(schema.users.uid, baseUid)).catch(() => {});
+            throw new Error(`Falha ao registrar termos obrigatórios: ${accErr?.message || 'Erro de aceite'}`);
           }
         }
       } catch (dbErr: any) {
@@ -14362,6 +14372,133 @@ router.get(['/contracts/acceptances', '/api/cloudsql/contracts/acceptances'], re
   }
 });
 
+// =========================================================================
+// 4c. PUBLICAÇÃO OFICIAL DE VERSÕES CONTRATUAIS NO NEON COM HASH SERVER-SIDE
+// =========================================================================
+
+router.post(['/contracts/publish', '/api/cloudsql/contracts/publish'], requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const currentUser = req.user;
+    const isAdmin = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin');
+    if (!isAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Acesso negado: apenas administradores podem publicar versões oficiais de contratos.',
+      });
+    }
+
+    const { contractId, contract, novaVersao, descricaoAlteracoes } = req.body || {};
+    if (!contractId && (!contract || !contract.id)) {
+      return res.status(400).json({ success: false, error: 'contractId ou objeto contract é obrigatório' });
+    }
+
+    const targetId = String(contractId || contract?.id).trim();
+    const effectiveVersao = String(novaVersao || contract?.versao || '1.0').trim();
+
+    // Resolve o documento base
+    let baseDoc = contract || null;
+    if (!baseDoc && isDatabaseUrlConfigured) {
+      const existing = await db
+        .select()
+        .from(schema.contratosOficiais)
+        .where(eq(schema.contratosOficiais.id, targetId))
+        .limit(1);
+      if (existing.length > 0 && existing[0]) {
+        baseDoc = (existing[0].rawContrato as any) || existing[0];
+      }
+    }
+    if (!baseDoc) {
+      baseDoc = CONTRATOS_INICIAIS.find((c) => c.id === targetId) || null;
+    }
+    if (!baseDoc) {
+      return res.status(404).json({ success: false, error: `Contrato não localizado: ${targetId}` });
+    }
+
+    const nowBr = new Date().toLocaleDateString('pt-BR');
+    const updatedDraft = {
+      ...baseDoc,
+      id: targetId,
+      versao: effectiveVersao,
+      dataAtualizacao: nowBr,
+    };
+
+    // Calcula hash SHA-256 canônico oficial do documento exclusivamente no servidor
+    const canonicalHash = computeDocumentCanonicalHash(updatedDraft);
+
+    const hist = Array.isArray(baseDoc.historicoVersoes) ? [...baseDoc.historicoVersoes] : [];
+    hist.unshift({
+      versao: effectiveVersao,
+      data: nowBr,
+      responsavel: currentUser?.nome || 'Administrador',
+      hash: canonicalHash,
+      descricaoAlteracoes: descricaoAlteracoes || 'Publicação de nova versão oficial homologada.',
+    });
+
+    const finalizedContract = {
+      ...baseDoc,
+      id: targetId,
+      versao: effectiveVersao,
+      hashSHA256: canonicalHash,
+      status: 'publicado',
+      dataAtualizacao: nowBr,
+      responsavelNome: currentUser?.nome || 'Administrador',
+      historicoVersoes: hist,
+    };
+
+    if (isDatabaseUrlConfigured) {
+      await ensureSchema().catch(() => {});
+      await db
+        .insert(schema.contratosOficiais)
+        .values({
+          id: targetId,
+          titulo: finalizedContract.titulo || 'Contrato Oficial',
+          versao: effectiveVersao,
+          ativo: true,
+          rawContrato: finalizedContract,
+        })
+        .onConflictDoUpdate({
+          target: schema.contratosOficiais.id,
+          set: {
+            titulo: finalizedContract.titulo || 'Contrato Oficial',
+            versao: effectiveVersao,
+            ativo: true,
+            rawContrato: finalizedContract,
+          },
+        });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Contrato ${targetId} (v${effectiveVersao}) publicado e persistido no Neon com sucesso.`,
+      contract: finalizedContract,
+      canonicalHash,
+    });
+  } catch (err: any) {
+    console.error('[Contract Publish API Error]:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao publicar versão de contrato no servidor: ' + (err?.message || String(err)),
+    });
+  }
+});
+
+router.get(['/contracts/official', '/api/cloudsql/contracts/official'], async (_req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    if (isDatabaseUrlConfigured) {
+      const rows = await db.select().from(schema.contratosOficiais).where(eq(schema.contratosOficiais.ativo, true));
+      if (rows.length > 0) {
+        const contracts = rows.map((r) => (r.rawContrato as any) || r);
+        return res.status(200).json({ success: true, contracts });
+      }
+    }
+    return res.status(200).json({ success: true, contracts: CONTRATOS_INICIAIS });
+  } catch {
+    return res.status(200).json({ success: true, contracts: CONTRATOS_INICIAIS });
+  }
+});
+
 // --- 5. CENTRAL DE DOCUMENTOS: UPLOAD & PERSISTENT FILE STORAGE ENDPOINTS ---
 const UPLOAD_DOCS_DIR = path.join(process.cwd(), 'uploads', 'documents');
 try {
@@ -14373,13 +14510,22 @@ try {
 }
 
 // 5a. Upload Document File (saves to persistent Neon student_document_files with SHA-256 deduplication + local disk cache)
-router.post('/documents/upload', async (req: Request, res: Response) => {
+router.post('/documents/upload', requireAuth, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const { base64, fileName, mimeType, alunoId, documentId } = req.body || {};
 
     if (!base64 || typeof base64 !== 'string') {
       return res.status(400).json({ success: false, error: 'Arquivo base64 é obrigatório' });
+    }
+
+    const currentUser = req.user;
+    const isStaff = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
+    if (!isStaff && alunoId) {
+      const allowedAlunoIds = await getAuthenticatedAlunoIds(currentUser);
+      if (!allowedAlunoIds.has(String(alunoId).trim())) {
+        return res.status(403).json({ success: false, error: 'Acesso negado: você não tem permissão para fazer upload para outro aluno' });
+      }
     }
 
     const result = await saveOrDeduplicateDocumentFile({
@@ -14511,9 +14657,15 @@ router.get(['/documents/file/:fileKey', '/api/cloudsql/documents/file/:fileKey']
 });
 
 // 5c. Migrate legacy documents containing Base64 data URLs to persistent Neon storage with SHA-256 deduplication
-router.post('/documents/migrate-base64', async (req: Request, res: Response) => {
+router.post('/documents/migrate-base64', requireAuth, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
+    const currentUser = req.user;
+    const isAdmin = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin');
+    if (!isAdmin) {
+      return res.status(403).json({ success: false, error: 'Acesso negado: apenas administradores podem executar a migração em massa de documentos.' });
+    }
+
     const rawDocs = req.body?.documents || req.body || [];
     const docsList = Array.isArray(rawDocs) ? rawDocs : [rawDocs];
 
@@ -14542,7 +14694,7 @@ router.post('/documents/migrate-base64', async (req: Request, res: Response) => 
 });
 
 // 5d. Permanent Document Deletion Endpoint (deletes row from student_documents and cleans storage)
-const handleDeleteDocRoute = async (req: Request, res: Response) => {
+const handleDeleteDocRoute = async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const rawId = req.params.id || req.body?.id || req.body?.docId || req.query?.id;
@@ -14551,10 +14703,11 @@ const handleDeleteDocRoute = async (req: Request, res: Response) => {
     }
 
     const docId = String(rawId).trim();
+    const currentUser = req.user;
+    const isStaff = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
 
     if (isDatabaseUrlConfigured) {
       try {
-        // Query to check if there is an associated fileKey
         const existingDocs = await db
           .select()
           .from(schema.studentDocuments)
@@ -14563,21 +14716,31 @@ const handleDeleteDocRoute = async (req: Request, res: Response) => {
 
         if (existingDocs.length > 0) {
           const docRow = existingDocs[0];
+
+          // Autorização: aluno só pode excluir seu próprio documento
+          if (!isStaff) {
+            const allowedIds = await getAuthenticatedAlunoIds(currentUser);
+            const docOwnerId = docRow.alunoId ? String(docRow.alunoId).trim() : '';
+            if (!docOwnerId || !allowedIds.has(docOwnerId)) {
+              return res.status(403).json({
+                success: false,
+                error: 'Acesso negado: você não tem permissão para excluir documentos de outro aluno.',
+              });
+            }
+          }
+
           // Delete from database
           await db.delete(schema.studentDocuments).where(eq(schema.studentDocuments.id, docId));
 
-          // If document had a fileKey in storage, clean it up if no other document references it
+          // PONTO 9: Exclusão respeita histórico e outras referências
+          // Só remove o arquivo físico quando NENHUMA referência persistida existir
           if (docRow.arquivoUrl && docRow.arquivoUrl.includes('/documents/file/')) {
             const parts = docRow.arquivoUrl.split('/documents/file/');
             const fileKey = parts[1];
             if (fileKey) {
               const safeKey = path.basename(fileKey);
-              const otherDocs = await db
-                .select({ id: schema.studentDocuments.id })
-                .from(schema.studentDocuments)
-                .where(eq(schema.studentDocuments.arquivoUrl, docRow.arquivoUrl))
-                .limit(1);
-              if (otherDocs.length === 0) {
+              const stillReferenced = await isDocumentFileReferenced(safeKey);
+              if (!stillReferenced) {
                 await db.delete(schema.studentDocumentFiles).where(eq(schema.studentDocumentFiles.fileKey, safeKey)).catch(() => {});
                 const filePath = path.join(UPLOAD_DOCS_DIR, safeKey);
                 if (fs.existsSync(filePath)) {
@@ -14587,7 +14750,9 @@ const handleDeleteDocRoute = async (req: Request, res: Response) => {
             }
           }
         } else {
-          // Direct delete attempt
+          if (!isStaff) {
+            return res.status(404).json({ success: false, error: 'Documento não encontrado para exclusão' });
+          }
           await db.delete(schema.studentDocuments).where(eq(schema.studentDocuments.id, docId));
         }
 
@@ -14619,7 +14784,7 @@ const handleDeleteDocRoute = async (req: Request, res: Response) => {
 };
 
 // 5e. Save / Upsert Document Metadata Endpoint
-const handleSaveDocRoute = async (req: Request, res: Response) => {
+const handleSaveDocRoute = async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const doc = req.body?.document || req.body;
@@ -14628,11 +14793,27 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
     }
 
     const id = String(doc.id).trim();
+    const currentUser = req.user;
+    const isStaff = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
 
     // REGRA 11: Documentos SEMPRE vinculados a alunoId válido (nunca nulo/vazio)
     let resolvedAlunoId = (doc.alunoId !== undefined && doc.alunoId !== null && String(doc.alunoId).trim() !== '' && String(doc.alunoId).trim() !== '0')
       ? String(doc.alunoId).trim()
       : null;
+
+    if (!isStaff) {
+      const allowedIds = await getAuthenticatedAlunoIds(currentUser);
+      if (resolvedAlunoId && !allowedIds.has(resolvedAlunoId)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Acesso negado: você não tem permissão para salvar documentos para outro aluno.',
+        });
+      }
+      if (!resolvedAlunoId) {
+        resolvedAlunoId = String(currentUser?.alunoId || currentUser?.uid || currentUser?.id || '');
+        doc.alunoId = resolvedAlunoId;
+      }
+    }
 
     if (!resolvedAlunoId && isDatabaseUrlConfigured) {
       try {
@@ -14661,6 +14842,7 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
     let finalTamanhoBytes = typeof doc.tamanhoBytes === 'number' ? doc.tamanhoBytes : null;
 
     // Detectar Data URL / Base64 e persistir via deduplicação SHA-256
+    // REGRA 8: Se a persistência falhar, ABORTA a operação. NUNCA salvar Data URL/Base64 como fallback!
     if (typeof finalArquivoUrl === 'string' && finalArquivoUrl.startsWith('data:')) {
       try {
         const savedFile = await saveOrDeduplicateDocumentFile({
@@ -14673,9 +14855,20 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
         finalArquivoUrl = savedFile.storageUrl;
         finalHashSHA256 = savedFile.hashSHA256;
         finalTamanhoBytes = savedFile.fileSize;
-      } catch (fileErr) {
-        console.warn('[Doc Save] Notice persisting base64 data url:', fileErr);
+      } catch (fileErr: any) {
+        console.error('[Doc Save] Erro fatal ao persistir arquivo Base64 no Neon:', fileErr);
+        return res.status(400).json({
+          success: false,
+          error: `Falha ao persistir arquivo do documento: ${fileErr?.message || 'Arquivo inválido ou corrompido'}. Gravação de Base64 bruto no banco rejeitada.`,
+        });
       }
+    }
+
+    if (typeof finalArquivoUrl === 'string' && finalArquivoUrl.startsWith('data:')) {
+      return res.status(400).json({
+        success: false,
+        error: 'Erro: persistência de Data URL no banco de dados rejeitada para proteger a integridade do sistema.',
+      });
     }
 
     // Limpeza profunda de Base64 em histórico para não inflar JSONB
@@ -14771,14 +14964,34 @@ const handleSaveDocRoute = async (req: Request, res: Response) => {
 };
 
 // 5f. Get Documents List Endpoint
-const handleGetDocsRoute = async (req: Request, res: Response) => {
+const handleGetDocsRoute = async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     if (!isDatabaseUrlConfigured) {
       return res.status(200).json({ success: true, documents: [] });
     }
 
-    const rows = await db.select().from(schema.studentDocuments);
+    const currentUser = req.user;
+    const isStaff = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
+
+    let rows;
+    if (isStaff) {
+      rows = await db.select().from(schema.studentDocuments);
+    } else {
+      const allowedIds = await getAuthenticatedAlunoIds(currentUser);
+      const userCpfClean = String(currentUser?.cpf || '').replace(/\D/g, '');
+      const conds = [];
+      for (const aid of allowedIds) {
+        conds.push(eq(schema.studentDocuments.alunoId, aid));
+      }
+      if (userCpfClean) {
+        conds.push(eq(schema.studentDocuments.alunoCpf, userCpfClean));
+      }
+      rows = conds.length > 0
+        ? await db.select().from(schema.studentDocuments).where(or(...conds))
+        : [];
+    }
+
     const documents = rows.map((s) => {
       const raw = (s.rawDocument as any) || {};
       return {
@@ -14815,14 +15028,14 @@ const handleGetDocsRoute = async (req: Request, res: Response) => {
   }
 };
 
-router.delete('/documents/:id', handleDeleteDocRoute);
-router.post('/documents/delete', handleDeleteDocRoute);
-router.delete('/student-documents/:id', handleDeleteDocRoute);
-router.post('/student-documents/delete', handleDeleteDocRoute);
-router.post('/documents/save', handleSaveDocRoute);
-router.post('/student-documents/save', handleSaveDocRoute);
-router.get('/documents', handleGetDocsRoute);
-router.get('/student-documents', handleGetDocsRoute);
+router.delete('/documents/:id', requireAuth, handleDeleteDocRoute);
+router.post('/documents/delete', requireAuth, handleDeleteDocRoute);
+router.delete('/student-documents/:id', requireAuth, handleDeleteDocRoute);
+router.post('/student-documents/delete', requireAuth, handleDeleteDocRoute);
+router.post('/documents/save', requireAuth, handleSaveDocRoute);
+router.post('/student-documents/save', requireAuth, handleSaveDocRoute);
+router.get('/documents', requireAuth, handleGetDocsRoute);
+router.get('/student-documents', requireAuth, handleGetDocsRoute);
 
 // =========================================================================
 // 6. GAMIFICAÇÃO: GRATIFICAÇÕES, RECOMPENSAS, RESGATES & METAS

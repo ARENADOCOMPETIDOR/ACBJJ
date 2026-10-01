@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, or } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 
@@ -99,6 +99,15 @@ export function parseBase64FilePayload(
   // Remove quebras de linha e espaços acidentais no Base64
   cleanBase64 = cleanBase64.replace(/\s+/g, '');
 
+  if (cleanBase64.length === 0) {
+    throw new Error('O arquivo enviado está vazio (0 bytes)');
+  }
+
+  // Valida sintaxe estrita de Base64
+  if (!/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
+    throw new Error('Payload Base64 inválido: contém caracteres ilegais para codificação Base64');
+  }
+
   const buffer = Buffer.from(cleanBase64, 'base64');
   if (buffer.length === 0) {
     throw new Error('O arquivo enviado está vazio (0 bytes)');
@@ -108,7 +117,29 @@ export function parseBase64FilePayload(
     throw new Error(`Arquivo excede o limite máximo permitido de ${MAX_DOCUMENT_FILE_SIZE / (1024 * 1024)}MB`);
   }
 
-  return { buffer, cleanBase64, mimeType: detectedMime };
+  // Validação e detecção de assinatura binária real (Magic Numbers)
+  let verifiedMime = detectedMime;
+  if (buffer.length >= 4) {
+    const headerAscii = buffer.subarray(0, 5).toString('ascii');
+    if (headerAscii.startsWith('%PDF')) {
+      verifiedMime = 'application/pdf';
+    } else if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+      verifiedMime = 'image/png';
+    } else if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      verifiedMime = 'image/jpeg';
+    } else if (buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+      verifiedMime = 'image/webp';
+    }
+  }
+
+  // Se o client declarou explicitamente ser PDF mas os bytes não contêm o cabeçalho PDF
+  if ((detectedMime.includes('pdf') || detectedMime === 'application/pdf') && buffer.length > 50) {
+    if (!buffer.subarray(0, 1024).toString('ascii').includes('%PDF')) {
+      throw new Error('Assinatura binária incompatível com formato PDF (cabeçalho %PDF ausente ou corrompido)');
+    }
+  }
+
+  return { buffer, cleanBase64, mimeType: verifiedMime };
 }
 
 /**
@@ -407,4 +438,64 @@ export async function diagnoseStudentDocumentFiles(): Promise<DocumentFilesDiagn
     unreferencedFiles,
   };
 }
+
+/**
+ * Verifica se um determinado fileKey ainda possui referências ativas no sistema:
+ * - Em student_documents.arquivoUrl
+ * - Em student_documents.historico (versões anteriores do documento)
+ * - Em student_documents.rawDocument (arquivoUrl e histórico)
+ * - Em system_configs (studentDocuments / arena_student_documents)
+ * 
+ * Retorna true se houver qualquer referência persistida, impedindo exclusão indevida de arquivos históricos.
+ */
+export async function isDocumentFileReferenced(fileKey: string): Promise<boolean> {
+  if (!isDatabaseUrlConfigured || !fileKey) return false;
+  const safeKey = path.basename(fileKey).trim();
+  if (!safeKey) return false;
+
+  const targetPattern = `/documents/file/${safeKey}`;
+
+  try {
+    const allDocs = await db.select({
+      arquivoUrl: schema.studentDocuments.arquivoUrl,
+      historico: schema.studentDocuments.historico,
+      rawDocument: schema.studentDocuments.rawDocument,
+    }).from(schema.studentDocuments);
+
+    for (const doc of allDocs) {
+      if (doc.arquivoUrl && doc.arquivoUrl.includes(targetPattern)) return true;
+
+      if (Array.isArray(doc.historico)) {
+        for (const h of doc.historico) {
+          if (h?.arquivoUrl && String(h.arquivoUrl).includes(targetPattern)) return true;
+        }
+      }
+
+      const raw = (doc.rawDocument as any) || {};
+      if (raw.arquivoUrl && String(raw.arquivoUrl).includes(targetPattern)) return true;
+      if (Array.isArray(raw.historico)) {
+        for (const h of raw.historico) {
+          if (h?.arquivoUrl && String(h.arquivoUrl).includes(targetPattern)) return true;
+        }
+      }
+    }
+
+    // Checagem em system_configs
+    const configs = await db
+      .select({ value: schema.systemConfigs.value })
+      .from(schema.systemConfigs)
+      .where(or(eq(schema.systemConfigs.key, 'studentDocuments'), eq(schema.systemConfigs.key, 'arena_student_documents')));
+
+    for (const c of configs) {
+      const serialized = JSON.stringify(c.value || '');
+      if (serialized.includes(targetPattern)) return true;
+    }
+  } catch (err) {
+    console.warn('[Doc Storage] Notice checking file references:', err);
+    return true; // Conservador: assume referenciado em caso de falha de leitura
+  }
+
+  return false;
+}
+
 
