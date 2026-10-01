@@ -47,6 +47,7 @@ import {
 import { uploadDocumentFile } from '../services/documentService';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { CONTRATOS_INICIAIS, verificarAceiteDocumento } from '../data/contratosOficiais';
+import { mergeOfficialContracts } from '../utils/officialDocumentRequirements';
 
 interface CentralDocumentosPaneProps {
   currentUser: UserType;
@@ -269,7 +270,7 @@ export default function CentralDocumentosPane({
 
   // Official Contracts list & filtering
   const effectiveContratos: OfficialContract[] = useMemo(() => {
-    return contratosOficiais && contratosOficiais.length > 0 ? contratosOficiais : CONTRATOS_INICIAIS;
+    return mergeOfficialContracts(contratosOficiais);
   }, [contratosOficiais]);
 
   const filteredOfficialContracts = useMemo(() => {

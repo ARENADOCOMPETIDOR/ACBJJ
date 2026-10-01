@@ -4,6 +4,11 @@ import { Shield, UserPlus, Calendar, Mail, Lock, Phone, User as UserIcon, Calend
 import AiCentralModal from './AiCentralModal';
 import { maskPhone } from '../utils/formatters';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
+import {
+  getBaseAccountDocuments,
+  getLegalRepresentativeDocument,
+  mergeOfficialContracts,
+} from '../utils/officialDocumentRequirements';
 import { ContractLogoHeader } from './ContractLogoHeader';
 import { updateSystemStateKey } from '../lib/systemState';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
@@ -211,11 +216,22 @@ export default function LoginScreen({
   const [cadResponsavelTelefone, setCadResponsavelTelefone] = useState('');
   const [cadResponsavelEmail, setCadResponsavelEmail] = useState('');
 
-  // Aceite dos Documentos Oficiais (Matrícula, LGPD e Uso de Imagem)
-  const [aceitouMatricula, setAceitouMatricula] = useState(false);
-  const [aceitouLgpd, setAceitouLgpd] = useState(false);
-  const [aceitouImagem, setAceitouImagem] = useState(false);
+  // Aceite dos Documentos Oficiais da Conta (4 Documentos-Base Canônicos)
+  const [acceptedDocIds, setAcceptedDocIds] = useState<Record<string, boolean>>({});
   const [documentoParaVisualizar, setDocumentoParaVisualizar] = useState<OfficialContract | null>(null);
+
+  const effectiveContratos = React.useMemo(() => mergeOfficialContracts(contratosOficiais), [contratosOficiais]);
+  const baseAccountDocs = React.useMemo(() => getBaseAccountDocuments(effectiveContratos), [effectiveContratos]);
+  const docResponsavel = React.useMemo(() => getLegalRepresentativeDocument(effectiveContratos), [effectiveContratos]);
+
+  const toggleAcceptedDoc = (docId: string, accepted: boolean) => {
+    setAcceptedDocIds((prev) => ({ ...prev, [docId]: accepted }));
+  };
+
+  const allBaseDocsAccepted = React.useMemo(() => {
+    if (baseAccountDocs.length === 0) return false;
+    return baseAccountDocs.every((doc) => Boolean(acceptedDocIds[doc.id]));
+  }, [baseAccountDocs, acceptedDocIds]);
 
   // Modal para avisar aprovação pendente
   const [showApprovalModal, setShowApprovalModal] = useState(false);
@@ -605,9 +621,9 @@ export default function LoginScreen({
       }
     }
 
-    // 1.3 Document acceptances validation
-    if (!aceitouMatricula || !aceitouLgpd || !aceitouImagem) {
-      alert('Você deve ler e aceitar obrigatoriamente o Contrato de Matrícula, o Termo de Privacidade (LGPD) e o Termo de Uso de Imagem para criar a sua conta.');
+    // 1.3 Document acceptances validation (4 Documentos-Base Canônicos)
+    if (!allBaseDocsAccepted) {
+      alert('Você deve ler e aceitar obrigatoriamente todos os 4 documentos oficiais da conta: Contrato de Matrícula, Regulamento Geral e Disciplinar, Política de Privacidade (LGPD) e Termo de Autorização de Imagem e Voz para criar a sua conta.');
       return;
     }
 
@@ -794,55 +810,26 @@ export default function LoginScreen({
       };
     }
 
-    const docMatricula = contratosOficiais.find((c) => c.id === 'doc_matricula_regulamento') || CONTRATOS_INICIAIS[0];
-    const docLgpd = contratosOficiais.find((c) => c.id === 'doc_lgpd_privacidade') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_lgpd_privacidade') || CONTRATOS_INICIAIS[2];
-    const docImagem = contratosOficiais.find((c) => c.id === 'doc_imagem_voz') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_imagem_voz') || CONTRATOS_INICIAIS[3];
-    const docResponsavel = contratosOficiais.find((c) => c.id === 'doc_responsavel_legal') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_responsavel_legal');
-
     const acceptancesList: any[] = [];
 
-    if (aceitouMatricula && docMatricula) {
-      acceptancesList.push({
-        usuarioId: novoId,
-        usuarioNome: cadNome,
-        usuarioCpf: finalCpf,
-        documentoId: docMatricula.id,
-        documentoTitulo: docMatricula.titulo,
-        versao: docMatricula.versao,
-        hashAssinatura: docMatricula.hashSHA256 || '',
-        origem: 'cadastro',
-        termoAceito: true,
-      });
+    // Registra o aceite oficial para cada um dos 4 documentos-base canônicos
+    for (const doc of baseAccountDocs) {
+      if (acceptedDocIds[doc.id]) {
+        acceptancesList.push({
+          usuarioId: novoId,
+          usuarioNome: cadNome,
+          usuarioCpf: finalCpf,
+          documentoId: doc.id,
+          documentoTitulo: doc.titulo,
+          versao: doc.versao,
+          hashAssinatura: doc.hashSHA256 || '',
+          origem: 'cadastro',
+          termoAceito: true,
+        });
+      }
     }
 
-    if (aceitouLgpd && docLgpd) {
-      acceptancesList.push({
-        usuarioId: novoId,
-        usuarioNome: cadNome,
-        usuarioCpf: finalCpf,
-        documentoId: docLgpd.id,
-        documentoTitulo: docLgpd.titulo,
-        versao: docLgpd.versao,
-        hashAssinatura: docLgpd.hashSHA256 || '',
-        origem: 'cadastro',
-        termoAceito: true,
-      });
-    }
-
-    if (aceitouImagem && docImagem) {
-      acceptancesList.push({
-        usuarioId: novoId,
-        usuarioNome: cadNome,
-        usuarioCpf: finalCpf,
-        documentoId: docImagem.id,
-        documentoTitulo: docImagem.titulo,
-        versao: docImagem.versao,
-        hashAssinatura: docImagem.hashSHA256 || '',
-        origem: 'cadastro',
-        termoAceito: true,
-      });
-    }
-
+    // Mantém o tratamento especial do doc_responsavel_legal para menores de idade
     if (isMinor && docResponsavel) {
       acceptancesList.push({
         usuarioId: novoId,
@@ -1985,91 +1972,44 @@ export default function LoginScreen({
                   5. Aceite Obrigatório de Documentos Oficiais *
                 </span>
 
-                {/* RESOLUÇÃO DINÂMICA DOS DOCUMENTOS OFICIAIS VIGENTES */}
+                {/* RESOLUÇÃO DINÂMICA DOS 4 DOCUMENTOS-BASE OFICIAIS VIGENTES (.map) */}
                 {(() => {
-                  const docMatricula = contratosOficiais.find((c) => c.id === 'doc_matricula_regulamento') || CONTRATOS_INICIAIS[0];
-                  const docLgpd = contratosOficiais.find((c) => c.id === 'doc_lgpd_privacidade') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_lgpd_privacidade') || CONTRATOS_INICIAIS[2];
-                  const docImagem = contratosOficiais.find((c) => c.id === 'doc_imagem_voz') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_imagem_voz') || CONTRATOS_INICIAIS[3];
-                  const docResponsavel = contratosOficiais.find((c) => c.id === 'doc_responsavel_legal') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_responsavel_legal');
                   const userAge = cadNascimento ? calculateAge(cadNascimento) : null;
                   const isMinor = userAge !== null && userAge < 18;
 
                   return (
                     <div className="space-y-3">
-                      {/* DOCUMENTO 1: MATRÍCULA E PRESTAÇÃO DE SERVIÇOS */}
-                      <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
-                        <div className="flex items-start gap-2.5">
-                          <input
-                            type="checkbox"
-                            id="chk-matricula-cad"
-                            required
-                            checked={aceitouMatricula}
-                            onChange={(e) => setAceitouMatricula(e.target.checked)}
-                            className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
-                          />
-                          <label htmlFor="chk-matricula-cad" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
-                            Li e aceito o <strong className="text-white">{docMatricula.titulo} (v{docMatricula.versao})</strong>.
-                          </label>
-                        </div>
+                      {baseAccountDocs.map((doc, idx) => {
+                        const isChecked = Boolean(acceptedDocIds[doc.id]);
+                        return (
+                          <div key={doc.id} className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
+                            <div className="flex items-start gap-2.5">
+                              <input
+                                type="checkbox"
+                                id={`chk-doc-${doc.id}`}
+                                required
+                                checked={isChecked}
+                                onChange={(e) => toggleAcceptedDoc(doc.id, e.target.checked)}
+                                className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
+                              />
+                              <label htmlFor={`chk-doc-${doc.id}`} className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
+                                <span className="inline-block text-[10px] font-black uppercase tracking-wider text-orange-400 bg-orange-500/10 px-1.5 py-0.5 rounded border border-orange-500/20 mr-1.5">
+                                  Documento Oficial {idx + 1}
+                                </span>
+                                Li e aceito o <strong className="text-white">{doc.titulo} (v{doc.versao})</strong>.
+                              </label>
+                            </div>
 
-                        <button
-                          type="button"
-                          onClick={() => setDocumentoParaVisualizar(docMatricula)}
-                          className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" /> Visualizar Documento Completo
-                        </button>
-                      </div>
-
-                      {/* DOCUMENTO 2: PRIVACIDADE E LGPD */}
-                      <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
-                        <div className="flex items-start gap-2.5">
-                          <input
-                            type="checkbox"
-                            id="chk-lgpd-cad"
-                            required
-                            checked={aceitouLgpd}
-                            onChange={(e) => setAceitouLgpd(e.target.checked)}
-                            className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
-                          />
-                          <label htmlFor="chk-lgpd-cad" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
-                            Li e concordo com a <strong className="text-white">{docLgpd.titulo} (v{docLgpd.versao})</strong>.
-                          </label>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setDocumentoParaVisualizar(docLgpd)}
-                          className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" /> Visualizar Política de Privacidade
-                        </button>
-                      </div>
-
-                      {/* DOCUMENTO 3: AUTORIZAÇÃO DE USO DE IMAGEM, VOZ E TRANSMISSÃO */}
-                      <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
-                        <div className="flex items-start gap-2.5">
-                          <input
-                            type="checkbox"
-                            id="chk-imagem-cad"
-                            required
-                            checked={aceitouImagem}
-                            onChange={(e) => setAceitouImagem(e.target.checked)}
-                            className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
-                          />
-                          <label htmlFor="chk-imagem-cad" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
-                            Li e aceito o <strong className="text-white">{docImagem.titulo} (v{docImagem.versao})</strong>.
-                          </label>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setDocumentoParaVisualizar(docImagem)}
-                          className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" /> Visualizar Termo de Uso de Imagem
-                        </button>
-                      </div>
+                            <button
+                              type="button"
+                              onClick={() => setDocumentoParaVisualizar(doc)}
+                              className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> Visualizar Documento Completo
+                            </button>
+                          </div>
+                        );
+                      })}
 
                       {/* TERMO DE RESPONSABILIDADE DO RESPONSÁVEL LEGAL (QUANDO ATLETA MENOR DE IDADE) */}
                       {isMinor && docResponsavel && (
@@ -2104,7 +2044,10 @@ export default function LoginScreen({
               <div className="flex gap-3 pt-4 border-t border-neutral-900">
                 <button
                   type="button"
-                  onClick={() => setShowCadastro(false)}
+                  onClick={() => {
+                    setShowCadastro(false);
+                    setAcceptedDocIds({});
+                  }}
                   className="flex-1 border border-neutral-800 text-neutral-400 py-3 rounded-xl hover:text-white hover:border-neutral-700 transition font-semibold"
                 >
                   Cancelar
@@ -2112,9 +2055,7 @@ export default function LoginScreen({
                 <button
                   type="submit"
                   disabled={
-                    !aceitouMatricula ||
-                    !aceitouLgpd ||
-                    !aceitouImagem ||
+                    !allBaseDocsAccepted ||
                     !cadTipo ||
                     !cadFaixa ||
                     !cadNascimento ||

@@ -50,6 +50,7 @@ import {
 } from './types';
 import { sanitizeDocumentsForStorage, migrateLegacyDocuments, deleteDocumentFromServer, saveDocumentToServer } from './services/documentService';
 import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
+import { mergeOfficialContracts } from './utils/officialDocumentRequirements';
 import { stableStringify, getStableNumericId } from './utils/stableStringify';
 import { getAuthHeaders, getFreshAuthHeaders } from './utils/authHeaders';
 import { canDeleteJustification } from './utils/justificativasPermissions';
@@ -952,12 +953,13 @@ export default function App() {
       if (data.aulasExperimentais !== undefined) safeSync('aulasExperimentais', data.aulasExperimentais, setAulasExperimentais);
       if (data.contratosOficiais) {
         if (Array.isArray(data.contratosOficiais) && data.contratosOficiais.length > 0) {
-          safeSync('contratosOficiais', data.contratosOficiais, setContratosOficiais);
+          const merged = mergeOfficialContracts(data.contratosOficiais);
+          safeSync('contratosOficiais', merged, setContratosOficiais);
         } else {
-          setContratosOficiais((prev) => (Array.isArray(prev) && prev.length > 0 ? prev : CONTRATOS_INICIAIS));
+          setContratosOficiais((prev) => mergeOfficialContracts(prev));
         }
       } else {
-        setContratosOficiais((prev) => (Array.isArray(prev) && prev.length > 0 ? prev : CONTRATOS_INICIAIS));
+        setContratosOficiais((prev) => mergeOfficialContracts(prev));
       }
       if (data.contratoAceites) {
         if (Array.isArray(data.contratoAceites) && data.contratoAceites.length > 0) {
@@ -1633,7 +1635,7 @@ export default function App() {
 
   const [contratosOficiais, setContratosOficiais] = useState<OfficialContract[]>(() => {
     const parsed = safeStorageParse<OfficialContract[]>('arena_contratos_oficiais', CONTRATOS_INICIAIS);
-    return (Array.isArray(parsed) && parsed.length > 0) ? parsed : CONTRATOS_INICIAIS;
+    return mergeOfficialContracts(parsed);
   });
 
   const [contratoAceites, setContratoAceites] = useState<ContractAcceptanceRecord[]>(() => {
@@ -8075,6 +8077,11 @@ export default function App() {
                 onUpdateCampeonatos={setConfrontoCampeonatos}
                 logoApp={logoApp}
                 themeKey={themeKey}
+                onRegisterAcceptance={handleRegisterContractAcceptance}
+                contratosOficiais={contratosOficiais}
+                aceitesContratos={contratoAceites}
+                currentUser={usuarioLogado}
+                liveStreams={liveStreams}
               />
             </div>
           </div>
@@ -9086,6 +9093,8 @@ export default function App() {
           themeKey={themeKey}
           onRegisterAcceptance={handleRegisterContractAcceptance}
           contratosOficiais={contratosOficiais}
+          aceitesContratos={contratoAceites}
+          currentUser={usuarioLogado}
           liveStreams={liveStreams}
         />
       ) : usuarioLogado ? (

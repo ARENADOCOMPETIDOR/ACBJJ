@@ -5,6 +5,7 @@ import ContractLogoModal from './ContractLogoModal';
 import { ContractLogoHeader } from './ContractLogoHeader';
 import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
+import { mergeOfficialContracts } from '../utils/officialDocumentRequirements';
 
 interface CertificadosPaneProps {
   user: User;
@@ -87,9 +88,9 @@ export default function CertificadosPane({
     });
   }, [isUserAdmin, certificados, user, alunos]);
 
-  // Effective Official Contracts (fallback to CONTRATOS_INICIAIS if empty)
+  // Effective Official Contracts (sempre mesclado com o catálogo canônico CONTRATOS_INICIAIS)
   const effectiveContratos = React.useMemo(() => {
-    return contratosOficiais && contratosOficiais.length > 0 ? contratosOficiais : CONTRATOS_INICIAIS;
+    return mergeOfficialContracts(contratosOficiais);
   }, [contratosOficiais]);
 
   // User scoped signed contracts with genuine acceptance status (no fabricated data)
@@ -431,7 +432,7 @@ export default function CertificadosPane({
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>{isUserAdmin ? `Contratos & Termos (${contratosOficiais.length})` : `Contratos Assinados (${userContratosAssinados.length})`}</span>
+            <span>{isUserAdmin ? `Contratos & Termos (${effectiveContratos.length})` : `Contratos Assinados (${userContratosAssinados.length})`}</span>
           </button>
         </div>
       </div>

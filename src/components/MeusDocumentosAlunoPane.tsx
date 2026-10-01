@@ -14,6 +14,7 @@ import {
 import { uploadDocumentFile } from '../services/documentService';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
 import { CONTRATOS_INICIAIS, verificarAceiteDocumento } from '../data/contratosOficiais';
+import { mergeOfficialContracts } from '../utils/officialDocumentRequirements';
 import {
   FileText,
   Upload,
@@ -177,7 +178,7 @@ export default function MeusDocumentosAlunoPane({
 
   // Effective Official Contracts
   const effectiveContratos = useMemo(() => {
-    return contratosOficiais && contratosOficiais.length > 0 ? contratosOficiais : CONTRATOS_INICIAIS;
+    return mergeOfficialContracts(contratosOficiais);
   }, [contratosOficiais]);
 
   const officialContractsWithStatus = useMemo(() => {

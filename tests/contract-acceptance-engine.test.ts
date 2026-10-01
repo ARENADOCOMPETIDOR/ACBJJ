@@ -25,6 +25,15 @@ import {
   MAX_DOCUMENT_FILE_SIZE,
 } from '../api/_lib/document-storage-service.js';
 import { CONTRATOS_INICIAIS, verificarAceiteDocumento } from '../src/data/contratosOficiais.js';
+import {
+  BASE_ACCOUNT_DOCUMENT_IDS,
+  CHAMPIONSHIP_REQUIRED_DOCUMENT_IDS,
+  mergeOfficialContracts,
+  getBaseAccountDocuments,
+  getChampionshipDocuments,
+  resolveOfficialContract,
+  isOfficialDocumentAccepted,
+} from '../src/utils/officialDocumentRequirements.js';
 import { migrateDataToCloudSQL } from '../api/_lib/migration.js';
 
 console.log('\n======================================================================');
@@ -608,6 +617,97 @@ async function runAllTests() {
     check(
       typeof isProtected === 'boolean',
       'TESTE U. Certificados: isDocumentFileReferenced() executa verificação de segurança contra exclusão indevida'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE V: Fonte Centralizada de Requisitos Documentais (ACBJJ)
+    // -------------------------------------------------------------
+    check(
+      BASE_ACCOUNT_DOCUMENT_IDS.length === 4 &&
+      BASE_ACCOUNT_DOCUMENT_IDS.includes('doc_matricula_regulamento') &&
+      BASE_ACCOUNT_DOCUMENT_IDS.includes('doc_regulamento_geral') &&
+      BASE_ACCOUNT_DOCUMENT_IDS.includes('doc_lgpd_privacidade') &&
+      BASE_ACCOUNT_DOCUMENT_IDS.includes('doc_imagem_voz'),
+      'TESTE V. Requisitos Documentais: BASE_ACCOUNT_DOCUMENT_IDS contém exatamente os 4 documentos-base da conta'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE W: Resolução dos Documentos-Base de Cadastro
+    // -------------------------------------------------------------
+    const baseDocs = getBaseAccountDocuments();
+    check(
+      baseDocs.length === 4 &&
+      baseDocs[0].id === 'doc_matricula_regulamento' &&
+      baseDocs[1].id === 'doc_regulamento_geral' &&
+      baseDocs[2].id === 'doc_lgpd_privacidade' &&
+      baseDocs[3].id === 'doc_imagem_voz' &&
+      baseDocs.every(d => Boolean(d.hashSHA256 && d.hashSHA256.length === 64)),
+      'TESTE W. Requisitos Documentais: getBaseAccountDocuments() retorna os 4 documentos canônicos com hashes válidos'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE X: Merge Inteligente contra Truncamento Legado
+    // -------------------------------------------------------------
+    // Simula array salvo antigo com apenas 3 documentos
+    const legacy3Docs = [
+      { id: 'doc_matricula_regulamento', titulo: 'Custom Matrícula', versao: '1.1' } as any,
+      { id: 'doc_lgpd_privacidade', titulo: 'Custom LGPD', versao: '1.1' } as any,
+      { id: 'doc_imagem_voz', titulo: 'Custom Imagem', versao: '1.1' } as any,
+    ];
+    const mergedWithLegacy = mergeOfficialContracts(legacy3Docs);
+    const hasRegulamentoGeral = mergedWithLegacy.some(d => d.id === 'doc_regulamento_geral');
+    const customMatricula = mergedWithLegacy.find(d => d.id === 'doc_matricula_regulamento');
+    check(
+      mergedWithLegacy.length === CONTRATOS_INICIAIS.length &&
+      hasRegulamentoGeral &&
+      customMatricula?.titulo === 'Custom Matrícula' &&
+      customMatricula?.versao === '1.1',
+      'TESTE X. Merge Inteligente: mergeOfficialContracts() recupera documentos ausentes (doc_regulamento_geral) preservando customizações'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE Y: Documentos Exigidos para Inscrição em Campeonato
+    // -------------------------------------------------------------
+    const champDocs = getChampionshipDocuments();
+    check(
+      champDocs.length === 5 &&
+      champDocs.some(d => d.id === 'doc_regulamento_campeonato') &&
+      champDocs.some(d => d.id === 'doc_regulamento_geral') &&
+      champDocs.some(d => d.id === 'doc_imagem_voz'),
+      'TESTE Y. Campeonato: getChampionshipDocuments() inclui doc_regulamento_campeonato e documentos-base oficiais'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE Z: Validação de Aceites Oficiais por CPF e Identidade
+    // -------------------------------------------------------------
+    const testDoc = baseDocs[0];
+    const mockAcceptance = {
+      id: 9999,
+      usuarioId: 101,
+      usuarioNome: 'Atleta Teste',
+      usuarioCpf: '111.222.333-44',
+      documentoId: testDoc.id,
+      documentoTitulo: testDoc.titulo,
+      versao: testDoc.versao,
+      hashAssinatura: testDoc.hashSHA256,
+      origem: 'cadastro' as const,
+      termoAceito: true,
+      status: 'ativo' as const,
+      dataHora: new Date().toISOString(),
+    };
+    const isAcceptedByCpf = isOfficialDocumentAccepted(
+      testDoc,
+      { cpf: '11122233344' },
+      [mockAcceptance]
+    );
+    const isAcceptedDifferentVersion = isOfficialDocumentAccepted(
+      { ...testDoc, versao: '99.0' },
+      { cpf: '11122233344' },
+      [mockAcceptance]
+    );
+    check(
+      isAcceptedByCpf === true && isAcceptedDifferentVersion === false,
+      'TESTE Z. Validação de Aceite: isOfficialDocumentAccepted() valida por CPF/ID e invalida versão desatualizada'
     );
 
     console.log('\n======================================================================');

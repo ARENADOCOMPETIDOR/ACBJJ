@@ -7,7 +7,7 @@ import {
   Trophy, ArrowLeft, Shield, Check, CreditCard, Clock, AlertTriangle, 
   Search, Filter, RefreshCw, Layers, Copy, HelpCircle, Activity, 
   Landmark, User, Calendar, Phone, Award, Users, QrCode, Edit, Trash2,
-  Menu, X, Radio
+  Menu, X, Radio, CheckCircle2, ShieldCheck, Eye, FileText
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import ConfrontoChaveamento from './ConfrontoChaveamento';
@@ -15,6 +15,12 @@ import ConfrontoAdminCampeonatos from './ConfrontoAdminCampeonatos';
 import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
 import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
+import { OfficialContract, ContractAcceptanceRecord } from '../types';
+import {
+  getChampionshipDocuments,
+  mergeOfficialContracts,
+  isOfficialDocumentAccepted,
+} from '../utils/officialDocumentRequirements';
 
 interface OConfrontoModuleProps {
   onBack: () => void;
@@ -28,7 +34,9 @@ interface OConfrontoModuleProps {
   logoApp?: string;
   themeKey?: string;
   onRegisterAcceptance?: (record: any) => void;
-  contratosOficiais?: any[];
+  contratosOficiais?: OfficialContract[];
+  aceitesContratos?: ContractAcceptanceRecord[];
+  currentUser?: any;
   liveStreams?: any[];
 }
 
@@ -109,6 +117,8 @@ export default function OConfrontoModule({
   themeKey,
   onRegisterAcceptance,
   contratosOficiais = [],
+  aceitesContratos = [],
+  currentUser = null,
   liveStreams = []
 }: OConfrontoModuleProps) {
   const [activeTab, setActiveTab] = useState<'home' | 'inscricao' | 'status' | 'athletes' | 'brackets' | 'admin'>('home');
@@ -116,10 +126,9 @@ export default function OConfrontoModule({
   const [mobileAdminSubMenuOpen, setMobileAdminSubMenuOpen] = useState(false);
   const [moduleLogoError, setModuleLogoError] = useState(false);
 
-  // Requirement 7: Championship Document Acceptance State
-  const [aceitouRegulamento, setAceitouRegulamento] = useState(false);
-  const [aceitouImagemVoz, setAceitouImagemVoz] = useState(false);
-  const [documentoParaVisualizar, setDocumentoParaVisualizar] = useState<any | null>(null);
+  // [ACBJJ Oficial] Aceite de Documentos e Regulamentos Oficiais de Campeonato
+  const [acceptedDocIds, setAcceptedDocIds] = useState<Record<string, boolean>>({});
+  const [documentoParaVisualizar, setDocumentoParaVisualizar] = useState<OfficialContract | null>(null);
 
   useEffect(() => {
     setModuleLogoError(false);
@@ -195,6 +204,33 @@ export default function OConfrontoModule({
     academia: '',
     whatsapp: '',
   });
+
+  // [ACBJJ Oficial] Catálogo Unificado e Documentos Oficiais Exigidos para Inscrição no Campeonato
+  const effectiveContratos = React.useMemo(() => mergeOfficialContracts(contratosOficiais), [contratosOficiais]);
+  const requiredChampDocs = React.useMemo(() => getChampionshipDocuments(effectiveContratos), [effectiveContratos]);
+
+  // Checa se um documento já foi aceito pelo atleta (cruzando ID, UID ou CPF do formulário/usuário logado)
+  const isDocAlreadyAccepted = React.useCallback(
+    (doc: OfficialContract): boolean => {
+      const cleanFormCpf = formData.cpf ? formData.cpf.replace(/\D/g, '') : '';
+      const userIdent = {
+        id: currentUser?.id,
+        uid: currentUser?.uid,
+        cpf: cleanFormCpf || (currentUser?.cpf ? currentUser.cpf.replace(/\D/g, '') : ''),
+      };
+      return isOfficialDocumentAccepted(doc, userIdent, aceitesContratos);
+    },
+    [currentUser, formData.cpf, aceitesContratos]
+  );
+
+  const areAllChampDocsAccepted = React.useMemo(() => {
+    if (requiredChampDocs.length === 0) return false;
+    return requiredChampDocs.every((doc) => isDocAlreadyAccepted(doc) || Boolean(acceptedDocIds[doc.id]));
+  }, [requiredChampDocs, isDocAlreadyAccepted, acceptedDocIds]);
+
+  const missingChampDocs = React.useMemo(() => {
+    return requiredChampDocs.filter((doc) => !isDocAlreadyAccepted(doc) && !acceptedDocIds[doc.id]);
+  }, [requiredChampDocs, isDocAlreadyAccepted, acceptedDocIds]);
 
   // Modalities management state
   const [modalidades, setModalidades] = useState<{ id: string; nome: string; ativa: boolean }[]>(() => {
@@ -427,9 +463,10 @@ export default function OConfrontoModule({
       return;
     }
 
-    // Requirement 7: Check mandatory acceptances for championship
-    if (!aceitouRegulamento || !aceitouImagemVoz) {
-      alert('Você deve aceitar obrigatoriamente o Regulamento do Campeonato e o Termo de Imagem e Voz para realizar a sua inscrição.');
+    // [ACBJJ Oficial] Validação rigorosa dos documentos e regulamentos oficiais exigidos para campeonato
+    if (!areAllChampDocsAccepted) {
+      const missingTitles = missingChampDocs.map((d) => `• ${d.titulo}`).join('\n');
+      alert(`Atenção: É obrigatório aceitar todos os documentos e regulamentos oficiais exigidos para a inscrição no campeonato:\n\n${missingTitles || 'Documentos oficiais pendentes de aceite.'}`);
       return;
     }
 
@@ -491,46 +528,28 @@ export default function OConfrontoModule({
         throw new Error(errData.error || 'Erro ao salvar inscrição no servidor');
       }
 
-      // Requirement 8: Register legal audit log for championship acceptances
-      if (onRegisterAcceptance) {
+      // [ACBJJ Oficial] Registro formal e auditável de aceite de todos os documentos oficiais exigidos para campeonato
+      if (onRegisterAcceptance && requiredChampDocs.length > 0) {
         const dev = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
-        const docReg = (contratosOficiais && contratosOficiais.length > 0 ? contratosOficiais : CONTRATOS_INICIAIS).find((c: any) => c.id === 'doc_regulamento_campeonato' || c.id === 'doc_regulamento_campeonatos_confronto');
-        const docImg = (contratosOficiais && contratosOficiais.length > 0 ? contratosOficiais : CONTRATOS_INICIAIS).find((c: any) => c.id === 'doc_imagem_voz');
-
-        const hashReg = docReg?.hashSHA256 || '';
-        const hashImg = docImg?.hashSHA256 || '';
-
-        onRegisterAcceptance({
-          usuarioId: 0,
-          usuarioNome: formData.nome,
-          usuarioCpf: formData.cpf,
-          documentoId: 'doc_regulamento_campeonato',
-          documentoTitulo: `Regulamento Oficial do Campeonato - ${selectedChampionship.title}`,
-          versao: docReg?.versao || '1.0',
-          dataHora: new Date().toISOString(),
-          ip: 'Inscrição Web',
-          dispositivo: dev,
-          navegador: dev,
-          hashAssinatura: hashReg,
-          origem: 'campeonato',
-          termoAceito: true,
-        });
-
-        onRegisterAcceptance({
-          usuarioId: 0,
-          usuarioNome: formData.nome,
-          usuarioCpf: formData.cpf,
-          documentoId: 'doc_imagem_voz',
-          documentoTitulo: 'Termo de Autorização de Uso de Imagem, Voz e Transmissão Esportiva',
-          versao: docImg?.versao || '1.0',
-          dataHora: new Date().toISOString(),
-          ip: 'Inscrição Web',
-          dispositivo: dev,
-          navegador: dev,
-          hashAssinatura: hashImg,
-          origem: 'campeonato',
-          termoAceito: true,
-        });
+        for (const doc of requiredChampDocs) {
+          onRegisterAcceptance({
+            usuarioId: currentUser?.id || 0,
+            usuarioNome: formData.nome,
+            usuarioCpf: formData.cpf,
+            documentoId: doc.id,
+            documentoTitulo: doc.id === 'doc_regulamento_campeonato'
+              ? `Regulamento Oficial do Campeonato - ${selectedChampionship.title}`
+              : doc.titulo,
+            versao: doc.versao,
+            dataHora: new Date().toISOString(),
+            ip: 'Inscrição Web',
+            dispositivo: dev,
+            navegador: dev,
+            hashAssinatura: doc.hashSHA256 || '',
+            origem: 'campeonato',
+            termoAceito: true,
+          });
+        }
       }
 
       const updated = [...confrontoInscricoes, newReg];
@@ -551,8 +570,7 @@ export default function OConfrontoModule({
         academia: '',
         whatsapp: '',
       });
-      setAceitouRegulamento(false);
-      setAceitouImagemVoz(false);
+      setAcceptedDocIds({});
       
       setAppliedCouponCode('');
       setAppliedCoupon(null);
@@ -1464,94 +1482,101 @@ export default function OConfrontoModule({
                   </div>
                 </div>
 
-                {/* REQUISITO 7: ACEITES OBRIGATÓRIOS PARA INSCRIÇÃO EM CAMPEONATO */}
+                {/* [ACBJJ OFICIAL] BLOCO DE TERMOS E REGULAMENTOS OFICIAIS DO CAMPEONATO */}
                 <div className="space-y-3 pt-3 border-t border-neutral-850 text-left">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-orange-400 block flex items-center gap-1.5">
-                    <Shield className="w-3.5 h-3.5" />
-                    Aceites Obrigatórios para Inscrição no Campeonato *
-                  </span>
-
-                  {/* CHECKBOX 1: REGULAMENTO DO CAMPEONATO */}
-                  <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
-                    <div className="flex items-start gap-2.5">
-                      <input
-                        type="checkbox"
-                        id="chk-reg-champ"
-                        required
-                        checked={aceitouRegulamento}
-                        onChange={(e) => setAceitouRegulamento(e.target.checked)}
-                        className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
-                      />
-                      <label htmlFor="chk-reg-champ" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
-                        Li e aceito o <strong className="text-white">Regulamento Oficial do Campeonato e Regras de Pesagem</strong>.
-                      </label>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const docObj = (contratosOficiais && (contratosOficiais.find((c: any) => c.id === 'doc_regulamento_campeonatos_confronto') || contratosOficiais.find((c: any) => c.id === 'doc_regulamento_campeonato') || contratosOficiais.find((c: any) => c.id === 'doc_matricula_regulamento'))) || {
-                          id: 'doc_regulamento_campeonatos_confronto',
-                          titulo: `Regulamento Oficial do Campeonato - ${selectedChampionship.title}`,
-                          versao: '1.0',
-                          dataAtualizacao: new Date().toLocaleDateString('pt-BR'),
-                          descricao: 'Regulamento oficial de regras, pesos, conduta esportiva e arbitragem para campeonatos.',
-                          capitulos: [
-                            { id: 'c1', numero: 1, titulo: 'Capítulo I - Das Regras e Pesagem', conteudo: 'A pesagem ocorrerá estritamente no dia e horário estipulados na programação oficial. Tolerância zero para estouro de peso.' },
-                            { id: 'c2', numero: 2, titulo: 'Capítulo II - Da Desclassificação', conteudo: 'Atletas que não baterem o peso serão desclassificados sumariamente sem direito a devolução do valor da taxa de inscrição.' },
-                            { id: 'c3', numero: 3, titulo: 'Capítulo III - Do Comportamento Esportivo', conteudo: 'É expressamente vedada qualquer conduta antidesportiva por parte de atletas, técnicos ou torcedores nas dependências da Arena.' }
-                          ]
-                        };
-                        setDocumentoParaVisualizar(docObj);
-                      }}
-                      className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
-                    >
-                      Visualizar Regulamento Completo
-                    </button>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
+                      <Shield className="w-3.5 h-3.5" />
+                      Documentos e Regulamentos Oficiais do Campeonato *
+                    </span>
+                    <span className="text-[10px] text-neutral-400">
+                      {requiredChampDocs.filter((d) => isDocAlreadyAccepted(d) || acceptedDocIds[d.id]).length} de {requiredChampDocs.length} aceitos
+                    </span>
                   </div>
 
-                  {/* CHECKBOX 2: DIREITOS DE IMAGEM E VOZ */}
-                  <div className="bg-[#1c1c1c] p-3 rounded-xl border border-neutral-800 space-y-2">
-                    <div className="flex items-start gap-2.5">
-                      <input
-                        type="checkbox"
-                        id="chk-img-champ"
-                        required
-                        checked={aceitouImagemVoz}
-                        onChange={(e) => setAceitouImagemVoz(e.target.checked)}
-                        className="mt-1 w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
-                      />
-                      <label htmlFor="chk-img-champ" className="text-xs text-neutral-200 leading-snug cursor-pointer font-medium">
-                        Autorizo expressamente a <strong className="text-white">Captação e Uso de Imagem, Voz e Transmissão Esportiva</strong>.
-                      </label>
-                    </div>
+                  {/* Renderização dinâmica dos documentos oficiais (.map) */}
+                  <div className="space-y-2.5">
+                    {requiredChampDocs.map((doc, idx) => {
+                      const alreadyAccepted = isDocAlreadyAccepted(doc);
+                      const isChecked = alreadyAccepted || Boolean(acceptedDocIds[doc.id]);
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const docObj = (contratosOficiais && contratosOficiais.find((c: any) => c.id === 'doc_imagem_voz')) || {
-                          id: 'doc_imagem_voz',
-                          titulo: 'Termo de Autorização de Uso de Imagem, Voz e Transmissão Esportiva',
-                          versao: '1.0',
-                          dataAtualizacao: new Date().toLocaleDateString('pt-BR'),
-                          descricao: 'Cessão de direitos de imagem, áudio e vídeo para fins de transmissão ao vivo e divulgação do evento.',
-                          capitulos: [
-                            { id: 'c1', numero: 1, titulo: 'Capítulo I - Da Concessão de Direitos', conteudo: 'O atleta concede à Arena do Competidor o direito de captar, gravar, exibir e transmitir sua imagem e áudio no evento.' },
-                            { id: 'c2', numero: 2, titulo: 'Capítulo II - Das Transmissões e Redes Sociais', conteudo: 'As imagens e vídeos poderão ser utilizados em livestreams, materiais promocionais, matérias jornalísticas e acervos históricos sem ônus financeiro.' }
-                          ]
-                        };
-                        setDocumentoParaVisualizar(docObj);
-                      }}
-                      className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 ml-6 transition cursor-pointer"
-                    >
-                      Visualizar Termo de Imagem
-                    </button>
+                      return (
+                        <div
+                          key={doc.id}
+                          className={`p-3 rounded-xl border transition-all ${
+                            alreadyAccepted
+                              ? 'bg-emerald-950/20 border-emerald-800/40'
+                              : isChecked
+                              ? 'bg-neutral-900/90 border-orange-500/40'
+                              : 'bg-[#1c1c1c] border-neutral-800'
+                          } space-y-2`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              id={`chk-champ-${doc.id}`}
+                              required={!alreadyAccepted}
+                              checked={isChecked}
+                              disabled={alreadyAccepted}
+                              onChange={(e) => {
+                                if (alreadyAccepted) return;
+                                setAcceptedDocIds((prev) => ({ ...prev, [doc.id]: e.target.checked }));
+                              }}
+                              className={`mt-1 w-4 h-4 rounded shrink-0 ${
+                                alreadyAccepted
+                                  ? 'accent-emerald-500 cursor-not-allowed opacity-90'
+                                  : 'accent-orange-500 cursor-pointer'
+                              }`}
+                            />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                                <span className="inline-block text-[10px] font-black uppercase tracking-wider text-neutral-400 bg-neutral-800 px-1.5 py-0.5 rounded border border-neutral-700">
+                                  Doc {idx + 1}
+                                </span>
+                                {alreadyAccepted ? (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                                    Aceite Válido Registrado (v{doc.versao})
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-orange-400 bg-orange-500/10 px-2 py-0.5 rounded-full border border-orange-500/20">
+                                    <ShieldCheck className="w-3 h-3 text-orange-400" />
+                                    Obrigatório (v{doc.versao})
+                                  </span>
+                                )}
+                              </div>
+                              <label
+                                htmlFor={`chk-champ-${doc.id}`}
+                                className={`text-xs leading-snug font-medium block ${
+                                  alreadyAccepted ? 'text-neutral-300 cursor-default' : 'text-neutral-200 cursor-pointer'
+                                }`}
+                              >
+                                Li e aceito integralmente o <strong className="text-white">{doc.titulo}</strong>.
+                              </label>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between pl-6.5 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setDocumentoParaVisualizar(doc)}
+                              className="text-[11px] font-bold text-orange-400 hover:text-orange-300 underline flex items-center gap-1 transition cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> Visualizar Documento Completo
+                            </button>
+                            <span className="text-[9px] font-mono text-neutral-500">
+                              HASH: {doc.hashSHA256 ? `${doc.hashSHA256.substring(0, 10)}...` : 'Canônico'}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  disabled={!aceitouRegulamento || !aceitouImagemVoz}
+                  disabled={!areAllChampDocsAccepted}
                   className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed text-white font-extrabold text-xs py-4 rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-orange-500/15"
                 >
                   <CreditCard className="w-4.5 h-4.5" />
@@ -2812,6 +2837,12 @@ export default function OConfrontoModule({
                   </div>
                 ))}
               </div>
+
+              {documentoParaVisualizar.hashSHA256 && (
+                <div className="pt-4 border-t border-neutral-300 font-mono text-[9px] text-neutral-500 text-center">
+                  HASH SHA-256: {documentoParaVisualizar.hashSHA256}
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end pt-2 border-t border-neutral-800">
