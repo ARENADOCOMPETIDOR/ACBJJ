@@ -6627,20 +6627,27 @@ export default function App() {
         method: 'DELETE',
         headers: getAuthHeaders(),
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        console.warn('[Certificados] Erro ao excluir certificado no servidor:', data?.error);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        const errorMsg = data?.error || `Erro HTTP ${res.status} ao excluir certificado.`;
+        console.error('[Certificados] Erro ao excluir certificado no servidor:', errorMsg);
+        alert(`Não foi possível excluir o certificado: ${errorMsg}`);
+        return;
       }
-    } catch (err) {
-      console.warn('[Certificados] Falha na exclusão remota do certificado:', err);
+
+      // Sucesso confirmado pelo servidor: remove do estado local e localStorage
+      setCertificados((prev) => {
+        const updated = prev.filter((c) => c.id !== id);
+        try {
+          localStorage.setItem('arena_certificados', JSON.stringify(updated));
+        } catch (e) {}
+        return updated;
+      });
+    } catch (err: any) {
+      const errorMsg = err?.message || 'Falha de comunicação com o servidor.';
+      console.error('[Certificados] Falha na exclusão remota do certificado:', err);
+      alert(`Erro de conexão ao excluir o certificado: ${errorMsg}`);
     }
-    setCertificados((prev) => {
-      const updated = prev.filter((c) => c.id !== id);
-      try {
-        localStorage.setItem('arena_certificados', JSON.stringify(updated));
-      } catch (e) {}
-      return updated;
-    });
   };
 
   // Chat: sending notifications custom dispatcher
