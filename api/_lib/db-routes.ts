@@ -83,6 +83,7 @@ import {
   saveOrDeduplicateDocumentFile,
   migrateDocumentBase64DataUrls,
   isDocumentFileReferenced,
+  isLocalDiskCacheEnabled,
 } from './document-storage-service.js';
 import { CONTRATOS_INICIAIS } from '../../src/data/contratosOficiais.js';
 import { runGhostAbsencesScan } from './ghost-absences-service.js';
@@ -14501,12 +14502,14 @@ router.get(['/contracts/official', '/api/cloudsql/contracts/official'], async (_
 
 // --- 5. CENTRAL DE DOCUMENTOS: UPLOAD & PERSISTENT FILE STORAGE ENDPOINTS ---
 const UPLOAD_DOCS_DIR = path.join(process.cwd(), 'uploads', 'documents');
-try {
-  if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
-    fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+if (isLocalDiskCacheEnabled()) {
+  try {
+    if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
+      fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+    }
+  } catch (e) {
+    console.warn('[Doc Storage] Notice creating documents directory:', e);
   }
-} catch (e) {
-  console.warn('[Doc Storage] Notice creating documents directory:', e);
 }
 
 // 5a. Upload Document File (saves to persistent Neon student_document_files with SHA-256 deduplication + local disk cache)
@@ -14610,8 +14613,8 @@ router.get(['/documents/file/:fileKey', '/api/cloudsql/documents/file/:fileKey']
     else if (ext === '.webp') defaultContentType = 'image/webp';
     else if (ext === '.svg') defaultContentType = 'image/svg+xml';
 
-    // Priority 1: Serve from local disk cache if present
-    if (fs.existsSync(filePath)) {
+    // Priority 1: Serve from local disk cache if enabled and present
+    if (isLocalDiskCacheEnabled() && fs.existsSync(filePath)) {
       res.setHeader('Content-Type', defaultContentType);
       res.setHeader('Content-Disposition', `inline; filename="${safeKey}"`);
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
@@ -14630,14 +14633,16 @@ router.get(['/documents/file/:fileKey', '/api/cloudsql/documents/file/:fileKey']
         const fileRec = records[0];
         const buffer = Buffer.from(fileRec.dataBase64, 'base64');
 
-        // Warm local cache for subsequent fast reads
-        try {
-          if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
-            fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+        // Warm local cache for subsequent fast reads (somente em desenvolvimento/local)
+        if (isLocalDiskCacheEnabled()) {
+          try {
+            if (!fs.existsSync(UPLOAD_DOCS_DIR)) {
+              fs.mkdirSync(UPLOAD_DOCS_DIR, { recursive: true });
+            }
+            await fs.promises.writeFile(filePath, buffer);
+          } catch (wErr) {
+            console.warn('[Doc Storage] Cache write warning (continuing to serve from Neon):', wErr);
           }
-          await fs.promises.writeFile(filePath, buffer);
-        } catch (wErr) {
-          console.warn('[Doc Storage] Cache write warning:', wErr);
         }
 
         const mime = fileRec.mimeType || defaultContentType;
@@ -14742,9 +14747,11 @@ const handleDeleteDocRoute = async (req: AuthRequest, res: Response) => {
               const stillReferenced = await isDocumentFileReferenced(safeKey);
               if (!stillReferenced) {
                 await db.delete(schema.studentDocumentFiles).where(eq(schema.studentDocumentFiles.fileKey, safeKey)).catch(() => {});
-                const filePath = path.join(UPLOAD_DOCS_DIR, safeKey);
-                if (fs.existsSync(filePath)) {
-                  fs.promises.unlink(filePath).catch(() => {});
+                if (isLocalDiskCacheEnabled()) {
+                  const filePath = path.join(UPLOAD_DOCS_DIR, safeKey);
+                  if (fs.existsSync(filePath)) {
+                    fs.promises.unlink(filePath).catch(() => {});
+                  }
                 }
               }
             }

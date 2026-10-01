@@ -8,6 +8,19 @@ import * as schema from './schema.js';
 
 let customUploadDocsDir: string | null = null;
 
+/**
+ * Determina se o cache local em disco deve ser utilizado.
+ * Em ambientes serverless de produção (como Vercel) o sistema de arquivos raiz é read-only (/var/task),
+ * portanto o cache local é desabilitado e a persistência opera exclusivamente via Neon.
+ */
+export function isLocalDiskCacheEnabled(): boolean {
+  if (customUploadDocsDir) return true;
+  if (process.env.DOCS_UPLOAD_DIR) return true;
+  const isVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+  const isProd = process.env.NODE_ENV === 'production';
+  return !isVercel && !isProd;
+}
+
 export function getUploadDocsDir(): string {
   if (customUploadDocsDir) return customUploadDocsDir;
   return process.env.DOCS_UPLOAD_DIR || path.join(process.cwd(), 'uploads', 'documents');
@@ -15,24 +28,28 @@ export function getUploadDocsDir(): string {
 
 export function setUploadDocsDirForTesting(dir?: string | null): void {
   customUploadDocsDir = dir || null;
-  const targetDir = getUploadDocsDir();
-  try {
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+  if (customUploadDocsDir) {
+    const targetDir = getUploadDocsDir();
+    try {
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+    } catch (e) {
+      console.warn('[Doc Storage] Notice creating test documents directory:', e);
     }
-  } catch (e) {
-    console.warn('[Doc Storage] Notice creating test documents directory:', e);
   }
 }
 
 export const UPLOAD_DOCS_DIR = path.join(process.cwd(), 'uploads', 'documents');
-try {
-  const defaultDir = getUploadDocsDir();
-  if (!fs.existsSync(defaultDir)) {
-    fs.mkdirSync(defaultDir, { recursive: true });
+if (isLocalDiskCacheEnabled()) {
+  try {
+    const defaultDir = getUploadDocsDir();
+    if (!fs.existsSync(defaultDir)) {
+      fs.mkdirSync(defaultDir, { recursive: true });
+    }
+  } catch (e) {
+    console.warn('[Doc Storage] Notice creating documents directory:', e);
   }
-} catch (e) {
-  console.warn('[Doc Storage] Notice creating documents directory:', e);
 }
 
 export const MAX_DOCUMENT_FILE_SIZE = 15 * 1024 * 1024; // 15 MB
@@ -178,16 +195,18 @@ export async function saveOrDeduplicateDocumentFile(
         const activeDir = getUploadDocsDir();
         const filePath = path.join(activeDir, path.basename(existingKey));
 
-        // Assegura cache local se estiver ausente por cold start
-        try {
-          if (!fs.existsSync(filePath)) {
-            if (!fs.existsSync(activeDir)) {
-              fs.mkdirSync(activeDir, { recursive: true });
+        // Assegura cache local se estiver em desenvolvimento e ausente por cold start
+        if (isLocalDiskCacheEnabled()) {
+          try {
+            if (!fs.existsSync(filePath)) {
+              if (!fs.existsSync(activeDir)) {
+                fs.mkdirSync(activeDir, { recursive: true });
+              }
+              await fs.promises.writeFile(filePath, buffer);
             }
-            await fs.promises.writeFile(filePath, buffer);
+          } catch (cacheErr) {
+            console.warn('[Doc Storage] Local cache warm notice (continuing to Neon):', cacheErr);
           }
-        } catch (cacheErr) {
-          console.warn('[Doc Storage] Local cache warm notice:', cacheErr);
         }
 
         return {
@@ -212,14 +231,16 @@ export async function saveOrDeduplicateDocumentFile(
   const activeDir = getUploadDocsDir();
   const filePath = path.join(activeDir, fileKey);
 
-  // Cache local em disco
-  try {
-    if (!fs.existsSync(activeDir)) {
-      fs.mkdirSync(activeDir, { recursive: true });
+  // Cache local em disco (opcional, somente em desenvolvimento/local)
+  if (isLocalDiskCacheEnabled()) {
+    try {
+      if (!fs.existsSync(activeDir)) {
+        fs.mkdirSync(activeDir, { recursive: true });
+      }
+      await fs.promises.writeFile(filePath, buffer);
+    } catch (fsErr) {
+      console.warn('[Doc Storage] Disk write warning (continuing to Neon):', fsErr);
     }
-    await fs.promises.writeFile(filePath, buffer);
-  } catch (fsErr) {
-    console.warn('[Doc Storage] Disk write warning (continuing to Neon):', fsErr);
   }
 
   // Persistência canônica durável no Neon
