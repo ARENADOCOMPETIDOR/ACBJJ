@@ -1006,13 +1006,13 @@ export function verificarAceiteDocumento(
     // 5. Validação de Versão
     if (targetVersao) {
       const aVersao = String(a.versao || '').trim();
-      if (aVersao && aVersao !== targetVersao) return false;
+      if (aVersao !== targetVersao) return false;
     }
 
     // 6. Validação de Hash SHA-256
     if (targetHash) {
       const aHash = String(a.hashDocumento || a.hashAssinatura || '').trim();
-      if (aHash && aHash !== targetHash) return false;
+      if (aHash !== targetHash) return false;
     }
 
     return true;

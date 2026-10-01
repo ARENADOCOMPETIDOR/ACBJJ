@@ -800,9 +800,6 @@ export default function LoginScreen({
     const docResponsavel = contratosOficiais.find((c) => c.id === 'doc_responsavel_legal') || CONTRATOS_INICIAIS.find((c) => c.id === 'doc_responsavel_legal');
 
     const acceptancesList: any[] = [];
-    const dev = typeof navigator !== 'undefined' ? `${navigator.platform || 'Web'}` : 'Web Client';
-    const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
-    const nowStr = new Date().toLocaleString('pt-BR');
 
     if (aceitouMatricula && docMatricula) {
       acceptancesList.push({
@@ -812,10 +809,6 @@ export default function LoginScreen({
         documentoId: docMatricula.id,
         documentoTitulo: docMatricula.titulo,
         versao: docMatricula.versao,
-        dataHora: nowStr,
-        ip: 'Registro Web',
-        dispositivo: dev,
-        navegador: userAgentStr,
         hashAssinatura: docMatricula.hashSHA256 || '',
         origem: 'cadastro',
         termoAceito: true,
@@ -830,10 +823,6 @@ export default function LoginScreen({
         documentoId: docLgpd.id,
         documentoTitulo: docLgpd.titulo,
         versao: docLgpd.versao,
-        dataHora: nowStr,
-        ip: 'Registro Web',
-        dispositivo: dev,
-        navegador: userAgentStr,
         hashAssinatura: docLgpd.hashSHA256 || '',
         origem: 'cadastro',
         termoAceito: true,
@@ -848,10 +837,6 @@ export default function LoginScreen({
         documentoId: docImagem.id,
         documentoTitulo: docImagem.titulo,
         versao: docImagem.versao,
-        dataHora: nowStr,
-        ip: 'Registro Web',
-        dispositivo: dev,
-        navegador: userAgentStr,
         hashAssinatura: docImagem.hashSHA256 || '',
         origem: 'cadastro',
         termoAceito: true,
@@ -866,10 +851,6 @@ export default function LoginScreen({
         documentoId: docResponsavel.id,
         documentoTitulo: docResponsavel.titulo,
         versao: docResponsavel.versao,
-        dataHora: nowStr,
-        ip: 'Registro Web',
-        dispositivo: dev,
-        navegador: userAgentStr,
         hashAssinatura: docResponsavel.hashSHA256 || '',
         origem: 'cadastro',
         termoAceito: true,

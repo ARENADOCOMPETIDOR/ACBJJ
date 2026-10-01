@@ -151,7 +151,9 @@ export default function MeusDocumentosAlunoPane({
         doc.id,
         user.id,
         user.cpf || currentStudent?.cpf,
-        aceitesContratos
+        aceitesContratos,
+        doc.versao,
+        doc.hashSHA256
       );
       return {
         doc,
@@ -166,8 +168,6 @@ export default function MeusDocumentosAlunoPane({
       alert('Função de registro de aceite não disponível.');
       return;
     }
-    const dev = typeof navigator !== 'undefined' ? `${navigator.platform || 'Web'}` : 'Web Client';
-    const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
     const cpfClean = user.cpf || currentStudent?.cpf || '';
 
     try {
@@ -180,10 +180,6 @@ export default function MeusDocumentosAlunoPane({
         documentoId: doc.id,
         documentoTitulo: doc.titulo,
         versao: doc.versao,
-        dataHora: new Date().toISOString(),
-        ip: 'Acesso Autenticado',
-        dispositivo: dev,
-        navegador: userAgentStr,
         hashAssinatura: doc.hashSHA256 || '',
         origem: 'area_aluno_documentos',
         termoAceito: true,
@@ -1452,7 +1448,14 @@ export default function MeusDocumentosAlunoPane({
 
             {/* Footer with Electronic Signing */}
             <div className="p-4 sm:p-5 bg-[#181818] border-t border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              {verificarAceiteDocumento(selectedContractForView.id, user.id, user.cpf || currentStudent?.cpf, aceitesContratos) ? (
+              {verificarAceiteDocumento(
+                selectedContractForView.id,
+                user.id,
+                user.cpf || currentStudent?.cpf,
+                aceitesContratos,
+                selectedContractForView.versao,
+                selectedContractForView.hashSHA256
+              ) ? (
                 <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Você já assinou digitalmente este documento.</span>

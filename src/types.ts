@@ -1080,9 +1080,9 @@ export interface ContractAcceptanceRecord {
   hashDocumento?: string;
   hashAssinatura: string;
   // Audit details (server-side authority)
-  dataHora: string;
+  dataHora?: string;
   dataAceite?: string;
-  ip: string;
+  ip?: string;
   ipAddress?: string;
   userAgent?: string;
   dispositivo?: string;

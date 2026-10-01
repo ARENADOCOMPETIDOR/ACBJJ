@@ -559,21 +559,29 @@ export async function registerContractAcceptance(
         String(causeMsg).includes('duplicate key');
 
       const findExistingCanonicalRow = async () => {
-        const existingRows = await db
+        let existingRows = await db
           .select()
           .from(schema.contratoAceites)
-          .where(
-            and(
-              eq(schema.contratoAceites.contratoId, documentoId),
-              or(
-                eq(schema.contratoAceites.subjectUserId, subjectUserIdStr),
-                eq(schema.contratoAceites.userId, subjectUserIdStr)
-              ),
-              eq(schema.contratoAceites.versao, versaoOficial)
-            )
-          )
-          .orderBy(desc(schema.contratoAceites.dataAceite))
+          .where(eq(schema.contratoAceites.idempotencyKey, idempotencyKey))
           .limit(1);
+
+        if (existingRows.length === 0) {
+          existingRows = await db
+            .select()
+            .from(schema.contratoAceites)
+            .where(
+              and(
+                eq(schema.contratoAceites.contratoId, documentoId),
+                or(
+                  eq(schema.contratoAceites.subjectUserId, subjectUserIdStr),
+                  eq(schema.contratoAceites.userId, subjectUserIdStr)
+                ),
+                eq(schema.contratoAceites.versao, versaoOficial)
+              )
+            )
+            .orderBy(desc(schema.contratoAceites.dataAceite))
+            .limit(1);
+        }
 
         if (existingRows.length > 0 && existingRows[0]) {
           const row = existingRows[0];

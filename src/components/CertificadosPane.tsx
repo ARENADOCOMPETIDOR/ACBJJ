@@ -5,7 +5,6 @@ import ContractLogoModal from './ContractLogoModal';
 import { ContractLogoHeader } from './ContractLogoHeader';
 import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
-import { computeCanonicalHashAsync } from '../utils/contractCanonicalUtils';
 
 interface CertificadosPaneProps {
   user: User;
@@ -159,9 +158,6 @@ export default function CertificadosPane({
       return;
     }
 
-    const dev = typeof navigator !== 'undefined' ? `${navigator.platform || 'Web'}` : 'Web Client';
-    const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
-
     onRegisterAcceptance({
       subjectUserId: user.id,
       actorUserId: user.id,
@@ -171,10 +167,6 @@ export default function CertificadosPane({
       documentoId: doc.id,
       documentoTitulo: doc.titulo,
       versao: doc.versao,
-      dataHora: new Date().toISOString(),
-      ip: 'Acesso Autenticado',
-      dispositivo: dev,
-      navegador: userAgentStr,
       hashAssinatura: doc.hashSHA256 || '',
       origem: 'plataforma',
       termoAceito: true,
@@ -314,37 +306,56 @@ export default function CertificadosPane({
       return;
     }
 
-    const nowStr = new Date().toLocaleDateString('pt-BR');
-    const draftDoc = {
-      ...editingContract,
-      versao: publishNovaVersao.trim(),
-      dataAtualizacao: nowStr,
-    };
-    const newHash = await computeCanonicalHashAsync(draftDoc);
+    try {
+      const token = (user as any)?.token || (typeof localStorage !== 'undefined' ? localStorage.getItem('arena_auth_token') : null);
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
 
-    const updated: OfficialContract = {
-      ...editingContract,
-      versao: publishNovaVersao.trim(),
-      status: 'publicado',
-      dataAtualizacao: nowStr,
-      responsavelNome: user.nome,
-      hashSHA256: newHash,
-      historicoVersoes: [
-        ...(editingContract.historicoVersoes || []),
-        {
-          versao: publishNovaVersao.trim(),
-          data: nowStr,
-          responsavel: user.nome,
-          hash: newHash,
-          descricaoAlteracoes: publishDescricao || 'Publicação de nova versão contratual.',
-        },
-      ],
-    };
+      const payload = {
+        contractId: editingContract.id,
+        contract: editingContract,
+        novaVersao: publishNovaVersao.trim(),
+        descricaoAlteracoes: publishDescricao.trim() || 'Publicação de nova versão contratual.',
+      };
 
-    onSaveContract(updated);
-    alert(`Contrato "${updated.titulo}" (v${updated.versao}) publicado com sucesso!`);
-    setShowPublishModal(false);
-    setEditingContract(null);
+      let response = await fetch('/api/cloudsql/contracts/publish', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      }).catch(() => null);
+
+      if (!response || !response.ok) {
+        const altResponse = await fetch('/contracts/publish', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        }).catch(() => null);
+        if (altResponse && altResponse.ok) {
+          response = altResponse;
+        }
+      }
+
+      if (!response) {
+        throw new Error('Não foi possível conectar ao servidor para publicação.');
+      }
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok || !data?.success || !data?.contract) {
+        throw new Error(data?.error || `Falha no servidor ao publicar versão (HTTP ${response.status})`);
+      }
+
+      const publishedContract: OfficialContract = data.contract;
+      onSaveContract(publishedContract);
+      alert(`Contrato "${publishedContract.titulo}" (v${publishedContract.versao}) publicado com sucesso!`);
+      setShowPublishModal(false);
+      setEditingContract(null);
+    } catch (publishErr: any) {
+      console.error('[CertificadosPane] Erro na publicação de versão no servidor:', publishErr);
+      alert(`Erro ao publicar versão oficial: ${publishErr?.message || 'Falha de comunicação com o servidor'}`);
+    }
   };
 
   return (

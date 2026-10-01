@@ -258,8 +258,6 @@ export default function CentralDocumentosPane({
       alert('Função de aceite não disponível nesta sessão.');
       return;
     }
-    const dev = typeof navigator !== 'undefined' ? `${navigator.platform || 'Web'}` : 'Web Client';
-    const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
     const cpfClean = currentUser.cpf || currentStudent?.cpf || '';
 
     try {
@@ -272,10 +270,6 @@ export default function CentralDocumentosPane({
         documentoId: doc.id,
         documentoTitulo: doc.titulo,
         versao: doc.versao,
-        dataHora: new Date().toISOString(),
-        ip: 'Acesso Autenticado',
-        dispositivo: dev,
-        navegador: userAgentStr,
         hashAssinatura: doc.hashSHA256 || '',
         origem: 'central_documentos',
         termoAceito: true,
@@ -1037,7 +1031,9 @@ export default function CentralDocumentosPane({
               doc.id,
               currentUser.id,
               currentUser.cpf || currentStudent?.cpf,
-              aceitesContratos
+              aceitesContratos,
+              doc.versao,
+              doc.hashSHA256
             );
             const isAssinado = Boolean(userAceite);
             const docTotalAceites = aceitesContratos.filter((a) => a.documentoId === doc.id).length;
@@ -1771,7 +1767,14 @@ export default function CentralDocumentosPane({
             {/* Footer with Electronic Signing if Student */}
             {!isStaff && (
               <div className="p-4 sm:p-5 bg-[#181818] border-t border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                {verificarAceiteDocumento(selectedContractForView.id, currentUser.id, currentUser.cpf || currentStudent?.cpf, aceitesContratos) ? (
+                {verificarAceiteDocumento(
+                  selectedContractForView.id,
+                  currentUser.id,
+                  currentUser.cpf || currentStudent?.cpf,
+                  aceitesContratos,
+                  selectedContractForView.versao,
+                  selectedContractForView.hashSHA256
+                ) ? (
                   <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold">
                     <CheckCircle2 className="w-4 h-4" />
                     <span>Você já assinou digitalmente este documento.</span>
