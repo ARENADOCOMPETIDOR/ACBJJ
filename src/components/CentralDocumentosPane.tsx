@@ -155,9 +155,45 @@ export default function CentralDocumentosPane({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Integração unificada de Certificados oficiais à Central de Documentos como categoria 'certificado'
+  const certDocs = useMemo<StudentDocumentItem[]>(() => {
+    return (certificados || []).map((c) => {
+      const student = alunos.find(
+        (a) => Number(a.id) === Number(c.alunoId) || String(a.id) === String(c.alunoId)
+      );
+      const fileRef = c.storageUrl || c.arquivoPDF || '';
+      return {
+        id: `cert-${c.id}`,
+        alunoId: Number(c.alunoId) || (student ? Number(student.id) : 0),
+        alunoNome: c.alunoNome || student?.nome || 'Aluno',
+        alunoCpf: student?.cpf,
+        titulo: c.nomeArquivo?.replace(/\.pdf$/i, '') || 'Certificado Oficial de Graduação',
+        tipoDocumento: 'Certificado de Graduação',
+        categoria: 'certificado' as CategoriaDocumentoAluno,
+        status: 'aprovado' as StatusDocumentoAluno,
+        arquivoUrl: fileRef,
+        nomeArquivo: c.nomeArquivo || 'certificado.pdf',
+        tamanhoBytes: c.fileSizeBytes,
+        dataUpload: c.data || '',
+        hashSHA256: c.fileHash,
+        criadoPor: c.enviadoPor || 'Mestre Carlos Silva',
+        observacoes: `Certificado emitido e outorgado por ${c.enviadoPor || 'Administração'}`,
+      };
+    });
+  }, [certificados, alunos]);
+
+  // Lista consolidada de documentos (sem duplicar instâncias existentes)
+  const allDocuments = useMemo<StudentDocumentItem[]>(() => {
+    const existingCertIds = new Set(
+      documents.filter((d) => d.id.startsWith('cert-') || d.categoria === 'certificado').map((d) => d.id)
+    );
+    const nonDuplicateCertDocs = certDocs.filter((cd) => !existingCertIds.has(cd.id));
+    return [...documents, ...nonDuplicateCertDocs];
+  }, [documents, certDocs]);
+
   // Filtered documents list
   const filteredDocuments = useMemo(() => {
-    return documents.filter((doc) => {
+    return allDocuments.filter((doc) => {
       // User permission filter
       if (!isStaff) {
         const matchesStudent = 
@@ -207,13 +243,13 @@ export default function CentralDocumentosPane({
 
       return true;
     });
-  }, [documents, isStaff, currentUser, selectedStudentFilter, categoryFilter, statusFilter, validityFilter, searchTerm]);
+  }, [allDocuments, isStaff, currentUser, selectedStudentFilter, categoryFilter, statusFilter, validityFilter, searchTerm]);
 
   // Statistics KPI
   const stats = useMemo(() => {
     const relevantDocs = isStaff
-      ? documents
-      : documents.filter((d) => {
+      ? allDocuments
+      : allDocuments.filter((d) => {
           return (currentStudent && Number(d.alunoId) === Number(currentStudent.id)) ||
             Number(d.alunoId) === Number(currentUser.id) ||
             (d.alunoCpf && currentUser.cpf && d.alunoCpf === currentUser.cpf) ||
@@ -229,7 +265,7 @@ export default function CentralDocumentosPane({
     const vencidos = relevantDocs.filter((d) => d.dataValidade && d.dataValidade < today).length;
 
     return { total, aprovados, pendentes, rejeitados, vencidos };
-  }, [documents, isStaff, currentUser]);
+  }, [allDocuments, isStaff, currentUser]);
 
   // Official Contracts list & filtering
   const effectiveContratos: OfficialContract[] = useMemo(() => {
@@ -1621,7 +1657,7 @@ export default function CentralDocumentosPane({
             </div>
 
             <div className="flex-1 p-4 bg-neutral-950 flex items-center justify-center overflow-auto min-h-[400px]">
-              {showViewerModal.arquivoUrl?.startsWith('data:application/pdf') || showViewerModal.nomeArquivo?.endsWith('.pdf') ? (
+              {showViewerModal.arquivoUrl?.startsWith('data:application/pdf') || showViewerModal.nomeArquivo?.toLowerCase().endsWith('.pdf') || showViewerModal.categoria === 'certificado' || showViewerModal.arquivoUrl?.includes('.pdf') ? (
                 <iframe
                   src={showViewerModal.arquivoUrl}
                   title={showViewerModal.titulo}

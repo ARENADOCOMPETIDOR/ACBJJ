@@ -8,6 +8,7 @@ import {
   DocumentHistoryEntry,
   OfficialContract,
   ContractAcceptanceRecord,
+  CertificateItem,
   isAdultPerson
 } from '../types';
 import { uploadDocumentFile } from '../services/documentService';
@@ -45,6 +46,7 @@ interface MeusDocumentosAlunoPaneProps {
   studentDocuments: StudentDocumentItem[];
   contratosOficiais?: OfficialContract[];
   aceitesContratos?: ContractAcceptanceRecord[];
+  certificados?: CertificateItem[];
   onRegisterAcceptance?: (record: Omit<ContractAcceptanceRecord, 'id'>) => void;
   onSaveDocument: (doc: StudentDocumentItem) => void;
   themeKey?: string;
@@ -66,6 +68,7 @@ export default function MeusDocumentosAlunoPane({
   studentDocuments = [],
   contratosOficiais = [],
   aceitesContratos = [],
+  certificados = [],
   onRegisterAcceptance,
   onSaveDocument,
   themeKey = 'orange',
@@ -103,9 +106,39 @@ export default function MeusDocumentosAlunoPane({
   const studentId = currentStudent?.id ?? user.id;
   const studentCpfClean = user.cpf ? user.cpf.replace(/\D/g, '') : (currentStudent?.cpf ? currentStudent.cpf.replace(/\D/g, '') : '');
 
-  // Isolate documents to current student
+  // Integração de certificados do aluno à listagem de documentos
+  const myCertDocs = useMemo<StudentDocumentItem[]>(() => {
+    if (!certificados || certificados.length === 0) return [];
+    const targetStudentId = currentStudent?.id != null ? String(currentStudent.id) : String(user.id);
+    return certificados
+      .filter((c) => {
+        if (String(c.alunoId) === targetStudentId || Number(c.alunoId) === Number(targetStudentId)) return true;
+        if (currentStudent?.usuarioId && (String(c.alunoId) === String(currentStudent.usuarioId) || Number(c.alunoId) === Number(currentStudent.usuarioId))) return true;
+        if (c.alunoNome && user.nome && c.alunoNome.trim().toLowerCase() === user.nome.trim().toLowerCase()) return true;
+        return false;
+      })
+      .map((c) => ({
+        id: `cert-${c.id}`,
+        alunoId: Number(c.alunoId) || (currentStudent?.id ? Number(currentStudent.id) : 0),
+        alunoNome: c.alunoNome || currentStudent?.nome || user.nome,
+        alunoCpf: user.cpf || currentStudent?.cpf,
+        titulo: c.nomeArquivo?.replace(/\.pdf$/i, '') || 'Certificado Oficial de Graduação',
+        tipoDocumento: 'Certificado de Graduação',
+        categoria: 'certificado' as CategoriaDocumentoAluno,
+        status: 'aprovado' as const,
+        arquivoUrl: c.storageUrl || c.arquivoPDF,
+        nomeArquivo: c.nomeArquivo || 'certificado.pdf',
+        tamanhoBytes: c.fileSizeBytes,
+        dataUpload: c.data || '',
+        hashSHA256: c.fileHash,
+        criadoPor: c.enviadoPor || 'Mestre Carlos Silva',
+        observacoes: `Certificado emitido e outorgado por ${c.enviadoPor || 'Administração'}`,
+      }));
+  }, [certificados, currentStudent, user]);
+
+  // Isolate documents to current student + integrated certificates
   const myDocuments = useMemo(() => {
-    return studentDocuments.filter((doc) => {
+    const rawMyDocs = studentDocuments.filter((doc) => {
       if (currentStudent && (String(doc.alunoId) === String(currentStudent.id) || Number(doc.alunoId) === Number(currentStudent.id))) return true;
       if (currentStudent?.usuarioId && (String(doc.alunoId) === String(currentStudent.usuarioId) || Number(doc.alunoId) === Number(currentStudent.usuarioId))) return true;
       if (String(doc.alunoId) === String(user.id) || Number(doc.alunoId) === Number(user.id)) return true;
@@ -113,7 +146,13 @@ export default function MeusDocumentosAlunoPane({
       if (doc.alunoNome && user.nome && doc.alunoNome.trim().toLowerCase() === user.nome.trim().toLowerCase()) return true;
       return false;
     });
-  }, [studentDocuments, currentStudent, user, studentCpfClean]);
+
+    const existingCertIds = new Set(
+      rawMyDocs.filter((d) => d.id.startsWith('cert-') || d.categoria === 'certificado').map((d) => d.id)
+    );
+    const nonDupCerts = myCertDocs.filter((cd) => !existingCertIds.has(cd.id));
+    return [...rawMyDocs, ...nonDupCerts];
+  }, [studentDocuments, myCertDocs, currentStudent, user, studentCpfClean]);
 
   // Pending / Required Action items (status === 'pendente' || status === 'rejeitado')
   const pendingRequests = useMemo(() => {
@@ -1228,7 +1267,7 @@ export default function MeusDocumentosAlunoPane({
             </div>
 
             <div className="flex-1 p-4 bg-neutral-950 flex items-center justify-center overflow-auto min-h-[400px]">
-              {showViewerModal.arquivoUrl?.startsWith('data:application/pdf') || showViewerModal.nomeArquivo?.endsWith('.pdf') ? (
+              {showViewerModal.arquivoUrl?.startsWith('data:application/pdf') || showViewerModal.nomeArquivo?.toLowerCase().endsWith('.pdf') || showViewerModal.categoria === 'certificado' || showViewerModal.arquivoUrl?.includes('.pdf') ? (
                 <iframe
                   src={showViewerModal.arquivoUrl}
                   title={showViewerModal.titulo}

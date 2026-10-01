@@ -563,9 +563,12 @@ export interface CertificateItem {
   alunoId: number;
   alunoNome: string;
   nomeArquivo: string;
-  arquivoPDF: string; // Base64 data URL
+  arquivoPDF: string; // URL / doc reference or data URL
   data: string;
   enviadoPor: string;
+  fileHash?: string;
+  fileSizeBytes?: number;
+  storageUrl?: string;
 }
 
 export interface BirthdayWishes {

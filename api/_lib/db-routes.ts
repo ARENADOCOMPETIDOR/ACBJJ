@@ -14573,7 +14573,7 @@ router.get(['/documents/file/:fileKey', '/api/cloudsql/documents/file/:fileKey']
     const currentUser = req.user;
     const isStaff = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
     if (!isStaff) {
-      const authUid = String(currentUser?.uid || currentUser?.id || '');
+      const allowedAlunoIds = await getAuthenticatedAlunoIds(currentUser);
       const userCpfClean = String(currentUser?.cpf || '').replace(/\D/g, '');
 
       if (isDatabaseUrlConfigured) {
@@ -14584,14 +14584,33 @@ router.get(['/documents/file/:fileKey', '/api/cloudsql/documents/file/:fileKey']
             and(
               like(schema.studentDocuments.arquivoUrl, `%${safeKey}%`),
               or(
-                eq(schema.studentDocuments.alunoId, authUid),
-                eq(schema.studentDocuments.alunoCpf, userCpfClean)
+                inArray(schema.studentDocuments.alunoId, Array.from(allowedAlunoIds)),
+                userCpfClean ? eq(schema.studentDocuments.alunoCpf, userCpfClean) : sql`1=0`
               )
             )
           )
           .limit(1);
 
+        let matchingCert = false;
         if (matchingDocs.length === 0) {
+          const certs = await db.select({
+            alunoId: schema.certificados.alunoId,
+            rawCertificado: schema.certificados.rawCertificado,
+          }).from(schema.certificados);
+
+          for (const c of certs) {
+            const rawStr = JSON.stringify(c.rawCertificado || '');
+            if (rawStr.includes(safeKey)) {
+              const certAlunoId = String(c.alunoId || (c.rawCertificado as any)?.alunoId || '').trim();
+              if (certAlunoId && allowedAlunoIds.has(certAlunoId)) {
+                matchingCert = true;
+                break;
+              }
+            }
+          }
+        }
+
+        if (matchingDocs.length === 0 && !matchingCert) {
           const anyDoc = await db
             .select({ id: schema.studentDocuments.id })
             .from(schema.studentDocuments)
@@ -14698,6 +14717,84 @@ router.post('/documents/migrate-base64', requireAuth, async (req: AuthRequest, r
   }
 });
 
+// 5c-cert. Permanent Certificate Deletion Endpoint (deletes row from certificados and cleans storage if unreferenced)
+const handleDeleteCertificadoRoute = async (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const rawId = req.params.id || req.body?.id || req.body?.certId || req.query?.id;
+    if (!rawId) {
+      return res.status(400).json({ success: false, error: 'ID do certificado não informado para exclusão' });
+    }
+    const certId = String(rawId).replace(/^cert-/, '').trim();
+    const currentUser = req.user;
+    const isStaff = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
+
+    if (!isStaff) {
+      return res.status(403).json({
+        success: false,
+        error: 'Acesso negado: apenas administradores e professores podem excluir certificados.',
+      });
+    }
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        const certRows = await db
+          .select()
+          .from(schema.certificados)
+          .where(eq(schema.certificados.id, certId));
+
+        if (certRows.length > 0) {
+          const certRow = certRows[0];
+
+          // 1. Remove da tabela certificados
+          await db.delete(schema.certificados).where(eq(schema.certificados.id, certId));
+
+          // 2. Respeita a proteção de isDocumentFileReferenced() para nunca apagar o binário do Neon se ainda houver outra referência
+          const raw = (certRow.rawCertificado as any) || {};
+          const fileUrl = raw.storageUrl || raw.arquivoPDF || raw.arquivoUrl;
+          if (fileUrl && fileUrl.includes('/documents/file/')) {
+            const parts = fileUrl.split('/documents/file/');
+            const fileKey = parts[1];
+            if (fileKey) {
+              const safeKey = path.basename(fileKey);
+              const stillReferenced = await isDocumentFileReferenced(safeKey);
+              if (!stillReferenced) {
+                await db.delete(schema.studentDocumentFiles).where(eq(schema.studentDocumentFiles.fileKey, safeKey)).catch(() => {});
+                if (isLocalDiskCacheEnabled()) {
+                  const filePath = path.join(UPLOAD_DOCS_DIR, safeKey);
+                  if (fs.existsSync(filePath)) {
+                    fs.promises.unlink(filePath).catch(() => {});
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (dbErr: any) {
+        console.error('[Certificado Deletion] Database error:', dbErr);
+        return res.status(500).json({
+          success: false,
+          error: 'Erro ao remover certificado do banco de dados Cloud SQL',
+          details: dbErr?.message || String(dbErr),
+        });
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      deletedId: certId,
+      message: 'Certificado excluído com sucesso',
+    });
+  } catch (err: any) {
+    console.error('[Certificado Deletion] Error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao processar exclusão do certificado',
+      details: err?.message || String(err),
+    });
+  }
+};
+
 // 5d. Permanent Document Deletion Endpoint (deletes row from student_documents and cleans storage)
 const handleDeleteDocRoute = async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -14708,6 +14805,10 @@ const handleDeleteDocRoute = async (req: AuthRequest, res: Response) => {
     }
 
     const docId = String(rawId).trim();
+    if (docId.startsWith('cert-')) {
+      req.params.id = docId.replace(/^cert-/, '');
+      return handleDeleteCertificadoRoute(req, res);
+    }
     const currentUser = req.user;
     const isStaff = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
 
@@ -15043,6 +15144,97 @@ router.post('/documents/save', requireAuth, handleSaveDocRoute);
 router.post('/student-documents/save', requireAuth, handleSaveDocRoute);
 router.get('/documents', requireAuth, handleGetDocsRoute);
 router.get('/student-documents', requireAuth, handleGetDocsRoute);
+
+// 5h. Save Certificate Metadata Endpoint
+const handleSaveCertificadoRoute = async (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const cert = req.body?.certificado || req.body;
+    if (!cert || (!cert.id && cert.id !== 0)) {
+      return res.status(400).json({ success: false, error: 'Certificado inválido ou sem ID' });
+    }
+
+    const currentUser = req.user;
+    const isStaff = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
+    if (!isStaff) {
+      return res.status(403).json({
+        success: false,
+        error: 'Acesso negado: apenas administradores e professores podem emitir/salvar certificados.',
+      });
+    }
+
+    const id = String(cert.id).trim();
+    const alunoId = cert.alunoId !== undefined && cert.alunoId !== null ? String(cert.alunoId).trim() : null;
+    let finalArquivoUrl = cert.storageUrl || cert.arquivoPDF || null;
+
+    // Se o frontend enviar Data URL/Base64 por contingência, persiste via saveOrDeduplicateDocumentFile para NUNCA gravar Base64 no banco
+    if (typeof finalArquivoUrl === 'string' && finalArquivoUrl.startsWith('data:')) {
+      try {
+        const savedFile = await saveOrDeduplicateDocumentFile({
+          base64: finalArquivoUrl,
+          fileName: cert.nomeArquivo || 'certificado.pdf',
+          mimeType: 'application/pdf',
+          alunoId: alunoId || undefined,
+        });
+        finalArquivoUrl = savedFile.storageUrl;
+      } catch (fileErr: any) {
+        console.error('[Certificado Save] Erro ao persistir arquivo Base64 no Neon:', fileErr);
+        return res.status(400).json({
+          success: false,
+          error: `Falha ao persistir arquivo do certificado: ${fileErr?.message || 'Arquivo inválido'}.`,
+        });
+      }
+    }
+
+    const cleanCert = {
+      ...cert,
+      id: isNaN(Number(id)) ? id : Number(id),
+      alunoId: alunoId && !isNaN(Number(alunoId)) ? Number(alunoId) : alunoId,
+      arquivoPDF: finalArquivoUrl,
+      storageUrl: finalArquivoUrl,
+    };
+    delete (cleanCert as any).base64;
+    delete (cleanCert as any).dataBase64;
+    delete (cleanCert as any).conteudoBase64;
+
+    if (isDatabaseUrlConfigured) {
+      await db.insert(schema.certificados).values({
+        id,
+        alunoId: alunoId ? String(alunoId) : null,
+        userNome: cert.alunoNome || cert.userNome || 'Aluno',
+        curso: cert.curso || cert.nomeArquivo?.replace(/\.pdf$/i, '') || 'Certificado Oficial de Graduação',
+        dataEmissao: cert.data || cert.dataEmissao || new Date().toLocaleString('pt-BR'),
+        codigoValidacao: cert.codigoValidacao || cert.fileHash || id,
+        status: cert.status || 'emitido',
+        rawCertificado: cleanCert,
+      }).onConflictDoUpdate({
+        target: schema.certificados.id,
+        set: {
+          alunoId: alunoId ? String(alunoId) : null,
+          userNome: cert.alunoNome || cert.userNome || 'Aluno',
+          curso: cert.curso || cert.nomeArquivo?.replace(/\.pdf$/i, '') || 'Certificado Oficial de Graduação',
+          dataEmissao: cert.data || cert.dataEmissao || new Date().toLocaleString('pt-BR'),
+          codigoValidacao: cert.codigoValidacao || cert.fileHash || id,
+          status: cert.status || 'emitido',
+          rawCertificado: cleanCert,
+        },
+      });
+    }
+
+    return res.status(200).json({ success: true, certificado: cleanCert });
+  } catch (err: any) {
+    console.error('[Certificado Save] Error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Erro ao salvar certificado',
+      details: err?.message || String(err),
+    });
+  }
+};
+
+router.delete(['/certificados/:id', '/api/cloudsql/certificados/:id'], requireAuth, handleDeleteCertificadoRoute);
+router.post(['/certificados/delete', '/api/cloudsql/certificados/delete'], requireAuth, handleDeleteCertificadoRoute);
+router.post(['/certificados/save', '/api/cloudsql/certificados/save'], requireAuth, handleSaveCertificadoRoute);
 
 // =========================================================================
 // 6. GAMIFICAÇÃO: GRATIFICAÇÕES, RECOMPENSAS, RESGATES & METAS

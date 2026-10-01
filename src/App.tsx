@@ -1862,6 +1862,15 @@ export default function App() {
   const handleDeleteDocument = async (docId: string) => {
     if (!docId) return;
 
+    // Se for um certificado integrado à Central de Documentos (ex: cert-123456)
+    if (docId.startsWith('cert-')) {
+      const certIdNum = Number(docId.replace(/^cert-/, ''));
+      if (!isNaN(certIdNum)) {
+        await handleRemoverCertificado(certIdNum);
+        return;
+      }
+    }
+
     // 1. Immediately delete from backend Cloud SQL database and file storage
     try {
       await deleteDocumentFromServer(docId);
@@ -6535,28 +6544,75 @@ export default function App() {
     setVideos((prev) => [novo, ...prev]);
   };
 
-  // Admin: Certificates attaching helper
-  const handleAddCertificado = (alunoId: number, nomeArq: string, pdfBase64: string) => {
+  // Admin: Certificates attaching helper with persistent upload to Neon
+  const handleAddCertificado = async (alunoId: number, nomeArq: string, pdfBase64: string) => {
     const student = alunos.find((a) => a.id === alunoId);
-    if (!student) return;
+    if (!student) {
+      throw new Error('Aluno não encontrado para emissão do certificado.');
+    }
 
+    const cleanFileName = nomeArq.toLowerCase().endsWith('.pdf') ? nomeArq : `${nomeArq}.pdf`;
+
+    // 1. Upload do PDF para persistência e deduplicação no Neon
+    const uploadRes = await fetch('/api/cloudsql/documents/upload', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        base64: pdfBase64,
+        fileName: cleanFileName,
+        mimeType: 'application/pdf',
+        alunoId,
+      }),
+    });
+
+    const uploadData = await uploadRes.json();
+    if (!uploadRes.ok || !uploadData.success) {
+      throw new Error(uploadData?.error || 'Erro ao realizar upload do certificado no servidor.');
+    }
+
+    const storageUrl = uploadData.storageUrl || `/api/cloudsql/documents/file/${uploadData.fileKey}`;
+    const certId = Date.now();
+
+    // 2. Metadados do certificado com a referência persistida do arquivo (NUNCA base64!)
     const novo: CertificateItem = {
-      id: Date.now(),
+      id: certId,
       alunoId,
       alunoNome: student.nome,
-      nomeArquivo: nomeArq,
-      arquivoPDF: pdfBase64,
+      nomeArquivo: cleanFileName,
+      arquivoPDF: storageUrl,
       data: new Date().toLocaleString('pt-BR'),
       enviadoPor: usuarioLogado?.nome || 'Mestre Carlos Silva',
+      fileHash: uploadData.hashSHA256,
+      fileSizeBytes: uploadData.fileSize,
+      storageUrl,
     };
 
-    setCertificados((prev) => [...prev, novo]);
+    // 3. Persistência dos metadados do certificado no backend Neon
+    const saveRes = await fetch('/api/cloudsql/certificados/save', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ certificado: novo }),
+    });
 
-    // Send a message box alert specifically to that student
+    const saveData = await saveRes.json().catch(() => ({}));
+    if (!saveRes.ok || saveData?.success === false) {
+      throw new Error(saveData?.error || 'Erro ao persistir certificado no banco de dados.');
+    }
+
+    // 4. Atualizar o estado local e localStorage com a referência limpa
+    setCertificados((prev) => {
+      const updated = [novo, ...prev.filter((c) => c.id !== novo.id)];
+      try {
+        localStorage.setItem('arena_certificados', JSON.stringify(updated));
+      } catch (e) {}
+      return updated;
+    });
+
+    // 5. Enviar notificação ao aluno
     setNotificacoes((prev) => [
       {
         id: Date.now().toString(),
-        texto: `📜 CERTIFICADO EMITIDO: Um novo certificado oficial de graduação (${nomeArq}) foi anexado e está disponível para download na sua aba "Certificados".`,
+        texto: `📜 CERTIFICADO EMITIDO: Um novo certificado oficial de graduação (${cleanFileName}) foi anexado e está disponível para download na sua aba "Certificados".`,
         data: new Date().toLocaleString('pt-BR'),
         para: student.nome,
         de: usuarioLogado?.nome || 'Diretoria',
@@ -6565,8 +6621,26 @@ export default function App() {
     ]);
   };
 
-  const handleRemoverCertificado = (id: number) => {
-    setCertificados((prev) => prev.filter((c) => c.id !== id));
+  const handleRemoverCertificado = async (id: number) => {
+    try {
+      const res = await fetch(`/api/cloudsql/certificados/${id}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        console.warn('[Certificados] Erro ao excluir certificado no servidor:', data?.error);
+      }
+    } catch (err) {
+      console.warn('[Certificados] Falha na exclusão remota do certificado:', err);
+    }
+    setCertificados((prev) => {
+      const updated = prev.filter((c) => c.id !== id);
+      try {
+        localStorage.setItem('arena_certificados', JSON.stringify(updated));
+      } catch (e) {}
+      return updated;
+    });
   };
 
   // Chat: sending notifications custom dispatcher

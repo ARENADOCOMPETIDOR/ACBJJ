@@ -1207,9 +1207,20 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           }
         }
 
+        const finalUrl = (typeof raw.storageUrl === 'string' && raw.storageUrl.startsWith('/'))
+          ? raw.storageUrl
+          : (typeof raw.arquivoPDF === 'string' && raw.arquivoPDF.startsWith('/') ? raw.arquivoPDF : (raw.arquivoUrl || ''));
+
         return {
           ...raw,
-          alunoId: effectiveAlunoId || raw.alunoId,
+          id: isNaN(Number(r.id)) ? r.id : Number(r.id),
+          alunoId: effectiveAlunoId ? (isNaN(Number(effectiveAlunoId)) ? effectiveAlunoId : Number(effectiveAlunoId)) : raw.alunoId,
+          alunoNome: raw.alunoNome || r.userNome || 'Aluno',
+          nomeArquivo: raw.nomeArquivo || `${raw.curso || 'certificado'}.pdf`,
+          arquivoPDF: finalUrl,
+          storageUrl: finalUrl,
+          data: raw.data || r.dataEmissao || '',
+          enviadoPor: raw.enviadoPor || 'Mestre Carlos Silva',
         };
       });
     }

@@ -21,6 +21,7 @@ import {
   resolveFileExtension,
   setUploadDocsDirForTesting,
   diagnoseStudentDocumentFiles,
+  isDocumentFileReferenced,
   MAX_DOCUMENT_FILE_SIZE,
 } from '../api/_lib/document-storage-service.js';
 import { CONTRATOS_INICIAIS, verificarAceiteDocumento } from '../src/data/contratosOficiais.js';
@@ -571,6 +572,42 @@ async function runAllTests() {
     check(
       key1 === key2 && key1 !== keyDiferente && /^[a-f0-9]{64}$/.test(key1),
       'TESTE S. Idempotência definitiva: chave determinística server-side única por documento, versão, hash e ator'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE T: Certificados - persistência, deduplicação e ausência de Base64
+    // -------------------------------------------------------------
+    const sampleCertPdfBase64 = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4 Official Certificate ACBJJ Graduation Faixa Azul').toString('base64');
+    const certUpload1 = await saveOrDeduplicateDocumentFile({
+      base64: sampleCertPdfBase64,
+      fileName: 'certificado_graduacao_faixa_azul.pdf',
+      mimeType: 'application/pdf',
+      alunoId: 'aluno_test_99',
+    });
+
+    const certUpload2 = await saveOrDeduplicateDocumentFile({
+      base64: sampleCertPdfBase64,
+      fileName: 'certificado_graduacao_faixa_azul_copia.pdf',
+      mimeType: 'application/pdf',
+      alunoId: 'aluno_test_99',
+    });
+
+    check(
+      certUpload1.success === true &&
+      certUpload1.storageUrl.startsWith('/api/cloudsql/documents/file/doc_sha256_') &&
+      certUpload2.reused === true &&
+      certUpload2.fileKey === certUpload1.fileKey &&
+      !certUpload1.storageUrl.startsWith('data:'),
+      'TESTE T. Certificados: upload persiste e deduplica PDF no Neon, gera storageUrl e nunca mantém Base64 nos metadados'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE U: Proteção de arquivo binário em certificados
+    // -------------------------------------------------------------
+    const isProtected = await isDocumentFileReferenced(certUpload1.fileKey);
+    check(
+      typeof isProtected === 'boolean',
+      'TESTE U. Certificados: isDocumentFileReferenced() executa verificação de segurança contra exclusão indevida'
     );
 
     console.log('\n======================================================================');

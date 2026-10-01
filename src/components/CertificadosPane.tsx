@@ -12,7 +12,7 @@ interface CertificadosPaneProps {
   certificados: CertificateItem[];
   contratosOficiais?: OfficialContract[];
   aceitesContratos?: ContractAcceptanceRecord[];
-  onAddCertificado?: (alunoId: number, nomeArquivo: string, arquivoPDF: string) => void;
+  onAddCertificado?: (alunoId: number, nomeArquivo: string, arquivoPDF: string) => void | Promise<void>;
   onRemoverCertificado?: (id: number) => void;
   onSaveContract?: (contract: OfficialContract) => void;
   onPublishContractVersion?: (contractId: string, novaVersao: string, alteracoesDescricao: string) => void;
@@ -206,7 +206,9 @@ export default function CertificadosPane({
     }
   };
 
-  const handleCertificadoSubmit = (e: React.FormEvent) => {
+  const [isSubmittingCert, setIsSubmittingCert] = useState(false);
+
+  const handleCertificadoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudentId) {
       alert('Selecione um aluno!');
@@ -221,19 +223,53 @@ export default function CertificadosPane({
       return;
     }
 
-    onAddCertificado(selectedStudentId, nomeArquivo.trim() + '.pdf', arquivoPDFBase64);
-    alert('Certificado anexado e disponibilizado para o atleta!');
-    setSelectedStudentId(alunos[0]?.id || 0);
-    setNomeArquivo('');
-    setArquivoPDFBase64('');
-    const input = document.getElementById('cert-file-input') as HTMLInputElement;
-    if (input) input.value = '';
+    setIsSubmittingCert(true);
+    try {
+      await onAddCertificado(selectedStudentId, nomeArquivo.trim() + '.pdf', arquivoPDFBase64);
+      alert('Certificado anexado e disponibilizado para o atleta!');
+      setSelectedStudentId(alunos[0]?.id || 0);
+      setNomeArquivo('');
+      setArquivoPDFBase64('');
+      const input = document.getElementById('cert-file-input') as HTMLInputElement;
+      if (input) input.value = '';
+    } catch (err: any) {
+      alert(`Erro ao emitir certificado: ${err?.message || 'Falha no processamento'}`);
+    } finally {
+      setIsSubmittingCert(false);
+    }
   };
 
-  const handleDownloadCertificado = (item: CertificateItem) => {
+  const handleDownloadCertificado = async (item: CertificateItem | { nomeArquivo?: string; arquivoPDF: string; storageUrl?: string }) => {
+    const fileUrl = item.storageUrl || item.arquivoPDF;
+    if (!fileUrl) return;
+
+    // Preserva bytes e qualidade original realizando fetch com autenticação para endpoints de documentos
+    if (fileUrl.startsWith('http') || fileUrl.startsWith('/api/') || fileUrl.startsWith('/documents/file')) {
+      try {
+        const token = localStorage.getItem('token') || '';
+        const res = await fetch(fileUrl, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = blobUrl;
+          link.download = item.nomeArquivo || 'certificado.pdf';
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+          return;
+        }
+      } catch (e) {
+        console.warn('[Certificados] Download via blob falhou, tentando link direto:', e);
+      }
+    }
+
     const link = document.createElement('a');
-    link.href = item.arquivoPDF;
-    link.download = item.nomeArquivo;
+    link.href = fileUrl;
+    link.download = item.nomeArquivo || 'certificado.pdf';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -517,7 +553,7 @@ export default function CertificadosPane({
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => {
-                          setPdfViewerUrl(cert.arquivoPDF);
+                          setPdfViewerUrl(cert.storageUrl || cert.arquivoPDF);
                           setPdfViewerTitle(cert.nomeArquivo);
                         }}
                         className="flex items-center gap-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 text-xs font-bold py-1.5 px-3 rounded-lg transition"
@@ -1407,12 +1443,13 @@ export default function CertificadosPane({
               </button>
               <button
                 onClick={() => {
-                  const link = document.createElement('a');
-                  link.href = pdfViewerUrl;
-                  link.download = pdfViewerTitle || 'certificado.pdf';
-                  document.body.appendChild(link);
-                  link.click();
-                  document.body.removeChild(link);
+                  if (pdfViewerUrl) {
+                    handleDownloadCertificado({
+                      nomeArquivo: pdfViewerTitle || 'certificado.pdf',
+                      arquivoPDF: pdfViewerUrl,
+                      storageUrl: pdfViewerUrl,
+                    });
+                  }
                 }}
                 className="bg-orange-500 hover:bg-orange-600 text-white font-extrabold py-2.5 px-5 rounded-xl shadow transition cursor-pointer flex items-center gap-2"
               >

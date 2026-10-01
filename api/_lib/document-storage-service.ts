@@ -448,6 +448,16 @@ export async function diagnoseStudentDocumentFiles(): Promise<DocumentFilesDiagn
     }
   }
 
+  // Checa referências ativas em certificados oficiais
+  const allCerts = await db.select({
+    rawCertificado: schema.certificados.rawCertificado,
+  }).from(schema.certificados);
+
+  for (const cert of allCerts) {
+    const raw = (cert.rawCertificado as any) || {};
+    extractKeyFromUrl(raw.arquivoPDF || raw.arquivoUrl);
+  }
+
   const unreferencedFiles = allFiles
     .filter((f) => !referencedKeys.has(f.fileKey))
     .map((f) => f.fileKey);
@@ -465,7 +475,8 @@ export async function diagnoseStudentDocumentFiles(): Promise<DocumentFilesDiagn
  * - Em student_documents.arquivoUrl
  * - Em student_documents.historico (versões anteriores do documento)
  * - Em student_documents.rawDocument (arquivoUrl e histórico)
- * - Em system_configs (studentDocuments / arena_student_documents)
+ * - Em certificados.rawCertificado (arquivoPDF e arquivoUrl)
+ * - Em system_configs (studentDocuments / arena_student_documents / certificados)
  * 
  * Retorna true se houver qualquer referência persistida, impedindo exclusão indevida de arquivos históricos.
  */
@@ -501,11 +512,26 @@ export async function isDocumentFileReferenced(fileKey: string): Promise<boolean
       }
     }
 
+    // Checagem em certificados oficiais
+    const certs = await db.select({
+      rawCertificado: schema.certificados.rawCertificado,
+    }).from(schema.certificados);
+
+    for (const cert of certs) {
+      const serialized = JSON.stringify(cert.rawCertificado || '');
+      if (serialized.includes(targetPattern)) return true;
+    }
+
     // Checagem em system_configs
     const configs = await db
       .select({ value: schema.systemConfigs.value })
       .from(schema.systemConfigs)
-      .where(or(eq(schema.systemConfigs.key, 'studentDocuments'), eq(schema.systemConfigs.key, 'arena_student_documents')));
+      .where(or(
+        eq(schema.systemConfigs.key, 'studentDocuments'),
+        eq(schema.systemConfigs.key, 'arena_student_documents'),
+        eq(schema.systemConfigs.key, 'certificados'),
+        eq(schema.systemConfigs.key, 'arena_certificados')
+      ));
 
     for (const c of configs) {
       const serialized = JSON.stringify(c.value || '');

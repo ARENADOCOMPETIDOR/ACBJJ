@@ -4115,6 +4115,7 @@ export default function AlunoArea({
                 studentDocuments={studentDocuments}
                 contratosOficiais={contratosOficiais}
                 aceitesContratos={aceitesContratos}
+                certificados={certificados}
                 onRegisterAcceptance={onRegisterAcceptance}
                 onSaveDocument={onSaveDocument}
                 themeKey="orange"
