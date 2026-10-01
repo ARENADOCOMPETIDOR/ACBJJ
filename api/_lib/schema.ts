@@ -233,6 +233,7 @@ export const contratoAceites = pgTable('contrato_aceites', {
   actorUserId: text('actor_user_id'),
   legalRepresentativeUserId: text('legal_representative_user_id'),
   representanteRelacao: text('representante_relacao'),
+  idempotencyKey: text('idempotency_key'),
   ipAddress: text('ip_address'),
   userAgent: text('user_agent'),
   origem: text('origem'),

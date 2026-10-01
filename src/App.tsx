@@ -154,6 +154,7 @@ import {
 } from './utils/masterAdminConstants';
 
 import { fetchSystemState, subscribeToSystemState, updateSystemStateKey, setCachedSystemSnapshot } from './lib/systemState';
+import { computeCanonicalHashAsync } from './utils/contractCanonicalUtils';
 import {
   getUserScopedNotifications,
   getUserUnreadCount,
@@ -2117,7 +2118,18 @@ export default function App() {
     setContratosOficiais(prev => prev.map(c => c.id === updated.id ? updated : c));
   };
 
-  const handlePublishContractVersion = (contractId: string, novaVersao: string, descricaoAlteracoes: string) => {
+  const handlePublishContractVersion = async (contractId: string, novaVersao: string, descricaoAlteracoes: string) => {
+    const currentDoc = contratosOficiais.find(c => c.id === contractId);
+    if (!currentDoc) return;
+
+    // Calcula hash SHA-256 criptográfico real para a nova versão
+    const updatedDraft = {
+      ...currentDoc,
+      versao: novaVersao,
+      dataAtualizacao: new Date().toLocaleDateString('pt-BR'),
+    };
+    const novoHash = await computeCanonicalHashAsync(updatedDraft);
+
     setContratosOficiais(prev => prev.map(c => {
       if (c.id === contractId) {
         const hist = c.historicoVersoes || [];
@@ -2126,7 +2138,7 @@ export default function App() {
             versao: novaVersao,
             data: new Date().toLocaleDateString('pt-BR'),
             responsavel: usuarioLogado?.nome || 'Administrador',
-            hash: c.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+            hash: novoHash,
             descricaoAlteracoes: descricaoAlteracoes || 'Atualização contratual de rotina.',
           },
           ...hist
@@ -2134,6 +2146,7 @@ export default function App() {
         return {
           ...c,
           versao: novaVersao,
+          hashSHA256: novoHash,
           status: 'publicado' as const,
           dataAtualizacao: new Date().toLocaleDateString('pt-BR'),
           historicoVersoes: newHist

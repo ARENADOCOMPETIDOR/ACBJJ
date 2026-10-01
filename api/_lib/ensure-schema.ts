@@ -286,6 +286,7 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       actor_user_id TEXT,
       legal_representative_user_id TEXT,
       representante_relacao TEXT,
+      idempotency_key TEXT,
       ip_address TEXT,
       user_agent TEXT,
       origem TEXT,
@@ -811,11 +812,44 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS user_agent TEXT;`,
     `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS origem TEXT;`,
     `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'valido';`,
+    `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS idempotency_key TEXT;`,
     `ALTER TABLE contrato_aceites ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();`,
     `CREATE INDEX IF NOT EXISTS idx_contrato_aceites_subject ON contrato_aceites(subject_user_id);`,
     `CREATE INDEX IF NOT EXISTS idx_contrato_aceites_doc_versao ON contrato_aceites(contrato_id, versao);`,
     `CREATE INDEX IF NOT EXISTS idx_contrato_aceites_hash ON contrato_aceites(hash_documento);`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_contrato_aceites_idempotency ON contrato_aceites(idempotency_key) WHERE idempotency_key IS NOT NULL AND idempotency_key != '';`,
     `CREATE INDEX IF NOT EXISTS idx_student_doc_files_hash ON student_document_files(hash_sha256);`,
+
+    `DO $$
+    DECLARE
+      dup RECORD;
+      canonical_id TEXT;
+    BEGIN
+      -- Deduplica aceites redundantes na mesma versão antes de criar o índice UNIQUE
+      FOR dup IN
+        SELECT contrato_id, subject_user_id, versao
+        FROM contrato_aceites
+        WHERE subject_user_id IS NOT NULL AND subject_user_id != '' AND versao IS NOT NULL
+        GROUP BY contrato_id, subject_user_id, versao
+        HAVING COUNT(*) > 1
+      LOOP
+        SELECT id INTO canonical_id
+        FROM contrato_aceites
+        WHERE contrato_id = dup.contrato_id AND subject_user_id = dup.subject_user_id AND versao = dup.versao
+        ORDER BY created_at ASC, id ASC
+        LIMIT 1;
+
+        DELETE FROM contrato_aceites
+        WHERE contrato_id = dup.contrato_id AND subject_user_id = dup.subject_user_id AND versao = dup.versao AND id <> canonical_id;
+      END LOOP;
+
+      IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'idx_contrato_aceites_unique_ver') THEN
+        BEGIN
+          CREATE UNIQUE INDEX idx_contrato_aceites_unique_ver ON contrato_aceites(contrato_id, subject_user_id, versao);
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END IF;
+    END $$;`,
 
     `DO $$
     DECLARE

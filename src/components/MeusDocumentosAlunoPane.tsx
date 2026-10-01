@@ -161,7 +161,7 @@ export default function MeusDocumentosAlunoPane({
     });
   }, [effectiveContratos, user, currentStudent, aceitesContratos]);
 
-  const handleSignOfficialContractInPane = (doc: OfficialContract) => {
+  const handleSignOfficialContractInPane = async (doc: OfficialContract) => {
     if (!onRegisterAcceptance) {
       alert('Função de registro de aceite não disponível.');
       return;
@@ -170,25 +170,32 @@ export default function MeusDocumentosAlunoPane({
     const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
     const cpfClean = user.cpf || currentStudent?.cpf || '';
 
-    onRegisterAcceptance({
-      usuarioId: user.id,
-      usuarioNome: user.nome,
-      usuarioCpf: cpfClean,
-      documentoId: doc.id,
-      documentoTitulo: doc.titulo,
-      versao: doc.versao,
-      dataHora: new Date().toLocaleString('pt-BR'),
-      ip: 'Acesso Autenticado',
-      dispositivo: dev,
-      navegador: userAgentStr,
-      hashAssinatura: doc.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
-      origem: 'area_aluno_documentos',
-    });
+    try {
+      await onRegisterAcceptance({
+        subjectUserId: user.id,
+        actorUserId: user.id,
+        usuarioId: user.id,
+        usuarioNome: user.nome,
+        usuarioCpf: cpfClean,
+        documentoId: doc.id,
+        documentoTitulo: doc.titulo,
+        versao: doc.versao,
+        dataHora: new Date().toISOString(),
+        ip: 'Acesso Autenticado',
+        dispositivo: dev,
+        navegador: userAgentStr,
+        hashAssinatura: doc.hashSHA256 || '',
+        origem: 'area_aluno_documentos',
+        termoAceito: true,
+      });
 
-    setUploadSuccessAlert(`Documento "${doc.titulo}" assinado digitalmente com sucesso!`);
-    setTimeout(() => setUploadSuccessAlert(null), 4000);
-    setSelectedContractForView(null);
-    setContractAcceptanceAgreed(false);
+      setUploadSuccessAlert(`Documento "${doc.titulo}" assinado digitalmente com sucesso!`);
+      setTimeout(() => setUploadSuccessAlert(null), 4000);
+      setSelectedContractForView(null);
+      setContractAcceptanceAgreed(false);
+    } catch (signErr: any) {
+      alert(`Erro ao registrar assinatura oficial: ${signErr?.message || 'Falha na conexão com o servidor'}`);
+    }
   };
 
   // Open modal to submit requested or rejected doc
@@ -1433,7 +1440,7 @@ export default function MeusDocumentosAlunoPane({
                     {selectedContractForView.rodapeInstitucional || 'Documento Oficial Auditado e Registrado.'}
                   </span>
                   <span className="text-[10px] text-neutral-500 font-mono block">
-                    Hash SHA-256: {selectedContractForView.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL'}
+                    Hash SHA-256: {selectedContractForView.hashSHA256 || 'Calculando hash...'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[11px] font-bold">

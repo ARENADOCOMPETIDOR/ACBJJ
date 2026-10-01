@@ -363,13 +363,36 @@ export async function diagnoseStudentDocumentFiles(): Promise<DocumentFilesDiagn
     }
   }
 
-  // Checa referências ativas em student_documents
-  const allDocs = await db.select({ arquivoUrl: schema.studentDocuments.arquivoUrl }).from(schema.studentDocuments);
+  // Checa referências ativas em student_documents (incluindo versões históricas)
+  const allDocs = await db.select({
+    arquivoUrl: schema.studentDocuments.arquivoUrl,
+    historico: schema.studentDocuments.historico,
+    rawDocument: schema.studentDocuments.rawDocument,
+  }).from(schema.studentDocuments);
+
   const referencedKeys = new Set<string>();
-  for (const doc of allDocs) {
-    if (doc.arquivoUrl && doc.arquivoUrl.includes('/documents/file/')) {
-      const key = doc.arquivoUrl.split('/documents/file/')[1]?.trim();
+  const extractKeyFromUrl = (url?: string | null) => {
+    if (url && typeof url === 'string' && url.includes('/documents/file/')) {
+      const key = url.split('/documents/file/')[1]?.trim();
       if (key) referencedKeys.add(key);
+    }
+  };
+
+  for (const doc of allDocs) {
+    extractKeyFromUrl(doc.arquivoUrl);
+
+    if (Array.isArray(doc.historico)) {
+      for (const h of doc.historico) {
+        extractKeyFromUrl(h?.arquivoUrl);
+      }
+    }
+
+    const raw = (doc.rawDocument as any) || {};
+    extractKeyFromUrl(raw.arquivoUrl);
+    if (Array.isArray(raw.historico)) {
+      for (const h of raw.historico) {
+        extractKeyFromUrl(h?.arquivoUrl);
+      }
     }
   }
 

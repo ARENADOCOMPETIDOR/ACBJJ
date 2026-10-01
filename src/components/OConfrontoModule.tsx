@@ -14,6 +14,7 @@ import ConfrontoChaveamento from './ConfrontoChaveamento';
 import ConfrontoAdminCampeonatos from './ConfrontoAdminCampeonatos';
 import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
 import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
+import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
 
 interface OConfrontoModuleProps {
   onBack: () => void;
@@ -492,23 +493,27 @@ export default function OConfrontoModule({
 
       // Requirement 8: Register legal audit log for championship acceptances
       if (onRegisterAcceptance) {
-        const dev = navigator.userAgent;
-        const hashReg = Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-        const hashImg = Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+        const dev = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
+        const docReg = (contratosOficiais && contratosOficiais.length > 0 ? contratosOficiais : CONTRATOS_INICIAIS).find((c: any) => c.id === 'doc_regulamento_campeonato' || c.id === 'doc_regulamento_campeonatos_confronto');
+        const docImg = (contratosOficiais && contratosOficiais.length > 0 ? contratosOficiais : CONTRATOS_INICIAIS).find((c: any) => c.id === 'doc_imagem_voz');
+
+        const hashReg = docReg?.hashSHA256 || '';
+        const hashImg = docImg?.hashSHA256 || '';
 
         onRegisterAcceptance({
           usuarioId: 0,
           usuarioNome: formData.nome,
           usuarioCpf: formData.cpf,
-          documentoId: 'doc_regulamento_campeonatos_confronto',
+          documentoId: 'doc_regulamento_campeonato',
           documentoTitulo: `Regulamento Oficial do Campeonato - ${selectedChampionship.title}`,
-          versao: '1.0',
-          dataHora: new Date().toLocaleString('pt-BR'),
+          versao: docReg?.versao || '1.0',
+          dataHora: new Date().toISOString(),
           ip: 'Inscrição Web',
           dispositivo: dev,
           navegador: dev,
           hashAssinatura: hashReg,
           origem: 'campeonato',
+          termoAceito: true,
         });
 
         onRegisterAcceptance({
@@ -517,13 +522,14 @@ export default function OConfrontoModule({
           usuarioCpf: formData.cpf,
           documentoId: 'doc_imagem_voz',
           documentoTitulo: 'Termo de Autorização de Uso de Imagem, Voz e Transmissão Esportiva',
-          versao: '1.0',
-          dataHora: new Date().toLocaleString('pt-BR'),
+          versao: docImg?.versao || '1.0',
+          dataHora: new Date().toISOString(),
           ip: 'Inscrição Web',
           dispositivo: dev,
           navegador: dev,
           hashAssinatura: hashImg,
           origem: 'campeonato',
+          termoAceito: true,
         });
       }
 

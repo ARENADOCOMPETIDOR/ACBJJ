@@ -3,6 +3,7 @@ import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq, not, inArray, like } from 'drizzle-orm';
 import { getTurmaBusinessSignature } from './turma-dedup.js';
+import { saveOrDeduplicateDocumentFile } from './document-storage-service.js';
 
 function normalizeList(val: any): any[] {
   if (Array.isArray(val)) return val;
@@ -1083,6 +1084,53 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
         if (!d || typeof d !== 'object') continue;
         try {
           const id = String(d.id || `doc-${Date.now()}-${docCount + 1}`);
+
+          let finalArquivoUrl = d.arquivoUrl || null;
+          let finalHashSHA256 = d.hashSHA256 || null;
+          let finalTamanhoBytes = typeof d.tamanhoBytes === 'number' ? d.tamanhoBytes : null;
+
+          // Se vier com Data URL/Base64, extrai e salva no storage canônico (student_document_files)
+          if (typeof finalArquivoUrl === 'string' && finalArquivoUrl.startsWith('data:')) {
+            try {
+              const saved = await saveOrDeduplicateDocumentFile({
+                base64: finalArquivoUrl,
+                fileName: d.nomeArquivo,
+                mimeType: d.mimeType,
+                alunoId: d.alunoId != null ? String(d.alunoId) : undefined,
+                documentId: id,
+              });
+              finalArquivoUrl = saved.storageUrl;
+              finalHashSHA256 = saved.hashSHA256;
+              finalTamanhoBytes = saved.fileSize;
+            } catch (fileErr) {
+              console.warn('[Migration Doc Storage] Notice saving data URL:', fileErr);
+            }
+          }
+
+          // Limpa historico de qualquer Base64
+          const cleanHistorico = Array.isArray(d.historico)
+            ? d.historico.map((h: any) => {
+                if (!h || typeof h !== 'object') return h;
+                const cleanH = { ...h };
+                if (typeof cleanH.arquivoUrl === 'string' && cleanH.arquivoUrl.startsWith('data:')) {
+                  cleanH.arquivoUrl = finalArquivoUrl || '/api/cloudsql/documents/file/migrated';
+                }
+                delete cleanH.base64;
+                delete cleanH.dataBase64;
+                return cleanH;
+              })
+            : [];
+
+          // Limpa rawDocument de qualquer Base64
+          const cleanRawDoc = { ...d };
+          cleanRawDoc.arquivoUrl = finalArquivoUrl;
+          cleanRawDoc.hashSHA256 = finalHashSHA256;
+          cleanRawDoc.tamanhoBytes = finalTamanhoBytes;
+          cleanRawDoc.historico = cleanHistorico;
+          delete cleanRawDoc.base64;
+          delete cleanRawDoc.dataBase64;
+          delete cleanRawDoc.conteudoBase64;
+
           await db.insert(schema.studentDocuments)
             .values({
               id,
@@ -1093,9 +1141,9 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
               tipoDocumento: d.tipoDocumento || d.tipo || null,
               categoria: d.categoria || 'outro',
               status: d.status || 'pendente',
-              arquivoUrl: d.arquivoUrl || null,
+              arquivoUrl: finalArquivoUrl,
               nomeArquivo: d.nomeArquivo || null,
-              tamanhoBytes: typeof d.tamanhoBytes === 'number' ? d.tamanhoBytes : null,
+              tamanhoBytes: finalTamanhoBytes,
               dataUpload: d.dataUpload || null,
               dataValidade: d.dataValidade || null,
               observacoes: d.observacoes || null,
@@ -1105,9 +1153,9 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
               dataAprovacao: d.dataAprovacao || null,
               motivoRejeicao: d.motivoRejeicao || null,
               versao: typeof d.versao === 'number' ? d.versao : 1,
-              hashSHA256: d.hashSHA256 || null,
-              historico: d.historico || [],
-              rawDocument: d,
+              hashSHA256: finalHashSHA256,
+              historico: cleanHistorico,
+              rawDocument: cleanRawDoc,
               updatedAt: new Date(),
             })
             .onConflictDoUpdate({
@@ -1120,9 +1168,9 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
                 tipoDocumento: d.tipoDocumento || d.tipo || null,
                 categoria: d.categoria || 'outro',
                 status: d.status || 'pendente',
-                arquivoUrl: d.arquivoUrl || null,
+                arquivoUrl: finalArquivoUrl,
                 nomeArquivo: d.nomeArquivo || null,
-                tamanhoBytes: typeof d.tamanhoBytes === 'number' ? d.tamanhoBytes : null,
+                tamanhoBytes: finalTamanhoBytes,
                 dataUpload: d.dataUpload || null,
                 dataValidade: d.dataValidade || null,
                 observacoes: d.observacoes || null,
@@ -1132,9 +1180,9 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
                 dataAprovacao: d.dataAprovacao || null,
                 motivoRejeicao: d.motivoRejeicao || null,
                 versao: typeof d.versao === 'number' ? d.versao : 1,
-                hashSHA256: d.hashSHA256 || null,
-                historico: d.historico || [],
-                rawDocument: d,
+                hashSHA256: finalHashSHA256,
+                historico: cleanHistorico,
+                rawDocument: cleanRawDoc,
                 updatedAt: new Date(),
               },
             });

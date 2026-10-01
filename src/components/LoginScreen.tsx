@@ -816,8 +816,9 @@ export default function LoginScreen({
         ip: 'Registro Web',
         dispositivo: dev,
         navegador: userAgentStr,
-        hashAssinatura: docMatricula.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+        hashAssinatura: docMatricula.hashSHA256 || '',
         origem: 'cadastro',
+        termoAceito: true,
       });
     }
 
@@ -833,8 +834,9 @@ export default function LoginScreen({
         ip: 'Registro Web',
         dispositivo: dev,
         navegador: userAgentStr,
-        hashAssinatura: docLgpd.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+        hashAssinatura: docLgpd.hashSHA256 || '',
         origem: 'cadastro',
+        termoAceito: true,
       });
     }
 
@@ -850,8 +852,9 @@ export default function LoginScreen({
         ip: 'Registro Web',
         dispositivo: dev,
         navegador: userAgentStr,
-        hashAssinatura: docImagem.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+        hashAssinatura: docImagem.hashSHA256 || '',
         origem: 'cadastro',
+        termoAceito: true,
       });
     }
 
@@ -867,8 +870,9 @@ export default function LoginScreen({
         ip: 'Registro Web',
         dispositivo: dev,
         navegador: userAgentStr,
-        hashAssinatura: docResponsavel.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+        hashAssinatura: docResponsavel.hashSHA256 || '',
         origem: 'cadastro',
+        termoAceito: true,
       });
     }
 

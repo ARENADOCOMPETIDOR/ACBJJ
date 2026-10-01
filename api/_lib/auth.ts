@@ -31,14 +31,16 @@ export const requireAuth = async (
   res: Response,
   next: NextFunction
 ) => {
+  let token = '';
   const authHeader = req.headers.authorization || (req.headers as any).Authorization;
-  if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Unauthorized: Missing or invalid authorization token', code: 'UNAUTHORIZED' });
+  if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    token = authHeader.split('Bearer ')[1]?.trim();
+  } else if (req.query?.token && typeof req.query.token === 'string') {
+    token = (req.query.token as string).trim();
   }
 
-  const token = authHeader.split('Bearer ')[1]?.trim();
   if (!token) {
-    return res.status(401).json({ error: 'Unauthorized: Missing token', code: 'UNAUTHORIZED' });
+    return res.status(401).json({ error: 'Unauthorized: Missing or invalid authorization token', code: 'UNAUTHORIZED' });
   }
 
   try {

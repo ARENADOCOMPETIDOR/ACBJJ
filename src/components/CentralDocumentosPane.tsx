@@ -253,7 +253,7 @@ export default function CentralDocumentosPane({
     }).sort((a, b) => (a.ordemApresentacao || 99) - (b.ordemApresentacao || 99));
   }, [effectiveContratos, regCategory, regContext, regTipo, regSearch]);
 
-  const handleSignOfficialContractInPane = (doc: OfficialContract) => {
+  const handleSignOfficialContractInPane = async (doc: OfficialContract) => {
     if (!onRegisterAcceptance) {
       alert('Função de aceite não disponível nesta sessão.');
       return;
@@ -262,25 +262,32 @@ export default function CentralDocumentosPane({
     const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
     const cpfClean = currentUser.cpf || currentStudent?.cpf || '';
 
-    onRegisterAcceptance({
-      usuarioId: currentUser.id,
-      usuarioNome: currentUser.nome,
-      usuarioCpf: cpfClean,
-      documentoId: doc.id,
-      documentoTitulo: doc.titulo,
-      versao: doc.versao,
-      dataHora: new Date().toLocaleString('pt-BR'),
-      ip: 'Acesso Autenticado',
-      dispositivo: dev,
-      navegador: userAgentStr,
-      hashAssinatura: doc.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
-      origem: 'central_documentos',
-    });
+    try {
+      await onRegisterAcceptance({
+        subjectUserId: currentUser.id,
+        actorUserId: currentUser.id,
+        usuarioId: currentUser.id,
+        usuarioNome: currentUser.nome,
+        usuarioCpf: cpfClean,
+        documentoId: doc.id,
+        documentoTitulo: doc.titulo,
+        versao: doc.versao,
+        dataHora: new Date().toISOString(),
+        ip: 'Acesso Autenticado',
+        dispositivo: dev,
+        navegador: userAgentStr,
+        hashAssinatura: doc.hashSHA256 || '',
+        origem: 'central_documentos',
+        termoAceito: true,
+      });
 
-    setSuccessToast(`Documento "${doc.titulo}" assinado digitalmente com sucesso!`);
-    setTimeout(() => setSuccessToast(null), 4000);
-    setSelectedContractForView(null);
-    setContractAcceptanceAgreed(false);
+      setSuccessToast(`Documento "${doc.titulo}" assinado digitalmente com sucesso!`);
+      setTimeout(() => setSuccessToast(null), 4000);
+      setSelectedContractForView(null);
+      setContractAcceptanceAgreed(false);
+    } catch (signErr: any) {
+      alert(`Erro ao registrar assinatura oficial: ${signErr?.message || 'Falha na conexão com o servidor'}`);
+    }
   };
 
   // Handle File Input Selection
@@ -353,7 +360,7 @@ export default function CentralDocumentosPane({
       criadoPor: currentUser.nome,
       aprovadoPor: isStaff ? currentUser.nome : undefined,
       dataAprovacao: isStaff ? new Date().toISOString() : undefined,
-      hashSHA256: finalHash || Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15),
+      hashSHA256: finalHash || undefined,
     };
 
     onSaveDocument(newDoc);
@@ -1751,7 +1758,7 @@ export default function CentralDocumentosPane({
                     {selectedContractForView.rodapeInstitucional || 'Documento Oficial Auditado e Registrado.'}
                   </span>
                   <span className="text-[10px] text-neutral-500 font-mono block">
-                    Hash SHA-256: {selectedContractForView.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL'}
+                    Hash SHA-256: {selectedContractForView.hashSHA256 || 'Calculando hash...'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[11px] font-bold">

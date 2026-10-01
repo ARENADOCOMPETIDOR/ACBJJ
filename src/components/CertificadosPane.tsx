@@ -5,6 +5,7 @@ import ContractLogoModal from './ContractLogoModal';
 import { ContractLogoHeader } from './ContractLogoHeader';
 import { findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
+import { computeCanonicalHashAsync } from '../utils/contractCanonicalUtils';
 
 interface CertificadosPaneProps {
   user: User;
@@ -162,18 +163,21 @@ export default function CertificadosPane({
     const userAgentStr = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
 
     onRegisterAcceptance({
+      subjectUserId: user.id,
+      actorUserId: user.id,
       usuarioId: user.id,
       usuarioNome: user.nome,
       usuarioCpf: user.cpf || '',
       documentoId: doc.id,
       documentoTitulo: doc.titulo,
       versao: doc.versao,
-      dataHora: new Date().toLocaleString('pt-BR'),
+      dataHora: new Date().toISOString(),
       ip: 'Acesso Autenticado',
       dispositivo: dev,
       navegador: userAgentStr,
-      hashAssinatura: doc.hashSHA256 || 'HASH_INTEGRIDADE_OFICIAL',
+      hashAssinatura: doc.hashSHA256 || '',
       origem: 'plataforma',
+      termoAceito: true,
     });
 
     alert(`✅ Documento "${doc.titulo}" (v${doc.versao}) assinado digitalmente com sucesso!`);
@@ -303,7 +307,7 @@ export default function CertificadosPane({
     setShowPublishModal(true);
   };
 
-  const handleConfirmPublish = () => {
+  const handleConfirmPublish = async () => {
     if (!editingContract) return;
     if (!publishNovaVersao.trim()) {
       alert('Informe a versão!');
@@ -311,7 +315,12 @@ export default function CertificadosPane({
     }
 
     const nowStr = new Date().toLocaleDateString('pt-BR');
-    const newHash = Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    const draftDoc = {
+      ...editingContract,
+      versao: publishNovaVersao.trim(),
+      dataAtualizacao: nowStr,
+    };
+    const newHash = await computeCanonicalHashAsync(draftDoc);
 
     const updated: OfficialContract = {
       ...editingContract,

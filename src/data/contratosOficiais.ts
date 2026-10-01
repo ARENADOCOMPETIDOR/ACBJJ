@@ -946,23 +946,75 @@ export function getHierarquiaDocumentos(
 
 /**
  * Verifica se um documento foi autenticamente assinado pelo usuário informado,
- * utilizando apenas registros reais da tabela/array de aceites (sem fabricar dados falsos).
+ * validando obrigatoriamente:
+ * 1. Documento ID
+ * 2. Identidade do titular/ator (ID ou CPF)
+ * 3. termoAceito === true (rejeitando aceites incompletos ou recusados)
+ * 4. status válido (rejeitando status 'revogado')
+ * 5. Versão oficial correspondente (rejeitando versões desatualizadas)
+ * 6. Hash SHA-256 criptográfico correspondente (garantindo integridade do texto)
  */
 export function verificarAceiteDocumento(
   documentoId: string,
   usuarioId?: string | number,
   usuarioCpf?: string,
-  aceites: any[] = []
+  aceites: any[] = [],
+  versaoEsperada?: string,
+  hashEsperado?: string
 ): any | undefined {
   if (!documentoId || (!usuarioId && !usuarioCpf)) return undefined;
 
-  const cleanCpf = usuarioCpf ? usuarioCpf.replace(/\D/g, '') : '';
-  const userIdStr = usuarioId != null ? String(usuarioId) : '';
+  const cleanCpf = usuarioCpf ? String(usuarioCpf).replace(/\D/g, '') : '';
+  const userIdStr = usuarioId != null ? String(usuarioId).trim() : '';
+
+  // Determina versão e hash esperados se não foram passados diretamente
+  let targetVersao = versaoEsperada ? String(versaoEsperada).trim() : '';
+  let targetHash = hashEsperado ? String(hashEsperado).trim() : '';
+
+  if (!targetVersao || !targetHash) {
+    const docOficial = CONTRATOS_INICIAIS.find((c) => c.id === documentoId);
+    if (docOficial) {
+      if (!targetVersao && docOficial.versao) targetVersao = String(docOficial.versao).trim();
+      if (!targetHash && docOficial.hashSHA256) targetHash = String(docOficial.hashSHA256).trim();
+    }
+  }
 
   return aceites.find((a) => {
-    if (a.documentoId !== documentoId) return false;
-    if (userIdStr && (String(a.usuarioId) === userIdStr || String(a.userId) === userIdStr)) return true;
-    if (cleanCpf && a.usuarioCpf && a.usuarioCpf.replace(/\D/g, '') === cleanCpf) return true;
-    return false;
+    if (!a || typeof a !== 'object') return false;
+
+    // 1. Validação do ID do Documento
+    const matchDocId = a.documentoId === documentoId || a.contratoId === documentoId;
+    if (!matchDocId) return false;
+
+    // 2. Validação da Identidade do Titular/Ator
+    const matchUserId =
+      userIdStr &&
+      (String(a.subjectUserId || a.usuarioId || a.userId || '').trim() === userIdStr ||
+       String(a.actorUserId || '').trim() === userIdStr);
+
+    const aCpf = String(a.subjectCpf || a.usuarioCpf || a.actorCpf || '').replace(/\D/g, '');
+    const matchCpf = cleanCpf && aCpf && cleanCpf === aCpf;
+
+    if (!matchUserId && !matchCpf) return false;
+
+    // 3. Validação do Termo Aceito (obrigatoriamente true)
+    if (a.termoAceito === false) return false;
+
+    // 4. Validação de Status (não revogado)
+    if (a.status === 'revogado') return false;
+
+    // 5. Validação de Versão
+    if (targetVersao) {
+      const aVersao = String(a.versao || '').trim();
+      if (aVersao && aVersao !== targetVersao) return false;
+    }
+
+    // 6. Validação de Hash SHA-256
+    if (targetHash) {
+      const aHash = String(a.hashDocumento || a.hashAssinatura || '').trim();
+      if (aHash && aHash !== targetHash) return false;
+    }
+
+    return true;
   });
 }

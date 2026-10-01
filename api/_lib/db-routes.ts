@@ -14278,6 +14278,13 @@ router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], requireAuth
       ? (String(actorUserId).trim() || null)
       : (isAdmin ? null : authUid);
 
+    if (termoAceito !== true) {
+      return res.status(400).json({
+        success: false,
+        error: 'É obrigatório declarar a aceitação explícita do termo (termoAceito: true).',
+      });
+    }
+
     const result = await registerContractAcceptance({
       documentoId,
       subjectUserId: effectiveSubjectId,
@@ -14292,16 +14299,23 @@ router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], requireAuth
       representanteRelacao: representanteRelacao || 'proprio_titular',
       versaoSolicitada: versaoSolicitada || req.body?.versao,
       origem: origem || 'plataforma',
-      termoAceito: termoAceito !== false,
+      termoAceito: true,
       req,
     });
 
     return res.status(200).json(result);
   } catch (err: any) {
     console.error('[Contract Acceptance API Error]:', err);
+    const msg = err?.message || 'Erro ao processar aceite digital do documento';
+    if (msg.includes('difere da versão oficial') || msg.includes('obrigatório') || msg.includes('menor de 18')) {
+      return res.status(400).json({ success: false, error: msg });
+    }
+    if (msg.includes('Não autorizado')) {
+      return res.status(403).json({ success: false, error: msg });
+    }
     return res.status(500).json({
       success: false,
-      error: err?.message || 'Erro ao processar aceite digital do documento',
+      error: msg,
     });
   }
 });
@@ -14395,7 +14409,7 @@ router.post('/documents/upload', async (req: Request, res: Response) => {
 });
 
 // 5b. Serve Document File with proper MIME type and inline header (from cache or Cloud SQL)
-router.get('/documents/file/:fileKey', async (req: Request, res: Response) => {
+router.get(['/documents/file/:fileKey', '/api/cloudsql/documents/file/:fileKey'], requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const rawFileKey = req.params.fileKey;
     if (!rawFileKey) {
@@ -14405,6 +14419,42 @@ router.get('/documents/file/:fileKey', async (req: Request, res: Response) => {
     // Prevent path traversal
     const safeKey = path.basename(rawFileKey);
     const filePath = path.join(UPLOAD_DOCS_DIR, safeKey);
+
+    // Validação de autorização de leitura de documentos privados
+    const currentUser = req.user;
+    const isStaff = Boolean(currentUser?.isAdmin || currentUser?.tipo === 'admin' || currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
+    if (!isStaff) {
+      const authUid = String(currentUser?.uid || currentUser?.id || '');
+      const userCpfClean = String(currentUser?.cpf || '').replace(/\D/g, '');
+
+      if (isDatabaseUrlConfigured) {
+        const matchingDocs = await db
+          .select({ id: schema.studentDocuments.id, alunoId: schema.studentDocuments.alunoId, alunoCpf: schema.studentDocuments.alunoCpf })
+          .from(schema.studentDocuments)
+          .where(
+            and(
+              like(schema.studentDocuments.arquivoUrl, `%${safeKey}%`),
+              or(
+                eq(schema.studentDocuments.alunoId, authUid),
+                eq(schema.studentDocuments.alunoCpf, userCpfClean)
+              )
+            )
+          )
+          .limit(1);
+
+        if (matchingDocs.length === 0) {
+          const anyDoc = await db
+            .select({ id: schema.studentDocuments.id })
+            .from(schema.studentDocuments)
+            .where(like(schema.studentDocuments.arquivoUrl, `%${safeKey}%`))
+            .limit(1);
+
+          if (anyDoc.length > 0) {
+            return res.status(403).json({ success: false, error: 'Acesso negado: você não tem permissão para visualizar este documento confidencial' });
+          }
+        }
+      }
+    }
 
     const ext = path.extname(safeKey).toLowerCase();
     let defaultContentType = 'application/octet-stream';

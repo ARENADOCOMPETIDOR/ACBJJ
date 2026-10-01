@@ -92,6 +92,33 @@ export function computeDocumentCanonicalHash(doc: any): string {
 }
 
 /**
+ * Chave lógica determinística server-side para idempotência definitiva contra concorrência.
+ * Considera documento, versão, hash, subject, ator e representação legal.
+ */
+export function computeAcceptanceIdempotencyKey(input: {
+  documentoId: string;
+  versao: string;
+  hashDocumento: string;
+  subjectUserId: string;
+  actorUserId?: string | null;
+  legalRepresentativeUserId?: string | null;
+  representanteRelacao?: string | null;
+  legalRepresentativeCpf?: string | null;
+}): string {
+  const parts = [
+    String(input.documentoId || '').trim(),
+    String(input.versao || '').trim(),
+    String(input.hashDocumento || '').trim(),
+    String(input.subjectUserId || '').trim(),
+    String(input.actorUserId || '').trim(),
+    String(input.legalRepresentativeUserId || '').trim(),
+    String(input.representanteRelacao || 'proprio_titular').trim(),
+    String(input.legalRepresentativeCpf || '').replace(/\D/g, '').trim(),
+  ];
+  return crypto.createHash('sha256').update(parts.join(':::'), 'utf8').digest('hex');
+}
+
+/**
  * Captura o IP real da requisição considerando proxies da Vercel / Cloud Run / CDN.
  * NUNCA confia em req.body.ip.
  */
@@ -187,6 +214,7 @@ export interface ContractAcceptanceResult {
   actorUserId: string | null;
   legalRepresentativeUserId: string | null;
   representanteRelacao: string;
+  idempotencyKey?: string;
   dataHora: string;
   ip: string;
   userAgent: string;
@@ -271,6 +299,21 @@ export async function registerContractAcceptance(
   }
 
   const versaoOficial = String(officialDoc.versao || '1.0').trim();
+
+  // Validação obrigatória de aceite ativo
+  if (input.termoAceito !== true) {
+    throw new Error('O termo deve ser obrigatoriamente aceito (termoAceito deve ser true)');
+  }
+
+  // Validação de correspondência com a versão oficial vigente
+  if (input.versaoSolicitada && String(input.versaoSolicitada).trim() !== versaoOficial) {
+    throw new Error(`Versão do documento solicitada (${input.versaoSolicitada}) difere da versão oficial vigente (${versaoOficial})`);
+  }
+
+  // Persistência canônica obrigatória no Neon (sem fallback volátil)
+  if (!isDatabaseUrlConfigured) {
+    throw new Error('Banco de dados Neon não configurado. Aceite digital requer persistência oficial no banco de dados.');
+  }
 
   // 3 & 4. Canonicalização e Hash SHA-256 Real
   const hashOficial = computeDocumentCanonicalHash(officialDoc);
@@ -439,6 +482,17 @@ export async function registerContractAcceptance(
   // 11. Montagem do raw_aceite enxuto (SEM capítulos, texto ou Base64)
   const acceptanceId = `aceite_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
 
+  const idempotencyKey = computeAcceptanceIdempotencyKey({
+    documentoId,
+    versao: versaoOficial,
+    hashDocumento: hashOficial,
+    subjectUserId: subjectUserIdStr,
+    actorUserId: actorUserIdStr,
+    legalRepresentativeUserId: legalRepresentativeUserIdStr,
+    representanteRelacao: representanteRelacaoStr,
+    legalRepresentativeCpf: legalRepresentativeCpfStr,
+  });
+
   const cleanRawAceite = {
     id: acceptanceId,
     documentoId,
@@ -446,6 +500,7 @@ export async function registerContractAcceptance(
     versao: versaoOficial,
     hashDocumento: hashOficial,
     hashAssinatura: hashOficial,
+    idempotencyKey,
     subjectUserId: subjectUserIdStr,
     subjectNome: subjectNomeStr,
     subjectCpf: subjectCpfStr,
@@ -464,7 +519,7 @@ export async function registerContractAcceptance(
     dispositivo: clientUserAgent !== 'indisponivel' ? clientUserAgent : 'Web Client',
     navegador: clientUserAgent !== 'indisponivel' ? clientUserAgent : 'Web Browser',
     status: 'valido',
-    termoAceito: input.termoAceito !== false,
+    termoAceito: true,
     // Aliases para compatibilidade total com código legado
     usuarioId: subjectUserIdStr,
     userId: subjectUserIdStr,
@@ -487,6 +542,7 @@ export async function registerContractAcceptance(
         actorUserId: actorUserIdStr,
         legalRepresentativeUserId: legalRepresentativeUserIdStr,
         representanteRelacao: representanteRelacaoStr,
+        idempotencyKey,
         ipAddress: clientIp,
         userAgent: clientUserAgent,
         origem: input.origem || 'plataforma',
@@ -494,8 +550,82 @@ export async function registerContractAcceptance(
         createdAt: new Date(),
       });
     } catch (persistErr: any) {
-      if (persistErr?.code === '42703' || String(persistErr?.message).includes('column')) {
-        console.warn('[AcceptanceEngine] Schema migration notice on insert, bootstrapping schema:', persistErr?.message);
+      const errCode = persistErr?.code || persistErr?.cause?.code;
+      const isUniqueConflict = (code?: string, msg?: string, causeMsg?: string) =>
+        code === '23505' ||
+        String(msg).includes('unique') ||
+        String(msg).includes('duplicate key') ||
+        String(causeMsg).includes('unique') ||
+        String(causeMsg).includes('duplicate key');
+
+      const findExistingCanonicalRow = async () => {
+        const existingRows = await db
+          .select()
+          .from(schema.contratoAceites)
+          .where(
+            and(
+              eq(schema.contratoAceites.contratoId, documentoId),
+              or(
+                eq(schema.contratoAceites.subjectUserId, subjectUserIdStr),
+                eq(schema.contratoAceites.userId, subjectUserIdStr)
+              ),
+              eq(schema.contratoAceites.versao, versaoOficial)
+            )
+          )
+          .orderBy(desc(schema.contratoAceites.dataAceite))
+          .limit(1);
+
+        if (existingRows.length > 0 && existingRows[0]) {
+          const row = existingRows[0];
+          const raw = (row.rawAceite as any) || {};
+          return {
+            success: true,
+            reused: true,
+            acceptanceId: row.id,
+            documentoId: row.contratoId,
+            versao: row.versao || raw.versao || versaoOficial,
+            hashDocumento: row.hashDocumento || raw.hashDocumento || hashOficial,
+            subjectUserId: row.subjectUserId || row.userId || subjectUserIdStr,
+            actorUserId: row.actorUserId || raw.actorUserId || actorUserIdStr,
+            legalRepresentativeUserId: row.legalRepresentativeUserId || raw.legalRepresentativeUserId || legalRepresentativeUserIdStr,
+            representanteRelacao: row.representanteRelacao || raw.representanteRelacao || representanteRelacaoStr,
+            idempotencyKey: row.idempotencyKey || raw.idempotencyKey || idempotencyKey,
+            dataHora: row.dataAceite || raw.dataHora || serverTimestamp,
+            ip: row.ipAddress || raw.ip || clientIp,
+            userAgent: row.userAgent || raw.userAgent || clientUserAgent,
+            record: {
+              ...raw,
+              id: row.id,
+              documentoId: row.contratoId,
+              contratoId: row.contratoId,
+              versao: row.versao || raw.versao || versaoOficial,
+              hashDocumento: row.hashDocumento || raw.hashDocumento || hashOficial,
+              hashAssinatura: row.hashDocumento || raw.hashDocumento || hashOficial,
+              idempotencyKey: row.idempotencyKey || raw.idempotencyKey || idempotencyKey,
+              subjectUserId: row.subjectUserId || row.userId || subjectUserIdStr,
+              actorUserId: row.actorUserId || raw.actorUserId || actorUserIdStr,
+              legalRepresentativeUserId: row.legalRepresentativeUserId || raw.legalRepresentativeUserId || legalRepresentativeUserIdStr,
+              representanteRelacao: row.representanteRelacao || raw.representanteRelacao || representanteRelacaoStr,
+              dataAceite: row.dataAceite || raw.dataHora || serverTimestamp,
+              dataHora: row.dataAceite || raw.dataHora || serverTimestamp,
+              ip: row.ipAddress || raw.ip || clientIp,
+              userAgent: row.userAgent || raw.userAgent || clientUserAgent,
+              status: row.status || raw.status || 'valido',
+              termoAceito: true,
+            },
+          };
+        }
+        return null;
+      };
+
+      if (isUniqueConflict(errCode, persistErr?.message, persistErr?.cause?.message)) {
+        console.log('[AcceptanceEngine] Concorrência detectada em inserção de aceite, retornando registro canônico existente');
+        const existing = await findExistingCanonicalRow();
+        if (existing) return existing;
+      }
+
+      if (errCode === '42703' || persistErr?.code === '42703' || String(persistErr?.message).includes('column') || String(persistErr?.cause?.message).includes('column')) {
+        console.warn('[AcceptanceEngine] Schema migration notice on insert, bootstrapping schema:', persistErr?.message || persistErr?.cause?.message);
         try {
           await ensureSchema(true);
           await db.insert(schema.contratoAceites).values({
@@ -510,6 +640,7 @@ export async function registerContractAcceptance(
             actorUserId: actorUserIdStr,
             legalRepresentativeUserId: legalRepresentativeUserIdStr,
             representanteRelacao: representanteRelacaoStr,
+            idempotencyKey,
             ipAddress: clientIp,
             userAgent: clientUserAgent,
             origem: input.origem || 'plataforma',
@@ -517,14 +648,14 @@ export async function registerContractAcceptance(
             createdAt: new Date(),
           });
         } catch (retryErr: any) {
-          console.warn('[AcceptanceEngine] Fallback to core columns insert:', retryErr?.message);
-          await db.insert(schema.contratoAceites).values({
-            id: acceptanceId,
-            contratoId: documentoId,
-            userId: subjectUserIdStr,
-            dataAceite: serverTimestamp,
-            rawAceite: cleanRawAceite,
-          });
+          const retryCode = retryErr?.code || retryErr?.cause?.code;
+          if (isUniqueConflict(retryCode, retryErr?.message, retryErr?.cause?.message)) {
+            console.log('[AcceptanceEngine] Concorrência detectada em retry pós-schema, retornando registro canônico existente');
+            const existing = await findExistingCanonicalRow();
+            if (existing) return existing;
+          }
+          console.error('[AcceptanceEngine] Falha fatal ao persistir aceite canônico completo após ensureSchema:', retryErr);
+          throw new Error(`Falha na persistência canônica do aceite no banco de dados. Registro parcial rejeitado: ${retryErr?.message || 'Erro de schema'}`);
         }
       } else {
         console.error('[AcceptanceEngine] Fatal DB insert error:', persistErr);
@@ -544,6 +675,7 @@ export async function registerContractAcceptance(
     actorUserId: actorUserIdStr,
     legalRepresentativeUserId: legalRepresentativeUserIdStr,
     representanteRelacao: representanteRelacaoStr,
+    idempotencyKey,
     dataHora: serverTimestamp,
     ip: clientIp,
     userAgent: clientUserAgent,

@@ -6,6 +6,7 @@ import os from 'node:os';
 import {
   buildCanonicalDocumentRepresentation,
   computeDocumentCanonicalHash,
+  computeAcceptanceIdempotencyKey,
   extractClientIp,
   extractUserAgent,
   registerContractAcceptance,
@@ -22,7 +23,7 @@ import {
   diagnoseStudentDocumentFiles,
   MAX_DOCUMENT_FILE_SIZE,
 } from '../api/_lib/document-storage-service.js';
-import { CONTRATOS_INICIAIS } from '../src/data/contratosOficiais.js';
+import { CONTRATOS_INICIAIS, verificarAceiteDocumento } from '../src/data/contratosOficiais.js';
 import { migrateDataToCloudSQL } from '../api/_lib/migration.js';
 
 console.log('\n======================================================================');
@@ -140,6 +141,7 @@ async function runAllTests() {
       legalRepresentativeCpf: '99988877766',
       representanteRelacao: 'mae',
       origem: 'cadastro',
+      termoAceito: true,
       req: mockReq,
     });
 
@@ -165,6 +167,7 @@ async function runAllTests() {
       legalRepresentativeCpf: '77766655544',
       representanteRelacao: 'pai',
       origem: 'cadastro',
+      termoAceito: true,
       req: mockReq,
     });
 
@@ -194,6 +197,7 @@ async function runAllTests() {
       subjectNome: 'Ricardo Atleta Maior',
       subjectCpf: '44455566677',
       origem: 'plataforma',
+      termoAceito: true,
       req: mockReq,
     });
 
@@ -211,6 +215,7 @@ async function runAllTests() {
       subjectNome: 'Ricardo Atleta Maior',
       subjectCpf: '44455566677',
       origem: 'plataforma',
+      termoAceito: true,
       req: mockReq,
     });
 
@@ -425,6 +430,7 @@ async function runAllTests() {
         subjectUserId: 'atleta_adulto_300',
         actorUserId: 'outro_usuario_999',
         origem: 'plataforma',
+        termoAceito: true,
         req: {
           user: { uid: 'atleta_adulto_300', isAdmin: false, tipo: 'aluno' },
         },
@@ -435,6 +441,136 @@ async function runAllTests() {
     check(
       impersonationBlocked,
       'TESTE N. Usuário não-admin é impedido de forjar actorUserId de outra pessoa'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE O: termoAceito: false é rejeitado obrigatoriamente
+    // -------------------------------------------------------------
+    let falseTermoRejected = false;
+    try {
+      await registerContractAcceptance({
+        documentoId: 'doc_matricula_regulamento',
+        subjectUserId: 'atleta_adulto_300',
+        actorUserId: 'atleta_adulto_300',
+        origem: 'plataforma',
+        termoAceito: false,
+      });
+    } catch (err: any) {
+      falseTermoRejected = err.message.includes('termoAceito deve ser true');
+    }
+    check(
+      falseTermoRejected,
+      'TESTE O. termoAceito obrigatoriamente true: recusa ou false é rejeitado com erro específico'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE P: versaoSolicitada divergente da versão vigente é rejeitada
+    // -------------------------------------------------------------
+    let outdatedVersionRejected = false;
+    try {
+      await registerContractAcceptance({
+        documentoId: 'doc_matricula_regulamento',
+        subjectUserId: 'atleta_adulto_300',
+        actorUserId: 'atleta_adulto_300',
+        origem: 'plataforma',
+        versaoSolicitada: '0.9-desatualizada',
+        termoAceito: true,
+      });
+    } catch (err: any) {
+      outdatedVersionRejected = err.message.includes('difere da versão oficial vigente');
+    }
+    check(
+      outdatedVersionRejected,
+      'TESTE P. Validação da versão oficial: aceite para versão antiga ou desatualizada é rejeitado'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE Q: verificarAceiteDocumento valida documento + versão + hash + termoAceito
+    // -------------------------------------------------------------
+    const docOficial = CONTRATOS_INICIAIS.find((c) => c.id === 'doc_matricula_regulamento')!;
+    const mockAcceptanceValid = {
+      id: 'acc_valid_1',
+      documentoId: 'doc_matricula_regulamento',
+      versao: docOficial.versao,
+      hashDocumento: docOficial.hashSHA256,
+      hashAssinatura: docOficial.hashSHA256,
+      subjectUserId: 'atleta_test_val_99',
+      actorUserId: 'atleta_test_val_99',
+      termoAceito: true,
+      status: 'valido',
+    };
+    const mockAcceptancesList = [mockAcceptanceValid];
+
+    const verified = verificarAceiteDocumento(
+      'doc_matricula_regulamento',
+      'atleta_test_val_99',
+      undefined,
+      mockAcceptancesList
+    );
+    check(
+      verified && verified.id === 'acc_valid_1',
+      'TESTE Q. verificarAceiteDocumento() valida com sucesso documento oficial com versão, hash e termoAceito correspondentes'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE R: verificarAceiteDocumento rejeita versão desatualizada ou hash adulterado
+    // -------------------------------------------------------------
+    const mockAcceptanceOutdated = {
+      id: 'acc_old_1',
+      documentoId: 'doc_matricula_regulamento',
+      versao: '0.5',
+      hashDocumento: 'hash_antigo_qualquer_12345',
+      hashAssinatura: 'hash_antigo_qualquer_12345',
+      subjectUserId: 'atleta_test_val_99',
+      actorUserId: 'atleta_test_val_99',
+      termoAceito: true,
+      status: 'valido',
+    };
+    const notVerifiedOutdated = verificarAceiteDocumento(
+      'doc_matricula_regulamento',
+      'atleta_test_val_99',
+      undefined,
+      [mockAcceptanceOutdated]
+    );
+    check(
+      notVerifiedOutdated === undefined,
+      'TESTE R. verificarAceiteDocumento() rejeita aceite com versão antiga ou hash divergente do oficial'
+    );
+
+    // -------------------------------------------------------------
+    // TESTE S: Idempotência definitiva e chave lógica determinística
+    // -------------------------------------------------------------
+    const key1 = computeAcceptanceIdempotencyKey({
+      documentoId: 'doc_matricula_regulamento',
+      versao: '1.0',
+      hashDocumento: docOficial.hashSHA256,
+      subjectUserId: 'user_100',
+      actorUserId: 'user_100',
+      legalRepresentativeUserId: null,
+      representanteRelacao: 'proprio_titular',
+    });
+    const key2 = computeAcceptanceIdempotencyKey({
+      documentoId: 'doc_matricula_regulamento',
+      versao: '1.0',
+      hashDocumento: docOficial.hashSHA256,
+      subjectUserId: 'user_100',
+      actorUserId: 'user_100',
+      legalRepresentativeUserId: null,
+      representanteRelacao: 'proprio_titular',
+    });
+    const keyDiferente = computeAcceptanceIdempotencyKey({
+      documentoId: 'doc_matricula_regulamento',
+      versao: '2.0',
+      hashDocumento: docOficial.hashSHA256,
+      subjectUserId: 'user_100',
+      actorUserId: 'user_100',
+      legalRepresentativeUserId: null,
+      representanteRelacao: 'proprio_titular',
+    });
+
+    check(
+      key1 === key2 && key1 !== keyDiferente && /^[a-f0-9]{64}$/.test(key1),
+      'TESTE S. Idempotência definitiva: chave determinística server-side única por documento, versão, hash e ator'
     );
 
     console.log('\n======================================================================');
