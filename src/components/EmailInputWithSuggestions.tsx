@@ -188,7 +188,7 @@ export const EmailInputWithSuggestions: React.FC<EmailInputWithSuggestionsProps>
 
   return (
     <div className="relative w-full">
-      <Mail className="absolute left-3 top-3 text-neutral-500 w-4 h-4 pointer-events-none z-10" />
+      <Mail className="absolute left-3.5 top-3 text-neutral-500 w-4 h-4 pointer-events-none z-10" />
       <input
         ref={inputRef}
         id={id}
@@ -212,10 +212,9 @@ export const EmailInputWithSuggestions: React.FC<EmailInputWithSuggestionsProps>
           if (onBlur) onBlur(e);
         }}
         onKeyDown={handleKeyDown}
-        className={
-          className ||
-          'w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-4 text-sm focus:border-orange-500 outline-none disabled:opacity-60 disabled:cursor-not-allowed transition-all lowercase'
-        }
+        className={`w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-3 text-sm focus:border-orange-500 outline-none disabled:opacity-60 disabled:cursor-not-allowed transition-all lowercase ${
+          className || ''
+        }`}
       />
 
       {/* DROPDOWN DE SUGESTÕES DE DOMÍNIO */}
