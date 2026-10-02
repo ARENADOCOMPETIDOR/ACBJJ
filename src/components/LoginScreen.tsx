@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { User, Student, UserRole, ClassUnit, OfficialContract, ContractAcceptanceRecord, isAdultPerson } from '../types';
 import { Shield, UserPlus, Calendar, Mail, Lock, Phone, User as UserIcon, CalendarDays, Clipboard, Eye, EyeOff, KeyRound, Trophy, Bot, FileText, CheckCircle2, ShieldCheck, Printer, X, Copy, Check, Download, Smartphone, GraduationCap, BookOpen } from 'lucide-react';
 import AiCentralModal from './AiCentralModal';
-import { maskPhone } from '../utils/formatters';
+import { maskPhone, formatWhatsApp } from '../utils/formatters';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
 import {
   getBaseAccountDocuments,
@@ -35,15 +35,6 @@ interface LoginScreenProps {
   contratosOficiais?: OfficialContract[];
   onAgendarExperimental?: (aula: any, notif: any) => void;
 }
-
-const formatWhatsApp = (value: string) => {
-  const nums = value.replace(/\D/g, '');
-  const limited = nums.slice(0, 11);
-  if (limited.length <= 2) return limited.length > 0 ? `(${limited}` : '';
-  if (limited.length <= 6) return `(${limited.slice(0, 2)}) ${limited.slice(2)}`;
-  if (limited.length <= 10) return `(${limited.slice(0, 2)}) ${limited.slice(2, 6)}-${limited.slice(6)}`;
-  return `(${limited.slice(0, 2)}) ${limited.slice(2, 7)}-${limited.slice(7)}`;
-};
 
 const calculateAge = (birthDateString: string): number => {
   if (!birthDateString) return 0;

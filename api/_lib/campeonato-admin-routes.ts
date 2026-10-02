@@ -20,6 +20,10 @@ import {
   CampeonatoAdminRecord,
 } from './campeonato-admin-service.js';
 import { validateCPF } from './input-validation.js';
+import { normalizeEmail, formatWhatsApp } from '../../src/utils/formatters.js';
+import { calculatePasswordStrength } from '../../src/utils/passwordStrength.js';
+import { CHAMPIONSHIP_ADMIN_DOCUMENT_IDS } from '../../src/utils/officialDocumentRequirements.js';
+import { registerBatchContractAcceptance } from './contract-acceptance-service.js';
 
 const router = Router();
 
@@ -36,26 +40,71 @@ router.post('/campeonato-admins/register', async (req: Request, res: Response) =
       return res.status(503).json({ error: 'Banco de dados não disponível no momento.', code: 'DB_UNAVAILABLE' });
     }
 
-    const { nome, cpf, email, telefone, dataNascimento, projetoNome, senha } = req.body || {};
+    const { nome, cpf, email, telefone, dataNascimento, projetoNome, senha, documentosAceitos } = req.body || {};
 
     if (!nome || typeof nome !== 'string' || nome.trim().length < 3) {
       return res.status(400).json({ error: 'Nome completo é obrigatório (mínimo 3 caracteres).', code: 'INVALID_NAME' });
     }
+    // Normalização canônica obrigatória em minúsculas conforme especificação
+    const cleanNome = nome.trim().toLowerCase();
 
     const cleanCpf = String(cpf || '').replace(/\D/g, '');
     if (!cleanCpf || cleanCpf.length !== 11 || !validateCPF(cleanCpf)) {
       return res.status(400).json({ error: 'CPF informado é inválido.', code: 'INVALID_CPF' });
     }
 
-    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanEmail = normalizeEmail(String(email || ''));
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!cleanEmail || !emailRegex.test(cleanEmail)) {
       return res.status(400).json({ error: 'E-mail informado é inválido.', code: 'INVALID_EMAIL' });
     }
 
+    // Telefone / WhatsApp com validação e formatação no padrão (99) 9 9999-9999
+    let formattedPhone: string | null = null;
+    if (telefone) {
+      const cleanPhoneDigits = String(telefone).replace(/\D/g, '');
+      if (cleanPhoneDigits.length < 10 || cleanPhoneDigits.length > 11) {
+        return res.status(400).json({ error: 'Telefone/WhatsApp informado é inválido (deve conter DDD + 8 ou 9 dígitos).', code: 'INVALID_PHONE' });
+      }
+      formattedPhone = formatWhatsApp(cleanPhoneDigits);
+    }
+
     const rawSenha = String(senha || '').trim();
-    if (!rawSenha || rawSenha.length < 6) {
-      return res.status(400).json({ error: 'A senha deve conter no mínimo 6 caracteres.', code: 'INVALID_PASSWORD' });
+    if (!rawSenha) {
+      return res.status(400).json({ error: 'A senha de acesso é obrigatória.', code: 'INVALID_PASSWORD' });
+    }
+
+    // Validação de força de senha idêntica ao Criar Conta
+    const passwordStrength = calculatePasswordStrength(rawSenha);
+    if (!passwordStrength.isStrongEnough) {
+      return res.status(400).json({
+        error: 'A senha informada não atende aos requisitos mínimos de segurança (mínimo 8 caracteres, mesclando letras e números, sem padrões repetitivos óbvios).',
+        code: 'WEAK_PASSWORD',
+      });
+    }
+
+    // Validação obrigatória de aceite dos documentos oficiais pertinentes ao Organizador
+    if (!Array.isArray(documentosAceitos) || documentosAceitos.length === 0) {
+      return res.status(400).json({
+        error: 'É obrigatório ler e aceitar todos os documentos oficiais do Organizador de Campeonatos.',
+        code: 'DOCUMENTS_REQUIRED',
+      });
+    }
+
+    const acceptedMap = new Map<string, any>();
+    for (const item of documentosAceitos) {
+      if (item && item.documentoId && item.termoAceito === true) {
+        acceptedMap.set(String(item.documentoId), item);
+      }
+    }
+
+    for (const requiredDocId of CHAMPIONSHIP_ADMIN_DOCUMENT_IDS) {
+      if (!acceptedMap.has(requiredDocId)) {
+        return res.status(400).json({
+          error: `O documento oficial obrigatório '${requiredDocId}' não foi aceito. Todos os termos devem ser aceitos para criar a conta.`,
+          code: 'DOCUMENT_ACCEPTANCE_MISSING',
+        });
+      }
     }
 
     // Checagem de duplicidade por CPF na tabela exclusiva de administradores de campeonatos
@@ -80,9 +129,9 @@ router.post('/campeonato-admins/register', async (req: Request, res: Response) =
     const newAdminData = {
       id: adminId,
       cpf: cleanCpf,
-      nome: nome.trim(),
+      nome: cleanNome,
       email: cleanEmail,
-      telefone: telefone ? String(telefone).trim() : null,
+      telefone: formattedPhone,
       dataNascimento: dataNascimento ? String(dataNascimento).trim() : null,
       projetoNome: projetoNome ? String(projetoNome).trim() : null,
       senhaHash: hash,
@@ -91,26 +140,53 @@ router.post('/campeonato-admins/register', async (req: Request, res: Response) =
       limiteCampeonatos: 1, // Limite inicial padrão
       resetStatus: 'nenhum',
       rawAdmin: {
-        nome: nome.trim(),
+        nome: cleanNome,
         cpf: cleanCpf,
         email: cleanEmail,
-        telefone: telefone ? String(telefone).trim() : null,
+        telefone: formattedPhone,
         dataNascimento: dataNascimento ? String(dataNascimento).trim() : null,
         projetoNome: projetoNome ? String(projetoNome).trim() : null,
         dataCadastro: new Date().toISOString(),
+        documentosAceitos: CHAMPIONSHIP_ADMIN_DOCUMENT_IDS.map((docId) => ({
+          documentoId: docId,
+          versao: acceptedMap.get(docId)?.versao || '1.0',
+          dataAceite: new Date().toISOString(),
+          termoAceito: true,
+        })),
       },
     };
 
     await db.insert(schema.campeonatoAdmins).values(newAdminData);
 
+    // Persistência canônica dos aceites contratuais no motor oficial (contratoAceites)
+    const batchAcceptanceInputs = CHAMPIONSHIP_ADMIN_DOCUMENT_IDS.map((docId) => {
+      const item = acceptedMap.get(docId);
+      return {
+        documentoId: docId,
+        subjectUserId: adminId,
+        subjectNome: cleanNome,
+        subjectCpf: cleanCpf,
+        versaoSolicitada: String(item?.versao || '1.0'),
+        origem: 'cadastro_organizador',
+        termoAceito: true,
+        req,
+      };
+    });
+
+    try {
+      await registerBatchContractAcceptance(batchAcceptanceInputs, { abortOnError: false });
+    } catch (accErr) {
+      console.warn('[RegisterCampeonatoAdmin] Aviso ao persistir aceites contratuais:', accErr);
+    }
+
     const { ip, userAgent } = extractClientNetwork(req);
     await logCampeonatoAdminAction({
       adminId,
-      adminNome: nome.trim(),
+      adminNome: cleanNome,
       acao: 'CADASTRO_SOLICITADO',
       alvoTipo: 'admin',
       alvoId: adminId,
-      detalhe: `Solicitação de cadastro de organizador para o projeto '${projetoNome || 'Geral'}' (CPF: ${cleanCpf}).`,
+      detalhe: `Solicitação de cadastro de organizador para o projeto '${projetoNome || 'Geral'}' (CPF: ${cleanCpf}) com ${CHAMPIONSHIP_ADMIN_DOCUMENT_IDS.length} documentos aceitos.`,
       ip,
       userAgent,
     });
@@ -307,8 +383,16 @@ router.post('/campeonato-admins/reset-password', async (req: Request, res: Respo
     const token = String(resetToken || '').trim();
     const password = String(novaSenha || '').trim();
 
-    if (!cleanCpf || !token || !password || password.length < 6) {
-      return res.status(400).json({ error: 'CPF, código de recuperação e nova senha válida (mínimo 6 dígitos) são obrigatórios.', code: 'INVALID_PAYLOAD' });
+    if (!cleanCpf || !token || !password) {
+      return res.status(400).json({ error: 'CPF, código de recuperação e nova senha são obrigatórios.', code: 'INVALID_PAYLOAD' });
+    }
+
+    const passwordStrength = calculatePasswordStrength(password);
+    if (!passwordStrength.isStrongEnough) {
+      return res.status(400).json({
+        error: 'A nova senha deve possuir no mínimo 8 caracteres mesclando letras e números, sem padrões repetitivos óbvios.',
+        code: 'WEAK_PASSWORD',
+      });
     }
 
     const matches = await db.select().from(schema.campeonatoAdmins).where(

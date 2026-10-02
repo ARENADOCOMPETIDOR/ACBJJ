@@ -176,3 +176,46 @@ export function isOfficialDocumentAccepted(
 
   return Boolean(validAcceptance);
 }
+
+/**
+ * IDs Canônicos dos Documentos Oficiais Pertinentes ao Cadastro de Administradores de Campeonatos (Organizadores Terceiros)
+ * Critério de pertinência:
+ * - doc_regulamento_geral: Normas de ética, conduta institucional e diretrizes gerais da ACBJJ.
+ * - doc_lgpd_privacidade: Governança, tratamento de dados de atletas e organizadores (LGPD).
+ * - doc_imagem_voz: Direitos de imagem, captação audiovisual e transmissões em eventos esportivos.
+ * - doc_politica_transmissoes_estudio: Diretrizes de cobertura ao vivo, streaming e estúdio de campeonatos.
+ * 
+ * NOTA JURÍDICA E DE ESCOPO:
+ * Documentos como 'doc_matricula_regulamento' (matrícula escolar de alunos), 'doc_saude_aptidao' (anamnese médica de atletas),
+ * 'doc_regulamento_campeonato' (regras de luta do competidor no tatame) e 'doc_responsavel_legal' (menores de idade)
+ * NÃO são pertinentes ao papel operacional de organizador de eventos e foram expressamente desconsiderados.
+ * Um instrumento contratual específico de parceria/afiliação de organizadores terceiros poderá ser adicionado
+ * ao catálogo oficial futuramente sob novo ID canônico sem quebrar a esteira atual.
+ */
+export const CHAMPIONSHIP_ADMIN_DOCUMENT_IDS = [
+  'doc_regulamento_geral',
+  'doc_lgpd_privacidade',
+  'doc_imagem_voz',
+  'doc_politica_transmissoes_estudio',
+] as const;
+
+export type ChampionshipAdminDocumentId = typeof CHAMPIONSHIP_ADMIN_DOCUMENT_IDS[number];
+
+/**
+ * Retorna a lista de documentos oficiais pertinentes ao cadastro de Administradores de Campeonatos.
+ */
+export function getChampionshipAdminDocuments(
+  catalog?: OfficialContract[] | null
+): OfficialContract[] {
+  const merged = mergeOfficialContracts(catalog);
+  const docs: OfficialContract[] = [];
+
+  for (const id of CHAMPIONSHIP_ADMIN_DOCUMENT_IDS) {
+    const doc = merged.find((c) => c.id === id);
+    if (doc) {
+      docs.push(doc);
+    }
+  }
+
+  return docs;
+}

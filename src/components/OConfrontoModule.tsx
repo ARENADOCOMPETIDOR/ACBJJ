@@ -3252,6 +3252,9 @@ export default function OConfrontoModule({
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         initialMode={authModalInitialMode}
+        logoApp={logoApp}
+        themeKey={themeKey}
+        contratosOficiais={contratosOficiais}
         onSuccess={(admin) => {
           setCampAdminUser(admin);
           setAuthModalOpen(false);

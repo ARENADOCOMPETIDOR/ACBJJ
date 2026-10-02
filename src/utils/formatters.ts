@@ -7,6 +7,38 @@ export function maskPhone(value: string): string {
   return `(${clean.slice(0, 2)}) ${clean.slice(2, 7)}-${clean.slice(7, 11)}`;
 }
 
+/**
+ * Formata telefone/WhatsApp no padrão canônico do sistema:
+ * (99) 9 9999-9999 para números com 11 dígitos, ou (99) 9999-9999 para 10 dígitos.
+ */
+export function formatWhatsApp(value: string): string {
+  const nums = (value || '').replace(/\D/g, '');
+  const limited = nums.slice(0, 11);
+  if (limited.length <= 2) return limited.length > 0 ? `(${limited}` : '';
+  if (limited.length <= 6) return `(${limited.slice(0, 2)}) ${limited.slice(2)}`;
+  if (limited.length <= 10) return `(${limited.slice(0, 2)}) ${limited.slice(2, 6)}-${limited.slice(6)}`;
+  return `(${limited.slice(0, 2)}) ${limited.slice(2, 3)} ${limited.slice(3, 7)}-${limited.slice(7)}`;
+}
+
+/**
+ * Normaliza um e-mail garantindo:
+ * 1. Letras minúsculas sempre;
+ * 2. Remoção de espaços acidentais;
+ * 3. Prevenção de múltiplos '@' duplicados.
+ */
+export function normalizeEmail(raw: string): string {
+  if (!raw) return '';
+  let clean = raw.toLowerCase().replace(/\s+/g, '');
+  const atCount = (clean.match(/@/g) || []).length;
+  if (atCount > 1) {
+    const firstAtIdx = clean.indexOf('@');
+    const local = clean.substring(0, firstAtIdx);
+    const rest = clean.substring(firstAtIdx + 1).replace(/@/g, '');
+    clean = `${local}@${rest}`;
+  }
+  return clean;
+}
+
 export function formatUppercase(value: string): string {
   return (value || '').toUpperCase();
 }
