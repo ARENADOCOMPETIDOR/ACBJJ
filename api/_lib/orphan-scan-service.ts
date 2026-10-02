@@ -277,6 +277,7 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
   let provasEnviadasRows: any[] = [];
   let mensalidadesRows: any[] = [];
   let campeonatosRows: any[] = [];
+  let campeonatoAdminsRows: any[] = [];
   let inscricoesRows: any[] = [];
   let metasAlunosRows: any[] = [];
   let historicoMedalhasRows: any[] = [];
@@ -304,6 +305,7 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
     try { provasEnviadasRows = await db.select().from(schema.provasEnviadas); } catch (e) {}
     try { mensalidadesRows = await db.select().from(schema.mensalidadesAlunos); } catch (e) {}
     try { campeonatosRows = await db.select().from(schema.campeonatos); } catch (e) {}
+    try { campeonatoAdminsRows = await db.select().from(schema.campeonatoAdmins); } catch (e) {}
     try { inscricoesRows = await db.select().from(schema.campeonatoInscricoes); } catch (e) {}
     try { metasAlunosRows = await db.select().from(schema.metasAlunos); } catch (e) {}
     try { historicoMedalhasRows = await db.select().from(schema.historicoMedalhas); } catch (e) {}
@@ -332,6 +334,7 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
   if (tables.provas_enviadas) tables.provas_enviadas.totalRecords = provasEnviadasRows.length;
   if (tables.mensalidades_alunos) tables.mensalidades_alunos.totalRecords = mensalidadesRows.length;
   if (tables.campeonatos) tables.campeonatos.totalRecords = campeonatosRows.length;
+  if (tables.campeonato_admins) tables.campeonato_admins.totalRecords = campeonatoAdminsRows.length;
   if (tables.campeonato_inscricoes) tables.campeonato_inscricoes.totalRecords = inscricoesRows.length;
   if (tables.metas_alunos) tables.metas_alunos.totalRecords = metasAlunosRows.length;
   if (tables.historico_medalhas) tables.historico_medalhas.totalRecords = historicoMedalhasRows.length;
@@ -344,7 +347,7 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
       'justificativas_faltas', 'justificativas_faltas_professor', 'usuario_turmas', 'turma_professores',
       'certificados', 'student_documents', 'student_document_files', 'user_digital_documents',
       'contratos_oficiais', 'contrato_aceites', 'digital_contracts', 'provas_enviadas',
-      'mensalidades_alunos', 'campeonatos', 'campeonato_inscricoes', 'metas_alunos',
+      'mensalidades_alunos', 'campeonatos', 'campeonato_admins', 'campeonato_inscricoes', 'metas_alunos',
       'historico_medalhas', 'resgates_recompensas'
     ]);
 
@@ -407,6 +410,16 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
   const validCampeonatoIds = new Set<string>();
   campeonatosRows.forEach((c) => {
     if (c.id != null) validCampeonatoIds.add(String(c.id).trim());
+  });
+
+  const validCampAdminIds = new Set<string>();
+  const validCampAdminCpfs = new Set<string>();
+  campeonatoAdminsRows.forEach((ca) => {
+    if (ca.id != null) validCampAdminIds.add(String(ca.id).trim());
+    if (ca.cpf) {
+      const clean = String(ca.cpf).replace(/\D/g, '');
+      if (clean.length === 11) validCampAdminCpfs.add(clean);
+    }
   });
 
   const recognizedSpecialCases: RecognizedSpecialCase[] = [];
@@ -1178,6 +1191,46 @@ export async function runOrphanScan(): Promise<OrphanScanReport> {
   // --- SCAN 15: CONTRATOS ACEITES ---
   for (const ca of contratoAceitesRows) {
     const raw = (ca.rawAceite as any) || {};
+    const isCampAdmin =
+      ca.subjectType === 'campeonato_admin' ||
+      raw.subjectType === 'campeonato_admin' ||
+      Boolean(ca.campeonatoAdminId) ||
+      Boolean(raw.campeonatoAdminId) ||
+      String(ca.subjectUserId || '').startsWith('camp_admin_') ||
+      String(ca.userId || '').startsWith('camp_admin_');
+
+    if (isCampAdmin) {
+      const campAdminId = ca.campeonatoAdminId || ca.subjectUserId || raw.campeonatoAdminId || ca.userId;
+      const rawCpf = raw.organizadorCpf || raw.subjectCpf || raw.usuarioCpf || raw.cpf;
+      const cleanCpf = rawCpf ? String(rawCpf).replace(/\D/g, '') : '';
+      const hasValidCampAdmin =
+        (campAdminId && validCampAdminIds.has(String(campAdminId).trim())) ||
+        (cleanCpf && validCampAdminCpfs.has(cleanCpf));
+
+      if (!hasValidCampAdmin) {
+        addIssue('contrato_aceites', {
+          id: `ca-${ca.id}-orphan`,
+          tableName: 'contrato_aceites',
+          identifier: ca.id,
+          foreignKeyRef: `campeonato_admin_id="${campAdminId}"`,
+          issueType: 'ORPHAN_NO_PARENT',
+          severity: 'HIGH',
+          details: `Aceite de contrato #${ca.id}: Administrador de campeonato signatário não localizado no banco.`,
+          humanSummary: `Termo de aceite eletrônico com organizador não cadastrado.`,
+          relationalContext: {
+            brokenRelation: 'contrato_aceites.campeonato_admin_id -> campeonato_admins.id',
+            expectedParent: 'campeonato_admins',
+            parentLookupValue: campAdminId,
+          },
+          probableCause: 'Organizador excluído ou reprovado após o aceite.',
+          probableImpact: 'Insegurança jurídica de termos de responsabilidade do organizador.',
+          correctionGuidance: 'Verificar se o organizador pode ser recuperado por CPF.',
+          rawSnapshot: { id: ca.id, campeonatoAdminId: campAdminId },
+        });
+      }
+      continue;
+    }
+
     const refUserId = ca.userId || raw.userId || raw.usuarioId;
     const refAlunoId = ca.alunoId || raw.alunoId;
     const rawCpf = raw.usuarioCpf || raw.cpf;

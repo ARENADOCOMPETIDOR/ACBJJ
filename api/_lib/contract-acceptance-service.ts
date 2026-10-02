@@ -100,6 +100,8 @@ export function computeAcceptanceIdempotencyKey(input: {
   versao: string;
   hashDocumento: string;
   subjectUserId: string;
+  subjectType?: string;
+  campeonatoAdminId?: string | null;
   actorUserId?: string | null;
   legalRepresentativeUserId?: string | null;
   representanteRelacao?: string | null;
@@ -109,7 +111,8 @@ export function computeAcceptanceIdempotencyKey(input: {
     String(input.documentoId || '').trim(),
     String(input.versao || '').trim(),
     String(input.hashDocumento || '').trim(),
-    String(input.subjectUserId || '').trim(),
+    String(input.subjectType || 'user').trim(),
+    String(input.campeonatoAdminId || input.subjectUserId || '').trim(),
     String(input.actorUserId || '').trim(),
     String(input.legalRepresentativeUserId || '').trim(),
     String(input.representanteRelacao || 'proprio_titular').trim(),
@@ -184,7 +187,9 @@ export function extractUserAgent(req?: any): string {
 export interface ContractAcceptanceInput {
   documentoId: string;
   // Subject: Titular / Beneficiário do documento
-  subjectUserId: string | number;
+  subjectUserId?: string | number | null;
+  subjectType?: 'user' | 'aluno' | 'campeonato_admin' | string;
+  campeonatoAdminId?: string | null;
   subjectNome?: string;
   subjectCpf?: string;
   // Actor: Quem efetivamente clicou e assinou digitalmente
@@ -198,7 +203,7 @@ export interface ContractAcceptanceInput {
   representanteRelacao?: 'pai' | 'mae' | 'tutor_legal' | 'responsavel' | 'proprio_titular' | string | null;
   // Contexto
   versaoSolicitada?: string;
-  origem: 'cadastro' | 'campeonato' | 'plataforma' | 'central_documentos' | 'area_aluno_documentos' | string;
+  origem: 'cadastro' | 'campeonato' | 'plataforma' | 'central_documentos' | 'area_aluno_documentos' | 'cadastro_organizador' | string;
   termoAceito?: boolean;
   req?: any; // HTTP Request para coleta server-side de IP, timestamp e User-Agent
 }
@@ -280,16 +285,29 @@ export async function resolveOfficialDocument(documentoId: string): Promise<any 
  * 12. Persiste no Neon e retorna o registro canônico
  */
 export async function registerContractAcceptance(
-  input: ContractAcceptanceInput
+  input: ContractAcceptanceInput,
+  tx?: any
 ): Promise<ContractAcceptanceResult> {
   const { documentoId, req } = input;
+  const dbClient = tx || db;
 
   if (!documentoId || String(documentoId).trim() === '') {
     throw new Error('documentoId é obrigatório para registrar aceite');
   }
 
-  if (input.subjectUserId == null || String(input.subjectUserId).trim() === '') {
-    throw new Error('subjectUserId (titular do contrato) é obrigatório');
+  const subjectUserIdStr = input.subjectUserId != null ? String(input.subjectUserId).trim() : '';
+  const isCampAdmin =
+    input.subjectType === 'campeonato_admin' ||
+    Boolean(input.campeonatoAdminId) ||
+    subjectUserIdStr.startsWith('camp_admin_');
+  const subjectTypeStr = input.subjectType || (isCampAdmin ? 'campeonato_admin' : 'user');
+  const campeonatoAdminIdStr = isCampAdmin
+    ? (input.campeonatoAdminId ? String(input.campeonatoAdminId).trim() : subjectUserIdStr)
+    : null;
+  const effectiveSubjectId = campeonatoAdminIdStr || subjectUserIdStr;
+
+  if (!effectiveSubjectId) {
+    throw new Error('subjectUserId ou campeonatoAdminId (titular do contrato) é obrigatório');
   }
 
   // 1 & 2. Localiza documento oficial e determina versão vigente
@@ -324,7 +342,6 @@ export async function registerContractAcceptance(
   const clientUserAgent = extractUserAgent(req);
 
   // 8. Separação rigorosa: Titular x Ator x Representante Legal
-  const subjectUserIdStr = String(input.subjectUserId).trim();
   const subjectNomeStr = input.subjectNome ? String(input.subjectNome).trim() : '';
   const subjectCpfStr = input.subjectCpf ? String(input.subjectCpf).trim() : '';
 
@@ -349,7 +366,7 @@ export async function registerContractAcceptance(
     legalRepresentativeNomeStr = input.legalRepresentativeNome ? String(input.legalRepresentativeNome).trim() : (input.actorNome ? String(input.actorNome).trim() : null);
     legalRepresentativeCpfStr = input.legalRepresentativeCpf ? String(input.legalRepresentativeCpf).trim() : (input.actorCpf ? String(input.actorCpf).trim() : null);
 
-    if (input.legalRepresentativeUserId != null && String(input.legalRepresentativeUserId).trim() !== '' && String(input.legalRepresentativeUserId).trim() !== subjectUserIdStr) {
+    if (input.legalRepresentativeUserId != null && String(input.legalRepresentativeUserId).trim() !== '' && String(input.legalRepresentativeUserId).trim() !== effectiveSubjectId) {
       legalRepresentativeUserIdStr = String(input.legalRepresentativeUserId).trim();
       actorUserIdStr = legalRepresentativeUserIdStr;
     } else {
@@ -362,11 +379,11 @@ export async function registerContractAcceptance(
     actorNomeStr = legalRepresentativeNomeStr || subjectNomeStr;
     actorCpfStr = legalRepresentativeCpfStr || subjectCpfStr;
   } else {
-    // Adulto: actorUserId ausente -> usar subjectUserId
+    // Adulto / Organizador: actorUserId ausente -> usar subjectUserId se não for camp_admin
     if (input.actorUserId !== undefined && input.actorUserId !== null) {
       actorUserIdStr = String(input.actorUserId).trim();
     } else {
-      actorUserIdStr = subjectUserIdStr;
+      actorUserIdStr = isCampAdmin ? null : subjectUserIdStr;
     }
     actorNomeStr = input.actorNome ? String(input.actorNome).trim() : subjectNomeStr;
     actorCpfStr = input.actorCpf ? String(input.actorCpf).trim() : subjectCpfStr;
@@ -389,16 +406,21 @@ export async function registerContractAcceptance(
   if (isDatabaseUrlConfigured) {
     try {
       await ensureSchema().catch(() => {});
-      const existingRows = await db
+      const existingRows = await dbClient
         .select()
         .from(schema.contratoAceites)
         .where(
           and(
             eq(schema.contratoAceites.contratoId, documentoId),
-            or(
-              eq(schema.contratoAceites.subjectUserId, subjectUserIdStr),
-              eq(schema.contratoAceites.userId, subjectUserIdStr)
-            )
+            isCampAdmin
+              ? or(
+                  eq(schema.contratoAceites.campeonatoAdminId, campeonatoAdminIdStr!),
+                  eq(schema.contratoAceites.subjectUserId, effectiveSubjectId)
+                )
+              : or(
+                  eq(schema.contratoAceites.subjectUserId, subjectUserIdStr),
+                  eq(schema.contratoAceites.userId, subjectUserIdStr)
+                )
           )
         )
         .orderBy(desc(schema.contratoAceites.dataAceite));
@@ -486,14 +508,16 @@ export async function registerContractAcceptance(
     documentoId,
     versao: versaoOficial,
     hashDocumento: hashOficial,
-    subjectUserId: subjectUserIdStr,
+    subjectUserId: effectiveSubjectId,
+    subjectType: subjectTypeStr,
+    campeonatoAdminId: campeonatoAdminIdStr,
     actorUserId: actorUserIdStr,
     legalRepresentativeUserId: legalRepresentativeUserIdStr,
     representanteRelacao: representanteRelacaoStr,
     legalRepresentativeCpf: legalRepresentativeCpfStr,
   });
 
-  const cleanRawAceite = {
+  const cleanRawAceite: any = {
     id: acceptanceId,
     documentoId,
     documentoTitulo: officialDoc.titulo || 'Documento Oficial',
@@ -501,17 +525,19 @@ export async function registerContractAcceptance(
     hashDocumento: hashOficial,
     hashAssinatura: hashOficial,
     idempotencyKey,
-    subjectUserId: subjectUserIdStr,
+    subjectType: subjectTypeStr,
+    subjectUserId: effectiveSubjectId,
     subjectNome: subjectNomeStr,
     subjectCpf: subjectCpfStr,
-    actorUserId: actorUserIdStr,
+    campeonatoAdminId: campeonatoAdminIdStr,
+    actorUserId: isCampAdmin ? null : actorUserIdStr,
     actorNome: actorNomeStr,
     actorCpf: actorCpfStr,
     legalRepresentativeUserId: legalRepresentativeUserIdStr,
     legalRepresentativeNome: legalRepresentativeNomeStr,
     legalRepresentativeCpf: legalRepresentativeCpfStr,
     representanteRelacao: representanteRelacaoStr,
-    origem: input.origem || 'plataforma',
+    origem: input.origem || (isCampAdmin ? 'cadastro_organizador' : 'plataforma'),
     dataHora: serverTimestamp,
     dataAceite: serverTimestamp,
     ip: clientIp,
@@ -520,33 +546,40 @@ export async function registerContractAcceptance(
     navegador: clientUserAgent !== 'indisponivel' ? clientUserAgent : 'Web Browser',
     status: 'valido',
     termoAceito: true,
-    // Aliases para compatibilidade total com código legado
-    usuarioId: subjectUserIdStr,
-    userId: subjectUserIdStr,
-    usuarioNome: subjectNomeStr,
-    usuarioCpf: subjectCpfStr,
   };
+
+  if (!isCampAdmin) {
+    cleanRawAceite.usuarioId = subjectUserIdStr;
+    cleanRawAceite.userId = subjectUserIdStr;
+    cleanRawAceite.usuarioNome = subjectNomeStr;
+    cleanRawAceite.usuarioCpf = subjectCpfStr;
+  } else {
+    cleanRawAceite.organizadorNome = subjectNomeStr;
+    cleanRawAceite.organizadorCpf = subjectCpfStr;
+  }
 
   // 12. Persistência aditiva no Neon
   if (isDatabaseUrlConfigured) {
     try {
-      await db.insert(schema.contratoAceites).values({
+      await dbClient.insert(schema.contratoAceites).values({
         id: acceptanceId,
         contratoId: documentoId,
-        userId: subjectUserIdStr,
+        userId: isCampAdmin ? null : subjectUserIdStr,
         dataAceite: serverTimestamp,
         rawAceite: cleanRawAceite,
         versao: versaoOficial,
         hashDocumento: hashOficial,
-        subjectUserId: subjectUserIdStr,
-        actorUserId: actorUserIdStr,
+        subjectUserId: effectiveSubjectId,
+        actorUserId: isCampAdmin ? null : actorUserIdStr,
         legalRepresentativeUserId: legalRepresentativeUserIdStr,
         representanteRelacao: representanteRelacaoStr,
         idempotencyKey,
         ipAddress: clientIp,
         userAgent: clientUserAgent,
-        origem: input.origem || 'plataforma',
+        origem: input.origem || (isCampAdmin ? 'cadastro_organizador' : 'plataforma'),
         status: 'valido',
+        subjectType: subjectTypeStr,
+        campeonatoAdminId: campeonatoAdminIdStr,
         createdAt: new Date(),
       });
     } catch (persistErr: any) {
@@ -559,23 +592,28 @@ export async function registerContractAcceptance(
         String(causeMsg).includes('duplicate key');
 
       const findExistingCanonicalRow = async () => {
-        let existingRows = await db
+        let existingRows = await dbClient
           .select()
           .from(schema.contratoAceites)
           .where(eq(schema.contratoAceites.idempotencyKey, idempotencyKey))
           .limit(1);
 
         if (existingRows.length === 0) {
-          existingRows = await db
+          existingRows = await dbClient
             .select()
             .from(schema.contratoAceites)
             .where(
               and(
                 eq(schema.contratoAceites.contratoId, documentoId),
-                or(
-                  eq(schema.contratoAceites.subjectUserId, subjectUserIdStr),
-                  eq(schema.contratoAceites.userId, subjectUserIdStr)
-                ),
+                isCampAdmin
+                  ? or(
+                      eq(schema.contratoAceites.campeonatoAdminId, campeonatoAdminIdStr!),
+                      eq(schema.contratoAceites.subjectUserId, effectiveSubjectId)
+                    )
+                  : or(
+                      eq(schema.contratoAceites.subjectUserId, subjectUserIdStr),
+                      eq(schema.contratoAceites.userId, subjectUserIdStr)
+                    ),
                 eq(schema.contratoAceites.versao, versaoOficial)
               )
             )
@@ -593,8 +631,8 @@ export async function registerContractAcceptance(
             documentoId: row.contratoId,
             versao: row.versao || raw.versao || versaoOficial,
             hashDocumento: row.hashDocumento || raw.hashDocumento || hashOficial,
-            subjectUserId: row.subjectUserId || row.userId || subjectUserIdStr,
-            actorUserId: row.actorUserId || raw.actorUserId || actorUserIdStr,
+            subjectUserId: row.subjectUserId || row.userId || effectiveSubjectId,
+            actorUserId: row.actorUserId || raw.actorUserId || (isCampAdmin ? null : actorUserIdStr),
             legalRepresentativeUserId: row.legalRepresentativeUserId || raw.legalRepresentativeUserId || legalRepresentativeUserIdStr,
             representanteRelacao: row.representanteRelacao || raw.representanteRelacao || representanteRelacaoStr,
             idempotencyKey: row.idempotencyKey || raw.idempotencyKey || idempotencyKey,
@@ -610,8 +648,10 @@ export async function registerContractAcceptance(
               hashDocumento: row.hashDocumento || raw.hashDocumento || hashOficial,
               hashAssinatura: row.hashDocumento || raw.hashDocumento || hashOficial,
               idempotencyKey: row.idempotencyKey || raw.idempotencyKey || idempotencyKey,
-              subjectUserId: row.subjectUserId || row.userId || subjectUserIdStr,
-              actorUserId: row.actorUserId || raw.actorUserId || actorUserIdStr,
+              subjectUserId: row.subjectUserId || row.userId || effectiveSubjectId,
+              subjectType: row.subjectType || raw.subjectType || subjectTypeStr,
+              campeonatoAdminId: row.campeonatoAdminId || raw.campeonatoAdminId || campeonatoAdminIdStr,
+              actorUserId: row.actorUserId || raw.actorUserId || (isCampAdmin ? null : actorUserIdStr),
               legalRepresentativeUserId: row.legalRepresentativeUserId || raw.legalRepresentativeUserId || legalRepresentativeUserIdStr,
               representanteRelacao: row.representanteRelacao || raw.representanteRelacao || representanteRelacaoStr,
               dataAceite: row.dataAceite || raw.dataHora || serverTimestamp,
@@ -636,23 +676,25 @@ export async function registerContractAcceptance(
         console.warn('[AcceptanceEngine] Schema migration notice on insert, bootstrapping schema:', persistErr?.message || persistErr?.cause?.message);
         try {
           await ensureSchema(true);
-          await db.insert(schema.contratoAceites).values({
+          await dbClient.insert(schema.contratoAceites).values({
             id: acceptanceId,
             contratoId: documentoId,
-            userId: subjectUserIdStr,
+            userId: isCampAdmin ? null : subjectUserIdStr,
             dataAceite: serverTimestamp,
             rawAceite: cleanRawAceite,
             versao: versaoOficial,
             hashDocumento: hashOficial,
-            subjectUserId: subjectUserIdStr,
-            actorUserId: actorUserIdStr,
+            subjectUserId: effectiveSubjectId,
+            actorUserId: isCampAdmin ? null : actorUserIdStr,
             legalRepresentativeUserId: legalRepresentativeUserIdStr,
             representanteRelacao: representanteRelacaoStr,
             idempotencyKey,
             ipAddress: clientIp,
             userAgent: clientUserAgent,
-            origem: input.origem || 'plataforma',
+            origem: input.origem || (isCampAdmin ? 'cadastro_organizador' : 'plataforma'),
             status: 'valido',
+            subjectType: subjectTypeStr,
+            campeonatoAdminId: campeonatoAdminIdStr,
             createdAt: new Date(),
           });
         } catch (retryErr: any) {
@@ -679,8 +721,8 @@ export async function registerContractAcceptance(
     documentoId,
     versao: versaoOficial,
     hashDocumento: hashOficial,
-    subjectUserId: subjectUserIdStr,
-    actorUserId: actorUserIdStr,
+    subjectUserId: effectiveSubjectId,
+    actorUserId: isCampAdmin ? null : actorUserIdStr,
     legalRepresentativeUserId: legalRepresentativeUserIdStr,
     representanteRelacao: representanteRelacaoStr,
     idempotencyKey,
@@ -697,12 +739,12 @@ export async function registerContractAcceptance(
  */
 export async function registerBatchContractAcceptance(
   items: ContractAcceptanceInput[],
-  options?: { abortOnError?: boolean }
+  options?: { abortOnError?: boolean; tx?: any }
 ): Promise<ContractAcceptanceResult[]> {
   const results: ContractAcceptanceResult[] = [];
   for (const item of items) {
     try {
-      const res = await registerContractAcceptance(item);
+      const res = await registerContractAcceptance(item, options?.tx);
       results.push(res);
     } catch (err: any) {
       console.error(`[AcceptanceEngine] Error registering acceptance for ${item.documentoId}:`, err);
@@ -716,8 +758,8 @@ export async function registerBatchContractAcceptance(
         documentoId: item.documentoId,
         versao: '1.0',
         hashDocumento: '',
-        subjectUserId: String(item.subjectUserId),
-        actorUserId: item.actorUserId != null ? String(item.actorUserId) : (item.legalRepresentativeUserId ? null : String(item.subjectUserId)),
+        subjectUserId: String(item.subjectUserId || item.campeonatoAdminId || ''),
+        actorUserId: item.actorUserId != null ? String(item.actorUserId) : null,
         legalRepresentativeUserId: item.legalRepresentativeUserId ? String(item.legalRepresentativeUserId) : null,
         representanteRelacao: item.representanteRelacao || 'proprio_titular',
         dataHora: new Date().toISOString(),
@@ -739,6 +781,7 @@ export async function registerBatchContractAcceptance(
 export async function getContractAcceptanceHistory(filter?: {
   documentoId?: string;
   userId?: string | number;
+  campeonatoAdminId?: string;
   includeAuditDetails?: boolean;
 }): Promise<any[]> {
   if (!isDatabaseUrlConfigured) return [];
@@ -751,12 +794,21 @@ export async function getContractAcceptanceHistory(filter?: {
       conditions.push(eq(schema.contratoAceites.contratoId, filter.documentoId));
     }
 
-    if (filter?.userId) {
+    if (filter?.campeonatoAdminId) {
+      const campIdStr = String(filter.campeonatoAdminId);
+      conditions.push(
+        or(
+          eq(schema.contratoAceites.campeonatoAdminId, campIdStr),
+          eq(schema.contratoAceites.subjectUserId, campIdStr)
+        )
+      );
+    } else if (filter?.userId) {
       const uidStr = String(filter.userId);
       conditions.push(
         or(
           eq(schema.contratoAceites.subjectUserId, uidStr),
-          eq(schema.contratoAceites.userId, uidStr)
+          eq(schema.contratoAceites.userId, uidStr),
+          eq(schema.contratoAceites.campeonatoAdminId, uidStr)
         )
       );
     }
@@ -777,6 +829,8 @@ export async function getContractAcceptanceHistory(filter?: {
         userId: r.userId,
         usuarioId: r.userId,
         subjectUserId: r.subjectUserId || r.userId,
+        subjectType: r.subjectType || raw.subjectType || (r.campeonatoAdminId || raw.campeonatoAdminId ? 'campeonato_admin' : 'user'),
+        campeonatoAdminId: r.campeonatoAdminId || raw.campeonatoAdminId || null,
         subjectNome: raw.subjectNome || raw.usuarioNome,
         subjectCpf: raw.subjectCpf || raw.usuarioCpf,
         actorUserId: r.actorUserId,

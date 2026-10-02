@@ -18,12 +18,13 @@ import {
   extractClientNetwork,
   CampeonatoAdminAuthRequest,
   CampeonatoAdminRecord,
+  normalizeEmail,
+  formatWhatsApp,
+  calculatePasswordStrength,
+  CHAMPIONSHIP_ADMIN_DOCUMENT_IDS,
 } from './campeonato-admin-service.js';
 import { validateCPF } from './input-validation.js';
-import { normalizeEmail, formatWhatsApp } from '../../src/utils/formatters.js';
-import { calculatePasswordStrength } from '../../src/utils/passwordStrength.js';
-import { CHAMPIONSHIP_ADMIN_DOCUMENT_IDS } from '../../src/utils/officialDocumentRequirements.js';
-import { registerBatchContractAcceptance } from './contract-acceptance-service.js';
+import { registerBatchContractAcceptance, ContractAcceptanceInput } from './contract-acceptance-service.js';
 
 const router = Router();
 
@@ -156,13 +157,13 @@ router.post('/campeonato-admins/register', async (req: Request, res: Response) =
       },
     };
 
-    await db.insert(schema.campeonatoAdmins).values(newAdminData);
-
-    // Persistência canônica dos aceites contratuais no motor oficial (contratoAceites)
-    const batchAcceptanceInputs = CHAMPIONSHIP_ADMIN_DOCUMENT_IDS.map((docId) => {
+    // Monta lote de aceites canônicos com identidade clara de campeonato_admin
+    const batchAcceptanceInputs: ContractAcceptanceInput[] = CHAMPIONSHIP_ADMIN_DOCUMENT_IDS.map((docId) => {
       const item = acceptedMap.get(docId);
       return {
         documentoId: docId,
+        subjectType: 'campeonato_admin',
+        campeonatoAdminId: adminId,
         subjectUserId: adminId,
         subjectNome: cleanNome,
         subjectCpf: cleanCpf,
@@ -173,10 +174,27 @@ router.post('/campeonato-admins/register', async (req: Request, res: Response) =
       };
     });
 
+    // Atomicidade estrita: executa dentro de transação e com rollback compensatório
     try {
-      await registerBatchContractAcceptance(batchAcceptanceInputs, { abortOnError: false });
-    } catch (accErr) {
-      console.warn('[RegisterCampeonatoAdmin] Aviso ao persistir aceites contratuais:', accErr);
+      await db.transaction(async (tx) => {
+        await tx.insert(schema.campeonatoAdmins).values(newAdminData);
+        await registerBatchContractAcceptance(batchAcceptanceInputs, { abortOnError: true, tx });
+      });
+    } catch (atomicErr: any) {
+      // Compensating cleanup para garantir que NENHUM registro órfão ou parcial persista
+      await db.delete(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, adminId)).catch(() => {});
+      await db.delete(schema.contratoAceites).where(
+        or(
+          eq(schema.contratoAceites.campeonatoAdminId, adminId),
+          eq(schema.contratoAceites.subjectUserId, adminId)
+        )
+      ).catch(() => {});
+      console.error('[RegisterCampeonatoAdmin] Falha atômica ao salvar cadastro de organizador e aceites:', atomicErr);
+      return res.status(500).json({
+        error: 'Falha ao registrar os termos de responsabilidade do organizador. O cadastro não foi concluído para garantir integridade jurídica.',
+        details: atomicErr?.message || String(atomicErr),
+        code: 'REGISTRATION_TRANSACTION_FAILED',
+      });
     }
 
     const { ip, userAgent } = extractClientNetwork(req);

@@ -118,3 +118,143 @@ export function validateCPF(cpf?: string | null, isProvisorioAllowed = true, isM
 
   return { isValid: true };
 }
+
+/**
+ * Normaliza um e-mail garantindo:
+ * 1. Letras minúsculas sempre;
+ * 2. Remoção de espaços acidentais;
+ * 3. Prevenção de múltiplos '@' duplicados.
+ */
+export function normalizeEmail(raw?: string | null): string {
+  if (!raw) return '';
+  let clean = String(raw).toLowerCase().replace(/\s+/g, '');
+  const atCount = (clean.match(/@/g) || []).length;
+  if (atCount > 1) {
+    const firstAtIdx = clean.indexOf('@');
+    const local = clean.substring(0, firstAtIdx);
+    const rest = clean.substring(firstAtIdx + 1).replace(/@/g, '');
+    clean = `${local}@${rest}`;
+  }
+  return clean;
+}
+
+/**
+ * Formata telefone/WhatsApp no padrão canônico:
+ * Celular: (99) 9 9999-9999 (11 dígitos)
+ * Fixo: (99) 9999-9999 (10 dígitos)
+ */
+export function formatWhatsApp(value?: string | null): string {
+  const nums = String(value || '').replace(/\D/g, '');
+  const limited = nums.slice(0, 11);
+  if (limited.length <= 2) return limited.length > 0 ? `(${limited}` : '';
+  if (limited.length <= 6) return `(${limited.slice(0, 2)}) ${limited.slice(2)}`;
+  if (limited.length <= 10) {
+    if (limited.length > 2 && limited[2] === '9') {
+      if (limited.length <= 7) {
+        return `(${limited.slice(0, 2)}) 9 ${limited.slice(3)}`;
+      }
+      return `(${limited.slice(0, 2)}) 9 ${limited.slice(3, 7)}-${limited.slice(7)}`;
+    }
+    return `(${limited.slice(0, 2)}) ${limited.slice(2, 6)}-${limited.slice(6)}`;
+  }
+  return `(${limited.slice(0, 2)}) ${limited.slice(2, 3)} ${limited.slice(3, 7)}-${limited.slice(7, 11)}`;
+}
+
+export interface PasswordStrengthResult {
+  bits: number;
+  tier: 0 | 1 | 2 | 3 | 4;
+  label: string;
+  isStrongEnough: boolean;
+  hasMinLength: boolean;
+  hasLetter: boolean;
+  hasNumber: boolean;
+}
+
+const COMMON_WEAK_PASSWORDS = [
+  '123456', '12345678', '123456789', '1234567890', 'password', 'senha',
+  'qwerty', 'asdfgh', 'abcdefgh', '11111111', '00000000', 'letmein',
+  'admin123', 'senha123', 'brasil123', 'acbjj123', 'jiujitsu',
+];
+
+/**
+ * Calcula a força da senha server-side de forma idêntica à política de segurança do Criar Conta.
+ */
+export function calculatePasswordStrength(password?: string | null): PasswordStrengthResult {
+  const pwd = String(password || '');
+  if (!pwd || pwd.length === 0) {
+    return {
+      bits: 0,
+      tier: 0,
+      label: 'Nenhuma proteção',
+      isStrongEnough: false,
+      hasMinLength: false,
+      hasLetter: false,
+      hasNumber: false,
+    };
+  }
+
+  const hasLower = /[a-z]/.test(pwd);
+  const hasUpper = /[A-Z]/.test(pwd);
+  const hasNumber = /[0-9]/.test(pwd);
+  const hasSymbol = /[^a-zA-Z0-9]/.test(pwd);
+
+  let poolSize = 0;
+  if (hasLower) poolSize += 26;
+  if (hasUpper) poolSize += 26;
+  if (hasNumber) poolSize += 10;
+  if (hasSymbol) poolSize += 33;
+  if (poolSize === 0) poolSize = 1;
+
+  const rawBits = pwd.length * Math.log2(poolSize);
+
+  const lowerPw = pwd.toLowerCase();
+  const isCommonWeak = COMMON_WEAK_PASSWORDS.some((w) => lowerPw === w || lowerPw.includes(w));
+  const isAllSameChar = /^(.)\1+$/.test(pwd);
+
+  let maxSequential = 1;
+  let currentRun = 1;
+  for (let i = 1; i < pwd.length; i++) {
+    const diff = pwd.charCodeAt(i) - pwd.charCodeAt(i - 1);
+    if (diff === 1 || diff === -1) {
+      currentRun += 1;
+      maxSequential = Math.max(maxSequential, currentRun);
+    } else {
+      currentRun = 1;
+    }
+  }
+
+  const hasSevereWeakPattern = isCommonWeak || isAllSameChar || maxSequential >= 6;
+
+  let tier: 0 | 1 | 2 | 3 | 4 = 1;
+  let label = 'Fraca';
+
+  const bits = hasSevereWeakPattern ? Math.min(10, Math.round(rawBits * 0.1)) : Math.round(rawBits);
+
+  if (hasSevereWeakPattern || bits < 30) {
+    tier = 1;
+    label = 'Fraca';
+  } else if (bits < 50) {
+    tier = 2;
+    label = 'Razoável';
+  } else if (bits < 70) {
+    tier = 3;
+    label = 'Boa';
+  } else {
+    tier = 4;
+    label = 'Forte';
+  }
+
+  const hasLetter = /[a-zA-Z]/.test(pwd);
+  const hasMinLength = pwd.length >= 8;
+  const isStrongEnough = hasMinLength && hasLetter && hasNumber && !hasSevereWeakPattern;
+
+  return {
+    bits,
+    tier,
+    label,
+    isStrongEnough,
+    hasMinLength,
+    hasLetter,
+    hasNumber,
+  };
+}

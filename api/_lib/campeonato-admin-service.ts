@@ -334,3 +334,215 @@ export async function checkChampionshipCreationLimit(adminId: string): Promise<{
     limit,
   };
 }
+
+// =========================================================================
+// 5. UTILITÁRIOS SERVER-SAFE DE NORMALIZAÇÃO E SEGURANÇA (SEM DEPENDÊNCIA DE FRONTEND)
+// =========================================================================
+
+/**
+ * Normaliza e-mail no padrão canônico do sistema: minúsculas, sem espaços e sanitizado.
+ */
+export function normalizeEmail(raw: string): string {
+  if (!raw) return '';
+  let clean = raw.toLowerCase().replace(/\s+/g, '');
+  const atCount = (clean.match(/@/g) || []).length;
+  if (atCount > 1) {
+    const firstAtIdx = clean.indexOf('@');
+    const local = clean.substring(0, firstAtIdx);
+    const rest = clean.substring(firstAtIdx + 1).replace(/@/g, '');
+    clean = `${local}@${rest}`;
+  }
+  return clean;
+}
+
+/**
+ * Formata telefone/WhatsApp no padrão canônico:
+ * (99) 9 9999-9999 (11 dígitos) ou (99) 9999-9999 (10 dígitos).
+ */
+export function formatWhatsApp(value: string): string {
+  const nums = (value || '').replace(/\D/g, '');
+  const limited = nums.slice(0, 11);
+  if (limited.length <= 2) return limited.length > 0 ? `(${limited}` : '';
+  if (limited.length <= 6) return `(${limited.slice(0, 2)}) ${limited.slice(2)}`;
+  if (limited.length <= 10) return `(${limited.slice(0, 2)}) ${limited.slice(2, 6)}-${limited.slice(6)}`;
+  return `(${limited.slice(0, 2)}) ${limited.slice(2, 3)} ${limited.slice(3, 7)}-${limited.slice(7)}`;
+}
+
+export interface PasswordStrengthResult {
+  bits: number;
+  tier: 0 | 1 | 2 | 3 | 4;
+  label: string;
+  iconTitle: string;
+  crackTimeLabel: string;
+  isStrongEnough: boolean;
+  hasMinLength: boolean;
+  hasLetter: boolean;
+  hasNumber: boolean;
+  hasSymbol: boolean;
+  hasUpper: boolean;
+}
+
+const COMMON_WEAK_PASSWORDS = [
+  '123456', '12345678', '123456789', '1234567890', 'password', 'senha',
+  'qwerty', 'asdfgh', 'abcdefgh', '11111111', '00000000', 'letmein',
+  'admin123', 'senha123', 'brasil123', 'acbjj123', 'jiujitsu',
+];
+
+function isAllSameCharacter(password: string): boolean {
+  return /^(.)\1+$/.test(password);
+}
+
+function isRepeatingCycle(password: string): boolean {
+  for (let cycle = 1; cycle <= Math.floor(password.length / 2); cycle++) {
+    const chunk = password.slice(0, cycle);
+    const repeated = chunk.repeat(Math.ceil(password.length / cycle)).slice(0, password.length);
+    if (repeated === password) return true;
+  }
+  return false;
+}
+
+function longestSequentialRun(password: string): number {
+  let maxRun = 1;
+  let currentRun = 1;
+  for (let i = 1; i < password.length; i++) {
+    const diff = password.charCodeAt(i) - password.charCodeAt(i - 1);
+    if (diff === 1 || diff === -1) {
+      currentRun += 1;
+      maxRun = Math.max(maxRun, currentRun);
+    } else {
+      currentRun = 1;
+    }
+  }
+  return maxRun;
+}
+
+function longestCharacterRun(password: string): number {
+  let maxRun = 1;
+  let currentRun = 1;
+  for (let i = 1; i < password.length; i++) {
+    if (password[i] === password[i - 1]) {
+      currentRun += 1;
+      maxRun = Math.max(maxRun, currentRun);
+    } else {
+      currentRun = 1;
+    }
+  }
+  return maxRun;
+}
+
+/**
+ * Avaliação rigorosa e determinística de entropia de senha server-safe.
+ */
+export function calculatePasswordStrength(password: string): PasswordStrengthResult {
+  if (!password || password.length === 0) {
+    return {
+      bits: 0,
+      tier: 0,
+      label: 'Nenhuma proteção',
+      iconTitle: 'Porta aberta',
+      crackTimeLabel: 'A porta está totalmente aberta',
+      isStrongEnough: false,
+      hasMinLength: false,
+      hasLetter: false,
+      hasNumber: false,
+      hasSymbol: false,
+      hasUpper: false,
+    };
+  }
+
+  let poolSize = 0;
+  const hasLower = /[a-z]/.test(password);
+  const hasUpper = /[A-Z]/.test(password);
+  const hasNumber = /[0-9]/.test(password);
+  const hasSymbol = /[^a-zA-Z0-9]/.test(password);
+
+  if (hasLower) poolSize += 26;
+  if (hasUpper) poolSize += 26;
+  if (hasNumber) poolSize += 10;
+  if (hasSymbol) poolSize += 33;
+  if (poolSize === 0) poolSize = 1;
+
+  const rawBits = password.length * Math.log2(poolSize);
+
+  const lowerPw = password.toLowerCase();
+  const isCommonWeak = COMMON_WEAK_PASSWORDS.some((w) => lowerPw === w || lowerPw.includes(w));
+  const allSameChar = isAllSameCharacter(password);
+  const repeatingCycle = !allSameChar && isRepeatingCycle(password);
+  const seqRun = longestSequentialRun(password);
+  const charRun = longestCharacterRun(password);
+
+  const hasSevereWeakPattern = isCommonWeak || allSameChar || repeatingCycle;
+
+  let patternPenaltyFactor = 1;
+  if (!hasSevereWeakPattern) {
+    if (charRun >= 4) patternPenaltyFactor = Math.min(patternPenaltyFactor, 0.35);
+    else if (charRun >= 3) patternPenaltyFactor = Math.min(patternPenaltyFactor, 0.6);
+
+    if (seqRun >= 5) patternPenaltyFactor = Math.min(patternPenaltyFactor, 0.35);
+    else if (seqRun >= 4) patternPenaltyFactor = Math.min(patternPenaltyFactor, 0.6);
+  }
+
+  const bits = hasSevereWeakPattern
+    ? Math.min(10, Math.round(rawBits * 0.1))
+    : Math.round(rawBits * patternPenaltyFactor);
+
+  let tier: 0 | 1 | 2 | 3 | 4 = 1;
+  let label = 'Fraca';
+  let iconTitle = 'Um clipe de papel';
+  let crackTimeLabel = 'Quebrada instantaneamente';
+
+  if (hasSevereWeakPattern || bits < 30) {
+    tier = 1;
+    label = 'Fraca';
+    iconTitle = 'Um clipe de papel';
+    crackTimeLabel = hasSevereWeakPattern
+      ? 'Padrão previsível — quebrada instantaneamente'
+      : 'Quebrada instantaneamente';
+  } else if (bits < 50) {
+    tier = 2;
+    label = 'Razoável';
+    iconTitle = 'Um cadeado';
+    crackTimeLabel = 'Quebrada em 2 segundos';
+  } else if (bits < 70) {
+    tier = 3;
+    label = 'Boa';
+    iconTitle = 'Uma fechadura (Deadbolt)';
+    crackTimeLabel = 'Quebrada em 5 dias';
+  } else {
+    tier = 4;
+    label = 'Forte';
+    iconTitle = 'Cofre de banco';
+    crackTimeLabel = 'Levaria 3 mil anos';
+  }
+
+  const hasLetter = /[a-zA-Z]/.test(password);
+  const hasMinLength = password.length >= 8;
+  const isStrongEnough = hasMinLength && hasLetter && hasNumber && !hasSevereWeakPattern;
+
+  return {
+    bits,
+    tier,
+    label,
+    iconTitle,
+    crackTimeLabel,
+    isStrongEnough,
+    hasMinLength,
+    hasLetter,
+    hasNumber,
+    hasSymbol,
+    hasUpper,
+  };
+}
+
+/**
+ * IDs Canônicos dos Documentos Oficiais Pertinentes ao Cadastro de Administradores de Campeonatos (Organizadores Terceiros)
+ * Alinhado estritamente à governança oficial da ACBJJ.
+ */
+export const CHAMPIONSHIP_ADMIN_DOCUMENT_IDS = [
+  'doc_regulamento_geral',
+  'doc_lgpd_privacidade',
+  'doc_imagem_voz',
+  'doc_politica_transmissoes_estudio',
+] as const;
+
+export type ChampionshipAdminDocumentId = typeof CHAMPIONSHIP_ADMIN_DOCUMENT_IDS[number];

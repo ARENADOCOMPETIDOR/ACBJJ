@@ -238,6 +238,8 @@ export const contratoAceites = pgTable('contrato_aceites', {
   userAgent: text('user_agent'),
   origem: text('origem'),
   status: text('status').default('valido'),
+  subjectType: text('subject_type').default('user'),
+  campeonatoAdminId: text('campeonato_admin_id'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
