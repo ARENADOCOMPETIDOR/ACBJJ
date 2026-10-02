@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Trophy,
   Lock,
@@ -18,6 +18,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { formatCPF, isValidCPF } from '../utils/cpfUtils';
+import ModalPortal from './common/ModalPortal';
 
 export interface CampeonatoAdminSession {
   id: string;
@@ -44,6 +45,17 @@ export default function ModalCampeonatoAdminAuth({
   initialMode = 'login',
 }: ModalCampeonatoAdminAuthProps) {
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(initialMode);
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+      setLoginError(null);
+      setRegError(null);
+      setRegSuccess(null);
+      setForgotError(null);
+      setForgotSuccess(null);
+    }
+  }, [isOpen, initialMode]);
 
   // Login states
   const [loginCpf, setLoginCpf] = useState('');
@@ -286,7 +298,8 @@ export default function ModalCampeonatoAdminAuth({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+    <ModalPortal>
+      <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
       <div className="bg-[#141414] border border-neutral-800 rounded-3xl max-w-md w-full p-6 space-y-5 text-left shadow-2xl animate-scale-in relative">
         {/* BOTÃO FECHAR */}
         <button
@@ -704,5 +717,6 @@ export default function ModalCampeonatoAdminAuth({
         )}
       </div>
     </div>
+    </ModalPortal>
   );
 }

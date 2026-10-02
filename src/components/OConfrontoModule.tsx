@@ -995,14 +995,15 @@ export default function OConfrontoModule({
             </span>
           </div>
 
-          <div className="hidden md:flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {isAdmin ? (
               <button
+                type="button"
                 onClick={() => {
                   setAdminSubTab('inscricoes');
                   setActiveTab(activeTab === 'admin' ? 'home' : 'admin');
                 }}
-                className={`text-[10px] font-black uppercase py-2 px-3.5 border rounded-xl transition cursor-pointer ${
+                className={`text-[9px] sm:text-[10px] font-black uppercase py-1.5 px-2.5 sm:py-2 sm:px-3.5 border rounded-xl transition cursor-pointer whitespace-nowrap ${
                   activeTab === 'admin' 
                     ? 'bg-orange-500 text-white border-transparent shadow-lg shadow-orange-500/15' 
                     : 'bg-neutral-950 border-neutral-850 text-neutral-300 hover:text-white'
@@ -1013,36 +1014,39 @@ export default function OConfrontoModule({
             ) : campAdminUser ? (
               <div className="flex items-center gap-1.5">
                 <button
+                  type="button"
                   onClick={() => {
                     setAdminSubTab('campeonatos');
                     setActiveTab(activeTab === 'admin' ? 'home' : 'admin');
                   }}
-                  className={`text-[10px] font-black uppercase py-2 px-3.5 border rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
+                  className={`text-[9px] sm:text-[10px] font-black uppercase py-1.5 px-2.5 sm:py-2 sm:px-3.5 border rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                     activeTab === 'admin'
                       ? 'bg-orange-500 text-white border-transparent shadow-lg shadow-orange-500/15'
                       : 'bg-neutral-950 border-orange-500/40 text-orange-400 hover:text-white'
                   }`}
                 >
-                  <Trophy className="w-3.5 h-3.5" />
-                  <span>Painel do Organizador ({campAdminUser.nome.split(' ')[0]})</span>
+                  <Trophy className="w-3.5 h-3.5 shrink-0" />
+                  <span>Painel ({campAdminUser.nome.split(' ')[0]})</span>
                 </button>
                 <button
+                  type="button"
                   onClick={handleLogoutCampAdmin}
                   title="Sair da sessão do organizador"
-                  className="p-2 bg-neutral-950 hover:bg-red-500/10 text-neutral-400 hover:text-red-400 border border-neutral-850 hover:border-red-500/30 rounded-xl transition cursor-pointer"
+                  className="p-1.5 sm:p-2 bg-neutral-950 hover:bg-red-500/10 text-neutral-400 hover:text-red-400 border border-neutral-850 hover:border-red-500/30 rounded-xl transition cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
               </div>
             ) : (
               <button
+                type="button"
                 onClick={() => {
                   setAuthModalInitialMode('login');
                   setAuthModalOpen(true);
                 }}
-                className="text-[10px] font-black uppercase py-2 px-3.5 border border-orange-500/30 bg-orange-500/10 text-orange-400 hover:bg-orange-500/20 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                className="text-[9px] sm:text-[10px] font-black uppercase py-1.5 px-2.5 sm:py-2 sm:px-3.5 border border-orange-500/30 bg-orange-500/10 text-orange-400 hover:bg-orange-500/20 rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shadow-sm"
               >
-                <Trophy className="w-3.5 h-3.5" />
+                <Trophy className="w-3.5 h-3.5 shrink-0" />
                 <span>Área do Organizador</span>
               </button>
             )}
@@ -1167,6 +1171,63 @@ export default function OConfrontoModule({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Botão Área do Organizador no Menu Mobile */}
+              <div className="max-w-lg mx-auto w-full pt-1 pb-6">
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminSubTab('inscricoes');
+                      setActiveTab('admin');
+                      setMobileConfrontoMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-center gap-2 p-3.5 bg-neutral-900 border border-neutral-800 text-white font-bold text-xs uppercase tracking-wider rounded-2xl transition hover:border-orange-500/40 cursor-pointer shadow-md"
+                  >
+                    <Trophy className="w-4 h-4 text-orange-500" />
+                    <span>Painel Admin Geral</span>
+                  </button>
+                ) : campAdminUser ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdminSubTab('campeonatos');
+                        setActiveTab('admin');
+                        setMobileConfrontoMenuOpen(false);
+                      }}
+                      className="flex-1 flex items-center justify-center gap-2 p-3.5 bg-gradient-to-r from-orange-500 to-red-600 text-white font-black text-xs uppercase tracking-wider rounded-2xl transition shadow-lg cursor-pointer"
+                    >
+                      <Trophy className="w-4 h-4" />
+                      <span>Painel do Organizador ({campAdminUser.nome.split(' ')[0]})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileConfrontoMenuOpen(false);
+                        handleLogoutCampAdmin();
+                      }}
+                      title="Sair"
+                      className="p-3.5 bg-neutral-900 border border-neutral-800 text-red-400 rounded-2xl hover:bg-red-500/10 transition cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileConfrontoMenuOpen(false);
+                      setAuthModalInitialMode('login');
+                      setAuthModalOpen(true);
+                    }}
+                    className="w-full flex items-center justify-center gap-2 p-3.5 bg-orange-500/10 border border-orange-500/30 hover:bg-orange-500/20 text-orange-400 hover:text-white font-black text-xs uppercase tracking-wider rounded-2xl transition cursor-pointer shadow-md"
+                  >
+                    <Trophy className="w-4 h-4 text-orange-500" />
+                    <span>Área do Organizador (Login / Cadastro)</span>
+                  </button>
+                )}
               </div>
             </div>,
             document.body
@@ -3185,6 +3246,19 @@ export default function OConfrontoModule({
           </div>,
           document.body
         )}
+
+      {/* Modal de Autenticação do Administrador de Campeonatos (Terceiro) */}
+      <ModalCampeonatoAdminAuth
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        initialMode={authModalInitialMode}
+        onSuccess={(admin) => {
+          setCampAdminUser(admin);
+          setAuthModalOpen(false);
+          setActiveTab('admin');
+          setAdminSubTab('campeonatos');
+        }}
+      />
     </div>
   );
 }
