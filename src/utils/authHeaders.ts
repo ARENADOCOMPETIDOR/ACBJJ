@@ -5,7 +5,11 @@ export function getAuthHeaders(extraHeaders: Record<string, string> = {}): Recor
   };
 
   try {
-    const sessionStr = localStorage.getItem('arena_session') || sessionStorage.getItem('arena_session');
+    const sessionStr =
+      localStorage.getItem('arena_session') ||
+      sessionStorage.getItem('arena_session') ||
+      localStorage.getItem('arena_campadmin_session') ||
+      sessionStorage.getItem('arena_campadmin_session');
     if (sessionStr) {
       const user = JSON.parse(sessionStr);
       if (user) {

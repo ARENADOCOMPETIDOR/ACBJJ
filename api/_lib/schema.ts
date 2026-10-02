@@ -367,6 +367,8 @@ export const campeonatos = pgTable('campeonatos', {
   local: text('local'),
   status: text('status'),
   bannerUrl: text('banner_url'),
+  campeonatoAdminId: text('campeonato_admin_id'),
+  criadoPorAdminGeral: boolean('criado_por_admin_geral').default(false),
   rawCampeonato: jsonb('raw_campeonato'),
 });
 
@@ -379,6 +381,14 @@ export const campeonatoInscricoes = pgTable('campeonato_inscricoes', {
   cpf: text('cpf'),
   categoria: text('categoria'),
   statusPagamento: text('status_pagamento'),
+  paymentProvider: text('payment_provider'),
+  providerPaymentId: text('provider_payment_id'),
+  externalReference: text('external_reference'),
+  pixTxid: text('pix_txid'),
+  valorBase: real('valor_base'),
+  valorTarifa: real('valor_tarifa'),
+  valorTotal: real('valor_total'),
+  paidAt: timestamp('paid_at'),
   rawInscricao: jsonb('raw_inscricao'),
 });
 
@@ -745,6 +755,68 @@ export const xpLedger = pgTable('xp_ledger', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+// 38. ADMINISTRADORES DE CAMPEONATOS (TERCEIROS)
+export const campeonatoAdmins = pgTable('campeonato_admins', {
+  id: text('id').primaryKey(),
+  cpf: text('cpf').notNull().unique(),
+  nome: text('nome').notNull(),
+  email: text('email').notNull(),
+  telefone: text('telefone'),
+  dataNascimento: text('data_nascimento'),
+  projetoNome: text('projeto_nome'),
+  senhaHash: text('senha_hash').notNull(),
+  senhaSalt: text('senha_salt'),
+  status: text('status').default('pendente'), // 'pendente' | 'aprovado' | 'rejeitado' | 'bloqueado' | 'inativo'
+  limiteCampeonatos: integer('limite_campeonatos').default(1),
+  token: text('token'),
+  motivoRejeicao: text('motivo_rejeicao'),
+  motivoBloqueio: text('motivo_bloqueio'),
+  resetStatus: text('reset_status').default('nenhum'), // 'nenhum' | 'solicitado' | 'aprovado' | 'concluido'
+  resetToken: text('reset_token'),
+  resetTokenExpiresAt: timestamp('reset_token_expires_at'),
+  aprovadoPor: text('aprovado_por'),
+  aprovadoEm: timestamp('aprovado_em'),
+  rawAdmin: jsonb('raw_admin'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
 
+// 39. CUPONS DE CAMPEONATO
+export const campeonatoCupons = pgTable('campeonato_cupons', {
+  id: text('id').primaryKey(),
+  campeonatoAdminId: text('campeonato_admin_id').references(() => campeonatoAdmins.id, { onDelete: 'cascade' }),
+  campeonatoId: text('campeonato_id'),
+  code: text('code').notNull(),
+  discount: integer('discount').notNull(),
+  active: boolean('active').default(true),
+  rawCupom: jsonb('raw_cupom'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
 
+// 40. MODALIDADES DE CAMPEONATO
+export const campeonatoModalidades = pgTable('campeonato_modalidades', {
+  id: text('id').primaryKey(),
+  campeonatoAdminId: text('campeonato_admin_id').references(() => campeonatoAdmins.id, { onDelete: 'cascade' }),
+  campeonatoId: text('campeonato_id'),
+  nome: text('nome').notNull(),
+  ativa: boolean('ativa').default(true),
+  rawModalidade: jsonb('raw_modalidade'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
 
+// 41. AUDITORIA DE ADMINISTRADORES DE CAMPEONATO
+export const campeonatoAdminLogs = pgTable('campeonato_admin_logs', {
+  id: serial('id').primaryKey(),
+  adminId: text('admin_id'),
+  adminNome: text('admin_nome'),
+  acao: text('acao').notNull(),
+  alvoTipo: text('alvo_tipo'),
+  alvoId: text('alvo_id'),
+  detalhe: text('detalhe'),
+  ip: text('ip'),
+  userAgent: text('user_agent'),
+  rawLog: jsonb('raw_log'),
+  createdAt: timestamp('created_at').defaultNow(),
+});

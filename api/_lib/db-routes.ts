@@ -91,8 +91,19 @@ import { runTurmasDedupScan } from './turmas-dedup-service.js';
 import { generateAuditFixPrompt } from './audit-prompt-service.js';
 import { getTurmaBusinessSignature } from './turma-dedup.js';
 import { runCancelledClassesReconciliation } from './cancelled-classes-reconciliation.js';
+import campeonatoAdminRoutes from './campeonato-admin-routes.js';
+import {
+  requireCampeonatoAdmin,
+  requireCampeonatoAdminOrGeneralAdmin,
+  assertChampionshipOwnership,
+  checkChampionshipCreationLimit,
+  logCampeonatoAdminAction,
+  extractClientNetwork,
+  CampeonatoAdminAuthRequest,
+} from './campeonato-admin-service.js';
 
 const router = Router();
+router.use(campeonatoAdminRoutes);
 
 async function getAuthenticatedAlunoIds(user: any): Promise<Set<string>> {
   const allowed = new Set<string>();
@@ -5596,7 +5607,7 @@ router.get('/campeonatos', async (_req: Request, res: Response) => {
   }
 });
 
-router.post('/campeonatos/save', async (req: Request, res: Response) => {
+router.post('/campeonatos/save', requireCampeonatoAdminOrGeneralAdmin, async (req: CampeonatoAdminAuthRequest, res: Response) => {
   try {
     const c = req.body.campeonato || req.body;
     if (!c || !c.id) {
@@ -5604,28 +5615,84 @@ router.post('/campeonatos/save', async (req: Request, res: Response) => {
     }
     const id = String(c.id);
 
+    // Checagem se o campeonato já existe no banco
+    const existing = await db.select().from(schema.campeonatos).where(eq(schema.campeonatos.id, id)).limit(1);
+
+    if (existing.length === 0) {
+      // Criação de novo campeonato
+      if (!req.isGeneralAdmin) {
+        // Valida limite de criação para o administrador terceiro
+        const limitCheck = await checkChampionshipCreationLimit(req.campeonatoAdminId!);
+        if (!limitCheck.canCreate) {
+          return res.status(403).json({
+            error: `Limite de campeonatos atingido (${limitCheck.currentCount}/${limitCheck.limit}). Solicite ampliação ao Administrador Geral do ACBJJ.`,
+            code: 'CHAMPIONSHIP_LIMIT_EXCEEDED',
+            currentCount: limitCheck.currentCount,
+            limit: limitCheck.limit,
+          });
+        }
+        c.campeonatoAdminId = req.campeonatoAdminId;
+        c.criadoPorAdminGeral = false;
+      } else {
+        c.criadoPorAdminGeral = true;
+      }
+    } else {
+      // Atualização de campeonato existente: validação estrita de propriedade
+      const ownership = await assertChampionshipOwnership(id, req.campeonatoAdminId, req.isGeneralAdmin);
+      if (!ownership.allowed) {
+        return res.status(403).json({
+          error: ownership.reason || 'Você não tem permissão para editar este campeonato pertencente a outro organizador.',
+          code: 'FORBIDDEN',
+        });
+      }
+      if (!req.isGeneralAdmin) {
+        c.campeonatoAdminId = req.campeonatoAdminId;
+      } else if (existing[0].campeonatoAdminId && !c.campeonatoAdminId) {
+        c.campeonatoAdminId = existing[0].campeonatoAdminId;
+      }
+    }
+
+    const champAdminId = c.campeonatoAdminId || null;
+    const isCriadoPorAdminGeral = req.isGeneralAdmin ? (c.criadoPorAdminGeral ?? true) : false;
+
     const result = await db.insert(schema.campeonatos)
       .values({
         id,
-        nome: c.nome || c.titulo || 'Campeonato Arena',
-        data: c.data || null,
-        local: c.local || null,
+        nome: c.nome || c.titulo || c.title || 'Campeonato Arena',
+        data: c.data || c.date || null,
+        local: c.local || c.location || null,
         status: c.status || 'aberto',
-        bannerUrl: c.bannerUrl || c.imagem || null,
+        bannerUrl: c.bannerUrl || c.banner || c.imagem || null,
+        campeonatoAdminId: champAdminId,
+        criadoPorAdminGeral: isCriadoPorAdminGeral,
         rawCampeonato: c,
       })
       .onConflictDoUpdate({
         target: schema.campeonatos.id,
         set: {
-          nome: c.nome || c.titulo || 'Campeonato Arena',
-          data: c.data || null,
-          local: c.local || null,
+          nome: c.nome || c.titulo || c.title || 'Campeonato Arena',
+          data: c.data || c.date || null,
+          local: c.local || c.location || null,
           status: c.status || 'aberto',
-          bannerUrl: c.bannerUrl || c.imagem || null,
+          bannerUrl: c.bannerUrl || c.banner || c.imagem || null,
+          campeonatoAdminId: champAdminId,
+          criadoPorAdminGeral: isCriadoPorAdminGeral,
           rawCampeonato: c,
         },
       })
       .returning();
+
+    const { ip, userAgent } = extractClientNetwork(req);
+    await logCampeonatoAdminAction({
+      adminId: req.campeonatoAdminId || 'admin_geral',
+      adminNome: req.campeonatoAdmin?.nome || 'Admin Geral',
+      acao: existing.length === 0 ? 'CAMPEONATO_CRIADO' : 'CAMPEONATO_EDITADO',
+      alvoTipo: 'campeonato',
+      alvoId: id,
+      detalhe: `Campeonato "${c.nome || c.titulo || c.title}" ${existing.length === 0 ? 'criado' : 'editado'}.`,
+      ip,
+      userAgent,
+    });
 
     res.json({ success: true, campeonato: (result[0]?.rawCampeonato as any) || result[0] });
   } catch (err) {
@@ -5633,16 +5700,41 @@ router.post('/campeonatos/save', async (req: Request, res: Response) => {
   }
 });
 
-router.delete('/campeonatos/:id', async (req: Request, res: Response) => {
+router.delete('/campeonatos/:id', requireCampeonatoAdminOrGeneralAdmin, async (req: CampeonatoAdminAuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     if (!id) {
       return res.status(400).json({ error: 'ID is required' });
     }
+
+    const ownership = await assertChampionshipOwnership(id, req.campeonatoAdminId, req.isGeneralAdmin);
+    if (!ownership.allowed) {
+      return res.status(403).json({
+        error: ownership.reason || 'Você não tem permissão para excluir este campeonato pertencente a outro organizador.',
+        code: 'FORBIDDEN',
+      });
+    }
+
     // Delete linked inscriptions first to preserve integrity
     await db.delete(schema.campeonatoInscricoes).where(eq(schema.campeonatoInscricoes.campeonatoId, id));
+    // Delete linked cupons & modalidades
+    await db.delete(schema.campeonatoCupons).where(eq(schema.campeonatoCupons.campeonatoId, id)).catch(() => {});
+    await db.delete(schema.campeonatoModalidades).where(eq(schema.campeonatoModalidades.campeonatoId, id)).catch(() => {});
     // Delete championship
     await db.delete(schema.campeonatos).where(eq(schema.campeonatos.id, id));
+
+    const { ip, userAgent } = extractClientNetwork(req);
+    await logCampeonatoAdminAction({
+      adminId: req.campeonatoAdminId || 'admin_geral',
+      adminNome: req.campeonatoAdmin?.nome || 'Admin Geral',
+      acao: 'CAMPEONATO_EXCLUIDO',
+      alvoTipo: 'campeonato',
+      alvoId: id,
+      detalhe: `Campeonato ID ${id} excluído com suas dependências.`,
+      ip,
+      userAgent,
+    });
+
     res.json({ success: true, deletedId: id });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete campeonato', details: err instanceof Error ? err.message : String(err) });

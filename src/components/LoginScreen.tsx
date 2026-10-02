@@ -508,9 +508,7 @@ export default function LoginScreen({
     setCadResponsavelCpf('');
     setCadResponsavelTelefone('');
     setCadResponsavelEmail('');
-    setAceitouMatricula(false);
-    setAceitouLgpd(false);
-    setAceitouImagem(false);
+    setAcceptedDocIds({});
   };
 
   const handleCadastro = async (e: React.FormEvent) => {

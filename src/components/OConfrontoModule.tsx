@@ -7,11 +7,13 @@ import {
   Trophy, ArrowLeft, Shield, Check, CreditCard, Clock, AlertTriangle, 
   Search, Filter, RefreshCw, Layers, Copy, HelpCircle, Activity, 
   Landmark, User, Calendar, Phone, Award, Users, QrCode, Edit, Trash2,
-  Menu, X, Radio, CheckCircle2, ShieldCheck, Eye, FileText
+  Menu, X, Radio, CheckCircle2, ShieldCheck, Eye, FileText, LogOut, Lock, Key
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import ConfrontoChaveamento from './ConfrontoChaveamento';
 import ConfrontoAdminCampeonatos from './ConfrontoAdminCampeonatos';
+import ConfrontoAdminOrganizadores from './ConfrontoAdminOrganizadores';
+import ModalCampeonatoAdminAuth, { CampeonatoAdminSession } from './ModalCampeonatoAdminAuth';
 import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
 import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
@@ -125,6 +127,42 @@ export default function OConfrontoModule({
   const [mobileConfrontoMenuOpen, setMobileConfrontoMenuOpen] = useState(false);
   const [mobileAdminSubMenuOpen, setMobileAdminSubMenuOpen] = useState(false);
   const [moduleLogoError, setModuleLogoError] = useState(false);
+
+  // [ACBJJ Oficial] Sessão e Governança do Administrador de Campeonatos (Terceiro)
+  const [campAdminUser, setCampAdminUser] = useState<CampeonatoAdminSession | null>(() => {
+    try {
+      const raw =
+        localStorage.getItem('arena_campadmin_session') ||
+        sessionStorage.getItem('arena_campadmin_session');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.admin && parsed?.token) {
+          return parsed.admin;
+        }
+      }
+    } catch (e) {
+      // ignore
+    }
+    return null;
+  });
+
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalInitialMode, setAuthModalInitialMode] = useState<'login' | 'register'>('login');
+
+  const isGeneralAdmin = isAdmin;
+  const isThirdPartyAdmin = !!campAdminUser && !isGeneralAdmin;
+  const effectiveIsAdmin = isGeneralAdmin || isThirdPartyAdmin;
+
+  const handleLogoutCampAdmin = () => {
+    if (confirm('Deseja realmente sair do painel do organizador?')) {
+      localStorage.removeItem('arena_campadmin_session');
+      sessionStorage.removeItem('arena_campadmin_session');
+      setCampAdminUser(null);
+      if (!isAdmin) {
+        setActiveTab('home');
+      }
+    }
+  };
 
   // [ACBJJ Oficial] Aceite de Documentos e Regulamentos Oficiais de Campeonato
   const [acceptedDocIds, setAcceptedDocIds] = useState<Record<string, boolean>>({});
@@ -313,8 +351,32 @@ export default function OConfrontoModule({
   }, [pixKey, currentRegistration]);
   const [showManutencaoModal, setShowManutencaoModal] = useState(false);
   const [adminFilterStatus, setAdminFilterStatus] = useState<string>('todos');
-  const [adminSearch, setAdminSearch] = useState('');
-  const [adminSubTab, setAdminSubTab] = useState<'inscricoes' | 'campeonatos' | 'chaveamento' | 'modalidades' | 'cupons'>('inscricoes');
+  const [adminSearch, setAdminSearch] = useState<string>('');
+  const [adminSubTab, setAdminSubTab] = useState<'inscricoes' | 'campeonatos' | 'chaveamento' | 'modalidades' | 'cupons' | 'organizadores'>('inscricoes');
+
+  // [ACBJJ Oficial] Isolamento Lógico de Campeonatos e Inscrições por Organizador
+  const effectiveAdminCampeonatos = React.useMemo(() => {
+    if (campAdminUser) {
+      return (confrontoCampeonatos || []).filter((c: any) => {
+        const ownerId = c.campeonatoAdminId;
+        return ownerId && String(ownerId) === String(campAdminUser.id);
+      });
+    }
+    return confrontoCampeonatos || [];
+  }, [confrontoCampeonatos, campAdminUser]);
+
+  const effectiveAdminChampIds = React.useMemo(() => {
+    return new Set(effectiveAdminCampeonatos.map((c: any) => String(c.id)));
+  }, [effectiveAdminCampeonatos]);
+
+  const effectiveAdminInscricoes = React.useMemo(() => {
+    if (campAdminUser) {
+      return (confrontoInscricoes || []).filter(
+        (ins: any) => ins.campeonatoId && effectiveAdminChampIds.has(String(ins.campeonatoId))
+      );
+    }
+    return confrontoInscricoes || [];
+  }, [confrontoInscricoes, effectiveAdminChampIds, campAdminUser]);
 
   // Search/Filter for public athletes tab
   const [publicSelectedChampId, setPublicSelectedChampId] = useState<string>('');
@@ -777,8 +839,8 @@ export default function OConfrontoModule({
     setTimeout(() => setCopiedTxId(null), 3000);
   };
 
-  // Filtered registrations for admin list
-  const filteredRegs = (confrontoInscricoes || []).filter(r => {
+  // Filtered registrations for admin list (scoped to organizer championships)
+  const filteredRegs = (effectiveAdminInscricoes || []).filter(r => {
     if (!r) return false;
     const searchLower = (adminSearch || '').toLowerCase();
     const matchesSearch = (r.nome ? r.nome.toLowerCase().includes(searchLower) : false) || 
@@ -857,7 +919,7 @@ export default function OConfrontoModule({
               <span>Voltar</span>
             </button>
 
-            {isAdmin && (
+            {isAdmin ? (
               <button
                 onClick={() => {
                   setAdminSubTab('inscricoes');
@@ -870,6 +932,41 @@ export default function OConfrontoModule({
                 }`}
               >
                 Painel Admin
+              </button>
+            ) : campAdminUser ? (
+              <div className="md:hidden flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    setAdminSubTab('campeonatos');
+                    setActiveTab(activeTab === 'admin' ? 'home' : 'admin');
+                  }}
+                  className={`text-[10px] font-black uppercase py-1.5 px-2.5 border rounded-xl transition cursor-pointer flex items-center gap-1 ${
+                    activeTab === 'admin'
+                      ? 'bg-orange-500 text-white border-transparent shadow-lg shadow-orange-500/15'
+                      : 'bg-neutral-950 border-orange-500/40 text-orange-400 hover:text-white'
+                  }`}
+                >
+                  <Trophy className="w-3 h-3" />
+                  <span>Organizador</span>
+                </button>
+                <button
+                  onClick={handleLogoutCampAdmin}
+                  title="Sair do painel"
+                  className="p-1.5 bg-neutral-950 text-neutral-400 hover:text-red-400 border border-neutral-850 rounded-xl"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  setAuthModalInitialMode('login');
+                  setAuthModalOpen(true);
+                }}
+                className="md:hidden text-[10px] font-black uppercase py-1.5 px-2.5 border border-orange-500/30 bg-orange-500/10 text-orange-400 hover:bg-orange-500/20 rounded-xl transition cursor-pointer flex items-center gap-1"
+              >
+                <Trophy className="w-3 h-3" />
+                <span>Organizador</span>
               </button>
             )}
           </div>
@@ -899,7 +996,7 @@ export default function OConfrontoModule({
           </div>
 
           <div className="hidden md:flex items-center gap-2">
-            {isAdmin && (
+            {isAdmin ? (
               <button
                 onClick={() => {
                   setAdminSubTab('inscricoes');
@@ -911,7 +1008,42 @@ export default function OConfrontoModule({
                     : 'bg-neutral-950 border-neutral-850 text-neutral-300 hover:text-white'
                 }`}
               >
-                Painel Admin
+                Painel Admin (Geral)
+              </button>
+            ) : campAdminUser ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    setAdminSubTab('campeonatos');
+                    setActiveTab(activeTab === 'admin' ? 'home' : 'admin');
+                  }}
+                  className={`text-[10px] font-black uppercase py-2 px-3.5 border rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
+                    activeTab === 'admin'
+                      ? 'bg-orange-500 text-white border-transparent shadow-lg shadow-orange-500/15'
+                      : 'bg-neutral-950 border-orange-500/40 text-orange-400 hover:text-white'
+                  }`}
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>Painel do Organizador ({campAdminUser.nome.split(' ')[0]})</span>
+                </button>
+                <button
+                  onClick={handleLogoutCampAdmin}
+                  title="Sair da sessão do organizador"
+                  className="p-2 bg-neutral-950 hover:bg-red-500/10 text-neutral-400 hover:text-red-400 border border-neutral-850 hover:border-red-500/30 rounded-xl transition cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  setAuthModalInitialMode('login');
+                  setAuthModalOpen(true);
+                }}
+                className="text-[10px] font-black uppercase py-2 px-3.5 border border-orange-500/30 bg-orange-500/10 text-orange-400 hover:bg-orange-500/20 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+              >
+                <Trophy className="w-3.5 h-3.5" />
+                <span>Área do Organizador</span>
               </button>
             )}
           </div>
@@ -2055,7 +2187,7 @@ export default function OConfrontoModule({
           )}
 
           {/* TAB: ADMIN PANELS (CONTROLS & APPROVALS) */}
-          {activeTab === 'admin' && isAdmin && (
+          {activeTab === 'admin' && effectiveIsAdmin && (
             <motion.div 
               key="admin"
               initial={{ opacity: 0, y: 15 }}
@@ -2069,9 +2201,42 @@ export default function OConfrontoModule({
                     <Shield className="w-5.5 h-5.5 text-orange-500" />
                     Painel de Controle CAMPEONATOS / INSCRIÇÕES
                   </h2>
-                  <p className="text-xs text-neutral-400 mt-0.5">Central de homologação de pagamentos, gestão de campeonatos e chaves.</p>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    {campAdminUser
+                      ? `Área de Gestão de Eventos do Organizador: ${campAdminUser.nome}`
+                      : 'Central de homologação de pagamentos, gestão de campeonatos e governança de eventos.'}
+                  </p>
                 </div>
               </div>
+
+              {/* ORGANIZER PROFILE BANNER FOR THIRD-PARTY ADMIN */}
+              {campAdminUser && (
+                <div className="bg-gradient-to-r from-orange-500/10 via-neutral-900 to-neutral-900 border border-orange-500/30 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 bg-orange-500 text-white rounded-xl shadow-md">
+                      <Trophy className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-black text-white text-sm">{campAdminUser.nome}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-orange-500/20 text-orange-400 border border-orange-500/30">
+                          Organizador Parceiro
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-neutral-400 mt-0.5">
+                        {campAdminUser.projetoNome ? `Equipe / Projeto: ${campAdminUser.projetoNome} • ` : ''}
+                        Cota de Campeonatos: <strong className="text-white">{effectiveAdminCampeonatos.length} / {campAdminUser.limiteCampeonatos}</strong> evento(s)
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={handleLogoutCampAdmin}
+                    className="px-3.5 py-1.5 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 hover:text-red-400 rounded-xl text-xs font-bold transition flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" /> Sair do Painel
+                  </button>
+                </div>
+              )}
 
               {/* Sub-tab Selection */}
               {/* Desktop Sub-tabs */}
@@ -2094,7 +2259,7 @@ export default function OConfrontoModule({
                       : 'bg-transparent text-neutral-400 hover:text-white'
                   }`}
                 >
-                  🏆 Campeonatos ({confrontoCampeonatos.length})
+                  🏆 Campeonatos ({effectiveAdminCampeonatos.length})
                 </button>
                 <button
                   onClick={() => setAdminSubTab('chaveamento')}
@@ -2126,6 +2291,18 @@ export default function OConfrontoModule({
                 >
                   🎟️ Cupons ({cupons.length})
                 </button>
+                {isAdmin && (
+                  <button
+                    onClick={() => setAdminSubTab('organizadores')}
+                    className={`text-[10px] uppercase font-black py-2 px-4 rounded-xl transition cursor-pointer ${
+                      adminSubTab === 'organizadores'
+                        ? 'bg-neutral-850 text-white border border-neutral-750'
+                        : 'bg-transparent text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    👥 Organizadores Terceiros
+                  </button>
+                )}
               </div>
 
               {/* Mobile/Tablet Sub-tabs Button */}

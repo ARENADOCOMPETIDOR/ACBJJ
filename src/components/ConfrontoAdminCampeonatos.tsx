@@ -22,6 +22,8 @@ interface Championship {
   allowedCategories?: string[];
   allowedGeneros?: string[];
   allowedPesos?: string[];
+  campeonatoAdminId?: string | null;
+  criadoPorAdminGeral?: boolean;
 }
 
 interface ConfrontoAdminCampeonatosProps {
@@ -29,13 +31,15 @@ interface ConfrontoAdminCampeonatosProps {
   onUpdateCampeonatos: (updated: Championship[]) => void;
   addAuditLog: (action: string, details: string) => void;
   confrontoInscricoes?: any[];
+  campAdminUser?: any;
 }
 
 export default function ConfrontoAdminCampeonatos({
   confrontoCampeonatos,
   onUpdateCampeonatos,
   addAuditLog,
-  confrontoInscricoes = []
+  confrontoInscricoes = [],
+  campAdminUser = null,
 }: ConfrontoAdminCampeonatosProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editingChamp, setEditingChamp] = useState<Partial<Championship> | null>(null);
@@ -107,6 +111,20 @@ export default function ConfrontoAdminCampeonatos({
   };
 
   const handleStartCreate = () => {
+    if (campAdminUser) {
+      const currentCount = confrontoCampeonatos.filter((c) => {
+        const ownerId = (c as any).campeonatoAdminId;
+        return ownerId && String(ownerId) === String(campAdminUser.id);
+      }).length;
+      const limit = campAdminUser.limiteCampeonatos ?? 1;
+      if (currentCount >= limit) {
+        alert(
+          `Você atingiu o seu limite de campeonatos permitidos (${currentCount}/${limit}). Para publicar novos eventos, solicite ampliação de cota ao Administrador Geral do ACBJJ.`
+        );
+        return;
+      }
+    }
+
     setEditingChamp({
       id: `ch-${Date.now()}`,
       title: '',
@@ -142,7 +160,8 @@ export default function ConfrontoAdminCampeonatos({
         'Super-Pesado (-94.3kg)',
         'Pesadíssimo (+94.3kg)',
         'Absoluto'
-      ]
+      ],
+      campeonatoAdminId: campAdminUser ? campAdminUser.id : null,
     });
     setIsEditing(true);
   };
@@ -196,6 +215,7 @@ export default function ConfrontoAdminCampeonatos({
         local: editingChamp.location,
         status: editingChamp.status || 'Em Preparação',
         bannerUrl: editingChamp.banner,
+        campeonatoAdminId: campAdminUser ? campAdminUser.id : (editingChamp.campeonatoAdminId || null),
         ...editingChamp
       };
       const res = await fetch('/api/cloudsql/campeonatos/save', {
@@ -208,14 +228,19 @@ export default function ConfrontoAdminCampeonatos({
         throw new Error(errData.error || 'Erro ao salvar no banco');
       }
 
+      const savedChampObj: Championship = {
+        ...(editingChamp as Championship),
+        campeonatoAdminId: campAdminUser ? campAdminUser.id : (editingChamp.campeonatoAdminId || null),
+      };
+
       const exists = confrontoCampeonatos.some(c => c.id === editingChamp.id);
       let updated: Championship[];
 
       if (exists) {
-        updated = confrontoCampeonatos.map(c => c.id === editingChamp.id ? (editingChamp as Championship) : c);
+        updated = confrontoCampeonatos.map(c => c.id === editingChamp.id ? savedChampObj : c);
         addAuditLog('Campeonato Editado', `Editou o campeonato: "${editingChamp.title}"`);
       } else {
-        updated = [...confrontoCampeonatos, editingChamp as Championship];
+        updated = [...confrontoCampeonatos, savedChampObj];
         addAuditLog('Campeonato Criado', `Criou o campeonato: "${editingChamp.title}"`);
       }
 
