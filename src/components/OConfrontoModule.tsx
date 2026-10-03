@@ -2367,6 +2367,7 @@ export default function OConfrontoModule({
               </div>
 
               {/* Mobile/Tablet Sub-tabs Button */}
+              {/* Mobile/Tablet Sub-tabs Button */}
               <div className="md:hidden sticky top-[64px] z-40 bg-[#0c0c0c] py-2">
                 <button
                   onClick={() => setMobileAdminSubMenuOpen(true)}
@@ -2378,7 +2379,8 @@ export default function OConfrontoModule({
                      adminSubTab === 'campeonatos' ? `🏆 Campeonatos (${confrontoCampeonatos.length})` :
                      adminSubTab === 'chaveamento' ? '🥋 Chaveamento de Lutas' :
                      adminSubTab === 'modalidades' ? `⚙️ Modalidades (${modalidades.length})` :
-                     adminSubTab === 'cupons' ? `🎟️ Cupons (${cupons.length})` : 'Opções Admin'}
+                     adminSubTab === 'cupons' ? `🎟️ Cupons (${cupons.length})` :
+                     adminSubTab === 'organizadores' ? '👥 Organizadores Terceiros' : 'Opções Admin'}
                   </span>
                   <div className="w-5 h-5" />
                 </button>
@@ -2400,7 +2402,7 @@ export default function OConfrontoModule({
                     </button>
                   </div>
 
-                  {/* Grid of 5 blocks, organized as cards */}
+                  {/* Grid of options, organized as cards */}
                   <div className="grid grid-cols-2 gap-3 max-w-lg mx-auto w-full pt-4 pb-12">
                     {[
                       { id: 'inscricoes', label: 'Homologação', count: filteredRegs.length, icon: Users },
@@ -2408,6 +2410,7 @@ export default function OConfrontoModule({
                       { id: 'chaveamento', label: 'Chaveamento de Lutas', icon: Layers },
                       { id: 'modalidades', label: 'Modalidades', count: modalidades.length, icon: Activity },
                       { id: 'cupons', label: 'Cupons', count: cupons.length, icon: Landmark },
+                      ...(isAdmin ? [{ id: 'organizadores', label: 'Organizadores Terceiros', icon: Users }] : []),
                     ].map((item) => {
                       const Icon = item.icon;
                       const active = adminSubTab === item.id;
@@ -2444,6 +2447,12 @@ export default function OConfrontoModule({
                   onUpdateCampeonatos={onUpdateCampeonatos}
                   addAuditLog={addAuditLog}
                   confrontoInscricoes={confrontoInscricoes}
+                />
+              )}
+
+              {adminSubTab === 'organizadores' && isAdmin && (
+                <ConfrontoAdminOrganizadores
+                  addAuditLog={addAuditLog}
                 />
               )}
 
