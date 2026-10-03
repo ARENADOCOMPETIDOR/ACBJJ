@@ -221,8 +221,8 @@ export default function ModalCampeonatoAdminAuth({
     setRegError(null);
     setRegSuccess(null);
 
-    // 1. Nome completo (forçado em minúsculas)
-    const normalizedNome = regNome.trim().toLowerCase();
+    // 1. Nome completo (forçado em maiúsculas)
+    const normalizedNome = regNome.trim().toUpperCase();
     if (!normalizedNome || normalizedNome.length < 3) {
       setRegError('Nome completo deve ter pelo menos 3 caracteres.');
       return;
@@ -629,7 +629,7 @@ export default function ModalCampeonatoAdminAuth({
 
               {!regSuccess && (
                 <form onSubmit={handleRegisterSubmit} className="space-y-4">
-                  {/* CAMPO NOME COMPLETO (FORÇADO AUTOMATICAMENTE EM MINÚSCULAS) */}
+                  {/* CAMPO NOME COMPLETO (FORÇADO AUTOMATICAMENTE EM MAIÚSCULAS) */}
                   <div className="space-y-1">
                     <label className="text-xs font-semibold text-neutral-300 block uppercase tracking-wider">
                       Nome Completo do Responsável *
@@ -639,14 +639,14 @@ export default function ModalCampeonatoAdminAuth({
                       <input
                         type="text"
                         required
-                        placeholder="nome completo em letras minúsculas"
+                        placeholder="NOME COMPLETO EM LETRAS MAIÚSCULAS"
                         value={regNome}
-                        onChange={(e) => setRegNome(e.target.value.toLowerCase())}
-                        className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-3 text-xs focus:border-orange-500 outline-none lowercase"
+                        onChange={(e) => setRegNome(e.target.value.toUpperCase())}
+                        className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-3 text-xs focus:border-orange-500 outline-none uppercase"
                       />
                     </div>
                     <span className="text-[10px] text-neutral-500 block">
-                      Normalizado automaticamente em letras minúsculas.
+                      Normalizado automaticamente em letras maiúsculas.
                     </span>
                   </div>
 

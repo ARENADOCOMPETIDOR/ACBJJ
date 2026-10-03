@@ -46,8 +46,8 @@ router.post('/campeonato-admins/register', async (req: Request, res: Response) =
     if (!nome || typeof nome !== 'string' || nome.trim().length < 3) {
       return res.status(400).json({ error: 'Nome completo é obrigatório (mínimo 3 caracteres).', code: 'INVALID_NAME' });
     }
-    // Normalização canônica obrigatória em minúsculas conforme especificação
-    const cleanNome = nome.trim().toLowerCase();
+    // Normalização canônica obrigatória em maiúsculas conforme especificação
+    const cleanNome = nome.trim().toUpperCase();
 
     const cleanCpf = String(cpf || '').replace(/\D/g, '');
     if (!cleanCpf || cleanCpf.length !== 11 || !validateCPF(cleanCpf)) {
