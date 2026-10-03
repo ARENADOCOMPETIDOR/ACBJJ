@@ -650,6 +650,12 @@ export async function processarCheckinTerminalCoringa(rawCode: string) {
   const codeClean = String(rawCode || '').trim();
   const codeUpper = codeClean.toUpperCase();
 
+  let extractedNum: number | null = null;
+  const numMatch = codeUpper.match(/(?:CORINGA|ACBJJ)[-_/]?0?([1-5])\b/) || codeClean.match(/\/coringa\/0?([1-5])\b/i);
+  if (numMatch) {
+    extractedNum = parseInt(numMatch[1], 10);
+  }
+
   // Busca carteirinha coringa correspondente
   const coringaRows = await db
     .select()
@@ -661,7 +667,8 @@ export async function processarCheckinTerminalCoringa(rawCode: string) {
         eq(schema.carteirinhasCoringa.authCode, codeUpper),
         eq(schema.carteirinhasCoringa.credentialId, codeUpper),
         eq(schema.carteirinhasCoringa.barcodePayload, codeUpper),
-        eq(schema.carteirinhasCoringa.qrPayload, codeClean)
+        eq(schema.carteirinhasCoringa.qrPayload, codeClean),
+        ...(extractedNum ? [eq(schema.carteirinhasCoringa.numero, extractedNum)] : [])
       )
     )
     .limit(1);
