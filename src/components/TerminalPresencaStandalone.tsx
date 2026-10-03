@@ -364,6 +364,7 @@ export default function TerminalPresencaStandalone({
       tentativaHorario?: string;
       roleType?: string;
       motivoRecusa?: string;
+      treinosContador?: number;
     };
   }>({ status: 'WAITING' });
 
@@ -1119,6 +1120,124 @@ export default function TerminalPresencaStandalone({
     // Protection against duplicate ENTER or multi-scan triggers
     if (isProcessingScanRef.current) return;
     isProcessingScanRef.current = true;
+
+    // 0. VERIFICAÇÃO DE CARTEIRINHA CORINGA (AULAS EXPERIMENTAIS - ISOLAMENTO TOTAL)
+    const cleanScanCode = (rawCode || '').trim();
+    const upperScanCode = cleanScanCode.toUpperCase();
+    const isCoringaScan =
+      upperScanCode.includes('CORINGA') ||
+      cleanScanCode.toLowerCase().startsWith('coringa_') ||
+      upperScanCode.startsWith('CRED-CORINGA') ||
+      upperScanCode.startsWith('ACBJJ-CORINGA') ||
+      upperScanCode.startsWith('ACBJJCORINGA') ||
+      cleanScanCode.includes('/verify/coringa/');
+
+    if (isCoringaScan) {
+      if (autoResetTimeoutRef.current) {
+        clearTimeout(autoResetTimeoutRef.current);
+      }
+
+      setScanResult({
+        status: 'IDENTIFYING',
+        message: 'IDENTIFICANDO CARTEIRINHA CORINGA...',
+        details: {
+          nome: 'VERIFICANDO VÍNCULO...',
+          tipo: 'AULA EXPERIMENTAL',
+          cpf: '***.***.***-**',
+          horario: getSaoPauloDateInfo().timeStr,
+          data: getSaoPauloDateInfo().dateStr,
+        },
+      });
+
+      try {
+        const response = await fetch('/api/cloudsql/aulas-experimentais/terminal-checkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: cleanScanCode }),
+        });
+
+        const data = await response.json().catch(() => ({}));
+
+        if (data.success) {
+          if (settings.soundEnabled) playAudioFeedback('success');
+
+          setScanResult({
+            status: 'SUCCESS',
+            message: 'CHECK-IN CONFIRMADO — AULA EXPERIMENTAL',
+            details: {
+              nome: data.nome || 'Visitante Experimental',
+              tipo: 'AULA EXPERIMENTAL',
+              cpf: data.cpf || '',
+              turma: data.turma || 'Turma Regular',
+              faixaCargo: `CARTEIRINHA ${data.coringaCodigo || 'CORINGA'}`,
+              horario: data.horario || getSaoPauloDateInfo().timeStr,
+              data: data.dataAula || getSaoPauloDateInfo().dateStr,
+              treinosContador: data.totalPresencas,
+              statusConta: `Aula Experimental confirmada com sucesso (${data.totalPresencas}º treino). Seja bem-vindo à Arena!`,
+            },
+          });
+        } else if (data.code === 'CORINGA_NOT_LINKED') {
+          if (settings.soundEnabled) playAudioFeedback('warning');
+
+          setScanResult({
+            status: 'NOT_FOUND',
+            message: data.message || 'Esta carteirinha coringa de aula experimental não está vinculada a nenhum competidor no momento.',
+            details: {
+              nome: 'CARTEIRINHA NÃO VINCULADA',
+              tipo: `AULA EXPERIMENTAL — ${data.coringaCodigo || 'CORINGA'}`,
+              cpf: 'SEM VÍNCULO ATIVO',
+              horario: getSaoPauloDateInfo().timeStr,
+              data: getSaoPauloDateInfo().dateStr,
+              statusConta: 'Esta carteirinha coringa de aula experimental não está vinculada a nenhum competidor no momento.',
+            },
+          });
+        } else if (data.code === 'ALREADY_CHECKED_IN') {
+          if (settings.soundEnabled) playAudioFeedback('warning');
+
+          setScanResult({
+            status: 'DUPLICATE',
+            message: 'PRESENÇA JÁ CONFIRMADA — AULA EXPERIMENTAL',
+            details: {
+              nome: data.nome || 'Competidor Experimental',
+              tipo: 'AULA EXPERIMENTAL',
+              cpf: data.cpf || '',
+              turma: data.turma || 'Turma Regular',
+              faixaCargo: `CARTEIRINHA ${data.coringaCodigo || 'CORINGA'}`,
+              horario: data.horario || getSaoPauloDateInfo().timeStr,
+              data: getSaoPauloDateInfo().dateStr,
+              statusConta: 'Presença nesta aula experimental já foi registrada hoje.',
+            },
+          });
+        } else {
+          if (settings.soundEnabled) playAudioFeedback('error');
+
+          setScanResult({
+            status: 'NOT_FOUND',
+            message: data.message || 'Não foi possível validar esta carteirinha coringa.',
+            details: {
+              nome: 'ERRO NA VALIDAÇÃO',
+              tipo: 'AULA EXPERIMENTAL',
+              cpf: '---',
+              horario: getSaoPauloDateInfo().timeStr,
+              data: getSaoPauloDateInfo().dateStr,
+            },
+          });
+        }
+      } catch (err: any) {
+        if (settings.soundEnabled) playAudioFeedback('error');
+        setScanResult({
+          status: 'NOT_FOUND',
+          message: 'Falha de comunicação ao ler carteirinha coringa no terminal.',
+        });
+      } finally {
+        isProcessingScanRef.current = false;
+        autoResetTimeoutRef.current = setTimeout(() => {
+          setScanResult({ status: 'WAITING' });
+          inputRef.current?.focus();
+        }, settings.autoResetSeconds * 1000);
+      }
+      return;
+    }
 
     // 1. Verify credential through carteirinhaUtils logic
     const verification = verifyCredentialQuery(

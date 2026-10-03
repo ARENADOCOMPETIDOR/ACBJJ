@@ -33,8 +33,9 @@ export const defaultState: Record<string, any> = {
   recompensas: INITIAL_REWARDS,
   gratificacoesRecompensas: INITIAL_REWARDS,
   resgatesRecompensas: [],
-  metasAlunos: [],
   aulasExperimentais: [],
+  carteirinhasCoringa: [],
+  competidoresExperimentais: [],
 
   checkinsPendentes: [],
   checkinsConfirmados: [],
@@ -196,6 +197,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       resgatesRows,
       metasRows,
       aulasCanceladasRows,
+      coringasRows,
+      competidoresRows,
     ] = await Promise.all([
       safeQuery(db.select().from(schema.liveStreams), 'live_streams', false),
       safeQuery(db.select().from(schema.campeonatos), 'campeonatos', false),
@@ -206,6 +209,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       safeQuery(db.select().from(schema.resgatesRecompensas), 'resgates_recompensas', false),
       safeQuery(db.select().from(schema.metasAlunos), 'metas_alunos', false),
       safeQuery(db.select().from(schema.aulasCanceladas), 'aulas_canceladas', false),
+      safeQuery(db.select().from(schema.carteirinhasCoringa).orderBy(schema.carteirinhasCoringa.numero), 'carteirinhas_coringa', false),
+      safeQuery(db.select().from(schema.aulasExperimentaisCompetidores), 'aulas_experimentais_competidores', false),
     ]);
 
 
@@ -846,17 +851,55 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (aulasRows) {
-      state.aulasExperimentais = aulasRows.map((r: any) => r.rawAula || {
-        id: r.id,
-        nome: r.nome,
-        email: r.email,
-        telefone: r.telefone,
-        turma: r.turmaId,
-        dataAula: r.data,
-        status: r.status,
+      state.aulasExperimentais = aulasRows.map((r: any) => {
+        const raw = r.rawAula || {};
+        return {
+          ...raw,
+          id: r.id,
+          cpf: r.cpf || raw.cpf || null,
+          nome: r.nome,
+          email: r.email,
+          telefone: r.telefone,
+          whatsapp: r.telefone,
+          turma: r.turmaNome || r.turmaId || raw.turma,
+          turmaId: r.turmaId,
+          turmaNome: r.turmaNome || raw.turmaNome,
+          horario: r.horario || raw.horario,
+          dataAula: r.data || raw.dataAula,
+          data: r.data,
+          status: r.status,
+          carteirinhaCoringaId: r.carteirinhaCoringaId || raw.carteirinhaCoringaId,
+          carteirinhaCoringaCodigo: r.carteirinhaCoringaCodigo || raw.carteirinhaCoringaCodigo,
+          isMenor: Boolean(r.isMenor ?? raw.isMenor),
+          responsavelNome: r.responsavelNome || raw.responsavelNome,
+          responsavelCpf: r.responsavelCpf || raw.responsavelCpf,
+          responsavelTelefone: r.responsavelTelefone || raw.responsavelTelefone,
+          compareceu: Boolean(r.compareceu ?? raw.compareceu),
+          checkinEm: r.checkinEm || raw.checkinEm,
+          checkinOrigem: r.checkinOrigem || raw.checkinOrigem,
+          canceladoEm: r.canceladoEm || raw.canceladoEm,
+          motivoCancelamento: r.motivoCancelamento || raw.motivoCancelamento,
+          revertidoEm: r.revertidoEm || raw.revertidoEm,
+          revertidoPor: r.revertidoPor || raw.revertidoPor,
+          arquivadoEm: r.arquivadoEm || raw.arquivadoEm,
+          observacoes: r.observacoes || raw.observacoes,
+          createdAt: r.createdAt ? r.createdAt.toISOString() : raw.createdAt,
+        };
       });
     } else {
       state.aulasExperimentais = [];
+    }
+
+    if (coringasRows && coringasRows.length > 0) {
+      state.carteirinhasCoringa = coringasRows;
+    } else {
+      state.carteirinhasCoringa = [];
+    }
+
+    if (competidoresRows && competidoresRows.length > 0) {
+      state.competidoresExperimentais = competidoresRows;
+    } else {
+      state.competidoresExperimentais = [];
     }
 
     if (checkinsRows && checkinsRows.length > 0) {

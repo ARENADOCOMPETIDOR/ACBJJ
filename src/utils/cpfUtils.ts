@@ -83,3 +83,32 @@ export function isValidCPF(cpf: string | null | undefined): boolean {
 export function validarCPF(cpf: string | null | undefined): boolean {
   return isValidCPF(cpf);
 }
+
+/**
+ * Gera o próximo CPF Provisório sequencial único no formato INF-00000000001
+ * garantindo a mesma numeração ininterrupta global em todo o sistema.
+ */
+export function generateProvisionalCPF(
+  usuariosList: any[] = [],
+  alunosList: any[] = [],
+  aulasExperimentaisList: any[] = []
+): string {
+  let maxNum = 0;
+  const parseNum = (cpfStr?: string) => {
+    if (!cpfStr) return;
+    const clean = String(cpfStr).trim().toUpperCase();
+    if (!clean.startsWith('INF-') && !clean.startsWith('IIP-') && !clean.startsWith('INF') && !clean.startsWith('IIP')) return;
+    const digitsOnly = clean.replace(/\D/g, '');
+    const num = parseInt(digitsOnly, 10);
+    if (!isNaN(num) && num > maxNum) {
+      maxNum = num;
+    }
+  };
+
+  (usuariosList || []).forEach((u) => parseNum(u?.cpf));
+  (alunosList || []).forEach((a) => parseNum(a?.cpf));
+  (aulasExperimentaisList || []).forEach((e) => parseNum(e?.cpf));
+
+  const nextNum = maxNum + 1;
+  return `INF-${String(nextNum).padStart(11, '0')}`;
+}

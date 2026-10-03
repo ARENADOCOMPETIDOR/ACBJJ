@@ -1008,7 +1008,7 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `CREATE TABLE IF NOT EXISTS aulas_experimentais_atendimentos (
       id TEXT PRIMARY KEY,
       cpf TEXT NOT NULL,
-      aulaId TEXT,
+      aula_id TEXT,
       nome TEXT NOT NULL,
       data_aula TEXT NOT NULL,
       horario TEXT,

@@ -17,7 +17,7 @@ import { EmailInputWithSuggestions, normalizeEmail } from './EmailInputWithSugge
 import { getTurmaOperationalResponsible } from '../utils/professorUtils';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
-import { isProvisionalCpf, formatCPF, isValidCPF } from '../utils/cpfUtils';
+import { isProvisionalCpf, formatCPF, isValidCPF, generateProvisionalCPF } from '../utils/cpfUtils';
 import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
 
 interface LoginScreenProps {
@@ -49,20 +49,6 @@ const calculateAge = (birthDateString: string): number => {
   return age;
 };
 
-const generateProvisionalCPF = (usuariosList: User[], alunosList: Student[]): string => {
-  let maxNum = 0;
-  const parseNum = (cpfStr?: string) => {
-    if (!cpfStr || !cpfStr.startsWith('INF-')) return;
-    const num = parseInt(cpfStr.replace('INF-', ''), 10);
-    if (!isNaN(num) && num > maxNum) {
-      maxNum = num;
-    }
-  };
-  usuariosList.forEach((u) => parseNum(u.cpf));
-  alunosList.forEach((a) => parseNum(a.cpf));
-  const nextNum = maxNum + 1;
-  return `INF-${String(nextNum).padStart(11, '0')}`;
-};
 
 export default function LoginScreen({
   usuarios,
@@ -232,9 +218,19 @@ export default function LoginScreen({
   // Aula Experimental State
   const [showExperimental, setShowExperimental] = useState(false);
   const [expNome, setExpNome] = useState('');
+  const [expCpf, setExpCpf] = useState('');
   const [expWhatsapp, setExpWhatsapp] = useState('');
   const [expHorario, setExpHorario] = useState('');
   const [expTurma, setExpTurma] = useState('');
+  const [expDataAula, setExpDataAula] = useState(() => getSaoPauloDateInfo().dateStr);
+  const [expIsMenor, setExpIsMenor] = useState(false);
+  const [expMenorSemCpf, setExpMenorSemCpf] = useState(false);
+  const [expMenorSemTelefone, setExpMenorSemTelefone] = useState(false);
+  const [expResponsavelNome, setExpResponsavelNome] = useState('');
+  const [expResponsavelCpf, setExpResponsavelCpf] = useState('');
+  const [expResponsavelTelefone, setExpResponsavelTelefone] = useState('');
+  const [expError, setExpError] = useState<string | null>(null);
+  const [expLoading, setExpLoading] = useState(false);
 
   // Extract unique horários available in registered turmas
   const availableHorarios = React.useMemo(() => {
@@ -289,18 +285,37 @@ export default function LoginScreen({
 
   const handleOpenExperimental = () => {
     setExpNome('');
+    setExpCpf('');
     setExpWhatsapp('');
     setExpHorario('');
     setExpTurma('');
+    setExpDataAula(getSaoPauloDateInfo().dateStr);
+    setExpIsMenor(false);
+    setExpMenorSemCpf(false);
+    setExpMenorSemTelefone(false);
+    setExpResponsavelNome('');
+    setExpResponsavelCpf('');
+    setExpResponsavelTelefone('');
+    setExpError(null);
+    setExpLoading(false);
     setShowExperimental(true);
   };
 
   const handleCloseExperimental = () => {
     setShowExperimental(false);
     setExpNome('');
+    setExpCpf('');
     setExpWhatsapp('');
     setExpHorario('');
     setExpTurma('');
+    setExpIsMenor(false);
+    setExpMenorSemCpf(false);
+    setExpMenorSemTelefone(false);
+    setExpResponsavelNome('');
+    setExpResponsavelCpf('');
+    setExpResponsavelTelefone('');
+    setExpError(null);
+    setExpLoading(false);
   };
 
   // Professores e Instrutores disponíveis para vínculo
@@ -880,62 +895,141 @@ export default function LoginScreen({
     }
   };
 
-  const handleExperimental = (e: React.FormEvent) => {
+  const handleExperimental = async (e: React.FormEvent) => {
     e.preventDefault();
+    setExpError(null);
+
     const finalTurmaNome = expTurma || selectedExpTurmaObj?.nome || '';
-    if (!expNome.trim() || !expWhatsapp.trim() || !expHorario || !finalTurmaNome) {
-      alert('Por favor, preencha o Nome Completo, WhatsApp, Horário Desejado e selecione a Turma!');
+    if (!expNome.trim() || !expHorario || !finalTurmaNome) {
+      setExpError('Por favor, preencha o Nome Completo, Horário Desejado e selecione a Turma.');
       return;
     }
-    
-    const formattedName = expNome.trim().toUpperCase();
-    const formattedPhone = maskPhone(expWhatsapp.trim());
-    const responsavelInfo = expTurmaResponsible?.label ? `\nResponsável: ${expTurmaResponsible.label}` : '';
-    const msg = `📅 NOVA AULA EXPERIMENTAL\nNome: ${formattedName}\nWhatsApp: ${formattedPhone}\nHorário Desejado: ${expHorario}\nTurma: ${finalTurmaNome}${responsavelInfo}`;
 
-    const newNotif = {
-      id: Date.now().toString(),
-      texto: msg,
-      data: new Date().toLocaleString('pt-BR'),
-      para: 'Administrador',
-      de: 'Visitante (Experimental)'
-    };
-
-    const newAula = {
-      id: 'exp_' + Date.now().toString(),
-      nome: formattedName,
-      whatsapp: formattedPhone,
-      turma: finalTurmaNome,
-      horario: expHorario,
-      responsavel: expTurmaResponsible?.label || '',
-      dataAula: getSaoPauloDateInfo().dateStr,
-      status: 'Pendente',
-      createdAt: new Date().toISOString(),
-    };
-
-    if (onAgendarExperimental) {
-      onAgendarExperimental(newAula, newNotif);
-    } else {
-      // Emit a local storage notification for admin
-      const pendingNotif = JSON.parse(localStorage.getItem('arena_notificacoes') || '[]');
-      pendingNotif.unshift(newNotif);
-      localStorage.setItem('arena_notificacoes', JSON.stringify(pendingNotif));
-      updateSystemStateKey('notificacoes', pendingNotif);
-
-      // Save to arena_aulas_experimentais
-      try {
-        const existingAulas = JSON.parse(localStorage.getItem('arena_aulas_experimentais') || '[]');
-        existingAulas.unshift(newAula);
-        localStorage.setItem('arena_aulas_experimentais', JSON.stringify(existingAulas));
-        updateSystemStateKey('aulasExperimentais', existingAulas);
-      } catch (e) {
-        console.warn(e);
+    // 1. Validação de CPF (Próprio ou do Responsável se for menor)
+    let effectiveCpf = '';
+    if (expIsMenor && expMenorSemCpf) {
+      if (!expResponsavelNome.trim()) {
+        setExpError('Informe o Nome do Responsável legal pelo menor.');
+        return;
       }
+      const cleanRespCpf = expResponsavelCpf.replace(/\D/g, '');
+      if (cleanRespCpf.length !== 11 || !isValidCPF(cleanRespCpf)) {
+        setExpError('Informe um CPF válido (11 dígitos) para o Responsável legal.');
+        return;
+      }
+      if (expMenorSemTelefone && !expResponsavelTelefone.trim()) {
+        setExpError('Informe o WhatsApp/Telefone do Responsável legal.');
+        return;
+      }
+      effectiveCpf = generateProvisionalCPF(usuarios, alunos);
+    } else {
+      const cleanCpf = expCpf.replace(/\D/g, '');
+      if (cleanCpf.length !== 11 || !isValidCPF(cleanCpf)) {
+        setExpError('CPF informado é inválido. Digite um CPF válido com 11 dígitos.');
+        return;
+      }
+      effectiveCpf = formatCPF(cleanCpf);
     }
 
-    
-    alert(`Sua aula experimental para a turma "${finalTurmaNome}" às ${expHorario} foi agendada com sucesso! O professor ou instrutor responsável entrará em contato via WhatsApp (${formattedPhone}).`);
-    handleCloseExperimental();
+    // 2. Telefone/WhatsApp de contato
+    const effectivePhone = (expIsMenor && expMenorSemTelefone)
+      ? maskPhone(expResponsavelTelefone.trim())
+      : maskPhone(expWhatsapp.trim());
+
+    if (!effectivePhone || effectivePhone.replace(/\D/g, '').length < 10) {
+      setExpError('Informe um número de WhatsApp/Telefone válido (DDD + número).');
+      return;
+    }
+
+    const formattedName = expNome
+      .replace(/[^a-zA-ZáàâãéèêíïóôõöúçñÁÀÂÃÉÈÊÍÏÓÔÕÖÚÇÑ\s]/g, '')
+      .toUpperCase()
+      .trim();
+
+    setExpLoading(true);
+
+    try {
+      const res = await fetch('/api/cloudsql/aulas-experimentais/agendar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nome: formattedName,
+          cpf: effectiveCpf,
+          whatsapp: effectivePhone,
+          telefone: effectivePhone,
+          turmaId: selectedExpTurmaObj?.id || null,
+          turmaNome: finalTurmaNome,
+          horario: expHorario,
+          dataAula: expDataAula || getSaoPauloDateInfo().dateStr,
+          isMenor: expIsMenor,
+          responsavelNome: expIsMenor ? expResponsavelNome.trim() : null,
+          responsavelCpf: expIsMenor ? expResponsavelCpf.trim() : null,
+          responsavelTelefone: expIsMenor ? expResponsavelTelefone.trim() : null,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao agendar aula experimental.');
+      }
+
+      const newAula = data.aula || {
+        id: data.aulaId || 'exp_' + Date.now().toString(),
+        nome: formattedName,
+        cpf: effectiveCpf,
+        whatsapp: effectivePhone,
+        telefone: effectivePhone,
+        turma: finalTurmaNome,
+        horario: expHorario,
+        responsavel: expTurmaResponsible?.label || '',
+        dataAula: expDataAula || getSaoPauloDateInfo().dateStr,
+        status: 'pendente',
+        isMenor: expIsMenor,
+        responsavelNome: expIsMenor ? expResponsavelNome.trim() : null,
+        responsavelCpf: expIsMenor ? expResponsavelCpf.trim() : null,
+        responsavelTelefone: expIsMenor ? expResponsavelTelefone.trim() : null,
+        createdAt: new Date().toISOString(),
+      };
+
+      const responsavelInfo = expTurmaResponsible?.label ? `\nResponsável: ${expTurmaResponsible.label}` : '';
+      const msg = `📅 NOVA AULA EXPERIMENTAL\nNome: ${formattedName}\nCPF: ${effectiveCpf}\nWhatsApp: ${effectivePhone}\nHorário Desejado: ${expHorario}\nTurma: ${finalTurmaNome}${responsavelInfo}`;
+
+      const newNotif = {
+        id: Date.now().toString(),
+        texto: msg,
+        data: new Date().toLocaleString('pt-BR'),
+        para: 'Administrador',
+        de: 'Visitante (Experimental)',
+      };
+
+      if (onAgendarExperimental) {
+        onAgendarExperimental(newAula, newNotif);
+      } else {
+        const pendingNotif = JSON.parse(localStorage.getItem('arena_notificacoes') || '[]');
+        pendingNotif.unshift(newNotif);
+        localStorage.setItem('arena_notificacoes', JSON.stringify(pendingNotif));
+        updateSystemStateKey('notificacoes', pendingNotif);
+
+        try {
+          const existingAulas = JSON.parse(localStorage.getItem('arena_aulas_experimentais') || '[]');
+          existingAulas.unshift(newAula);
+          localStorage.setItem('arena_aulas_experimentais', JSON.stringify(existingAulas));
+          updateSystemStateKey('aulasExperimentais', existingAulas);
+        } catch (e) {
+          console.warn(e);
+        }
+      }
+
+      alert(
+        `🎉 Solicitação de Aula Experimental Registrada!\n\nAtleta: ${formattedName}\nIdentificador: ${effectiveCpf}\nTurma: ${finalTurmaNome} às ${expHorario}\nData: ${expDataAula || getSaoPauloDateInfo().dateStr}\n\nSua credencial Coringa de acesso será vinculada no terminal da recepção no dia do treino.`
+      );
+      handleCloseExperimental();
+    } catch (err: any) {
+      setExpError(err?.message || 'Falha de comunicação ao agendar. Tente novamente.');
+    } finally {
+      setExpLoading(false);
+    }
   };
 
   return (
@@ -2142,37 +2236,212 @@ export default function LoginScreen({
               </button>
             </div>
 
-            <form onSubmit={handleExperimental} className="space-y-4">
+            <form onSubmit={handleExperimental} className="space-y-3.5 max-h-[80vh] overflow-y-auto pr-1">
+              {expError && (
+                <div className="p-3 bg-red-500/10 border border-red-500/40 rounded-xl text-xs text-red-400 font-semibold text-left flex items-start gap-2">
+                  <span className="text-red-500 font-bold">⚠️</span>
+                  <span>{expError}</span>
+                </div>
+              )}
+
+              {/* NOME COMPLETO */}
               <div className="space-y-1 text-left">
-                <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">Nome Completo *</label>
+                <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">
+                  Nome Completo do Competidor *
+                </label>
                 <div className="relative">
                   <UserIcon className="absolute left-3 top-3 text-neutral-500 w-4 h-4" />
                   <input
                     type="text"
                     required
-                    placeholder="DIGITE SEU NOME COMPLETO"
+                    placeholder="DIGITE O NOME COMPLETO"
                     value={expNome}
-                    onChange={(e) => setExpNome(e.target.value.toUpperCase())}
+                    onChange={(e) =>
+                      setExpNome(
+                        e.target.value
+                          .replace(/[^a-zA-ZáàâãéèêíïóôõöúçñÁÀÂÃÉÈÊÍÏÓÔÕÖÚÇÑ\s]/g, '')
+                          .toUpperCase()
+                      )
+                    }
                     className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-4 text-sm focus:border-orange-500 outline-none font-semibold uppercase"
                   />
                 </div>
               </div>
 
-              <div className="space-y-1 text-left">
-                <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">WhatsApp *</label>
-                <div className="relative">
-                  <Phone className="absolute left-3 top-3 text-neutral-500 w-4 h-4" />
+              {/* OPÇÃO MENOR DE IDADE */}
+              <div className="bg-[#181818] p-3 rounded-xl border border-neutral-850 space-y-2 text-left">
+                <label className="flex items-center gap-2 cursor-pointer text-xs text-neutral-300 font-semibold">
                   <input
-                    type="tel"
+                    type="checkbox"
+                    checked={expIsMenor}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setExpIsMenor(checked);
+                      if (!checked) {
+                        setExpMenorSemCpf(false);
+                        setExpMenorSemTelefone(false);
+                      }
+                    }}
+                    className="w-4 h-4 rounded text-orange-500 focus:ring-0 bg-neutral-900 border-neutral-700"
+                  />
+                  <span>Competidor é menor de idade</span>
+                </label>
+
+                {expIsMenor && (
+                  <div className="pl-6 pt-1 space-y-2 border-t border-neutral-800/60 mt-1.5 text-xs text-neutral-400">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={expMenorSemCpf}
+                        onChange={(e) => setExpMenorSemCpf(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded text-orange-500 bg-neutral-900 border-neutral-700"
+                      />
+                      <span>Não possui CPF próprio (Gerar CPF Provisório INF-)</span>
+                    </label>
+
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={expMenorSemTelefone}
+                        onChange={(e) => setExpMenorSemTelefone(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded text-orange-500 bg-neutral-900 border-neutral-700"
+                      />
+                      <span>Não possui WhatsApp/telefone próprio (Usar do responsável)</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* CPF DO COMPETIDOR */}
+              <div className="space-y-1 text-left">
+                <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">
+                  CPF do Competidor {expIsMenor && expMenorSemCpf ? '(Provisório INF-)' : '*'}
+                </label>
+                <input
+                  type="text"
+                  required={!expMenorSemCpf}
+                  disabled={expIsMenor && expMenorSemCpf}
+                  placeholder={expIsMenor && expMenorSemCpf ? 'INF-... (Gerado automaticamente)' : '000.000.000-00'}
+                  value={expIsMenor && expMenorSemCpf ? 'INF- (Provisório autogerado)' : expCpf}
+                  onChange={(e) => setExpCpf(formatCPF(e.target.value))}
+                  className={`w-full text-white border rounded-xl py-2.5 px-4 text-sm outline-none transition font-mono ${
+                    expIsMenor && expMenorSemCpf
+                      ? 'bg-amber-500/10 text-amber-300 border-amber-500/40 cursor-not-allowed font-bold'
+                      : expCpf.replace(/\D/g, '').length === 11
+                      ? isValidCPF(expCpf)
+                        ? 'border-emerald-500 bg-emerald-500/10 focus:border-emerald-500'
+                        : 'border-red-500/80 bg-red-500/10 focus:border-red-500'
+                      : 'bg-[#1a1a1a] border-neutral-800 focus:border-orange-500'
+                  }`}
+                />
+                {!expMenorSemCpf && expCpf.replace(/\D/g, '').length === 11 && (
+                  <span
+                    className={`text-[10px] font-semibold block ${
+                      isValidCPF(expCpf) ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    {isValidCPF(expCpf) ? '✓ CPF Válido' : '✗ CPF Inválido'}
+                  </span>
+                )}
+              </div>
+
+              {/* CAMPOS DO RESPONSÁVEL (SE MENOR) */}
+              {expIsMenor && (
+                <div className="p-3 bg-neutral-900/60 border border-neutral-800 rounded-xl space-y-3 text-left animate-fade-in">
+                  <div className="text-[11px] font-bold text-orange-400 uppercase tracking-wider">
+                    Dados Obrigatórios do Responsável Legal
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-neutral-400 font-semibold uppercase block">
+                      Nome do Responsável *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Nome do Pai/Mãe/Responsável"
+                      value={expResponsavelNome}
+                      onChange={(e) => setExpResponsavelNome(e.target.value.toUpperCase())}
+                      className="w-full bg-[#141414] text-white border border-neutral-700 rounded-xl py-2 px-3 text-xs uppercase outline-none focus:border-orange-500"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-[10px] text-neutral-400 font-semibold uppercase block">
+                        CPF do Responsável *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="000.000.000-00"
+                        value={expResponsavelCpf}
+                        onChange={(e) => setExpResponsavelCpf(formatCPF(e.target.value))}
+                        className={`w-full bg-[#141414] text-white border rounded-xl py-2 px-3 text-xs font-mono outline-none ${
+                          expResponsavelCpf.replace(/\D/g, '').length === 11
+                            ? isValidCPF(expResponsavelCpf)
+                              ? 'border-emerald-500 text-emerald-300'
+                              : 'border-red-500 text-red-300'
+                            : 'border-neutral-700 focus:border-orange-500'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] text-neutral-400 font-semibold uppercase block">
+                        WhatsApp do Responsável *
+                      </label>
+                      <input
+                        type="tel"
+                        required={expMenorSemTelefone}
+                        placeholder="(98) 99999-9999"
+                        value={expResponsavelTelefone}
+                        onChange={(e) => setExpResponsavelTelefone(maskPhone(e.target.value))}
+                        className="w-full bg-[#141414] text-white border border-neutral-700 rounded-xl py-2 px-3 text-xs font-mono outline-none focus:border-orange-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* DATA DA AULA EXPERIMENTAL */}
+              <div className="space-y-1 text-left">
+                <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">
+                  Data da Aula Experimental *
+                </label>
+                <div className="relative">
+                  <Calendar className="absolute left-3 top-3 text-neutral-500 w-4 h-4" />
+                  <input
+                    type="date"
                     required
-                    placeholder="(98) 99999-9999"
-                    value={expWhatsapp}
-                    onChange={(e) => setExpWhatsapp(maskPhone(e.target.value))}
-                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-4 text-sm focus:border-orange-500 outline-none font-mono"
+                    value={expDataAula}
+                    onChange={(e) => setExpDataAula(e.target.value)}
+                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-4 text-sm focus:border-orange-500 outline-none"
                   />
                 </div>
               </div>
 
+              {/* WHATSAPP DO COMPETIDOR */}
+              {(!expIsMenor || !expMenorSemTelefone) && (
+                <div className="space-y-1 text-left">
+                  <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">
+                    WhatsApp do Competidor *
+                  </label>
+                  <div className="relative">
+                    <Phone className="absolute left-3 top-3 text-neutral-500 w-4 h-4" />
+                    <input
+                      type="tel"
+                      required
+                      placeholder="(98) 99999-9999"
+                      value={expWhatsapp}
+                      onChange={(e) => setExpWhatsapp(maskPhone(e.target.value))}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-4 text-sm focus:border-orange-500 outline-none font-mono"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* HORÁRIO E TURMA */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1 text-left">
                   <label className="text-xs text-neutral-400 font-semibold uppercase tracking-wider block">Horário Desejado *</label>
@@ -2259,10 +2528,17 @@ export default function LoginScreen({
                 </button>
                 <button
                   type="submit"
-                  disabled={availableHorarios.length === 0}
-                  className="flex-1 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl transition cursor-pointer"
+                  disabled={availableHorarios.length === 0 || expLoading}
+                  className="flex-1 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl transition cursor-pointer flex items-center justify-center gap-2"
                 >
-                  Agendar
+                  {expLoading ? (
+                    <>
+                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      Agendando...
+                    </>
+                  ) : (
+                    'Agendar Aula'
+                  )}
                 </button>
               </div>
             </form>

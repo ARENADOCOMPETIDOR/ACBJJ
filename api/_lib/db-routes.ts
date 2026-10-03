@@ -11522,27 +11522,177 @@ router.post(['/live-streams/delete', '/live_streams/delete'], requireAdmin, asyn
   }
 });
 
-// --- AULAS EXPERIMENTAIS ENDPOINTS ---
+// --- AULAS EXPERIMENTAIS & CARTEIRINHAS CORINGA ENDPOINTS ---
+import {
+  reconcileAulasExperimentaisState,
+  agendarAulaExperimental,
+  aprovarEVincularCoringa,
+  reverterCancelamentoManual,
+  desbanirCompetidor,
+  arquivarAulaExperimental,
+  processarCheckinTerminalCoringa,
+  getCarteirinhasCoringaStatus,
+  getCompetidoresExperimentais,
+} from './aulas-experimentais-service.js';
+
 router.get(['/aulas-experimentais', '/aulas_experimentais'], async (req: Request, res: Response) => {
   try {
     if (isDatabaseUrlConfigured) {
+      await reconcileAulasExperimentaisState();
       const records = await db.select().from(schema.aulasExperimentais);
-      const list = records.map((r) => (r.rawAula as any) || {
-        id: r.id,
-        nome: r.nome,
-        email: r.email,
-        telefone: r.telefone,
-        whatsapp: r.telefone,
-        turma: r.turmaId,
-        dataAula: r.data,
-        status: r.status,
-        observacoes: r.observacoes,
+      const coringas = await db.select().from(schema.carteirinhasCoringa).orderBy(schema.carteirinhasCoringa.numero);
+      const competidores = await db.select().from(schema.aulasExperimentaisCompetidores);
+
+      const list = records.map((r) => {
+        const raw = (r.rawAula as any) || {};
+        return {
+          ...raw,
+          id: r.id,
+          cpf: r.cpf,
+          nome: r.nome,
+          email: r.email,
+          telefone: r.telefone,
+          whatsapp: r.telefone,
+          turma: r.turmaNome || r.turmaId || raw.turma,
+          turmaId: r.turmaId,
+          turmaNome: r.turmaNome,
+          horario: r.horario || raw.horario,
+          dataAula: r.data || raw.dataAula,
+          data: r.data,
+          status: r.status,
+          carteirinhaCoringaId: r.carteirinhaCoringaId,
+          carteirinhaCoringaCodigo: r.carteirinhaCoringaCodigo,
+          isMenor: r.isMenor,
+          responsavelNome: r.responsavelNome,
+          responsavelCpf: r.responsavelCpf,
+          responsavelTelefone: r.responsavelTelefone,
+          compareceu: r.compareceu,
+          checkinEm: r.checkinEm,
+          checkinOrigem: r.checkinOrigem,
+          canceladoEm: r.canceladoEm,
+          motivoCancelamento: r.motivoCancelamento,
+          revertidoEm: r.revertidoEm,
+          revertidoPor: r.revertidoPor,
+          arquivadoEm: r.arquivadoEm,
+          observacoes: r.observacoes,
+          createdAt: r.createdAt ? r.createdAt.toISOString() : raw.createdAt,
+        };
       });
-      return res.json({ success: true, aulasExperimentais: list });
+
+      return res.json({
+        success: true,
+        aulasExperimentais: list,
+        carteirinhasCoringa: coringas,
+        competidores,
+      });
     }
-    res.json({ success: true, aulasExperimentais: [] });
+    res.json({ success: true, aulasExperimentais: [], carteirinhasCoringa: [], competidores: [] });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch aulas experimentais', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// Agendamento público de aula experimental
+router.post(['/aulas-experimentais/agendar', '/aulas_experimentais/agendar'], async (req: Request, res: Response) => {
+  try {
+    const result = await agendarAulaExperimental(req.body);
+    return res.status(201).json(result);
+  } catch (error: any) {
+    const status = error.status || (error.code === 'DUPLICATE_BOOKING' ? 409 : error.code === 'COMPETITOR_BANNED' ? 403 : 400);
+    return res.status(status).json({
+      error: error.message || 'Falha ao agendar aula experimental',
+      code: error.code || 'BOOKING_FAILED',
+    });
+  }
+});
+
+// Aprovar agendamento e vincular a uma carteirinha coringa disponível
+router.post(['/aulas-experimentais/:id/aprovar', '/aulas_experimentais/:id/aprovar'], requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { coringaId } = req.body || {};
+    if (!coringaId) {
+      return res.status(400).json({ error: 'É necessário selecionar uma carteirinha coringa para vincular.' });
+    }
+    const result = await aprovarEVincularCoringa(id, coringaId, req.user);
+    return res.json(result);
+  } catch (error: any) {
+    const status = error.status || 500;
+    return res.status(status).json({ error: error.message || 'Erro ao aprovar aula experimental' });
+  }
+});
+
+// Reverter falta/cancelamento manualmente para concluído
+router.post(['/aulas-experimentais/:id/reverter', '/aulas_experimentais/:id/reverter'], requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { motivo } = req.body || {};
+    const result = await reverterCancelamentoManual(id, req.user, motivo);
+    return res.json(result);
+  } catch (error: any) {
+    const status = error.status || 500;
+    return res.status(status).json({ error: error.message || 'Erro ao reverter cancelamento' });
+  }
+});
+
+// Arquivar aula experimental
+router.post(['/aulas-experimentais/:id/arquivar', '/aulas_experimentais/:id/arquivar'], requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const result = await arquivarAulaExperimental(id, req.user);
+    return res.json(result);
+  } catch (error: any) {
+    const status = error.status || 500;
+    return res.status(status).json({ error: error.message || 'Erro ao arquivar agendamento' });
+  }
+});
+
+// Desbanir competidor (EXCLUSIVO DO ADMINISTRADOR GERAL - YURI CRUZ)
+router.post(['/aulas-experimentais/desbanir', '/aulas_experimentais/desbanir'], requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { cpf } = req.body || {};
+    if (!cpf) {
+      return res.status(400).json({ error: 'CPF do competidor é obrigatório para desbanimento' });
+    }
+    const result = await desbanirCompetidor(cpf, req.user);
+    return res.json(result);
+  } catch (error: any) {
+    const status = error.status || 500;
+    return res.status(status).json({ error: error.message || 'Erro ao desbanir competidor' });
+  }
+});
+
+// Consulta das 5 carteirinhas coringa
+router.get(['/aulas-experimentais/carteirinhas-coringa', '/aulas_experimentais/carteirinhas-coringa'], async (req: Request, res: Response) => {
+  try {
+    const coringas = await getCarteirinhasCoringaStatus();
+    return res.json({ success: true, carteirinhasCoringa: coringas });
+  } catch (error: any) {
+    return res.status(500).json({ error: 'Erro ao buscar carteirinhas coringa', details: error.message });
+  }
+});
+
+// Consulta de competidores cadastrados
+router.get(['/aulas-experimentais/competidores', '/aulas_experimentais/competidores'], requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const competidores = await getCompetidoresExperimentais();
+    return res.json({ success: true, competidores });
+  } catch (error: any) {
+    return res.status(500).json({ error: 'Erro ao buscar competidores', details: error.message });
+  }
+});
+
+// Check-in físico no terminal portaria via carteirinha coringa
+router.post(['/aulas-experimentais/terminal-checkin', '/aulas_experimentais/terminal-checkin'], async (req: Request, res: Response) => {
+  try {
+    const { code } = req.body || {};
+    if (!code) {
+      return res.status(400).json({ error: 'Código de leitura é obrigatório' });
+    }
+    const result = await processarCheckinTerminalCoringa(code);
+    return res.json(result);
+  } catch (error: any) {
+    return res.status(500).json({ error: 'Erro ao processar check-in coringa', details: error.message });
   }
 });
 
@@ -11557,24 +11707,39 @@ router.post(['/aulas-experimentais/save', '/aulas_experimentais/save'], requireA
       await db.insert(schema.aulasExperimentais).values({
         id,
         nome: aula.nome || 'Visitante',
+        cpf: aula.cpf || null,
         email: aula.email || null,
         telefone: aula.whatsapp || aula.telefone || null,
         turmaId: aula.turma || aula.turmaId ? String(aula.turma || aula.turmaId) : null,
+        turmaNome: aula.turmaNome || aula.turma || null,
+        horario: aula.horario || null,
         data: aula.dataAula || aula.data || null,
-        status: aula.status || 'Pendente',
+        status: aula.status || 'pendente',
+        isMenor: Boolean(aula.isMenor),
+        responsavelNome: aula.responsavelNome || null,
+        responsavelCpf: aula.responsavelCpf || null,
+        responsavelTelefone: aula.responsavelTelefone || null,
         observacoes: aula.observacoes || null,
         rawAula: typeof aula === 'object' ? aula : { val: aula },
       }).onConflictDoUpdate({
         target: schema.aulasExperimentais.id,
         set: {
           nome: aula.nome || 'Visitante',
+          cpf: aula.cpf || null,
           email: aula.email || null,
           telefone: aula.whatsapp || aula.telefone || null,
           turmaId: aula.turma || aula.turmaId ? String(aula.turma || aula.turmaId) : null,
+          turmaNome: aula.turmaNome || aula.turma || null,
+          horario: aula.horario || null,
           data: aula.dataAula || aula.data || null,
-          status: aula.status || 'Pendente',
+          status: aula.status || 'pendente',
+          isMenor: Boolean(aula.isMenor),
+          responsavelNome: aula.responsavelNome || null,
+          responsavelCpf: aula.responsavelCpf || null,
+          responsavelTelefone: aula.responsavelTelefone || null,
           observacoes: aula.observacoes || null,
           rawAula: typeof aula === 'object' ? aula : { val: aula },
+          updatedAt: new Date(),
         },
       });
     }
