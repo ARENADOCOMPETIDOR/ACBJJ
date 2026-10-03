@@ -213,7 +213,7 @@ export default function OConfrontoModule({
   const [selectedChampionship, setSelectedChampionship] = useState<any>(null);
   const [copiedTxId, setCopiedTxId] = useState<string | null>(null);
 
-  // Pix key setup
+  // Pix key setup do Administrador Geral (Yuri Cruz) - Mantém chave global padrão
   const [pixKey, setPixKey] = useState<string>(() => {
     return localStorage.getItem('arena_confronto_pix_key') || 'c68a395d-9739-47b4-a0b8-304593bd6793';
   });
@@ -222,7 +222,112 @@ export default function OConfrontoModule({
     setPixKey(key);
     localStorage.setItem('arena_confronto_pix_key', key);
     updateSystemStateKey('confrontoPixKey', key);
-    addAuditLog('Alteração Chave Pix', `Chave Pix alterada para: ${key}`);
+    addAuditLog('Alteração Chave Pix Geral', `Chave Pix geral alterada para: ${key}`);
+  };
+
+  // Pix key setup exclusivo do Organizador Terceiro - Inicia completamente vazio
+  const [organizadorPixKey, setOrganizadorPixKey] = useState<string>(() => {
+    if (!campAdminUser?.id) return '';
+    const cached = localStorage.getItem(`arena_campadmin_pix_key_${campAdminUser.id}`);
+    if (cached !== null) return cached;
+    if (campAdminUser.pixKey) return campAdminUser.pixKey;
+    return '';
+  });
+  const [savingOrganizadorPix, setSavingOrganizadorPix] = useState(false);
+  const [organizadorPixSaveSuccess, setOrganizadorPixSaveSuccess] = useState(false);
+
+  // Sincroniza chave Pix exclusiva do organizador terceiro ao logar ou mudar de conta
+  useEffect(() => {
+    if (campAdminUser?.id) {
+      const localVal = localStorage.getItem(`arena_campadmin_pix_key_${campAdminUser.id}`);
+      if (localVal !== null) {
+        setOrganizadorPixKey(localVal);
+      } else if (campAdminUser.pixKey) {
+        setOrganizadorPixKey(campAdminUser.pixKey);
+      } else {
+        setOrganizadorPixKey('');
+      }
+
+      // Busca persistência server-side exclusiva para este organizador
+      fetch(`/api/cloudsql/campeonato-admins/me/pix-key?adminId=${encodeURIComponent(campAdminUser.id)}`, {
+        headers: getAuthHeaders(),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && typeof data.pixKey === 'string') {
+            setOrganizadorPixKey(data.pixKey);
+            localStorage.setItem(`arena_campadmin_pix_key_${campAdminUser.id}`, data.pixKey);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setOrganizadorPixKey('');
+    }
+  }, [campAdminUser?.id]);
+
+  const handleSaveOrganizadorPixKey = async (newKey: string) => {
+    const cleanKey = newKey.trim();
+    setOrganizadorPixKey(cleanKey);
+    if (!campAdminUser?.id) return;
+
+    // Persiste localmente isolado por ID de organizador
+    localStorage.setItem(`arena_campadmin_pix_key_${campAdminUser.id}`, cleanKey);
+
+    // Atualiza sessão em cache
+    try {
+      const rawSession = localStorage.getItem('arena_campadmin_session') || sessionStorage.getItem('arena_campadmin_session');
+      if (rawSession) {
+        const parsed = JSON.parse(rawSession);
+        if (parsed?.admin) {
+          parsed.admin.pixKey = cleanKey;
+          localStorage.setItem('arena_campadmin_session', JSON.stringify(parsed));
+          setCampAdminUser((prev) => (prev ? { ...prev, pixKey: cleanKey } : prev));
+        }
+      }
+    } catch (e) {
+      // ignore
+    }
+
+    // Persiste no servidor (PostgreSQL)
+    try {
+      setSavingOrganizadorPix(true);
+      const res = await fetch('/api/cloudsql/campeonato-admins/me/pix-key', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          adminId: campAdminUser.id,
+          pixKey: cleanKey,
+        }),
+      });
+
+      if (res.ok) {
+        setOrganizadorPixSaveSuccess(true);
+        setTimeout(() => setOrganizadorPixSaveSuccess(false), 3000);
+        addAuditLog(
+          'Alteração Chave Pix Organizador',
+          `Chave Pix do organizador ${campAdminUser.nome} (ID: ${campAdminUser.id}) alterada para: ${cleanKey || '(vazia)'}.`
+        );
+      }
+    } catch (err) {
+      console.error('[OConfronto] Erro ao salvar chave Pix do organizador no servidor:', err);
+    } finally {
+      setSavingOrganizadorPix(false);
+    }
+  };
+
+  const resolvePixKeyForRegistration = (reg: any): string => {
+    if (!reg) return pixKey;
+    const champId = reg.campeonatoId;
+    const champ = (confrontoCampeonatos || []).find((c: any) => c.id === champId);
+    if (champ?.campeonatoAdminId) {
+      if (campAdminUser && campAdminUser.id === champ.campeonatoAdminId && organizadorPixKey) {
+        return organizadorPixKey;
+      }
+      const orgStorageKey = localStorage.getItem(`arena_campadmin_pix_key_${champ.campeonatoAdminId}`);
+      if (orgStorageKey) return orgStorageKey;
+      if (champ.pixKey) return champ.pixKey;
+    }
+    return pixKey;
   };
 
   // Search/Tracker states
@@ -334,9 +439,10 @@ export default function OConfrontoModule({
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
 
   useEffect(() => {
-    if (pixKey && currentRegistration) {
+    const activeKey = currentRegistration ? resolvePixKeyForRegistration(currentRegistration) : pixKey;
+    if (activeKey && currentRegistration) {
       const payload = generatePixPayload(
-        pixKey,
+        activeKey,
         currentRegistration.valor || 0,
         currentRegistration.nome || 'ACBJJ',
         currentRegistration.id || '***',
@@ -348,7 +454,7 @@ export default function OConfrontoModule({
     } else {
       setQrCodeUrl('');
     }
-  }, [pixKey, currentRegistration]);
+  }, [pixKey, organizadorPixKey, currentRegistration, confrontoCampeonatos]);
   const [showManutencaoModal, setShowManutencaoModal] = useState(false);
   const [adminFilterStatus, setAdminFilterStatus] = useState<string>('todos');
   const [adminSearch, setAdminSearch] = useState<string>('');
@@ -1912,44 +2018,41 @@ export default function OConfrontoModule({
                           <p className="text-[10px] text-neutral-400">
                             Copie o código Pix Copia e Cola abaixo se preferir realizar o pagamento colando o código no aplicativo do seu banco:
                           </p>
-                          <div className="flex gap-2">
-                            <input
-                              type="text"
-                              readOnly
-                              value={generatePixPayload(
-                                pixKey,
-                                currentRegistration.valor || 0,
-                                currentRegistration.nome || 'ACBJJ',
-                                currentRegistration.id || '***',
-                                currentRegistration.campeonatoTitulo || ''
-                              )}
-                              className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 rounded-xl py-2.5 px-3 outline-none font-mono truncate"
-                            />
-                            <button
-                              onClick={() => {
-                                const payload = generatePixPayload(
-                                  pixKey,
-                                  currentRegistration.valor || 0,
-                                  currentRegistration.nome || 'ACBJJ',
-                                  currentRegistration.id || '***',
-                                  currentRegistration.campeonatoTitulo || ''
-                                );
-                                handleCopy(payload);
-                              }}
-                              className="px-4 bg-orange-600 hover:bg-orange-500 rounded-xl text-white text-xs font-bold transition cursor-pointer shrink-0 flex items-center gap-1.5"
-                              title="Copiar Pix Copia e Cola"
-                            >
-                              <Copy className="w-4 h-4" />
-                              Copiar Código
-                            </button>
-                          </div>
-                          {copiedTxId === generatePixPayload(
-                            pixKey,
-                            currentRegistration.valor || 0,
-                            currentRegistration.nome || 'ACBJJ',
-                            currentRegistration.id || '***',
-                            currentRegistration.campeonatoTitulo || ''
-                          ) && <span className="text-[10px] text-emerald-400 font-bold block">Código Pix Copia e Cola copiado com sucesso!</span>}
+                          {(() => {
+                            const activeRegPixKey = resolvePixKeyForRegistration(currentRegistration);
+                            const activePayload = generatePixPayload(
+                              activeRegPixKey,
+                              currentRegistration.valor || 0,
+                              currentRegistration.nome || 'ACBJJ',
+                              currentRegistration.id || '***',
+                              currentRegistration.campeonatoTitulo || ''
+                            );
+                            return (
+                              <>
+                                <div className="flex gap-2">
+                                  <input
+                                    type="text"
+                                    readOnly
+                                    value={activePayload}
+                                    className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 rounded-xl py-2.5 px-3 outline-none font-mono truncate"
+                                  />
+                                  <button
+                                    onClick={() => handleCopy(activePayload)}
+                                    className="px-4 bg-orange-600 hover:bg-orange-500 rounded-xl text-white text-xs font-bold transition cursor-pointer shrink-0 flex items-center gap-1.5"
+                                    title="Copiar Pix Copia e Cola"
+                                  >
+                                    <Copy className="w-4 h-4" />
+                                    Copiar Código
+                                  </button>
+                                </div>
+                                {copiedTxId === activePayload && (
+                                  <span className="text-[10px] text-emerald-400 font-bold block">
+                                    Código Pix Copia e Cola copiado com sucesso!
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                         </div>
 
                         <div className="text-xs text-neutral-400 leading-relaxed space-y-2">
@@ -2830,55 +2933,110 @@ export default function OConfrontoModule({
                 <>
                   {/* CONTROLLER SECTION: MAINTENANCE TOGGLE & PIX SETTINGS */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {/* Maintenance Mode Selector */}
-                    <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4">
-                      <div className="space-y-1">
-                        <span className="text-white text-xs font-black uppercase tracking-wider block">⚠️ Modo Manutenção Geral</span>
-                        <p className="text-[10px] text-neutral-400 leading-relaxed">
-                          Ative para bloquear temporariamente o cadastro e a navegação no módulo CAMPEONATOS / INSCRIÇÕES. Administradores continuam com acesso livre.
-                        </p>
-                      </div>
-                      <div className="pt-2 flex items-center gap-3">
-                        <button
-                          onClick={() => {
-                            onUpdateManutencao(!confrontoManutencao);
-                            addAuditLog('Alteração de Manutenção', `Modo manutenção de CAMPEONATOS / INSCRIÇÕES alterado para: ${!confrontoManutencao ? 'ATIVADO' : 'DESATIVADO'}.`);
-                          }}
-                          className={`font-black text-xs uppercase py-3 px-6 rounded-xl transition cursor-pointer flex-1 text-center border ${
-                            confrontoManutencao
-                              ? 'bg-red-600/20 text-red-500 border-red-500/30 hover:bg-red-600/30'
-                              : 'bg-emerald-600/20 text-emerald-500 border-emerald-500/30 hover:bg-emerald-600/30'
-                          }`}
-                        >
-                          {confrontoManutencao ? 'Manutenção: Ativa' : 'Manutenção: Inativa'}
-                        </button>
-                      </div>
-                    </div>
+                    {isGeneralAdmin ? (
+                      <>
+                        {/* Maintenance Mode Selector - EXCLUSIVO ADMINISTRADOR GERAL (YURI CRUZ) */}
+                        <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4">
+                          <div className="space-y-1">
+                            <span className="text-white text-xs font-black uppercase tracking-wider block">⚠️ Modo Manutenção Geral</span>
+                            <p className="text-[10px] text-neutral-400 leading-relaxed">
+                              Ative para bloquear temporariamente o cadastro e a navegação no módulo CAMPEONATOS / INSCRIÇÕES. Administradores continuam com acesso livre.
+                            </p>
+                          </div>
+                          <div className="pt-2 flex items-center gap-3">
+                            <button
+                              onClick={() => {
+                                onUpdateManutencao(!confrontoManutencao);
+                                addAuditLog('Alteração de Manutenção', `Modo manutenção de CAMPEONATOS / INSCRIÇÕES alterado para: ${!confrontoManutencao ? 'ATIVADO' : 'DESATIVADO'}.`);
+                              }}
+                              className={`font-black text-xs uppercase py-3 px-6 rounded-xl transition cursor-pointer flex-1 text-center border ${
+                                confrontoManutencao
+                                  ? 'bg-red-600/20 text-red-500 border-red-500/30 hover:bg-red-600/30'
+                                  : 'bg-emerald-600/20 text-emerald-500 border-emerald-500/30 hover:bg-emerald-600/30'
+                              }`}
+                            >
+                              {confrontoManutencao ? 'Manutenção: Ativa' : 'Manutenção: Inativa'}
+                            </button>
+                          </div>
+                        </div>
 
-                    {/* Dynamic Pix Configuration Key */}
-                    <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
-                      <div className="space-y-1">
-                        <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5 text-neutral-300">
-                          <Landmark className="w-4 h-4 text-orange-500" />
-                          Configuração de Recebimento Pix
-                        </span>
-                        <p className="text-[10px] text-neutral-400 leading-relaxed">
-                          Defina a chave Pix principal utilizada para o recebimento das inscrições dos competidores.
-                        </p>
+                        {/* Dynamic Pix Configuration Key (Administrador Geral Yuri Cruz) */}
+                        <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
+                          <div className="space-y-1">
+                            <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5 text-neutral-300">
+                              <Landmark className="w-4 h-4 text-orange-500" />
+                              Configuração de Recebimento Pix
+                            </span>
+                            <p className="text-[10px] text-neutral-400 leading-relaxed">
+                              Defina a chave Pix principal utilizada para o recebimento das inscrições dos competidores nos eventos oficiais.
+                            </p>
+                          </div>
+                          <div className="space-y-2">
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                value={pixKey}
+                                onChange={(e) => handleSavePixKey(e.target.value)}
+                                placeholder="Chave Pix (Ex: CNPJ, Email, etc.)"
+                                className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 focus:border-orange-500 rounded-xl py-2.5 px-3 outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSavePixKey(pixKey)}
+                                className="px-4 py-2.5 bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shrink-0"
+                              >
+                                Salvar
+                              </button>
+                            </div>
+                            <span className="text-[9px] text-neutral-500 font-bold block">
+                              Chave atual: <strong className="text-orange-500 font-mono">{pixKey || 'Nenhuma'}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      /* ESPAÇO OCUPADO PELO MODO MANUTENÇÃO: Quando Organizador Terceiro, exibe a Configuração de Recebimento Pix dele */
+                      <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
+                        <div className="space-y-1">
+                          <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5 text-neutral-300">
+                            <Landmark className="w-4 h-4 text-orange-500" />
+                            Configuração de Recebimento Pix
+                          </span>
+                          <p className="text-[10px] text-neutral-400 leading-relaxed">
+                            Defina a sua chave Pix para o recebimento das inscrições dos competidores nos seus eventos.
+                          </p>
+                        </div>
+                        <div className="space-y-2">
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={organizadorPixKey}
+                              onChange={(e) => setOrganizadorPixKey(e.target.value)}
+                              placeholder="Informe sua chave Pix (Ex: CNPJ, Email, Celular ou Aleatória)"
+                              className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 focus:border-orange-500 rounded-xl py-2.5 px-3 outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveOrganizadorPixKey(organizadorPixKey)}
+                              disabled={savingOrganizadorPix}
+                              className="px-4 py-2.5 bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shrink-0 disabled:opacity-50"
+                            >
+                              {savingOrganizadorPix ? 'Salvando...' : 'Salvar'}
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-[9px] text-neutral-500 font-bold block">
+                              Chave atual da sua conta: <strong className="text-orange-500 font-mono">{organizadorPixKey || 'Nenhuma'}</strong>
+                            </span>
+                            {organizadorPixSaveSuccess && (
+                              <span className="text-[9px] text-emerald-400 font-bold flex items-center gap-1">
+                                <CheckCircle2 className="w-3 h-3" /> Chave salva com sucesso!
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="space-y-2">
-                        <input
-                          type="text"
-                          value={pixKey}
-                          onChange={(e) => handleSavePixKey(e.target.value)}
-                          placeholder="Chave Pix (Ex: CNPJ, Email, etc.)"
-                          className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 focus:border-orange-500 rounded-xl py-2.5 px-3 outline-none"
-                        />
-                        <span className="text-[9px] text-neutral-500 font-bold block">
-                          Chave atual: <strong className="text-orange-500 font-mono">{pixKey || 'Nenhuma'}</strong>
-                        </span>
-                      </div>
-                    </div>
+                    )}
                   </div>
 
                   {/* REGISTRATIONS FILTERING & LISTING */}

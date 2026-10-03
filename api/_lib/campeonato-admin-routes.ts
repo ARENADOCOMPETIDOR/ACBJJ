@@ -317,6 +317,7 @@ router.post('/campeonato-admins/login', async (req: Request, res: Response) => {
         projetoNome: admin.projetoNome,
         status: admin.status,
         limiteCampeonatos: admin.limiteCampeonatos ?? 1,
+        pixKey: admin.pixKey || (admin.rawAdmin as any)?.pixKey || '',
       },
     });
   } catch (err: any) {
@@ -482,10 +483,130 @@ router.get('/campeonato-admins/me', requireCampeonatoAdmin, async (req: Campeona
         limiteCampeonatos: limit,
         campeonatosCriados: currentCount,
         podeCriarNovo: canCreate,
+        pixKey: admin.pixKey || (admin.rawAdmin as any)?.pixKey || '',
       },
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'Erro ao consultar perfil.', details: err?.message || String(err) });
+  }
+});
+
+/**
+ * Consulta a chave Pix configurada do próprio organizador logado
+ */
+router.get(['/campeonato-admins/me/pix-key', '/campeonato-admins/pix-key'], async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseUrlConfigured) {
+      return res.status(503).json({ error: 'Banco de dados não disponível.', code: 'DB_UNAVAILABLE' });
+    }
+
+    const token = extractRequestToken(req);
+    const queryAdminId = (req.query.adminId as string) || '';
+
+    let adminRecord: any = null;
+    if (token) {
+      const directMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.token, token)).limit(1);
+      if (directMatches.length > 0) {
+        adminRecord = directMatches[0];
+      } else if (token.startsWith('token-campadmin-')) {
+        const parts = token.replace('token-campadmin-', '').split('-');
+        const id = parts[0];
+        if (id) {
+          const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, id)).limit(1);
+          if (idMatches.length > 0) adminRecord = idMatches[0];
+        }
+      }
+    }
+
+    if (!adminRecord && queryAdminId) {
+      const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, queryAdminId.trim())).limit(1);
+      if (idMatches.length > 0) adminRecord = idMatches[0];
+    }
+
+    if (!adminRecord) {
+      return res.status(401).json({ error: 'Organizador não autenticado.', code: 'UNAUTHORIZED' });
+    }
+
+    const pixKey = adminRecord.pixKey || (adminRecord.rawAdmin as any)?.pixKey || '';
+    return res.json({
+      success: true,
+      adminId: adminRecord.id,
+      pixKey,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Erro ao consultar chave Pix.', details: err?.message || String(err) });
+  }
+});
+
+/**
+ * Atualiza e persiste a chave Pix exclusiva do organizador no PostgreSQL
+ */
+router.post(['/campeonato-admins/me/pix-key', '/campeonato-admins/pix-key'], async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseUrlConfigured) {
+      return res.status(503).json({ error: 'Banco de dados não disponível.', code: 'DB_UNAVAILABLE' });
+    }
+
+    const token = extractRequestToken(req);
+    const { pixKey, adminId: bodyAdminId } = req.body || {};
+    const cleanPixKey = typeof pixKey === 'string' ? pixKey.trim() : '';
+
+    let adminRecord: any = null;
+    if (token) {
+      const directMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.token, token)).limit(1);
+      if (directMatches.length > 0) {
+        adminRecord = directMatches[0];
+      } else if (token.startsWith('token-campadmin-')) {
+        const parts = token.replace('token-campadmin-', '').split('-');
+        const id = parts[0];
+        if (id) {
+          const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, id)).limit(1);
+          if (idMatches.length > 0) adminRecord = idMatches[0];
+        }
+      }
+    }
+
+    if (!adminRecord && bodyAdminId) {
+      const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, String(bodyAdminId).trim())).limit(1);
+      if (idMatches.length > 0) adminRecord = idMatches[0];
+    }
+
+    if (!adminRecord) {
+      return res.status(401).json({ error: 'Organizador não autenticado.', code: 'UNAUTHORIZED' });
+    }
+
+    const existingRaw = (adminRecord.rawAdmin as any) || {};
+    const updatedRaw = { ...existingRaw, pixKey: cleanPixKey };
+
+    await db.update(schema.campeonatoAdmins)
+      .set({
+        pixKey: cleanPixKey,
+        rawAdmin: updatedRaw,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.campeonatoAdmins.id, adminRecord.id));
+
+    const { ip, userAgent } = extractClientNetwork(req);
+    await logCampeonatoAdminAction({
+      adminId: adminRecord.id,
+      adminNome: adminRecord.nome,
+      acao: 'ATUALIZAR_PIX_KEY',
+      alvoTipo: 'admin',
+      alvoId: adminRecord.id,
+      detalhe: `Chave Pix atualizada para: ${cleanPixKey ? cleanPixKey : '(vazia)'}`,
+      ip,
+      userAgent,
+    });
+
+    return res.json({
+      success: true,
+      adminId: adminRecord.id,
+      pixKey: cleanPixKey,
+      message: 'Chave Pix atualizada com sucesso no servidor.',
+    });
+  } catch (err: any) {
+    console.error('[pix-key] Erro ao salvar chave Pix do organizador:', err);
+    return res.status(500).json({ error: 'Erro ao salvar chave Pix.', details: err?.message || String(err) });
   }
 });
 
@@ -540,6 +661,7 @@ router.get('/campeonato-admins/list', requireAdmin, async (_req: Request, res: R
         totalCampeonatos: myChamps.length,
         totalInscricoes: myInscricoes.length,
         totalInscricoesPagas: pagas.length,
+        pixKey: adm.pixKey || (adm.rawAdmin as any)?.pixKey || '',
       };
     });
 

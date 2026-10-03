@@ -878,6 +878,7 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `ALTER TABLE campeonato_admins ADD COLUMN IF NOT EXISTS aprovado_por TEXT;`,
     `ALTER TABLE campeonato_admins ADD COLUMN IF NOT EXISTS aprovado_em TIMESTAMP;`,
     `ALTER TABLE campeonato_admins ADD COLUMN IF NOT EXISTS raw_admin JSONB;`,
+    `ALTER TABLE campeonato_admins ADD COLUMN IF NOT EXISTS pix_key TEXT;`,
     `ALTER TABLE campeonato_admins ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();`,
     `ALTER TABLE campeonato_admins ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();`,
 

@@ -19,6 +19,7 @@ export interface CampeonatoAdminRecord {
   status: 'pendente' | 'aprovado' | 'rejeitado' | 'bloqueado' | 'inativo';
   limiteCampeonatos: number;
   token?: string | null;
+  pixKey?: string | null;
   motivoRejeicao?: string | null;
   motivoBloqueio?: string | null;
   resetStatus?: string | null;

@@ -40,6 +40,7 @@ export interface CampeonatoAdminSession {
   projetoNome?: string | null;
   status: 'pendente' | 'aprovado' | 'rejeitado' | 'bloqueado' | 'inativo';
   limiteCampeonatos: number;
+  pixKey?: string | null;
 }
 
 interface ModalCampeonatoAdminAuthProps {

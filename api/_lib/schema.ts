@@ -859,6 +859,7 @@ export const campeonatoAdmins = pgTable('campeonato_admins', {
   resetTokenExpiresAt: timestamp('reset_token_expires_at'),
   aprovadoPor: text('aprovado_por'),
   aprovadoEm: timestamp('aprovado_em'),
+  pixKey: text('pix_key'),
   rawAdmin: jsonb('raw_admin'),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
