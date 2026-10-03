@@ -639,14 +639,20 @@ export default function ModalCampeonatoAdminAuth({
                       <input
                         type="text"
                         required
-                        placeholder="NOME COMPLETO EM LETRAS MAIÚSCULAS"
+                        placeholder="Ex: JOÃO DA SILVA (Somente letras maiúsculas)"
                         value={regNome}
-                        onChange={(e) => setRegNome(e.target.value.toUpperCase())}
-                        className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-3 text-xs focus:border-orange-500 outline-none uppercase"
+                        onChange={(e) =>
+                          setRegNome(
+                            e.target.value
+                              .replace(/[^a-zA-ZáàâãéèêíïóôõöúçñÁÀÂÃÉÈÊÍÏÓÔÕÖÚÇÑ\s]/g, '')
+                              .toUpperCase()
+                          )
+                        }
+                        className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 pl-10 pr-3 text-xs focus:border-orange-500 outline-none uppercase font-semibold"
                       />
                     </div>
                     <span className="text-[10px] text-neutral-500 block">
-                      Normalizado automaticamente em letras maiúsculas.
+                      Aceita somente letras, convertidas automaticamente em MAIÚSCULAS.
                     </span>
                   </div>
 

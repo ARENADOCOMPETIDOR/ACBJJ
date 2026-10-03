@@ -816,7 +816,7 @@ router.post('/campeonato-admins/:id/edit', requireAdmin, async (req: Request, re
     const current = matches[0];
     const updatePayload: any = { updatedAt: new Date() };
 
-    if (nome && typeof nome === 'string') updatePayload.nome = nome.trim();
+    if (nome && typeof nome === 'string') updatePayload.nome = nome.trim().toUpperCase();
     if (email && typeof email === 'string') updatePayload.email = email.trim().toLowerCase();
     if (telefone !== undefined) updatePayload.telefone = telefone ? String(telefone).trim() : null;
     if (dataNascimento !== undefined) updatePayload.dataNascimento = dataNascimento ? String(dataNascimento).trim() : null;

@@ -102,17 +102,98 @@ export const trainingSchedules = pgTable('training_schedules', {
   rawSchedule: jsonb('raw_schedule'),
 });
 
-// 6. AULAS EXPERIMENTAIS
+// 6. AULAS EXPERIMENTAIS & CARTEIRINHAS CORINGA (ISOLAMENTO TOTAL)
 export const aulasExperimentais = pgTable('aulas_experimentais', {
   id: text('id').primaryKey(),
+  cpf: text('cpf'),
   nome: text('nome').notNull(),
   email: text('email'),
   telefone: text('telefone'),
   turmaId: text('turma_id'),
+  turmaNome: text('turma_nome'),
+  horario: text('horario'),
   data: text('data'),
-  status: text('status').default('pendente'),
+  status: text('status').default('pendente'), // 'pendente' | 'confirmado' | 'concluido' | 'cancelado' | 'banido' | 'arquivado'
+  carteirinhaCoringaId: text('carteirinha_coringa_id'),
+  carteirinhaCoringaCodigo: text('carteirinha_coringa_codigo'),
+  isMenor: boolean('is_menor').default(false),
+  responsavelNome: text('responsavel_nome'),
+  responsavelCpf: text('responsavel_cpf'),
+  responsavelTelefone: text('responsavel_telefone'),
+  compareceu: boolean('compareceu').default(false),
+  checkinEm: text('checkin_em'),
+  checkinOrigem: text('checkin_origem'),
+  canceladoEm: text('cancelado_em'),
+  motivoCancelamento: text('motivo_cancelamento'),
+  revertidoEm: text('revertido_em'),
+  revertidoPor: text('revertido_por'),
+  arquivadoEm: text('arquivado_em'),
   observacoes: text('observacoes'),
   rawAula: jsonb('raw_aula'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+// 6A. CARTEIRINHAS CORINGA (5 FIXAS 01 A 05 - TOTALMENTE ISOLADAS)
+export const carteirinhasCoringa = pgTable('carteirinhas_coringa', {
+  id: text('id').primaryKey(), // 'coringa_01' .. 'coringa_05'
+  numero: integer('numero').notNull(), // 1 .. 5
+  codigo: text('codigo').notNull(), // 'CORINGA-01' .. 'CORINGA-05'
+  authCode: text('auth_code').notNull().unique(), // 'ACBJJ-CORINGA-01-AUTH'
+  credentialId: text('credential_id').notNull().unique(), // 'CRED-CORINGA-01'
+  qrPayload: text('qr_payload').notNull(),
+  barcodePayload: text('barcode_payload').notNull(),
+  status: text('status').notNull().default('disponivel'), // 'disponivel' | 'em_uso'
+  currentAulaId: text('current_aula_id'),
+  currentCpf: text('current_cpf'),
+  currentNome: text('current_nome'),
+  currentTurmaNome: text('current_turma_nome'),
+  currentHorario: text('current_horario'),
+  vinculadoEm: timestamp('vinculado_em'),
+  expiraEm: text('expira_em'),
+  rawCoringa: jsonb('raw_coringa'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+// 6B. PERFIL CONSOLIDADO DE COMPETIDORES EXPERIMENTAIS (POR CPF / CPF PROVISÓRIO)
+export const aulasExperimentaisCompetidores = pgTable('aulas_experimentais_competidores', {
+  cpf: text('cpf').primaryKey(), // CPF formatado ou INF-00000000001
+  nome: text('nome').notNull(),
+  whatsapp: text('whatsapp'),
+  email: text('email'),
+  isMenor: boolean('is_menor').default(false),
+  responsavelNome: text('responsavel_nome'),
+  responsavelCpf: text('responsavel_cpf'),
+  responsavelTelefone: text('responsavel_telefone'),
+  totalPresencas: integer('total_presencas').default(0),
+  faltasConsecutivas: integer('faltas_consecutivas').default(0),
+  status: text('status').default('ativo'), // 'ativo' | 'banido' | 'arquivado'
+  banidoEm: timestamp('banido_em'),
+  motivoBanimento: text('motivo_banimento'),
+  desbanidoEm: timestamp('desbanido_em'),
+  desbanidoPor: text('desbanido_por'),
+  arquivadoEm: timestamp('arquivado_em'),
+  datasPresenca: jsonb('datas_presenca').default('[]'),
+  rawCompetidor: jsonb('raw_competidor'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+// 6C. HISTÓRICO DE COMPARECIMENTOS DE AULAS EXPERIMENTAIS
+export const aulasExperimentaisAtendimentos = pgTable('aulas_experimentais_atendimentos', {
+  id: text('id').primaryKey(),
+  cpf: text('cpf').notNull(),
+  aulaId: text('aula_id'),
+  nome: text('nome').notNull(),
+  dataAula: text('data_aula').notNull(),
+  horario: text('horario'),
+  turmaNome: text('turma_nome'),
+  carteirinhaCoringaId: text('carteirinha_coringa_id'),
+  status: text('status').notNull(), // 'concluido' | 'revertido'
+  checkinEm: text('checkin_em').notNull(),
+  origem: text('origem').default('terminal_coringa'), // 'terminal_coringa' | 'manual_professor' | 'manual_admin'
+  createdAt: timestamp('created_at').defaultNow(),
 });
 
 // 7. CHECKINS

@@ -1056,8 +1056,15 @@ export default function ConfrontoAdminOrganizadores({
                 <input
                   type="text"
                   value={editForm.nome}
-                  onChange={(e) => setEditForm({ ...editForm, nome: e.target.value })}
-                  className="w-full bg-[#0c0c0c] border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
+                  onChange={(e) =>
+                    setEditForm({
+                      ...editForm,
+                      nome: e.target.value
+                        .replace(/[^a-zA-ZáàâãéèêíïóôõöúçñÁÀÂÃÉÈÊÍÏÓÔÕÖÚÇÑ\s]/g, '')
+                        .toUpperCase(),
+                    })
+                  }
+                  className="w-full bg-[#0c0c0c] border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500 uppercase font-semibold"
                 />
               </div>
 

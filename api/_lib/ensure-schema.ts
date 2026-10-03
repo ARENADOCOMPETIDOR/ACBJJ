@@ -940,6 +940,105 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `CREATE INDEX IF NOT EXISTS idx_campeonato_modalidades_admin_champ ON campeonato_modalidades(campeonato_admin_id, campeonato_id);`,
     `CREATE INDEX IF NOT EXISTS idx_campeonato_admin_logs_admin_id ON campeonato_admin_logs(admin_id);`,
 
+    // [ACBJJ OFICIAL] TABELAS E COLUNAS DE AULAS EXPERIMENTAIS & CARTEIRINHAS CORINGA (ISOLAMENTO TOTAL)
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS cpf TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS turma_nome TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS horario TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS carteirinha_coringa_id TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS carteirinha_coringa_codigo TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS is_menor BOOLEAN DEFAULT false;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS responsavel_nome TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS responsavel_cpf TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS responsavel_telefone TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS compareceu BOOLEAN DEFAULT false;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS checkin_em TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS checkin_origem TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS cancelado_em TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS motivo_cancelamento TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS revertido_em TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS revertido_por TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS arquivado_em TEXT;`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();`,
+    `ALTER TABLE aulas_experimentais ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();`,
+
+    `CREATE TABLE IF NOT EXISTS carteirinhas_coringa (
+      id TEXT PRIMARY KEY,
+      numero INTEGER NOT NULL,
+      codigo TEXT NOT NULL,
+      auth_code TEXT NOT NULL UNIQUE,
+      credential_id TEXT NOT NULL UNIQUE,
+      qr_payload TEXT NOT NULL,
+      barcode_payload TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'disponivel',
+      current_aula_id TEXT,
+      current_cpf TEXT,
+      current_nome TEXT,
+      current_turma_nome TEXT,
+      current_horario TEXT,
+      vinculado_em TIMESTAMP,
+      expira_em TEXT,
+      raw_coringa JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS aulas_experimentais_competidores (
+      cpf TEXT PRIMARY KEY,
+      nome TEXT NOT NULL,
+      whatsapp TEXT,
+      email TEXT,
+      is_menor BOOLEAN DEFAULT false,
+      responsavel_nome TEXT,
+      responsavel_cpf TEXT,
+      responsavel_telefone TEXT,
+      total_presencas INTEGER DEFAULT 0,
+      faltas_consecutivas INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'ativo',
+      banido_em TIMESTAMP,
+      motivo_banimento TEXT,
+      desbanido_em TIMESTAMP,
+      desbanido_por TEXT,
+      arquivado_em TIMESTAMP,
+      datas_presenca JSONB DEFAULT '[]'::jsonb,
+      raw_competidor JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE TABLE IF NOT EXISTS aulas_experimentais_atendimentos (
+      id TEXT PRIMARY KEY,
+      cpf TEXT NOT NULL,
+      aulaId TEXT,
+      nome TEXT NOT NULL,
+      data_aula TEXT NOT NULL,
+      horario TEXT,
+      turma_nome TEXT,
+      carteirinha_coringa_id TEXT,
+      status TEXT NOT NULL,
+      checkin_em TEXT NOT NULL,
+      origem TEXT DEFAULT 'terminal_coringa',
+      created_at TIMESTAMP DEFAULT NOW()
+    );`,
+
+    `CREATE INDEX IF NOT EXISTS idx_carteirinhas_coringa_status ON carteirinhas_coringa(status);`,
+    `CREATE INDEX IF NOT EXISTS idx_carteirinhas_coringa_auth ON carteirinhas_coringa(auth_code);`,
+    `CREATE INDEX IF NOT EXISTS idx_carteirinhas_coringa_cred ON carteirinhas_coringa(credential_id);`,
+    `CREATE INDEX IF NOT EXISTS idx_carteirinhas_coringa_barcode ON carteirinhas_coringa(barcode_payload);`,
+    `CREATE INDEX IF NOT EXISTS idx_aulas_exp_cpf ON aulas_experimentais(cpf);`,
+    `CREATE INDEX IF NOT EXISTS idx_aulas_exp_status ON aulas_experimentais(status);`,
+    `CREATE INDEX IF NOT EXISTS idx_aulas_exp_coringa ON aulas_experimentais(carteirinha_coringa_id);`,
+    `CREATE INDEX IF NOT EXISTS idx_aulas_exp_atendimentos_cpf ON aulas_experimentais_atendimentos(cpf);`,
+
+    // SEED DAS 5 CARTEIRINHAS CORINGA (01 A 05) CASO NÃO EXISTAM
+    `INSERT INTO carteirinhas_coringa (id, numero, codigo, auth_code, credential_id, qr_payload, barcode_payload, status)
+     VALUES
+       ('coringa_01', 1, 'CORINGA-01', 'ACBJJ-CORINGA-01-AUTH', 'CRED-CORINGA-01', 'https://arenadocompetidor.com.br/verify/coringa/01', 'ACBJJCORINGA01', 'disponivel'),
+       ('coringa_02', 2, 'CORINGA-02', 'ACBJJ-CORINGA-02-AUTH', 'CRED-CORINGA-02', 'https://arenadocompetidor.com.br/verify/coringa/02', 'ACBJJCORINGA02', 'disponivel'),
+       ('coringa_03', 3, 'CORINGA-03', 'ACBJJ-CORINGA-03-AUTH', 'CRED-CORINGA-03', 'https://arenadocompetidor.com.br/verify/coringa/03', 'ACBJJCORINGA03', 'disponivel'),
+       ('coringa_04', 4, 'CORINGA-04', 'ACBJJ-CORINGA-04-AUTH', 'CRED-CORINGA-04', 'https://arenadocompetidor.com.br/verify/coringa/04', 'ACBJJCORINGA04', 'disponivel'),
+       ('coringa_05', 5, 'CORINGA-05', 'ACBJJ-CORINGA-05-AUTH', 'CRED-CORINGA-05', 'https://arenadocompetidor.com.br/verify/coringa/05', 'ACBJJCORINGA05', 'disponivel')
+     ON CONFLICT (id) DO NOTHING;`,
+
     `DROP INDEX IF EXISTS idx_contrato_aceites_unique_ver;`,
 
     `DO $$
