@@ -1130,7 +1130,10 @@ export default function TerminalPresencaStandalone({
       upperScanCode.startsWith('CRED-CORINGA') ||
       upperScanCode.startsWith('ACBJJ-CORINGA') ||
       upperScanCode.startsWith('ACBJJCORINGA') ||
-      cleanScanCode.includes('/verify/coringa/');
+      cleanScanCode.includes('/verify/coringa/') ||
+      /^ACBJJ-0[1-5]$/.test(upperScanCode) ||
+      /^CRED-ACBJJ-0[1-5]$/.test(upperScanCode) ||
+      /^ACBJJ-0[1-5]-AUTH$/.test(upperScanCode);
 
     if (isCoringaScan) {
       if (autoResetTimeoutRef.current) {
@@ -1139,7 +1142,7 @@ export default function TerminalPresencaStandalone({
 
       setScanResult({
         status: 'IDENTIFYING',
-        message: 'IDENTIFICANDO CARTEIRINHA CORINGA...',
+        message: 'IDENTIFICANDO CREDENCIAL EXPERIMENTAL...',
         details: {
           nome: 'VERIFICANDO VÍNCULO...',
           tipo: 'AULA EXPERIMENTAL',
@@ -1169,7 +1172,7 @@ export default function TerminalPresencaStandalone({
               tipo: 'AULA EXPERIMENTAL',
               cpf: data.cpf || '',
               turma: data.turma || 'Turma Regular',
-              faixaCargo: `CARTEIRINHA ${data.coringaCodigo || 'CORINGA'}`,
+              faixaCargo: `CREDENCIAL ${data.coringaCodigo || 'ACBJJ'}`,
               horario: data.horario || getSaoPauloDateInfo().timeStr,
               data: data.dataAula || getSaoPauloDateInfo().dateStr,
               treinosContador: data.totalPresencas,
@@ -1181,14 +1184,14 @@ export default function TerminalPresencaStandalone({
 
           setScanResult({
             status: 'NOT_FOUND',
-            message: data.message || 'Esta carteirinha coringa de aula experimental não está vinculada a nenhum competidor no momento.',
+            message: data.message || 'Esta credencial de aula experimental não está vinculada a nenhum competidor no momento.',
             details: {
-              nome: 'CARTEIRINHA NÃO VINCULADA',
-              tipo: `AULA EXPERIMENTAL — ${data.coringaCodigo || 'CORINGA'}`,
+              nome: 'CREDENCIAL NÃO VINCULADA',
+              tipo: `AULA EXPERIMENTAL — ${data.coringaCodigo || 'ACBJJ'}`,
               cpf: 'SEM VÍNCULO ATIVO',
               horario: getSaoPauloDateInfo().timeStr,
               data: getSaoPauloDateInfo().dateStr,
-              statusConta: 'Esta carteirinha coringa de aula experimental não está vinculada a nenhum competidor no momento.',
+              statusConta: 'Esta credencial de aula experimental não está vinculada a nenhum competidor no momento.',
             },
           });
         } else if (data.code === 'ALREADY_CHECKED_IN') {
@@ -1202,7 +1205,7 @@ export default function TerminalPresencaStandalone({
               tipo: 'AULA EXPERIMENTAL',
               cpf: data.cpf || '',
               turma: data.turma || 'Turma Regular',
-              faixaCargo: `CARTEIRINHA ${data.coringaCodigo || 'CORINGA'}`,
+              faixaCargo: `CREDENCIAL ${data.coringaCodigo || 'ACBJJ'}`,
               horario: data.horario || getSaoPauloDateInfo().timeStr,
               data: getSaoPauloDateInfo().dateStr,
               statusConta: 'Presença nesta aula experimental já foi registrada hoje.',

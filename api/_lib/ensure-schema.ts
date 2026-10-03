@@ -1029,15 +1029,24 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `CREATE INDEX IF NOT EXISTS idx_aulas_exp_coringa ON aulas_experimentais(carteirinha_coringa_id);`,
     `CREATE INDEX IF NOT EXISTS idx_aulas_exp_atendimentos_cpf ON aulas_experimentais_atendimentos(cpf);`,
 
-    // SEED DAS 5 CARTEIRINHAS CORINGA (01 A 05) CASO NÃO EXISTAM
+    // SEED DAS 5 CARTEIRINHAS CORINGA (01 A 05 COM NOMENCLATURA ACBJJ-01 A ACBJJ-05)
     `INSERT INTO carteirinhas_coringa (id, numero, codigo, auth_code, credential_id, qr_payload, barcode_payload, status)
      VALUES
-       ('coringa_01', 1, 'CORINGA-01', 'ACBJJ-CORINGA-01-AUTH', 'CRED-CORINGA-01', 'https://arenadocompetidor.com.br/verify/coringa/01', 'ACBJJCORINGA01', 'disponivel'),
-       ('coringa_02', 2, 'CORINGA-02', 'ACBJJ-CORINGA-02-AUTH', 'CRED-CORINGA-02', 'https://arenadocompetidor.com.br/verify/coringa/02', 'ACBJJCORINGA02', 'disponivel'),
-       ('coringa_03', 3, 'CORINGA-03', 'ACBJJ-CORINGA-03-AUTH', 'CRED-CORINGA-03', 'https://arenadocompetidor.com.br/verify/coringa/03', 'ACBJJCORINGA03', 'disponivel'),
-       ('coringa_04', 4, 'CORINGA-04', 'ACBJJ-CORINGA-04-AUTH', 'CRED-CORINGA-04', 'https://arenadocompetidor.com.br/verify/coringa/04', 'ACBJJCORINGA04', 'disponivel'),
-       ('coringa_05', 5, 'CORINGA-05', 'ACBJJ-CORINGA-05-AUTH', 'CRED-CORINGA-05', 'https://arenadocompetidor.com.br/verify/coringa/05', 'ACBJJCORINGA05', 'disponivel')
-     ON CONFLICT (id) DO NOTHING;`,
+       ('coringa_01', 1, 'ACBJJ-01', 'ACBJJ-01-AUTH', 'CRED-ACBJJ-01', 'https://arenadocompetidor.com.br/verify/coringa/01', 'ACBJJCORINGA01', 'disponivel'),
+       ('coringa_02', 2, 'ACBJJ-02', 'ACBJJ-02-AUTH', 'CRED-ACBJJ-02', 'https://arenadocompetidor.com.br/verify/coringa/02', 'ACBJJCORINGA02', 'disponivel'),
+       ('coringa_03', 3, 'ACBJJ-03', 'ACBJJ-03-AUTH', 'CRED-ACBJJ-03', 'https://arenadocompetidor.com.br/verify/coringa/03', 'ACBJJCORINGA03', 'disponivel'),
+       ('coringa_04', 4, 'ACBJJ-04', 'ACBJJ-04-AUTH', 'CRED-ACBJJ-04', 'https://arenadocompetidor.com.br/verify/coringa/04', 'ACBJJCORINGA04', 'disponivel'),
+       ('coringa_05', 5, 'ACBJJ-05', 'ACBJJ-05-AUTH', 'CRED-ACBJJ-05', 'https://arenadocompetidor.com.br/verify/coringa/05', 'ACBJJCORINGA05', 'disponivel')
+     ON CONFLICT (id) DO UPDATE SET
+       codigo = EXCLUDED.codigo,
+       auth_code = EXCLUDED.auth_code,
+       credential_id = EXCLUDED.credential_id;`,
+
+    `UPDATE carteirinhas_coringa SET codigo = 'ACBJJ-01', auth_code = 'ACBJJ-01-AUTH', credential_id = 'CRED-ACBJJ-01' WHERE id = 'coringa_01';`,
+    `UPDATE carteirinhas_coringa SET codigo = 'ACBJJ-02', auth_code = 'ACBJJ-02-AUTH', credential_id = 'CRED-ACBJJ-02' WHERE id = 'coringa_02';`,
+    `UPDATE carteirinhas_coringa SET codigo = 'ACBJJ-03', auth_code = 'ACBJJ-03-AUTH', credential_id = 'CRED-ACBJJ-03' WHERE id = 'coringa_03';`,
+    `UPDATE carteirinhas_coringa SET codigo = 'ACBJJ-04', auth_code = 'ACBJJ-04-AUTH', credential_id = 'CRED-ACBJJ-04' WHERE id = 'coringa_04';`,
+    `UPDATE carteirinhas_coringa SET codigo = 'ACBJJ-05', auth_code = 'ACBJJ-05-AUTH', credential_id = 'CRED-ACBJJ-05' WHERE id = 'coringa_05';`,
 
     `DROP INDEX IF EXISTS idx_contrato_aceites_unique_ver;`,
 

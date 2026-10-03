@@ -47,8 +47,22 @@ function escapeHtml(str: string): string {
     .replace(/'/g, '&#039;');
 }
 
+export interface CarteirinhaCoringaPrintData {
+  id: string; // 'coringa_01' .. 'coringa_05'
+  numero: number; // 1 .. 5
+  codigo: string; // 'ACBJJ-01' .. 'ACBJJ-05'
+  authCode: string; // 'ACBJJ-01-AUTH'
+  credentialId: string; // 'CRED-ACBJJ-01'
+  qrPayload: string;
+  barcodePayload: string;
+  status?: string;
+  currentNome?: string | null;
+  currentCpf?: string | null;
+  currentTurmaNome?: string | null;
+}
+
 export interface CarteirinhaPrintOptions {
-  user: User;
+  user?: User;
   student?: Student | null;
   config?: CarteirinhaConfig;
   userCardData?: UserCarteirinhaData | null;
@@ -56,6 +70,8 @@ export interface CarteirinhaPrintOptions {
   includePrintScript?: boolean;
   turmas?: any[] | null;
   isGoldEdition?: boolean;
+  tipo?: 'padrao' | 'coringa';
+  coringa?: CarteirinhaCoringaPrintData;
 }
 
 export function sanitizeFilename(name: string): string {
@@ -95,8 +111,11 @@ export function formatIipDisplay(raw: string): { label: string; code: string } {
  * This is the SINGLE SOURCE OF TRUTH for both CarteirinhaCard and the Admin batch exporter.
  */
 export async function buildCarteirinhaPrintHtml(options: CarteirinhaPrintOptions): Promise<string> {
+  if (options.tipo === 'coringa' && options.coringa) {
+    return buildCarteirinhaCoringaPrintHtml(options.coringa, options.config, options.includePrintScript);
+  }
   const {
-    user,
+    user = { id: 0, uid: 'usr-default', nome: 'USUÁRIO', tipo: 'aluno' } as User,
     student,
     config = getCarteirinhaConfig(),
     userCardData,
@@ -1244,3 +1263,494 @@ export function extractCarteirinhaCardElements(html: string): ExtractedCarteirin
 
   return { css, frenteHtml, cutLineHtml, versoHtml };
 }
+
+export function formatCoringaCode(coringa: { numero: number; codigo?: string }): string {
+  const num = coringa.numero || 1;
+  const numPad = String(num).padStart(2, '0');
+  if (coringa.codigo && coringa.codigo.startsWith('ACBJJ-')) {
+    return coringa.codigo;
+  }
+  return `ACBJJ-${numPad}`;
+}
+
+export function formatCoringaCredentialId(coringa: { numero: number; credentialId?: string }): string {
+  const num = coringa.numero || 1;
+  const numPad = String(num).padStart(2, '0');
+  if (coringa.credentialId && coringa.credentialId.startsWith('CRED-ACBJJ-')) {
+    return coringa.credentialId;
+  }
+  return `CRED-ACBJJ-${numPad}`;
+}
+
+export function formatCoringaAuthCode(coringa: { numero: number; authCode?: string }): string {
+  const num = coringa.numero || 1;
+  const numPad = String(num).padStart(2, '0');
+  if (coringa.authCode && coringa.authCode.startsWith('ACBJJ-') && !coringa.authCode.includes('CORINGA')) {
+    return coringa.authCode;
+  }
+  return `ACBJJ-${numPad}-AUTH`;
+}
+
+/**
+ * Builds the exact HTML/CSS document string for printing a Carteirinha Coringa (Credencial de Aula Experimental).
+ * Uses the exact same typography, dimensions, print-color-adjust, and logo/watermark assets as standard cards,
+ * completely omitting personal names and internal statuses, and displaying true Code128 barcodes and QR codes.
+ */
+export async function buildCarteirinhaCoringaPrintHtml(
+  coringa: CarteirinhaCoringaPrintData,
+  customConfig?: CarteirinhaConfig,
+  includePrintScript = false
+): Promise<string> {
+  const config = customConfig || getCarteirinhaConfig();
+  const displayCodigo = formatCoringaCode(coringa);
+  const displayCredentialId = formatCoringaCredentialId(coringa);
+  const displayAuthCode = formatCoringaAuthCode(coringa);
+
+  const qrToken = coringa.qrPayload || `https://arenadocompetidor.com.br/verify/coringa/${coringa.numero}`;
+  let qrDataUrl = '';
+  try {
+    qrDataUrl = await QRCode.toDataURL(qrToken, { width: 300, margin: 1 });
+  } catch (e) {
+    console.error('Erro ao gerar QR Code para credencial coringa:', e);
+  }
+
+  let barcodeHtml = '';
+  try {
+    if (typeof document !== 'undefined' && typeof XMLSerializer !== 'undefined') {
+      const svgNode = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      JsBarcode(svgNode, coringa.barcodePayload, {
+        format: 'CODE128',
+        width: 2.2,
+        height: 48,
+        displayValue: false,
+        margin: 4,
+        background: '#ffffff',
+        lineColor: '#000000',
+      });
+      svgNode.setAttribute('style', 'width: 100%; height: 46px; max-width: 330px; display: block; margin: 0 auto; shape-rendering: crispEdges;');
+      const serializer = new XMLSerializer();
+      barcodeHtml = serializer.serializeToString(svgNode);
+    }
+  } catch (e) {
+    console.warn('Fallback para canvas no código de barras da credencial coringa:', e);
+  }
+
+  if (!barcodeHtml && typeof document !== 'undefined') {
+    try {
+      const canvas = document.createElement('canvas');
+      JsBarcode(canvas, coringa.barcodePayload, {
+        format: 'CODE128',
+        width: 3,
+        height: 70,
+        displayValue: false,
+        margin: 4,
+        background: '#ffffff',
+        lineColor: '#000000',
+      });
+      const dataUrl = canvas.toDataURL('image/png', 1.0);
+      barcodeHtml = `<img src="${dataUrl}" style="height: 46px; width: 100%; max-width: 330px; object-fit: contain; display: block; margin: 0 auto; image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges;" alt="Código de Barras" />`;
+    } catch (e) {
+      console.error('Erro ao gerar código de barras canvas da credencial coringa:', e);
+    }
+  }
+
+  const bgStyleFront = config.usarGradient !== false
+    ? `background: linear-gradient(135deg, ${config.corPrincipal || '#0f0f0f'} 0%, ${config.corSecundaria || '#1c1c1c'} 100%);`
+    : `background-color: ${config.corPrincipal || '#0f0f0f'};`;
+
+  const bgStyleBack = config.versoUsarGradient !== false
+    ? `background: linear-gradient(135deg, ${config.versoCorPrincipal || '#0f0f0f'} 0%, ${config.versoCorSecundaria || '#1c1c1c'} 100%);`
+    : `background-color: ${config.versoCorPrincipal || '#0f0f0f'};`;
+
+  const logoBgFront = 'background: linear-gradient(135deg, #f97316 0%, #dc2626 100%); box-shadow: 0 4px 10px rgba(249, 115, 22, 0.25);';
+  const logoBgBack = 'background: linear-gradient(135deg, #f97316 0%, #dc2626 100%); box-shadow: 0 4px 10px rgba(249, 115, 22, 0.25);';
+  const logoSrc = config.logoPrincipalUrl || '/logo-branca.webp';
+
+  const logoHtmlFront = `<div style="display: flex; align-items: flex-start; gap: 10px;">
+       <div style="width: 36px; height: 36px; border-radius: 10px; ${logoBgFront} display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 3px; box-sizing: border-box; flex-shrink: 0;">
+         <img src="${logoSrc}" style="max-width: 100%; max-height: 100%; object-fit: contain;" />
+       </div>
+       <div style="display: flex; flex-direction: column; justify-content: flex-start; padding-top: 1px; margin-top: -1px;">
+         <div style="font-size: 11px; font-weight: 900; letter-spacing: 1.5px; color: #ffffff; text-transform: uppercase; line-height: 1.15;">${config.nomeInstituicao || 'ARENA DO COMPETIDOR'}</div>
+         <div style="font-size: 8px; color: #aaaaaa; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; margin-top: 2px; line-height: 1.15;">ID ACADEMIA: ${config.numeroAcademia || '#9240'}</div>
+       </div>
+     </div>`;
+
+  const logoHtmlBack = `<div style="display: flex; align-items: flex-start; gap: 10px;">
+       <div style="width: 32px; height: 32px; border-radius: 8px; ${logoBgBack} display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 3px; box-sizing: border-box; flex-shrink: 0;">
+         <img src="${logoSrc}" style="max-width: 100%; max-height: 100%; object-fit: contain;" />
+       </div>
+       <div style="display: flex; flex-direction: column; justify-content: flex-start; padding-top: 1px; margin-top: -1px;">
+         <div style="font-size: 10px; font-weight: 900; letter-spacing: 1.5px; color: #ffffff; text-transform: uppercase; line-height: 1.15;">${config.nomeInstituicao || 'ARENA DO COMPETIDOR'}</div>
+         <div style="font-size: 7px; color: #aaaaaa; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; margin-top: 2px; line-height: 1.15;">SISTEMA OFICIAL DE IDENTIFICAÇÃO VIRTUAL</div>
+       </div>
+     </div>`;
+
+  const printerSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display: inline-block; vertical-align: middle; flex-shrink: 0;"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"></path><rect x="6" y="14" width="12" height="8" rx="1"></rect></svg>`;
+
+  return `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8" />
+        <title>Credencial ${displayCodigo} - ${config.nomeInstituicao || 'ARENA DO COMPETIDOR'}</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@600;700;800;900&display=swap" rel="stylesheet">
+        <style>
+          * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+            text-rendering: optimizeLegibility;
+          }
+
+          html, body {
+            margin: 0;
+            padding: 0;
+            background-color: #ffffff;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            color: #ffffff;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+
+          body {
+            padding: 24px 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background-color: #ffffff;
+          }
+
+          .print-page {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 16px;
+            width: 500px;
+            margin: 0 auto;
+            background-color: #ffffff;
+            padding: 0;
+          }
+
+          .card {
+            width: 500px;
+            height: 315px;
+            border: 1px solid #222222;
+            border-radius: 18px;
+            padding: 16px 20px 14px 20px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            position: relative;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+            overflow: hidden;
+          }
+
+          .card.frente {
+            ${bgStyleFront}
+          }
+
+          .card.verso {
+            ${bgStyleBack}
+          }
+
+          .cut-line {
+            width: 500px;
+            border-top: 2px dashed #f97316;
+            text-align: center;
+            margin: 8px 0;
+            position: relative;
+          }
+
+          .cut-label {
+            background-color: #ffffff;
+            color: #f97316;
+            font-size: 10px;
+            font-weight: 900;
+            font-family: 'JetBrains Mono', 'Courier New', monospace;
+            padding: 0 10px;
+            position: relative;
+            top: -8px;
+            display: inline-block;
+          }
+
+          .card::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border: 2px solid rgba(249, 115, 22, 0.15);
+            border-radius: 18px;
+            pointer-events: none;
+          }
+
+          .watermark {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%) rotate(${config.rotacaoMarcaDagua ?? 0}deg);
+            margin-left: ${config.offsetXMarcaDagua ?? 0}px;
+            margin-top: ${config.offsetYMarcaDagua ?? 0}px;
+            font-size: ${config.tamanhoFonteMarcaDagua ?? 110}px;
+            font-weight: 900;
+            font-family: '${config.fonteMarcaDagua || 'JetBrains Mono'}', 'Courier New', monospace, sans-serif;
+            color: #f97316;
+            opacity: ${config.opacidadeMarcaDagua ?? 0.06};
+            pointer-events: none;
+            user-select: none;
+            white-space: nowrap;
+            z-index: 0;
+            line-height: 110px;
+            height: 110px;
+          }
+
+          .watermark-verso {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            opacity: 0.08;
+            pointer-events: none;
+            user-select: none;
+            z-index: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          }
+
+          .header {
+            height: 36px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            z-index: 10;
+            flex-shrink: 0;
+          }
+
+          .badge-exp {
+            font-size: 8.5px;
+            line-height: 20px;
+            height: 20px;
+            background-color: rgba(249, 115, 22, 0.2);
+            color: #fb923c;
+            border: 1px solid rgba(249, 115, 22, 0.45);
+            padding: 0 12px;
+            border-radius: 99px;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            display: flex;
+            align-items: center;
+          }
+
+          .main-center {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: auto 0;
+            z-index: 10;
+            text-align: center;
+          }
+
+          .sub-center {
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 2.5px;
+            color: #a3a3a3;
+            text-transform: uppercase;
+          }
+
+          .code-center {
+            font-size: 38px;
+            font-weight: 900;
+            letter-spacing: 4px;
+            color: #ffffff;
+            text-transform: uppercase;
+            font-family: 'JetBrains Mono', 'Courier New', monospace;
+            text-shadow: 0 2px 14px rgba(0,0,0,0.6);
+            margin: 6px 0 8px 0;
+          }
+
+          .validade-box {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 16px;
+            border-radius: 8px;
+            background: rgba(249, 115, 22, 0.12);
+            border: 1px solid rgba(249, 115, 22, 0.35);
+            color: #fdba74;
+            font-size: 9.5px;
+            font-weight: 800;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+          }
+
+          .footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-top: 1px solid rgba(255,255,255,0.12);
+            padding-top: 7px;
+            z-index: 10;
+            flex-shrink: 0;
+          }
+
+          @media print {
+            .no-print {
+              display: none !important;
+            }
+            body {
+              background-color: #ffffff;
+              padding: 0;
+              display: flex;
+              justify-content: center;
+              align-items: center;
+              min-height: 100vh;
+            }
+            .card {
+              box-shadow: none;
+              border: 1px solid #111111;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
+            .cut-label {
+              background-color: #ffffff;
+            }
+          }
+        </style>
+      </head>
+      <body>
+        <!-- Top Visual Control Bar (Hidden when printing) -->
+        <div class="no-print" style="margin-bottom: 24px; display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; max-width: 500px; padding: 12px 16px; background-color: #171717; border: 1px solid #333333; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); box-sizing: border-box;">
+          <button onclick="window.print()" style="flex: 1; background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); color: #ffffff; border: none; padding: 11px 20px; border-radius: 12px; font-weight: 800; font-size: 13px; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(249,115,22,0.35); text-transform: uppercase; letter-spacing: 0.5px;">
+            ${printerSvg}
+            <span>Imprimir Credencial</span>
+          </button>
+          <button onclick="window.close()" style="background: #262626; color: #e5e5e5; border: 1px solid #404040; padding: 11px 18px; border-radius: 12px; font-weight: 700; font-size: 13px; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+            <span>✕ Fechar</span>
+          </button>
+        </div>
+
+        <div class="print-page">
+          <!-- CARTEIRINHA_FRENTE_START -->
+          <!-- FRENTE DA CREDENCIAL -->
+          <div class="card frente" style="${bgStyleFront}">
+            <!-- Watermark -->
+            <div class="watermark">${config.textoMarcaDagua || 'ACBJJ'}</div>
+
+            <!-- Header -->
+            <div class="header">
+              ${logoHtmlFront}
+              <div class="badge-exp">● AULA EXPERIMENTAL</div>
+            </div>
+
+            <!-- Centro: Nome do Projeto / Código ACBJJ-0X / Validade Clara -->
+            <div class="main-center">
+              <div class="sub-center">ARENA DO COMPETIDOR</div>
+              <div class="code-center">${displayCodigo}</div>
+              <div class="validade-box">VALIDADE DE USO: ATÉ 1 DIA</div>
+            </div>
+
+            <!-- Rodapé Frente -->
+            <div class="footer">
+              <div style="font-size: 9px; font-family: 'JetBrains Mono', monospace; font-weight: 800; color: #737373; letter-spacing: 0.5px;">ID: ${displayCredentialId}</div>
+              <div style="font-size: 8.5px; font-weight: 800; color: #a3a3a3; text-transform: uppercase; letter-spacing: 0.5px;">VALIDADE DIÁRIA — USO ÚNICO POR DIA</div>
+            </div>
+          </div>
+          <!-- CARTEIRINHA_FRENTE_END -->
+
+          <!-- CARTEIRINHA_CUT_START -->
+          <div class="cut-line">
+            <span class="cut-label">✂ LINHA DE CORTE E DOBRA PARA ENCADERNAÇÃO</span>
+          </div>
+          <!-- CARTEIRINHA_CUT_END -->
+
+          <!-- CARTEIRINHA_VERSO_START -->
+          <!-- VERSO DA CREDENCIAL -->
+          <div class="card verso" style="${bgStyleBack}">
+            <!-- Watermark Verso -->
+            <div class="watermark-verso">
+              ${logoSrc ? `<img src="${logoSrc}" style="width: 240px; height: 240px; object-fit: contain; transform: rotate(-10deg); filter: brightness(0) invert(1);" />` : ''}
+            </div>
+
+            <!-- Header Verso -->
+            <div class="header">
+              ${logoHtmlBack}
+              <div style="font-size: 8.5px; font-family: 'JetBrains Mono', monospace; font-weight: 800; color: #fb923c; border: 1px solid rgba(249, 115, 22, 0.35); background: rgba(249, 115, 22, 0.12); padding: 2px 10px; border-radius: 6px;">AUTH: ${displayAuthCode}</div>
+            </div>
+
+            <!-- Corpo Verso: Regras e QR Code -->
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: auto 0; z-index: 10;">
+              <div style="flex: 1; padding-right: 10px;">
+                <div style="font-size: 8.5px; font-weight: 900; color: #f97316; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 6px;">TERMOS DA CREDENCIAL DE ACESSO</div>
+                <ul style="list-style: none; padding: 0; margin: 0; font-size: 7.5px; line-height: 1.5; color: #d4d4d8;">
+                  <li style="margin-bottom: 4px;">• Credencial de uso exclusivo no terminal físico de portaria para validação da aula experimental.</li>
+                  <li style="margin-bottom: 4px;">• Validade diária: credencial desvinculada automaticamente após a data agendada.</li>
+                  <li style="margin-bottom: 0;">• Devolva esta credencial na recepção ao término do seu treino experimental.</li>
+                </ul>
+              </div>
+
+              <div style="background-color: #ffffff; padding: 4px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; box-shadow: 0 4px 10px rgba(0,0,0,0.4); flex-shrink: 0;">
+                <img src="${qrDataUrl}" style="width: 72px; height: 72px; object-fit: contain; display: block;" alt="QR Code" />
+                <span style="font-size: 6.5px; font-weight: 900; color: #000000; font-family: 'JetBrains Mono', monospace; margin-top: 2px;">ESCANEAR</span>
+              </div>
+            </div>
+
+            <!-- Código de Barras no Verso -->
+            <div style="background-color: #ffffff; border-radius: 8px; padding: 6px 12px 4px 12px; margin-top: 6px; display: flex; flex-direction: column; align-items: center; box-shadow: 0 4px 10px rgba(0,0,0,0.4); z-index: 10;">
+              ${barcodeHtml}
+              <span style="font-size: 9px; font-family: 'JetBrains Mono', monospace; font-weight: 900; color: #000000; letter-spacing: 1.5px; margin-top: 2px;">${coringa.barcodePayload}</span>
+            </div>
+
+            <!-- Rodapé Verso -->
+            <div class="footer">
+              <div style="font-size: 7.5px; font-weight: 800; color: #737373; font-family: 'JetBrains Mono', monospace; text-transform: uppercase;">SÉRIE FIXA 0${coringa.numero} — ARENA DO COMPETIDOR</div>
+              <div style="font-size: 7.5px; font-weight: 800; color: #737373; text-transform: uppercase;">SISTEMA DE ACESSO ACBJJ</div>
+            </div>
+          </div>
+          <!-- CARTEIRINHA_VERSO_END -->
+        </div>
+
+        ${
+          includePrintScript
+            ? `<script>
+          window.addEventListener('load', function() {
+            setTimeout(function() {
+              window.print();
+            }, 350);
+          });
+        </script>`
+            : ''
+        }
+      </body>
+    </html>
+  `;
+}
+
+/**
+ * Opens a print window for Carteirinha Coringa using the exact consolidated document.
+ */
+export async function printCarteirinhaCoringaInNewTab(
+  coringa: CarteirinhaCoringaPrintData,
+  config?: CarteirinhaConfig
+): Promise<void> {
+  const printWindow = window.open('', '_blank');
+  if (!printWindow) {
+    alert('Por favor, permita popups no seu navegador para imprimir a credencial.');
+    return;
+  }
+
+  const html = await buildCarteirinhaCoringaPrintHtml(coringa, config, true);
+
+  printWindow.document.open();
+  printWindow.document.write(html);
+  printWindow.document.close();
+}
+
