@@ -445,11 +445,13 @@ export function OrganizadorTour({
         <div className="fixed inset-0 z-[9990] bg-black/80 pointer-events-none" />
       )}
 
-      {/* Backdrop transparente para interceptar cliques fora e manter foco no tour */}
+      {/* Backdrop transparente para bloquear interação indevida com a interface abaixo (passivo na navegação) */}
       <div
-        className="fixed inset-0 z-[9991]"
-        onClick={handleNext}
-        title="Clique para avançar para a próxima etapa"
+        className="fixed inset-0 z-[9991] cursor-default"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
       />
 
       {/* Card Flutuante com a Explicação */}
