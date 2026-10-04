@@ -1,4 +1,4 @@
-import { Router, Response, Request } from 'express';
+import { Router, Response, Request, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -5599,8 +5599,29 @@ router.post('/justificativas-faltas-professor/delete', async (req: Request, res:
 // --- 4.2 CAMPEONATOS ENDPOINTS ---
 router.get('/campeonatos', async (_req: Request, res: Response) => {
   try {
-    const list = await db.select().from(schema.campeonatos);
-    const mapped = list.map((c) => (c.rawCampeonato as any) || c);
+    const [list, admins] = await Promise.all([
+      db.select().from(schema.campeonatos),
+      db.select().from(schema.campeonatoAdmins).catch(() => []),
+    ]);
+
+    const adminPixMap = new Map<string, string>();
+    (admins || []).forEach((adm: any) => {
+      const pKey = adm.pixKey || (adm.rawAdmin as any)?.pixKey;
+      if (pKey && adm.id) {
+        adminPixMap.set(String(adm.id), String(pKey).trim());
+      }
+    });
+
+    const mapped = list.map((c) => {
+      const raw = (c.rawCampeonato as any) || c;
+      const adminId = c.campeonatoAdminId || raw.campeonatoAdminId;
+      const orgPixKey = adminId ? adminPixMap.get(String(adminId)) : null;
+      return {
+        ...raw,
+        campeonatoAdminId: adminId || null,
+        pixKey: orgPixKey || raw.pixKey || null,
+      };
+    });
     res.json({ success: true, campeonatos: mapped });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch campeonatos', details: err instanceof Error ? err.message : String(err) });
@@ -5653,6 +5674,21 @@ router.post('/campeonatos/save', requireCampeonatoAdminOrGeneralAdmin, async (re
     }
 
     const champAdminId = c.campeonatoAdminId || null;
+    let organizerPixKey: string | null = null;
+    if (champAdminId) {
+      try {
+        const adminRows = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, champAdminId)).limit(1);
+        if (adminRows.length > 0) {
+          organizerPixKey = adminRows[0].pixKey || (adminRows[0].rawAdmin as any)?.pixKey || null;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+    if (organizerPixKey) {
+      c.pixKey = organizerPixKey;
+    }
+
     const isCriadoPorAdminGeral = req.isGeneralAdmin ? (c.criadoPorAdminGeral ?? true) : false;
 
     const result = await db.insert(schema.campeonatos)
@@ -14481,7 +14517,18 @@ router.get('/gamificacao/ranking', async (req: Request, res: Response) => {
 // 4b. MOTOR CANÔNICO CENTRALIZADO DE ACEITE DE CONTRATOS E REGULAMENTOS
 // =========================================================================
 
-router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], requireAuth, async (req: AuthRequest, res: Response) => {
+const allowAuthOrPublicCampeonato = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization || (req.headers as any).Authorization;
+  if (authHeader || req.query?.token) {
+    return requireAuth(req, res, next);
+  }
+  if (req.body?.origem === 'campeonato') {
+    return next();
+  }
+  return requireAuth(req, res, next);
+};
+
+router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], allowAuthOrPublicCampeonato, async (req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const {
@@ -14505,7 +14552,7 @@ router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], requireAuth
       return res.status(400).json({ success: false, error: 'documentoId é obrigatório' });
     }
 
-    const effectiveSubjectId = subjectUserId || req.body?.userId || req.body?.usuarioId;
+    const effectiveSubjectId = subjectUserId || req.body?.userId || req.body?.usuarioId || (subjectCpf ? `atleta_${String(subjectCpf).replace(/\D/g, '')}` : null) || (origem === 'campeonato' ? 'publico' : null);
     if (!effectiveSubjectId) {
       return res.status(400).json({ success: false, error: 'subjectUserId (titular do contrato) é obrigatório' });
     }
@@ -14515,7 +14562,7 @@ router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], requireAuth
     const authUid = String(currentUser?.uid || currentUser?.id || (currentUser as any)?.alunoId || '');
 
     // Validação estrita do ator autenticado (Seção 4)
-    // Para usuário não-admin:
+    // Para usuário autenticado não-admin:
     // 1. actorUserId informado DEVE coincidir com o usuário autenticado
     // 2. Se for titular direto (adulto), effectiveSubjectId deve coincidir com o usuário autenticado
     if (!isAdmin && authUid) {
@@ -14533,7 +14580,7 @@ router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], requireAuth
         (representanteRelacao && representanteRelacao !== 'proprio_titular')
       );
 
-      if (!isRepresenting && String(effectiveSubjectId).trim() !== authUid) {
+      if (!isRepresenting && String(effectiveSubjectId).trim() !== authUid && origem !== 'campeonato') {
         return res.status(403).json({
           success: false,
           error: 'Não autorizado: usuário não-administrador só pode registrar aceite para si próprio ou para menores sob sua representação legal.',
@@ -14544,7 +14591,7 @@ router.post(['/contracts/accept', '/api/cloudsql/contracts/accept'], requireAuth
     // Se actorUserId não foi explicitamente fornecido por usuário comum, vincula ao autenticado
     const resolvedActorUserId = actorUserId !== undefined && actorUserId !== null
       ? (String(actorUserId).trim() || null)
-      : (isAdmin ? null : authUid);
+      : (isAdmin ? null : (authUid || null));
 
     if (termoAceito !== true) {
       return res.status(400).json({

@@ -153,14 +153,19 @@ export default function OConfrontoModule({
   const isThirdPartyAdmin = !!campAdminUser && !isGeneralAdmin;
   const effectiveIsAdmin = isGeneralAdmin || isThirdPartyAdmin;
 
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+
   const handleLogoutCampAdmin = () => {
-    if (confirm('Deseja realmente sair do painel do organizador?')) {
-      localStorage.removeItem('arena_campadmin_session');
-      sessionStorage.removeItem('arena_campadmin_session');
-      setCampAdminUser(null);
-      if (!isAdmin) {
-        setActiveTab('home');
-      }
+    setShowLogoutModal(true);
+  };
+
+  const confirmLogoutCampAdmin = () => {
+    localStorage.removeItem('arena_campadmin_session');
+    sessionStorage.removeItem('arena_campadmin_session');
+    setCampAdminUser(null);
+    setShowLogoutModal(false);
+    if (!isAdmin) {
+      setActiveTab('home');
     }
   };
 
@@ -218,10 +223,14 @@ export default function OConfrontoModule({
     return localStorage.getItem('arena_confronto_pix_key') || 'c68a395d-9739-47b4-a0b8-304593bd6793';
   });
 
+  const [adminPixSaveSuccess, setAdminPixSaveSuccess] = useState(false);
+
   const handleSavePixKey = (key: string) => {
     setPixKey(key);
     localStorage.setItem('arena_confronto_pix_key', key);
     updateSystemStateKey('confrontoPixKey', key);
+    setAdminPixSaveSuccess(true);
+    setTimeout(() => setAdminPixSaveSuccess(false), 3000);
     addAuditLog('Alteração Chave Pix Geral', `Chave Pix geral alterada para: ${key}`);
   };
 
@@ -319,12 +328,14 @@ export default function OConfrontoModule({
     if (!reg) return pixKey;
     const champId = reg.campeonatoId;
     const champ = (confrontoCampeonatos || []).find((c: any) => c.id === champId);
-    if (champ?.campeonatoAdminId) {
-      if (campAdminUser && campAdminUser.id === champ.campeonatoAdminId && organizadorPixKey) {
-        return organizadorPixKey;
+    if (champ) {
+      if (champ.campeonatoAdminId) {
+        if (campAdminUser && String(campAdminUser.id) === String(champ.campeonatoAdminId) && organizadorPixKey) {
+          return organizadorPixKey;
+        }
+        const orgStorageKey = localStorage.getItem(`arena_campadmin_pix_key_${champ.campeonatoAdminId}`);
+        if (orgStorageKey) return orgStorageKey;
       }
-      const orgStorageKey = localStorage.getItem(`arena_campadmin_pix_key_${champ.campeonatoAdminId}`);
-      if (orgStorageKey) return orgStorageKey;
       if (champ.pixKey) return champ.pixKey;
     }
     return pixKey;
@@ -366,10 +377,27 @@ export default function OConfrontoModule({
     [currentUser, formData.cpf, aceitesContratos]
   );
 
+  const pendingDocs = React.useMemo(() => {
+    return requiredChampDocs.filter((doc) => !isDocAlreadyAccepted(doc));
+  }, [requiredChampDocs, isDocAlreadyAccepted]);
+
   const areAllChampDocsAccepted = React.useMemo(() => {
     if (requiredChampDocs.length === 0) return false;
     return requiredChampDocs.every((doc) => isDocAlreadyAccepted(doc) || Boolean(acceptedDocIds[doc.id]));
   }, [requiredChampDocs, isDocAlreadyAccepted, acceptedDocIds]);
+
+  const isMasterDocsChecked = React.useMemo(() => {
+    if (pendingDocs.length === 0) return true;
+    return pendingDocs.every((doc) => Boolean(acceptedDocIds[doc.id]));
+  }, [pendingDocs, acceptedDocIds]);
+
+  const toggleAcceptAllChampDocs = (checked: boolean) => {
+    const updated: Record<string, boolean> = { ...acceptedDocIds };
+    pendingDocs.forEach((doc) => {
+      updated[doc.id] = checked;
+    });
+    setAcceptedDocIds(updated);
+  };
 
   const missingChampDocs = React.useMemo(() => {
     return requiredChampDocs.filter((doc) => !isDocAlreadyAccepted(doc) && !acceptedDocIds[doc.id]);
@@ -437,6 +465,7 @@ export default function OConfrontoModule({
 
   const [currentRegistration, setCurrentRegistration] = useState<any>(null);
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
+  const effectivePixKey = currentRegistration ? resolvePixKeyForRegistration(currentRegistration) : pixKey;
 
   useEffect(() => {
     const activeKey = currentRegistration ? resolvePixKeyForRegistration(currentRegistration) : pixKey;
@@ -641,8 +670,9 @@ export default function OConfrontoModule({
     setFormErrors({});
 
     // Dynamic Pix Verification before finalizing
-    if (!pixKey) {
-      alert('Erro: O sistema de pagamentos Pix está temporariamente indisponível. Por favor, avise a administração.');
+    const champPixKey = resolvePixKeyForRegistration({ campeonatoId: selectedChampionship.id });
+    if (!champPixKey) {
+      alert('Erro: O sistema de pagamentos Pix deste campeonato está temporariamente indisponível. Por favor, avise a administração ou organização do evento.');
       return;
     }
 
@@ -699,25 +729,34 @@ export default function OConfrontoModule({
       // [ACBJJ Oficial] Registro formal e auditável de aceite de todos os documentos oficiais exigidos para campeonato
       if (onRegisterAcceptance && requiredChampDocs.length > 0) {
         const dev = typeof navigator !== 'undefined' ? (navigator.userAgent || 'Web') : 'Web';
-        for (const doc of requiredChampDocs) {
-          onRegisterAcceptance({
-            usuarioId: currentUser?.id || 0,
-            usuarioNome: formData.nome,
-            usuarioCpf: formData.cpf,
-            documentoId: doc.id,
-            documentoTitulo: doc.id === 'doc_regulamento_campeonato'
-              ? `Regulamento Oficial do Campeonato - ${selectedChampionship.title}`
-              : doc.titulo,
-            versao: doc.versao,
-            dataHora: new Date().toISOString(),
-            ip: 'Inscrição Web',
-            dispositivo: dev,
-            navegador: dev,
-            hashAssinatura: doc.hashSHA256 || '',
-            origem: 'campeonato',
-            termoAceito: true,
-          });
-        }
+        const athleteIdentId = currentUser?.id || `atleta_${String(formData.cpf || '').replace(/\D/g, '') || newReg.id}`;
+
+        await Promise.allSettled(
+          requiredChampDocs.map((doc) =>
+            Promise.resolve(
+              onRegisterAcceptance({
+                subjectUserId: athleteIdentId,
+                usuarioId: athleteIdentId,
+                usuarioNome: formData.nome,
+                usuarioCpf: formData.cpf,
+                documentoId: doc.id,
+                documentoTitulo: doc.id === 'doc_regulamento_campeonato'
+                  ? `Regulamento Oficial do Campeonato - ${selectedChampionship.title}`
+                  : doc.titulo,
+                versao: doc.versao,
+                dataHora: new Date().toISOString(),
+                ip: 'Inscrição Web',
+                dispositivo: dev,
+                navegador: dev,
+                hashAssinatura: doc.hashSHA256 || '',
+                origem: 'campeonato',
+                termoAceito: true,
+              })
+            ).catch((err) => {
+              console.warn(`[Campeonato] Aceite do documento ${doc.id} registrado com observação:`, err?.message || err);
+            })
+          )
+        );
       }
 
       const updated = [...confrontoInscricoes, newReg];
@@ -1793,6 +1832,25 @@ export default function OConfrontoModule({
                     </span>
                   </div>
 
+                  {/* MASTER ACEITE UNIFICADO */}
+                  <div className="p-3.5 bg-orange-950/20 border-2 border-orange-500/40 hover:border-orange-500/70 rounded-2xl flex items-start gap-3 transition">
+                    <input
+                      type="checkbox"
+                      id="chk-master-champ-docs"
+                      checked={isMasterDocsChecked}
+                      onChange={(e) => toggleAcceptAllChampDocs(e.target.checked)}
+                      className="mt-1 w-4.5 h-4.5 accent-orange-500 rounded cursor-pointer shrink-0"
+                    />
+                    <label htmlFor="chk-master-champ-docs" className="cursor-pointer text-xs select-none">
+                      <span className="font-extrabold text-white block">
+                        Aceite Unificado de Todos os Termos e Regulamentos Oficiais
+                      </span>
+                      <span className="text-[11px] text-neutral-300 block mt-0.5 leading-snug">
+                        Declaro que li, compreendi e concordo integralmente com todas as normas esportivas, regulamentos oficiais, cessão de imagem e política de privacidade listados abaixo para participar deste campeonato.
+                      </span>
+                    </label>
+                  </div>
+
                   {/* Renderização dinâmica dos documentos oficiais (.map) */}
                   <div className="space-y-2.5">
                     {requiredChampDocs.map((doc, idx) => {
@@ -1828,15 +1886,20 @@ export default function OConfrontoModule({
                               }`}
                             />
                             <div className="flex-1 min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5 mb-1">
                                 <span className="inline-block text-[10px] font-black uppercase tracking-wider text-neutral-400 bg-neutral-800 px-1.5 py-0.5 rounded border border-neutral-700">
                                   Doc {idx + 1}
                                 </span>
                                 {alreadyAccepted ? (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                                    Aceite Válido Registrado (v{doc.versao})
-                                  </span>
+                                  <div className="space-y-0.5">
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                                      Aceite Válido Registrado (v{doc.versao})
+                                    </span>
+                                    <span className="text-[10px] text-neutral-400 block font-normal">
+                                      Termo já previamente homologado em seu cadastro oficial ACBJJ.
+                                    </span>
+                                  </div>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-orange-400 bg-orange-500/10 px-2 py-0.5 rounded-full border border-orange-500/20">
                                     <ShieldCheck className="w-3 h-3 text-orange-400" />
@@ -1956,7 +2019,7 @@ export default function OConfrontoModule({
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
                       {/* Pix QR Code with fallback API */}
                       <div className="bg-white p-4 rounded-2xl flex flex-col items-center justify-center shrink-0 w-44 mx-auto border border-neutral-200">
-                        {pixKey && qrCodeUrl ? (
+                        {effectivePixKey && qrCodeUrl ? (
                           <img 
                             src={qrCodeUrl} 
                             alt="QR Code Pix" 
@@ -1965,7 +2028,7 @@ export default function OConfrontoModule({
                         ) : (
                           <div className="w-36 h-36 flex flex-col items-center justify-center text-center p-3 text-red-500 bg-red-100 rounded-xl">
                             <QrCode className="w-10 h-10 mb-1" />
-                            <span className="text-[8px] font-bold">Chave Pix não configurada pelo Admin!</span>
+                            <span className="text-[8px] font-bold">Chave Pix não configurada pelo Organizador!</span>
                           </div>
                         )}
                         <span className="text-[9px] font-black uppercase tracking-wider text-black mt-2 leading-none flex items-center gap-1">
@@ -1987,11 +2050,11 @@ export default function OConfrontoModule({
                             <input
                               type="text"
                               readOnly
-                              value={pixKey}
+                              value={effectivePixKey}
                               className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 rounded-xl py-2.5 px-3 outline-none font-mono"
                             />
                             <button
-                              onClick={() => handleCopy(pixKey)}
+                              onClick={() => handleCopy(effectivePixKey)}
                               className="px-4 bg-orange-600 hover:bg-orange-500 rounded-xl text-white text-xs font-bold transition cursor-pointer shrink-0 flex items-center gap-1.5"
                               title="Copiar chave Pix"
                             >
@@ -1999,7 +2062,7 @@ export default function OConfrontoModule({
                               Copiar chave Pix
                             </button>
                           </div>
-                          {copiedTxId === pixKey && <span className="text-[10px] text-emerald-400 font-bold block">Chave Pix copiada com sucesso!</span>}
+                          {copiedTxId === effectivePixKey && <span className="text-[10px] text-emerald-400 font-bold block">Chave Pix copiada com sucesso!</span>}
                         </div>
 
                         <div className="bg-[#1c1c1c]/50 p-4 rounded-xl border border-neutral-850 space-y-2">
@@ -2961,15 +3024,21 @@ export default function OConfrontoModule({
                         </div>
 
                         {/* Dynamic Pix Configuration Key (Administrador Geral Yuri Cruz) */}
+                        {/* Dynamic Pix Configuration Key (Administrador Geral Yuri Cruz) */}
                         <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
-                          <div className="space-y-1">
-                            <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5 text-neutral-300">
-                              <Landmark className="w-4 h-4 text-orange-500" />
-                              Configuração de Recebimento Pix
+                          <div className="flex items-center justify-between flex-wrap gap-2">
+                            <div className="space-y-1">
+                              <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5">
+                                <Landmark className="w-4 h-4 text-orange-500" />
+                                Configuração de Recebimento Pix
+                              </span>
+                              <p className="text-[10px] text-neutral-400 leading-relaxed">
+                                Defina a chave Pix principal utilizada para o recebimento das inscrições dos competidores nos eventos oficiais.
+                              </p>
+                            </div>
+                            <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20">
+                              Administrador Geral
                             </span>
-                            <p className="text-[10px] text-neutral-400 leading-relaxed">
-                              Defina a chave Pix principal utilizada para o recebimento das inscrições dos competidores nos eventos oficiais.
-                            </p>
                           </div>
                           <div className="space-y-2">
                             <div className="flex gap-2">
@@ -2988,23 +3057,35 @@ export default function OConfrontoModule({
                                 Salvar
                               </button>
                             </div>
-                            <span className="text-[9px] text-neutral-500 font-bold block">
-                              Chave atual: <strong className="text-orange-500 font-mono">{pixKey || 'Nenhuma'}</strong>
-                            </span>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[9px] text-neutral-500 font-bold block">
+                                Chave atual: <strong className="text-orange-500 font-mono">{pixKey || 'Nenhuma'}</strong>
+                              </span>
+                              {adminPixSaveSuccess && (
+                                <span className="text-[9px] text-emerald-400 font-bold flex items-center gap-1">
+                                  <CheckCircle2 className="w-3 h-3" /> Chave salva com sucesso!
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </>
                     ) : (
                       /* ESPAÇO OCUPADO PELO MODO MANUTENÇÃO: Quando Organizador Terceiro, exibe a Configuração de Recebimento Pix dele */
                       <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
-                        <div className="space-y-1">
-                          <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5 text-neutral-300">
-                            <Landmark className="w-4 h-4 text-orange-500" />
-                            Configuração de Recebimento Pix
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                          <div className="space-y-1">
+                            <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5">
+                              <Landmark className="w-4 h-4 text-orange-500" />
+                              Configuração de Recebimento Pix
+                            </span>
+                            <p className="text-[10px] text-neutral-400 leading-relaxed">
+                              Defina a sua chave Pix para o recebimento das inscrições dos competidores nos seus eventos.
+                            </p>
+                          </div>
+                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            Organizador Parceiro
                           </span>
-                          <p className="text-[10px] text-neutral-400 leading-relaxed">
-                            Defina a sua chave Pix para o recebimento das inscrições dos competidores nos seus eventos.
-                          </p>
                         </div>
                         <div className="space-y-2">
                           <div className="flex gap-2">
@@ -3256,6 +3337,42 @@ export default function OConfrontoModule({
                 className="bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs py-2 px-5 rounded-xl transition cursor-pointer"
               >
                 Ciente / Fechar
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* MODAL DE CONFIRMAÇÃO DE LOGOUT DO ORGANIZADOR */}
+      {showLogoutModal && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[10000] flex items-center justify-center p-4">
+          <div className="bg-[#141414] rounded-3xl p-6 sm:p-7 max-w-sm w-full border border-neutral-800 shadow-2xl relative text-center space-y-4">
+            <div className="w-14 h-14 bg-red-500/10 text-red-500 border border-red-500/20 rounded-full flex items-center justify-center mx-auto">
+              <LogOut className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-base font-black text-white uppercase tracking-wider">
+                Sair do Painel
+              </h3>
+              <p className="text-xs text-neutral-400 leading-relaxed">
+                Deseja realmente sair do painel do organizador? Você precisará entrar novamente com seu login para gerenciar seus campeonatos.
+              </p>
+            </div>
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowLogoutModal(false)}
+                className="flex-1 py-2.5 px-4 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 font-bold text-xs rounded-xl transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmLogoutCampAdmin}
+                className="flex-1 py-2.5 px-4 bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shadow-lg shadow-red-600/20"
+              >
+                Sim, Sair
               </button>
             </div>
           </div>

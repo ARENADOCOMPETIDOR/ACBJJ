@@ -199,6 +199,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       aulasCanceladasRows,
       coringasRows,
       competidoresRows,
+      campeonatoAdminsRows,
     ] = await Promise.all([
       safeQuery(db.select().from(schema.liveStreams), 'live_streams', false),
       safeQuery(db.select().from(schema.campeonatos), 'campeonatos', false),
@@ -211,6 +212,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       safeQuery(db.select().from(schema.aulasCanceladas), 'aulas_canceladas', false),
       safeQuery(db.select().from(schema.carteirinhasCoringa).orderBy(schema.carteirinhasCoringa.numero), 'carteirinhas_coringa', false),
       safeQuery(db.select().from(schema.aulasExperimentaisCompetidores), 'aulas_experimentais_competidores', false),
+      safeQuery(db.select().from(schema.campeonatoAdmins), 'campeonato_admins', false),
     ]);
 
 
@@ -1202,12 +1204,31 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (campeonatosRows && campeonatosRows.length > 0) {
-      state.confrontoCampeonatos = campeonatosRows.map((r: any) => r.rawCampeonato || {
-        id: r.id,
-        nome: r.nome,
-        data: r.data,
-        local: r.local,
-        status: r.status,
+      const adminPixMap = new Map<string, string>();
+      if (campeonatoAdminsRows && campeonatoAdminsRows.length > 0) {
+        for (const adm of campeonatoAdminsRows) {
+          const pKey = adm.pixKey || (adm.rawAdmin as any)?.pixKey;
+          if (pKey && adm.id) {
+            adminPixMap.set(String(adm.id), String(pKey).trim());
+          }
+        }
+      }
+
+      state.confrontoCampeonatos = campeonatosRows.map((r: any) => {
+        const raw = r.rawCampeonato || {
+          id: r.id,
+          nome: r.nome,
+          data: r.data,
+          local: r.local,
+          status: r.status,
+        };
+        const adminId = r.campeonatoAdminId || raw.campeonatoAdminId;
+        const orgPixKey = adminId ? adminPixMap.get(String(adminId)) : null;
+        return {
+          ...raw,
+          campeonatoAdminId: adminId || null,
+          pixKey: orgPixKey || raw.pixKey || null,
+        };
       });
     }
 

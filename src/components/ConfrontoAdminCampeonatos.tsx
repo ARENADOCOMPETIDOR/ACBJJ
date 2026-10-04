@@ -1,6 +1,116 @@
 import React, { useState } from 'react';
-import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon, AlertTriangle, Loader2, Calendar, MapPin } from 'lucide-react';
+import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon, AlertTriangle, AlertCircle, Loader2, Calendar, MapPin } from 'lucide-react';
 import { getAuthHeaders } from '../utils/authHeaders';
+
+const maskDate = (val: string) => {
+  const digits = val.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+};
+
+const maskTime = (val: string) => {
+  const digits = val.replace(/\D/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+};
+
+const CIDADES_BRASIL_SUGESTOES = [
+  'SÃO LUÍS - MA',
+  'IMPERATRIZ - MA',
+  'SÃO JOSÉ DE RIBAMAR - MA',
+  'TIMON - MA',
+  'CAXIAS - MA',
+  'PAÇO DO LUMIAR - MA',
+  'CODÓ - MA',
+  'AÇAILÂNDIA - MA',
+  'BACABAL - MA',
+  'BALSAS - MA',
+  'SANTA INÊS - MA',
+  'TERESINA - PI',
+  'PARNAÍBA - PI',
+  'PICOS - PI',
+  'FORTALEZA - CE',
+  'SOBRAL - CE',
+  'JUAZEIRO DO NORTE - CE',
+  'BELÉM - PA',
+  'ANANINDEUA - PA',
+  'SANTARÉM - PA',
+  'MARABÁ - PA',
+  'NATAL - RN',
+  'MOSSORÓ - RN',
+  'JOÃO PESSOA - PB',
+  'CAMPINA GRANDE - PB',
+  'RECIFE - PE',
+  'OLINDA - PE',
+  'CARUARU - PE',
+  'PETROLINA - PE',
+  'MACEIÓ - AL',
+  'ARAPIRACA - AL',
+  'ARACAJU - SE',
+  'SALVADOR - BA',
+  'FEIRA DE SANTANA - BA',
+  'VITÓRIA DA CONQUISTA - BA',
+  'ITABUNA - BA',
+  'ILHÉUS - BA',
+  'PALMAS - TO',
+  'ARAGUAÍNA - TO',
+  'GOIÂNIA - GO',
+  'APARECIDA DE GOIÂNIA - GO',
+  'ANÁPOLIS - GO',
+  'RIO VERDE - GO',
+  'BRASÍLIA - DF',
+  'CUIABÁ - MT',
+  'VÁRZEA GRANDE - MT',
+  'RONDONÓPOLIS - MT',
+  'CAMPO GRANDE - MS',
+  'DOURADOS - MS',
+  'BELO HORIZONTE - MG',
+  'UBERLÂNDIA - MG',
+  'CONTAGEM - MG',
+  'JUIZ DE FORA - MG',
+  'BETIM - MG',
+  'MONTES CLAROS - MG',
+  'VITÓRIA - ES',
+  'VILA VELHA - ES',
+  'SERRA - ES',
+  'RIO DE JANEIRO - RJ',
+  'SÃO GONÇALO - RJ',
+  'DUQUE DE CAXIAS - RJ',
+  'NOVA IGUAÇU - RJ',
+  'NITERÓI - RJ',
+  'CAMPOS DOS GOYTACAZES - RJ',
+  'SÃO PAULO - SP',
+  'GUARULHOS - SP',
+  'CAMPINAS - SP',
+  'SÃO BERNARDO DO CAMPO - SP',
+  'SANTO ANDRÉ - SP',
+  'OSASCO - SP',
+  'SÃO JOSÉ DOS CAMPOS - SP',
+  'RIBEIRÃO PRETO - SP',
+  'SOROCABA - SP',
+  'SANTOS - SP',
+  'CURITIBA - PR',
+  'LONDRINA - PR',
+  'MARINGÁ - PR',
+  'PONTA GROSSA - PR',
+  'CASCAVEL - PR',
+  'FLORIANÓPOLIS - SC',
+  'JOINVILLE - SC',
+  'BLUMENAU - SC',
+  'SÃO JOSÉ - SC',
+  'CRICIÚMA - SC',
+  'PORTO ALEGRE - RS',
+  'CAXIAS DO SUL - RS',
+  'CANOAS - RS',
+  'PELOTAS - RS',
+  'SANTA MARIA - RS',
+  'MANAUS - AM',
+  'MACAPÁ - AP',
+  'PORTO VELHO - RO',
+  'BOA VISTA - RR',
+  'RIO BRANCO - AC',
+];
 
 interface Championship {
   id: string;
@@ -138,8 +248,8 @@ export default function ConfrontoAdminCampeonatos({
       price: 150.0,
       status: 'Em Preparação',
       limitDate: '',
-      whatsapp: '(98) 97014-9967',
-      banner: 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop',
+      whatsapp: '',
+      banner: '',
       allowedFaixas: ['Branca', 'Cinza', 'Amarela', 'Laranja', 'Verde', 'Azul', 'Roxa', 'Marrom', 'Preta'],
       allowedCategories: [
         'Mirim (6-7 anos)',
@@ -312,20 +422,60 @@ export default function ConfrontoAdminCampeonatos({
     }
   };
 
+  const currentCount = campAdminUser
+    ? confrontoCampeonatos.filter((c) => {
+        const ownerId = (c as any).campeonatoAdminId;
+        return ownerId && String(ownerId) === String(campAdminUser.id);
+      }).length
+    : confrontoCampeonatos.length;
+  const limit = campAdminUser?.limiteCampeonatos ?? 1;
+  const isQuotaReached = Boolean(campAdminUser && currentCount >= limit);
+
   return (
     <div className="space-y-6 text-left">
       {!isEditing ? (
         <div className="space-y-4">
           <div className="flex justify-between items-center flex-wrap gap-2.5">
-            <span className="text-xs font-black text-white uppercase tracking-wider">Campeonatos Cadastrados ({confrontoCampeonatos.length})</span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="text-xs font-black text-white uppercase tracking-wider">
+                Campeonatos Cadastrados ({confrontoCampeonatos.length})
+              </span>
+              {campAdminUser && (
+                <span className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border ${
+                  isQuotaReached
+                    ? 'bg-red-500/10 text-red-400 border-red-500/20'
+                    : 'bg-orange-500/10 text-orange-400 border-orange-500/20'
+                }`}>
+                  Cota: {currentCount} / {limit} {limit === 1 ? 'evento' : 'eventos'}
+                </span>
+              )}
+            </div>
             <button
               onClick={handleStartCreate}
-              className="bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-black uppercase py-2 px-4 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-orange-500/15"
+              disabled={isQuotaReached}
+              title={isQuotaReached ? `Você atingiu sua cota de ${limit} evento(s). Solicite ampliação ao Admin Geral.` : 'Criar novo campeonato'}
+              className={`text-white text-[11px] font-black uppercase py-2 px-4 rounded-xl transition flex items-center gap-1.5 shadow-md ${
+                isQuotaReached
+                  ? 'bg-neutral-800 text-neutral-400 border border-neutral-700 cursor-not-allowed opacity-60'
+                  : 'bg-orange-500 hover:bg-orange-600 shadow-orange-500/15 cursor-pointer'
+              }`}
             >
               <Plus className="w-3.5 h-3.5" />
               Novo Campeonato
             </button>
           </div>
+
+          {isQuotaReached && (
+            <div className="p-3.5 bg-red-950/30 border border-red-800/40 rounded-2xl flex items-start gap-3 text-xs text-red-200">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <div className="leading-snug space-y-1">
+                <strong className="block text-red-300 font-bold">Limite de Cota de Campeonatos Atingido ({currentCount}/{limit})</strong>
+                <span className="text-neutral-300 text-[11px] block">
+                  Sua conta de organizador já utilizou toda a cota de campeonatos permitida. Para cadastrar e publicar novos eventos, entre em contato com o Administrador Geral do ACBJJ para ampliação da sua cota.
+                </span>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {confrontoCampeonatos.map((champ) => (
@@ -433,10 +583,10 @@ export default function ConfrontoAdminCampeonatos({
                 <input
                   type="text"
                   required
-                  placeholder="Ex: Copa Sul-Americana ACBJJ Pro 2026"
+                  placeholder="EX: COPA SUL-AMERICANA ACBJJ PRO 2026"
                   value={editingChamp.title}
-                  onChange={(e) => setEditingChamp({ ...editingChamp, title: e.target.value })}
-                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none"
+                  onChange={(e) => setEditingChamp({ ...editingChamp, title: e.target.value.toUpperCase() })}
+                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none uppercase font-bold"
                 />
               </div>
 
@@ -444,10 +594,10 @@ export default function ConfrontoAdminCampeonatos({
                 <label className="text-[9px] uppercase font-black text-neutral-400 tracking-wider">Subtítulo (Opcional)</label>
                 <input
                   type="text"
-                  placeholder="Ex: Edição Especial de Primavera"
+                  placeholder="EX: EDIÇÃO ESPECIAL DE PRIMAVERA"
                   value={editingChamp.subtitle || ''}
-                  onChange={(e) => setEditingChamp({ ...editingChamp, subtitle: e.target.value })}
-                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none"
+                  onChange={(e) => setEditingChamp({ ...editingChamp, subtitle: e.target.value.toUpperCase() })}
+                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none uppercase"
                 />
               </div>
 
@@ -456,10 +606,11 @@ export default function ConfrontoAdminCampeonatos({
                 <input
                   type="text"
                   required
-                  placeholder="Ex: 15/11/2026"
+                  maxLength={10}
+                  placeholder="DD/MM/AAAA (Ex: 15/11/2026)"
                   value={editingChamp.date}
-                  onChange={(e) => setEditingChamp({ ...editingChamp, date: e.target.value })}
-                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none"
+                  onChange={(e) => setEditingChamp({ ...editingChamp, date: maskDate(e.target.value) })}
+                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none font-mono"
                 />
               </div>
 
@@ -468,10 +619,11 @@ export default function ConfrontoAdminCampeonatos({
                 <input
                   type="text"
                   required
-                  placeholder="Ex: 09:00"
+                  maxLength={5}
+                  placeholder="HH:MM (Ex: 09:00)"
                   value={editingChamp.horario}
-                  onChange={(e) => setEditingChamp({ ...editingChamp, horario: e.target.value })}
-                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none"
+                  onChange={(e) => setEditingChamp({ ...editingChamp, horario: maskTime(e.target.value) })}
+                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none font-mono"
                 />
               </div>
 
@@ -480,10 +632,10 @@ export default function ConfrontoAdminCampeonatos({
                 <input
                   type="text"
                   required
-                  placeholder="Ex: Arena Carioca 1"
+                  placeholder="EX: ARENA CARIOCA 1"
                   value={editingChamp.location}
-                  onChange={(e) => setEditingChamp({ ...editingChamp, location: e.target.value })}
-                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none"
+                  onChange={(e) => setEditingChamp({ ...editingChamp, location: e.target.value.toUpperCase() })}
+                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none uppercase"
                 />
               </div>
 
@@ -492,11 +644,17 @@ export default function ConfrontoAdminCampeonatos({
                 <input
                   type="text"
                   required
-                  placeholder="Ex: Rio de Janeiro - RJ"
+                  list="lista-cidades-brasil"
+                  placeholder="EX: SÃO LUÍS - MA"
                   value={editingChamp.city}
-                  onChange={(e) => setEditingChamp({ ...editingChamp, city: e.target.value })}
-                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none"
+                  onChange={(e) => setEditingChamp({ ...editingChamp, city: e.target.value.toUpperCase() })}
+                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none uppercase font-semibold"
                 />
+                <datalist id="lista-cidades-brasil">
+                  {CIDADES_BRASIL_SUGESTOES.map((cid) => (
+                    <option key={cid} value={cid} />
+                  ))}
+                </datalist>
               </div>
 
               <div className="space-y-1">
@@ -530,10 +688,11 @@ export default function ConfrontoAdminCampeonatos({
                 <input
                   type="text"
                   required
-                  placeholder="Ex: 10/11/2026"
+                  maxLength={10}
+                  placeholder="DD/MM/AAAA (Ex: 10/11/2026)"
                   value={editingChamp.limitDate}
-                  onChange={(e) => setEditingChamp({ ...editingChamp, limitDate: e.target.value })}
-                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none"
+                  onChange={(e) => setEditingChamp({ ...editingChamp, limitDate: maskDate(e.target.value) })}
+                  className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none font-mono"
                 />
               </div>
 
