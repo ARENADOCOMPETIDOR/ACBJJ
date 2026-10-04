@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon, AlertTriangle, AlertCircle, Loader2, Calendar, MapPin } from 'lucide-react';
+import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon, AlertTriangle, AlertCircle, Loader2, Calendar, MapPin, Lock } from 'lucide-react';
 import { getAuthHeaders } from '../utils/authHeaders';
 
 const maskDate = (val: string) => {
@@ -158,6 +158,7 @@ export default function ConfrontoAdminCampeonatos({
   const [champToDelete, setChampToDelete] = useState<Championship | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [showQuotaModal, setShowQuotaModal] = useState(false);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -221,18 +222,9 @@ export default function ConfrontoAdminCampeonatos({
   };
 
   const handleStartCreate = () => {
-    if (campAdminUser) {
-      const currentCount = confrontoCampeonatos.filter((c) => {
-        const ownerId = (c as any).campeonatoAdminId;
-        return ownerId && String(ownerId) === String(campAdminUser.id);
-      }).length;
-      const limit = campAdminUser.limiteCampeonatos ?? 1;
-      if (currentCount >= limit) {
-        alert(
-          `Você atingiu o seu limite de campeonatos permitidos (${currentCount}/${limit}). Para publicar novos eventos, solicite ampliação de cota ao Administrador Geral do ACBJJ.`
-        );
-        return;
-      }
+    if (campAdminUser && isQuotaReached) {
+      setShowQuotaModal(true);
+      return;
     }
 
     setEditingChamp({
@@ -422,12 +414,13 @@ export default function ConfrontoAdminCampeonatos({
     }
   };
 
-  const currentCount = campAdminUser
+  const displayedCampeonatos = campAdminUser
     ? confrontoCampeonatos.filter((c) => {
         const ownerId = (c as any).campeonatoAdminId;
         return ownerId && String(ownerId) === String(campAdminUser.id);
-      }).length
-    : confrontoCampeonatos.length;
+      })
+    : confrontoCampeonatos;
+  const currentCount = displayedCampeonatos.length;
   const limit = campAdminUser?.limiteCampeonatos ?? 1;
   const isQuotaReached = Boolean(campAdminUser && currentCount >= limit);
 
@@ -438,7 +431,7 @@ export default function ConfrontoAdminCampeonatos({
           <div className="flex justify-between items-center flex-wrap gap-2.5">
             <div className="flex items-center gap-2.5 flex-wrap">
               <span className="text-xs font-black text-white uppercase tracking-wider">
-                Campeonatos Cadastrados ({confrontoCampeonatos.length})
+                Campeonatos Cadastrados ({displayedCampeonatos.length})
               </span>
               {campAdminUser && (
                 <span className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border ${
@@ -453,15 +446,14 @@ export default function ConfrontoAdminCampeonatos({
             <button
               data-tour="champ-btn-novo"
               onClick={handleStartCreate}
-              disabled={isQuotaReached}
-              title={isQuotaReached ? `Você atingiu sua cota de ${limit} evento(s). Solicite ampliação ao Admin Geral.` : 'Criar novo campeonato'}
-              className={`text-white text-[11px] font-black uppercase py-2 px-4 rounded-xl transition flex items-center gap-1.5 shadow-md ${
+              title={isQuotaReached ? `Cota atingida (${currentCount}/${limit}). Clique para ver detalhes e solicitar ampliação.` : 'Criar novo campeonato'}
+              className={`text-white text-[11px] font-black uppercase py-2 px-4 rounded-xl transition flex items-center gap-1.5 shadow-md active:scale-95 cursor-pointer ${
                 isQuotaReached
-                  ? 'bg-neutral-800 text-neutral-400 border border-neutral-700 cursor-not-allowed opacity-60'
-                  : 'bg-orange-500 hover:bg-orange-600 shadow-orange-500/15 cursor-pointer'
+                  ? 'bg-gradient-to-r from-orange-600/30 to-amber-600/20 text-orange-400 border border-orange-500/40 hover:border-orange-500 hover:text-white'
+                  : 'bg-orange-500 hover:bg-orange-600 shadow-orange-500/15'
               }`}
             >
-              <Plus className="w-3.5 h-3.5" />
+              {isQuotaReached ? <Lock className="w-3.5 h-3.5 text-orange-400" /> : <Plus className="w-3.5 h-3.5" />}
               Novo Campeonato
             </button>
           </div>
@@ -479,7 +471,7 @@ export default function ConfrontoAdminCampeonatos({
           )}
 
           <div data-tour="champ-list-container" className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {confrontoCampeonatos.map((champ, index) => (
+            {displayedCampeonatos.map((champ, index) => (
               <div
                 key={champ.id}
                 data-tour={index === 0 ? 'champ-card' : undefined}
@@ -1114,6 +1106,84 @@ export default function ConfrontoAdminCampeonatos({
                     <span>Excluir</span>
                   </>
                 )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Limite de Cota Atingido */}
+      {showQuotaModal && campAdminUser && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fade-in text-left">
+          <div className="bg-[#141414] border border-orange-500/40 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5 relative overflow-hidden">
+            {/* Glow de fundo */}
+            <div className="absolute -top-20 -right-20 w-48 h-48 bg-orange-500/15 rounded-full blur-3xl pointer-events-none" />
+
+            {/* Cabeçalho do Modal */}
+            <div className="flex items-start justify-between gap-3 relative z-10 border-b border-neutral-850 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center text-orange-400 shrink-0 shadow-lg shadow-orange-500/10">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white uppercase tracking-wider leading-snug">
+                    Limite de Cota Atingido
+                  </h3>
+                  <span className="text-[10px] font-bold text-orange-400 uppercase tracking-widest block mt-0.5">
+                    Cota: {currentCount} de {limit} evento(s) utilizado(s)
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQuotaModal(false)}
+                className="p-1.5 text-neutral-400 hover:text-white bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 rounded-xl transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Conteúdo Explicativo */}
+            <div className="space-y-3.5 relative z-10 text-xs">
+              <p className="text-neutral-300 leading-relaxed">
+                Você já atingiu o limite máximo de campeonatos permitidos para publicação pela sua conta de organizador parceiro.
+              </p>
+
+              <div className="bg-[#0f0f0f] border border-neutral-800/90 rounded-2xl p-4 space-y-2.5">
+                <div className="flex justify-between items-center text-[11px] border-b border-neutral-900 pb-2">
+                  <span className="text-neutral-400">Organizador:</span>
+                  <strong className="text-white font-bold">{campAdminUser.nome}</strong>
+                </div>
+                {campAdminUser.projetoNome && (
+                  <div className="flex justify-between items-center text-[11px] border-b border-neutral-900 pb-2">
+                    <span className="text-neutral-400">Equipe / Projeto:</span>
+                    <strong className="text-white font-bold">{campAdminUser.projetoNome}</strong>
+                  </div>
+                )}
+                <div className="flex justify-between items-center text-[11px]">
+                  <span className="text-neutral-400">Status da Cota:</span>
+                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-500/20 text-red-400 border border-red-500/30">
+                    Cota Esgotada ({currentCount}/{limit})
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-start gap-2.5 text-[11px] text-amber-200">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span className="leading-snug">
+                  Para cadastrar e publicar novos eventos esportivos, solicite a ampliação de cota diretamente ao <strong>Administrador Geral do ACBJJ</strong>.
+                </span>
+              </div>
+            </div>
+
+            {/* Rodapé / Ação */}
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-850 relative z-10">
+              <button
+                type="button"
+                onClick={() => setShowQuotaModal(false)}
+                className="w-full py-3 bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shadow-lg shadow-orange-600/20 active:scale-95 text-center"
+              >
+                Entendido
               </button>
             </div>
           </div>

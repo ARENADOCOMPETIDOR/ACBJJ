@@ -125,7 +125,8 @@ export const TOUR_STEPS: TourStep[] = [
     moduleLabel: 'Chaveamento de Lutas',
     moduleIcon: Layers,
     tab: 'chaveamento',
-    selector: '[data-tour="chaveamento-card"]',
+    selector: '[data-tour="chaveamento-select"]',
+    fallbackSelector: '[data-tour="chaveamento-card"]',
     title: 'Chaveamento de Lutas',
     description:
       'Selecione o campeonato e acompanhe a geração das chaves de combate organizadas por categoria, faixa e peso. Atualize resultados e defina os confrontos em tempo real.',
@@ -178,6 +179,8 @@ export function OrganizadorTour({
   const [targetRect, setTargetRect] = useState<DOMRect | null>(null);
   const [isLocating, setIsLocating] = useState(true);
   const locatingAttemptsRef = useRef(0);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const [tooltipHeight, setTooltipHeight] = useState(350);
 
   const step = TOUR_STEPS[currentStepIndex];
 
@@ -187,6 +190,16 @@ export function OrganizadorTour({
       setCurrentStepIndex(initialStepIndex);
     }
   }, [isOpen, initialStepIndex]);
+
+  // Mede altura real renderizada do tooltip para posicionamento e clamping perfeitos
+  useEffect(() => {
+    if (tooltipRef.current) {
+      const h = tooltipRef.current.offsetHeight;
+      if (h > 0 && Math.abs(h - tooltipHeight) > 4) {
+        setTooltipHeight(h);
+      }
+    }
+  }, [currentStepIndex, isOpen, targetRect, tooltipHeight]);
 
   // Encontra o elemento no DOM e calcula bounding rect
   const updateTargetRect = useCallback(() => {
@@ -225,14 +238,19 @@ export function OrganizadorTour({
       onNavigateSubTab(step.tab);
     }
 
-    // Dá um tempo para render da aba e faz scroll suave
+    // Dá um tempo para render da aba e faz scroll inteligente
     const timer = setTimeout(() => {
       let el = document.querySelector(step.selector) as HTMLElement | null;
       if (!el && step.fallbackSelector) {
         el = document.querySelector(step.fallbackSelector) as HTMLElement | null;
       }
       if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const r = el.getBoundingClientRect();
+        if (r.height > window.innerHeight * 0.5) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
       }
       updateTargetRect();
     }, 150);
@@ -309,7 +327,7 @@ export function OrganizadorTour({
 
   if (!isOpen || !step) return null;
 
-  // Cálculo da posição do Tooltip flutuante
+  // Cálculo da posição do Tooltip flutuante com clamping rigoroso no viewport
   const calculateTooltipPosition = () => {
     if (!targetRect) {
       // Posição central se elemento não for detectado
@@ -322,18 +340,20 @@ export function OrganizadorTour({
     }
 
     const isMobile = window.innerWidth < 640;
-    const cardWidth = Math.min(380, window.innerWidth - 32);
-    const estimatedCardHeight = 260;
+    const cardWidth = Math.min(390, window.innerWidth - 32);
+    const cardHeight = Math.max(tooltipHeight, 330);
 
     if (isMobile) {
-      // No mobile, se o elemento estiver na metade superior, posiciona abaixo; senão, fixa no rodapé
+      // No mobile: posiciona abaixo ou acima, ou fixa no rodapé seguro
       const spaceBelow = window.innerHeight - targetRect.bottom;
-      if (spaceBelow >= estimatedCardHeight + 20) {
+      if (spaceBelow >= cardHeight + 20) {
         return {
           top: `${Math.max(16, targetRect.bottom + 12)}px`,
           left: '16px',
           right: '16px',
           width: 'auto',
+          maxHeight: 'calc(100vh - 32px)',
+          overflowY: 'auto' as const,
           position: 'fixed' as const
         };
       }
@@ -342,6 +362,8 @@ export function OrganizadorTour({
         left: '16px',
         right: '16px',
         width: 'auto',
+        maxHeight: 'calc(100vh - 32px)',
+        overflowY: 'auto' as const,
         position: 'fixed' as const
       };
     }
@@ -350,19 +372,33 @@ export function OrganizadorTour({
     const spaceBelow = window.innerHeight - targetRect.bottom;
     const spaceAbove = targetRect.top;
 
-    let top = targetRect.bottom + 12;
-    if (spaceBelow < estimatedCardHeight + 20 && spaceAbove > estimatedCardHeight + 20) {
-      top = targetRect.top - estimatedCardHeight - 12;
+    let top: number;
+    if (spaceBelow >= cardHeight + 20) {
+      top = targetRect.bottom + 12;
+    } else if (spaceAbove >= cardHeight + 20) {
+      top = targetRect.top - cardHeight - 12;
+    } else {
+      // Quando o elemento é muito alto ou a tela tem espaço reduzido:
+      if (spaceBelow > spaceAbove) {
+        top = Math.max(16, window.innerHeight - cardHeight - 20);
+      } else {
+        top = Math.min(Math.max(16, window.innerHeight - cardHeight - 20), targetRect.top + 12);
+      }
     }
 
+    // Clamping RIGOROSO: NUNCA permitir que o rodapé do card saia do viewport
+    const maxTop = Math.max(16, window.innerHeight - cardHeight - 20);
+    top = Math.max(16, Math.min(top, maxTop));
+
     let left = targetRect.left + targetRect.width / 2 - cardWidth / 2;
-    // Clamping dentro da tela
     left = Math.max(16, Math.min(left, window.innerWidth - cardWidth - 16));
 
     return {
-      top: `${Math.max(16, Math.min(top, window.innerHeight - estimatedCardHeight - 16))}px`,
+      top: `${top}px`,
       left: `${left}px`,
       width: `${cardWidth}px`,
+      maxHeight: 'calc(100vh - 32px)',
+      overflowY: 'auto' as const,
       position: 'fixed' as const
     };
   };
@@ -403,6 +439,7 @@ export function OrganizadorTour({
 
       {/* Card Flutuante com a Explicação */}
       <motion.div
+        ref={tooltipRef}
         key={`card-${step.id}`}
         initial={{ opacity: 0, y: 10, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}

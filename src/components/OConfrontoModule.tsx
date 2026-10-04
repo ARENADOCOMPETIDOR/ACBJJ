@@ -2668,6 +2668,7 @@ export default function OConfrontoModule({
                   onUpdateCampeonatos={onUpdateCampeonatos}
                   addAuditLog={addAuditLog}
                   confrontoInscricoes={confrontoInscricoes}
+                  campAdminUser={campAdminUser}
                 />
               )}
 
@@ -2678,7 +2679,7 @@ export default function OConfrontoModule({
               )}
 
               {adminSubTab === 'chaveamento' && (
-                <div data-tour="chaveamento-card" className="space-y-6">
+                <div className="space-y-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-900 pb-3">
                     <div>
                       <h3 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
@@ -2705,7 +2706,7 @@ export default function OConfrontoModule({
                     </div>
                   )}
 
-                  <div className="bg-[#141414] border border-neutral-850 p-4 rounded-3xl">
+                  <div data-tour="chaveamento-select" className="bg-[#141414] border border-neutral-850 p-4 rounded-3xl">
                     <label className="text-[10px] uppercase font-black text-neutral-400 tracking-wider block mb-1">Selecione o Campeonato para Gerar/Ver Chaves</label>
                     <select
                       value={publicBracketChampId}
@@ -3050,82 +3051,34 @@ export default function OConfrontoModule({
               {adminSubTab === 'inscricoes' && (
                 <>
                   {/* CONTROLLER SECTION: MAINTENANCE TOGGLE & PIX SETTINGS */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {isGeneralAdmin ? (
-                      <>
-                        {/* Maintenance Mode Selector - EXCLUSIVO ADMINISTRADOR GERAL (YURI CRUZ) */}
-                        <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4">
-                          <div className="space-y-1">
-                            <span className="text-white text-xs font-black uppercase tracking-wider block">⚠️ Modo Manutenção Geral</span>
-                            <p className="text-[10px] text-neutral-400 leading-relaxed">
-                              Ative para bloquear temporariamente o cadastro e a navegação no módulo CAMPEONATOS / INSCRIÇÕES. Administradores continuam com acesso livre.
-                            </p>
-                          </div>
-                          <div className="pt-2 flex items-center gap-3">
-                            <button
-                              onClick={() => {
-                                onUpdateManutencao(!confrontoManutencao);
-                                addAuditLog('Alteração de Manutenção', `Modo manutenção de CAMPEONATOS / INSCRIÇÕES alterado para: ${!confrontoManutencao ? 'ATIVADO' : 'DESATIVADO'}.`);
-                              }}
-                              className={`font-black text-xs uppercase py-3 px-6 rounded-xl transition cursor-pointer flex-1 text-center border ${
-                                confrontoManutencao
-                                  ? 'bg-red-600/20 text-red-500 border-red-500/30 hover:bg-red-600/30'
-                                  : 'bg-emerald-600/20 text-emerald-500 border-emerald-500/30 hover:bg-emerald-600/30'
-                              }`}
-                            >
-                              {confrontoManutencao ? 'Manutenção: Ativa' : 'Manutenção: Inativa'}
-                            </button>
-                          </div>
+                  {isGeneralAdmin ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      {/* Maintenance Mode Selector - EXCLUSIVO ADMINISTRADOR GERAL (YURI CRUZ) */}
+                      <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4">
+                        <div className="space-y-1">
+                          <span className="text-white text-xs font-black uppercase tracking-wider block">⚠️ Modo Manutenção Geral</span>
+                          <p className="text-[10px] text-neutral-400 leading-relaxed">
+                            Ative para bloquear temporariamente o cadastro e a navegação no módulo CAMPEONATOS / INSCRIÇÕES. Administradores continuam com acesso livre.
+                          </p>
                         </div>
+                        <div className="pt-2 flex items-center gap-3">
+                          <button
+                            onClick={() => {
+                              onUpdateManutencao(!confrontoManutencao);
+                              addAuditLog('Alteração de Manutenção', `Modo manutenção de CAMPEONATOS / INSCRIÇÕES alterado para: ${!confrontoManutencao ? 'ATIVADO' : 'DESATIVADO'}.`);
+                            }}
+                            className={`font-black text-xs uppercase py-3 px-6 rounded-xl transition cursor-pointer flex-1 text-center border ${
+                              confrontoManutencao
+                                ? 'bg-red-600/20 text-red-500 border-red-500/30 hover:bg-red-600/30'
+                                : 'bg-emerald-600/20 text-emerald-500 border-emerald-500/30 hover:bg-emerald-600/30'
+                            }`}
+                          >
+                            {confrontoManutencao ? 'Manutenção: Ativa' : 'Manutenção: Inativa'}
+                          </button>
+                        </div>
+                      </div>
 
-                        {/* Dynamic Pix Configuration Key (Administrador Geral Yuri Cruz) */}
-                        <div data-tour="homologacao-pix" className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
-                          <div className="flex items-center justify-between flex-wrap gap-2">
-                            <div className="space-y-1">
-                              <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5">
-                                <Landmark className="w-4 h-4 text-orange-500" />
-                                Configuração de Recebimento Pix
-                              </span>
-                              <p className="text-[10px] text-neutral-400 leading-relaxed">
-                                Defina a chave Pix principal utilizada para o recebimento das inscrições dos competidores nos eventos oficiais.
-                              </p>
-                            </div>
-                            <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20">
-                              Administrador Geral
-                            </span>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="flex gap-2">
-                              <input
-                                type="text"
-                                value={pixKey}
-                                onChange={(e) => handleSavePixKey(e.target.value)}
-                                placeholder="Chave Pix (Ex: CNPJ, Email, etc.)"
-                                className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 focus:border-orange-500 rounded-xl py-2.5 px-3 outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleSavePixKey(pixKey)}
-                                className="px-4 py-2.5 bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shrink-0"
-                              >
-                                Salvar
-                              </button>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <span className="text-[9px] text-neutral-500 font-bold block">
-                                Chave atual: <strong className="text-orange-500 font-mono">{pixKey || 'Nenhuma'}</strong>
-                              </span>
-                              {adminPixSaveSuccess && (
-                                <span className="text-[9px] text-emerald-400 font-bold flex items-center gap-1">
-                                  <CheckCircle2 className="w-3 h-3" /> Chave salva com sucesso!
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </>
-                    ) : (
-                      /* ESPAÇO OCUPADO PELO MODO MANUTENÇÃO: Quando Organizador Terceiro, exibe a Configuração de Recebimento Pix dele */
+                      {/* Dynamic Pix Configuration Key (Administrador Geral Yuri Cruz) */}
                       <div data-tour="homologacao-pix" className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
                         <div className="flex items-center justify-between flex-wrap gap-2">
                           <div className="space-y-1">
@@ -3134,36 +3087,35 @@ export default function OConfrontoModule({
                               Configuração de Recebimento Pix
                             </span>
                             <p className="text-[10px] text-neutral-400 leading-relaxed">
-                              Defina a sua chave Pix para o recebimento das inscrições dos competidores nos seus eventos.
+                              Defina a chave Pix principal utilizada para o recebimento das inscrições dos competidores nos eventos oficiais.
                             </p>
                           </div>
-                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                            Organizador Parceiro
+                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20">
+                            Administrador Geral
                           </span>
                         </div>
                         <div className="space-y-2">
                           <div className="flex gap-2">
                             <input
                               type="text"
-                              value={organizadorPixKey}
-                              onChange={(e) => setOrganizadorPixKey(e.target.value)}
-                              placeholder="Informe sua chave Pix (Ex: CNPJ, Email, Celular ou Aleatória)"
+                              value={pixKey}
+                              onChange={(e) => handleSavePixKey(e.target.value)}
+                              placeholder="Chave Pix (Ex: CNPJ, Email, etc.)"
                               className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 focus:border-orange-500 rounded-xl py-2.5 px-3 outline-none"
                             />
                             <button
                               type="button"
-                              onClick={() => handleSaveOrganizadorPixKey(organizadorPixKey)}
-                              disabled={savingOrganizadorPix}
-                              className="px-4 py-2.5 bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shrink-0 disabled:opacity-50"
+                              onClick={() => handleSavePixKey(pixKey)}
+                              className="px-4 py-2.5 bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shrink-0"
                             >
-                              {savingOrganizadorPix ? 'Salvando...' : 'Salvar'}
+                              Salvar
                             </button>
                           </div>
                           <div className="flex items-center justify-between">
                             <span className="text-[9px] text-neutral-500 font-bold block">
-                              Chave atual da sua conta: <strong className="text-orange-500 font-mono">{organizadorPixKey || 'Nenhuma'}</strong>
+                              Chave atual: <strong className="text-orange-500 font-mono">{pixKey || 'Nenhuma'}</strong>
                             </span>
-                            {organizadorPixSaveSuccess && (
+                            {adminPixSaveSuccess && (
                               <span className="text-[9px] text-emerald-400 font-bold flex items-center gap-1">
                                 <CheckCircle2 className="w-3 h-3" /> Chave salva com sucesso!
                               </span>
@@ -3171,8 +3123,55 @@ export default function OConfrontoModule({
                           </div>
                         </div>
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    /* Configuração de Recebimento Pix do Organizador Parceiro em largura total */
+                    <div data-tour="homologacao-pix" className="w-full bg-[#141414] border border-neutral-850 p-5 sm:p-6 rounded-3xl space-y-4 text-xs">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div className="space-y-1">
+                          <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5">
+                            <Landmark className="w-4 h-4 text-orange-500" />
+                            Configuração de Recebimento Pix
+                          </span>
+                          <p className="text-[10px] sm:text-xs text-neutral-400 leading-relaxed">
+                            Defina a sua chave Pix para o recebimento das inscrições dos competidores nos seus eventos.
+                          </p>
+                        </div>
+                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                          Organizador Parceiro
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={organizadorPixKey}
+                            onChange={(e) => setOrganizadorPixKey(e.target.value)}
+                            placeholder="Informe sua chave Pix (Ex: CNPJ, Email, Celular ou Aleatória)"
+                            className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 focus:border-orange-500 rounded-xl py-2.5 px-3 outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveOrganizadorPixKey(organizadorPixKey)}
+                            disabled={savingOrganizadorPix}
+                            className="px-5 py-2.5 bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shrink-0 disabled:opacity-50"
+                          >
+                            {savingOrganizadorPix ? 'Salvando...' : 'Salvar'}
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                          <span className="text-[9px] sm:text-[10px] text-neutral-400 font-bold block">
+                            Chave atual da sua conta: <strong className="text-orange-500 font-mono text-[11px]">{organizadorPixKey || 'Nenhuma'}</strong>
+                          </span>
+                          {organizadorPixSaveSuccess && (
+                            <span className="text-[9px] sm:text-[10px] text-emerald-400 font-bold flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3" /> Chave salva com sucesso!
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* REGISTRATIONS FILTERING & LISTING */}
                   <div data-tour="homologacao-inscricoes" className="bg-[#141414] border border-neutral-850 rounded-3xl p-5 space-y-4">
