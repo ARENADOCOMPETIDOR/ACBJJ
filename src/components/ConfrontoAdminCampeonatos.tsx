@@ -587,13 +587,9 @@ export default function ConfrontoAdminCampeonatos({
               >
                 <div className="flex gap-4 items-start">
                   <img
-                    src="/favicon-circular.png"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src =
-                        'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop';
-                    }}
+                    src="/jiujitsu.png"
                     alt="Copa ACBJJ"
-                    className="w-16 h-16 rounded-xl object-cover border border-neutral-800 shrink-0 bg-neutral-950 p-0.5"
+                    className="w-16 h-16 rounded-xl object-cover border border-neutral-800 shrink-0 bg-neutral-950"
                   />
                   <div className="space-y-1 min-w-0 flex-1">
                     <strong className="text-white text-xs block truncate uppercase font-black tracking-wide">
