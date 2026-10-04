@@ -450,15 +450,60 @@ export default function OConfrontoModule({
     updateSystemStateKey('confrontoModalidades', modalidades);
   }, [modalidades]);
 
-  // Coupons management state
+  // Helper para identificar os cupons-semente automáticos antigos
+  const isSeedCoupon = (c: any) =>
+    Boolean(c && (
+      (c.id === '1' && c.code === 'ACBJJ10') ||
+      (c.id === '2' && c.code === 'CONFRONTO20') ||
+      (c.id === '3' && c.code === 'PRO30')
+    ));
+
+  // Coupons management state - Isolamento por organizador (campAdminUser.id)
   const [cupons, setCupons] = useState<{ id: string; code: string; discount: number; active: boolean }[]>(() => {
-    const saved = localStorage.getItem('arena_confronto_cupons');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error(e);
+    try {
+      const rawUser =
+        localStorage.getItem('arena_campadmin_session') ||
+        sessionStorage.getItem('arena_campadmin_session');
+      let initialAdminId: string | number | null = null;
+      if (rawUser) {
+        const parsedUser = JSON.parse(rawUser);
+        initialAdminId = parsedUser?.id || parsedUser?.admin?.id || null;
       }
+
+      if (initialAdminId) {
+        const key = `arena_campadmin_cupons_${initialAdminId}`;
+        const saved = localStorage.getItem(key);
+        if (saved !== null) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            return parsed.filter(c => !isSeedCoupon(c));
+          }
+        }
+        // Se ainda não existir chave própria, verifica se há cupons manuais criados pelo usuário
+        const oldGlobal = localStorage.getItem('arena_confronto_cupons');
+        if (oldGlobal) {
+          const parsedOld = JSON.parse(oldGlobal);
+          if (Array.isArray(parsedOld)) {
+            const userCreated = parsedOld.filter(c => !isSeedCoupon(c));
+            localStorage.setItem(key, JSON.stringify(userCreated));
+            return userCreated;
+          }
+        }
+        // Novo organizador começa sempre com lista vazia
+        localStorage.setItem(key, JSON.stringify([]));
+        return [];
+      }
+
+      // Contexto Geral / Admin Geral (Yuri Cruz)
+      const saved = localStorage.getItem('arena_confronto_cupons');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+    } catch (e) {
+      console.error(e);
     }
     return [
       { id: '1', code: 'ACBJJ10', discount: 10, active: true },
@@ -467,10 +512,83 @@ export default function OConfrontoModule({
     ];
   });
 
+  // Ref para controle de sincronização e prevenção de vazamento entre organizadores
+  const activeCuponsOwnerRef = useRef<string | number | null>(campAdminUser?.id || null);
+
+  // Sincroniza e troca os cupons imediatamente ao trocar de organizador ou fazer logout
   useEffect(() => {
-    localStorage.setItem('arena_confronto_cupons', JSON.stringify(cupons));
-    updateSystemStateKey('confrontoCupons', cupons);
-  }, [cupons]);
+    const adminId = campAdminUser?.id || null;
+    if (activeCuponsOwnerRef.current === adminId) {
+      return;
+    }
+    activeCuponsOwnerRef.current = adminId;
+
+    if (adminId) {
+      const key = `arena_campadmin_cupons_${adminId}`;
+      const saved = localStorage.getItem(key);
+      if (saved !== null) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            setCupons(parsed.filter(c => !isSeedCoupon(c)));
+            return;
+          }
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      // Se não há storage próprio ainda, migra cupons manuais (se existirem) excluindo os seeds
+      const oldGlobal = localStorage.getItem('arena_confronto_cupons');
+      let initialUserCupons: typeof cupons = [];
+      if (oldGlobal) {
+        try {
+          const parsedOld = JSON.parse(oldGlobal);
+          if (Array.isArray(parsedOld)) {
+            initialUserCupons = parsedOld.filter(c => !isSeedCoupon(c));
+          }
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      localStorage.setItem(key, JSON.stringify(initialUserCupons));
+      setCupons(initialUserCupons);
+    } else {
+      // Quando não houver campAdminUser (Admin Geral ou deslogado):
+      const saved = localStorage.getItem('arena_confronto_cupons');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            setCupons(parsed);
+            return;
+          }
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      setCupons([
+        { id: '1', code: 'ACBJJ10', discount: 10, active: true },
+        { id: '2', code: 'CONFRONTO20', discount: 20, active: true },
+        { id: '3', code: 'PRO30', discount: 30, active: true }
+      ]);
+    }
+  }, [campAdminUser?.id]);
+
+  // Persistência segura isolada por organizador
+  useEffect(() => {
+    const adminId = campAdminUser?.id || null;
+    if (activeCuponsOwnerRef.current !== adminId) {
+      return;
+    }
+
+    if (adminId) {
+      const key = `arena_campadmin_cupons_${adminId}`;
+      localStorage.setItem(key, JSON.stringify(cupons));
+    } else {
+      localStorage.setItem('arena_confronto_cupons', JSON.stringify(cupons));
+      updateSystemStateKey('confrontoCupons', cupons);
+    }
+  }, [cupons, campAdminUser?.id]);
 
   const [couponCodeForm, setCouponCodeForm] = useState('');
   const [couponDiscountForm, setCouponDiscountForm] = useState(10);
@@ -1809,7 +1927,21 @@ export default function OConfrontoModule({
                           const codeClean = appliedCouponCode.trim().toUpperCase();
                           if (!codeClean) return;
                           
-                          const found = cupons.find(c => c.code === codeClean);
+                          // Busca os cupons válidos do organizador responsável pelo campeonato (ou cupons gerais)
+                          const champOwnerId = selectedChampionship?.campeonatoAdminId;
+                          let availableCupons = cupons;
+                          if (champOwnerId) {
+                            try {
+                              const rawOwner = localStorage.getItem(`arena_campadmin_cupons_${champOwnerId}`);
+                              if (rawOwner) {
+                                availableCupons = JSON.parse(rawOwner);
+                              }
+                            } catch (e) {
+                              console.error(e);
+                            }
+                          }
+
+                          const found = availableCupons.find(c => c.code === codeClean);
                           if (!found) {
                             setCouponErrorMessage('Cupom inválido ou inexistente.');
                             setCouponSuccessMessage('');
@@ -2984,7 +3116,9 @@ export default function OConfrontoModule({
 
                   {/* COUPON LIST */}
                   <div className="space-y-3">
-                    <h4 className="text-xs font-black text-neutral-400 uppercase tracking-wider">Cupons Ativos ({cupons.length})</h4>
+                    <h4 className="text-xs font-black text-neutral-400 uppercase tracking-wider">
+                      Cupons Ativos ({cupons.length > 0 ? cupons.length : (isTourOpen && tourStepId === 'cupons-modulo' ? 3 : 0)})
+                    </h4>
                     {cupons.length > 0 ? (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {cupons.map((c) => (
@@ -3033,6 +3167,57 @@ export default function OConfrontoModule({
                               <button
                                 onClick={() => setCouponToDelete({ id: c.id, code: c.code })}
                                 className="p-1.5 bg-red-600/10 hover:bg-red-600/25 border border-red-500/20 text-red-400 rounded-lg transition cursor-pointer"
+                                title="Excluir"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : isTourOpen && tourStepId === 'cupons-modulo' ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {[
+                          { id: 'demo-cupom-1', code: 'ACBJJ10', discount: 10, active: true },
+                          { id: 'demo-cupom-2', code: 'CONFRONTO20', discount: 20, active: true },
+                          { id: 'demo-cupom-3', code: 'PRO30', discount: 30, active: true }
+                        ].map((c) => (
+                          <div key={c.id} className="bg-[#0c0c0c] border border-neutral-850 p-4 rounded-2xl flex justify-between items-center">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-xs font-black text-white bg-neutral-800 px-2 py-0.5 rounded-md border border-neutral-700 uppercase tracking-wider">
+                                  {c.code}
+                                </span>
+                                <span className="text-[8px] font-black uppercase py-0.5 px-1.5 rounded text-white bg-emerald-600">
+                                  Ativo
+                                </span>
+                              </div>
+                              <span className="text-[10px] text-neutral-400 block font-bold">
+                                Desconto: <strong className="text-orange-500 text-sm">{c.discount}%</strong>
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                className="p-1.5 rounded-lg border bg-emerald-600/10 text-emerald-400 border-emerald-500/25 cursor-default"
+                                title="Ativo"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                className="p-1.5 bg-neutral-800 border border-neutral-700 text-neutral-300 rounded-lg cursor-default"
+                                title="Editar"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                className="p-1.5 bg-red-600/10 border border-red-500/20 text-red-400 rounded-lg cursor-default"
                                 title="Excluir"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
