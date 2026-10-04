@@ -451,6 +451,7 @@ export default function ConfrontoAdminCampeonatos({
               )}
             </div>
             <button
+              data-tour="champ-btn-novo"
               onClick={handleStartCreate}
               disabled={isQuotaReached}
               title={isQuotaReached ? `Você atingiu sua cota de ${limit} evento(s). Solicite ampliação ao Admin Geral.` : 'Criar novo campeonato'}
@@ -477,9 +478,13 @@ export default function ConfrontoAdminCampeonatos({
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {confrontoCampeonatos.map((champ) => (
-              <div key={champ.id} className="bg-neutral-900/60 border border-neutral-850 rounded-2xl p-4 flex flex-col justify-between hover:border-neutral-750 transition duration-200">
+          <div data-tour="champ-list-container" className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {confrontoCampeonatos.map((champ, index) => (
+              <div
+                key={champ.id}
+                data-tour={index === 0 ? 'champ-card' : undefined}
+                className="bg-neutral-900/60 border border-neutral-850 rounded-2xl p-4 flex flex-col justify-between hover:border-neutral-750 transition duration-200"
+              >
                 <div className="flex gap-4 items-start">
                   <img
                     src={champ.banner || 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'}
@@ -542,7 +547,7 @@ export default function ConfrontoAdminCampeonatos({
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-2 mt-4 pt-3 border-t border-neutral-900">
+                <div data-tour={index === 0 ? 'champ-action-controls' : undefined} className="flex justify-end gap-2 mt-4 pt-3 border-t border-neutral-900">
                   <button
                     onClick={() => toggleStatus(champ)}
                     className="p-1.5 bg-neutral-950 border border-neutral-850 hover:border-neutral-700 rounded-lg text-neutral-400 hover:text-white transition cursor-pointer"

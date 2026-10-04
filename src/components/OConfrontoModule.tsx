@@ -7,13 +7,15 @@ import {
   Trophy, ArrowLeft, Shield, Check, CreditCard, Clock, AlertTriangle, 
   Search, Filter, RefreshCw, Layers, Copy, HelpCircle, Activity, 
   Landmark, User, Calendar, Phone, Award, Users, QrCode, Edit, Trash2,
-  Menu, X, Radio, CheckCircle2, ShieldCheck, Eye, FileText, LogOut, Lock, Key
+  Menu, X, Radio, CheckCircle2, ShieldCheck, Eye, FileText, LogOut, Lock, Key,
+  GraduationCap
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import ConfrontoChaveamento from './ConfrontoChaveamento';
 import ConfrontoAdminCampeonatos from './ConfrontoAdminCampeonatos';
 import ConfrontoAdminOrganizadores from './ConfrontoAdminOrganizadores';
 import ModalCampeonatoAdminAuth, { CampeonatoAdminSession } from './ModalCampeonatoAdminAuth';
+import { OrganizadorTour, TourMenuModal } from './OrganizadorTour';
 import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
 import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
@@ -168,6 +170,29 @@ export default function OConfrontoModule({
       setActiveTab('home');
     }
   };
+
+  // Tour Guiado Interativo para Organizador Terceiro
+  const [isTourOpen, setIsTourOpen] = useState(false);
+  const [tourInitialStep, setTourInitialStep] = useState(0);
+  const [isTourMenuOpen, setIsTourMenuOpen] = useState(false);
+
+  // Auto-iniciar no primeiro acesso do Organizador Terceiro (nunca para Admin Geral Yuri Cruz nem usuários comuns)
+  useEffect(() => {
+    if (isThirdPartyAdmin && campAdminUser?.id && activeTab === 'admin') {
+      try {
+        const completed = localStorage.getItem(`arena_campadmin_tour_completed_${campAdminUser.id}`);
+        if (!completed) {
+          const timer = setTimeout(() => {
+            setIsTourOpen(true);
+            setTourInitialStep(0);
+          }, 600);
+          return () => clearTimeout(timer);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  }, [isThirdPartyAdmin, campAdminUser?.id, activeTab]);
 
   // [ACBJJ Oficial] Aceite de Documentos e Regulamentos Oficiais de Campeonato
   const [acceptedDocIds, setAcceptedDocIds] = useState<Record<string, boolean>>({});
@@ -2438,7 +2463,7 @@ export default function OConfrontoModule({
 
               {/* ORGANIZER PROFILE BANNER FOR THIRD-PARTY ADMIN */}
               {campAdminUser && (
-                <div className="bg-gradient-to-r from-orange-500/10 via-neutral-900 to-neutral-900 border border-orange-500/30 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div data-tour="organizer-header" className="bg-gradient-to-r from-orange-500/10 via-neutral-900 to-neutral-900 border border-orange-500/30 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-3">
                     <div className="p-2.5 bg-orange-500 text-white rounded-xl shadow-md">
                       <Trophy className="w-5 h-5" />
@@ -2456,12 +2481,23 @@ export default function OConfrontoModule({
                       </p>
                     </div>
                   </div>
-                  <button
-                    onClick={handleLogoutCampAdmin}
-                    className="px-3.5 py-1.5 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 hover:text-red-400 rounded-xl text-xs font-bold transition flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" /> Sair do Painel
-                  </button>
+                  <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setIsTourMenuOpen(true)}
+                      className="px-3.5 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 hover:text-orange-300 border border-orange-500/40 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95"
+                      title="Abrir guia interativo do painel"
+                    >
+                      <GraduationCap className="w-4 h-4 text-orange-400" />
+                      <span>🎓 Como usar este painel</span>
+                    </button>
+                    <button
+                      onClick={handleLogoutCampAdmin}
+                      className="px-3.5 py-1.5 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 hover:text-red-400 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" /> Sair do Painel
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -2469,6 +2505,7 @@ export default function OConfrontoModule({
               {/* Desktop Sub-tabs */}
               <div className="hidden md:flex gap-2 border-b border-neutral-900 pb-2 flex-wrap">
                 <button
+                  data-tour="tab-homologacao"
                   onClick={() => setAdminSubTab('inscricoes')}
                   className={`text-[10px] uppercase font-black py-2 px-4 rounded-xl transition cursor-pointer ${
                     adminSubTab === 'inscricoes'
@@ -2479,6 +2516,7 @@ export default function OConfrontoModule({
                   👥 Homologação ({filteredRegs.length})
                 </button>
                 <button
+                  data-tour="tab-campeonatos"
                   onClick={() => setAdminSubTab('campeonatos')}
                   className={`text-[10px] uppercase font-black py-2 px-4 rounded-xl transition cursor-pointer ${
                     adminSubTab === 'campeonatos'
@@ -2489,6 +2527,7 @@ export default function OConfrontoModule({
                   🏆 Campeonatos ({effectiveAdminCampeonatos.length})
                 </button>
                 <button
+                  data-tour="tab-chaveamento"
                   onClick={() => setAdminSubTab('chaveamento')}
                   className={`text-[10px] uppercase font-black py-2 px-4 rounded-xl transition cursor-pointer ${
                     adminSubTab === 'chaveamento'
@@ -2499,6 +2538,7 @@ export default function OConfrontoModule({
                   🥋 Chaveamento de Lutas
                 </button>
                 <button
+                  data-tour="tab-modalidades"
                   onClick={() => setAdminSubTab('modalidades')}
                   className={`text-[10px] uppercase font-black py-2 px-4 rounded-xl transition cursor-pointer ${
                     adminSubTab === 'modalidades'
@@ -2509,6 +2549,7 @@ export default function OConfrontoModule({
                   ⚙️ Modalidades ({modalidades.length})
                 </button>
                 <button
+                  data-tour="tab-cupons"
                   onClick={() => setAdminSubTab('cupons')}
                   className={`text-[10px] uppercase font-black py-2 px-4 rounded-xl transition cursor-pointer ${
                     adminSubTab === 'cupons'
@@ -2568,8 +2609,22 @@ export default function OConfrontoModule({
                     </button>
                   </div>
 
+                  {/* Botão de Tour Guiado no Menu Mobile */}
+                  {campAdminUser && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileAdminSubMenuOpen(false);
+                        setIsTourMenuOpen(true);
+                      }}
+                      className="w-full mb-3 p-3.5 bg-gradient-to-r from-orange-500/20 to-red-500/20 hover:from-orange-500/30 hover:to-red-500/30 border border-orange-500/40 rounded-2xl flex items-center justify-center gap-2 text-orange-400 font-black text-xs uppercase tracking-wider transition active:scale-95 cursor-pointer shadow-md"
+                    >
+                      <GraduationCap className="w-4 h-4" /> 🎓 Como usar este painel
+                    </button>
+                  )}
+
                   {/* Grid of options, organized as cards */}
-                  <div className="grid grid-cols-2 gap-3 max-w-lg mx-auto w-full pt-4 pb-12">
+                  <div className="grid grid-cols-2 gap-3 max-w-lg mx-auto w-full pt-2 pb-12">
                     {[
                       { id: 'inscricoes', label: 'Homologação', count: filteredRegs.length, icon: Users },
                       { id: 'campeonatos', label: 'Campeonatos', count: confrontoCampeonatos.length, icon: Trophy },
@@ -2623,7 +2678,7 @@ export default function OConfrontoModule({
               )}
 
               {adminSubTab === 'chaveamento' && (
-                <div className="space-y-6">
+                <div data-tour="chaveamento-card" className="space-y-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-900 pb-3">
                     <div>
                       <h3 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
@@ -2677,7 +2732,7 @@ export default function OConfrontoModule({
               )}
 
               {adminSubTab === 'modalidades' && (
-                <div className="bg-[#141414] border border-neutral-850 rounded-3xl p-6 space-y-6 animate-fade-in text-left">
+                <div data-tour="modalidades-card" className="bg-[#141414] border border-neutral-850 rounded-3xl p-6 space-y-6 animate-fade-in text-left">
                   <div className="flex justify-between items-center border-b border-neutral-900 pb-3">
                     <div>
                       <span className="text-xs font-black text-white uppercase tracking-widest block">Cadastrar & Gerenciar Modalidades</span>
@@ -2821,7 +2876,7 @@ export default function OConfrontoModule({
               )}
 
               {adminSubTab === 'cupons' && (
-                <div className="bg-[#141414] border border-neutral-850 rounded-3xl p-6 space-y-6 animate-fade-in text-left">
+                <div data-tour="cupons-card" className="bg-[#141414] border border-neutral-850 rounded-3xl p-6 space-y-6 animate-fade-in text-left">
                   <div className="flex justify-between items-center border-b border-neutral-900 pb-3">
                     <div>
                       <span className="text-xs font-black text-white uppercase tracking-widest block">🎟️ Cadastrar & Gerenciar Cupons Promocionais</span>
@@ -3024,8 +3079,7 @@ export default function OConfrontoModule({
                         </div>
 
                         {/* Dynamic Pix Configuration Key (Administrador Geral Yuri Cruz) */}
-                        {/* Dynamic Pix Configuration Key (Administrador Geral Yuri Cruz) */}
-                        <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
+                        <div data-tour="homologacao-pix" className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
                           <div className="flex items-center justify-between flex-wrap gap-2">
                             <div className="space-y-1">
                               <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5">
@@ -3072,7 +3126,7 @@ export default function OConfrontoModule({
                       </>
                     ) : (
                       /* ESPAÇO OCUPADO PELO MODO MANUTENÇÃO: Quando Organizador Terceiro, exibe a Configuração de Recebimento Pix dele */
-                      <div className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
+                      <div data-tour="homologacao-pix" className="bg-[#141414] border border-neutral-850 p-5 rounded-3xl space-y-4 text-xs">
                         <div className="flex items-center justify-between flex-wrap gap-2">
                           <div className="space-y-1">
                             <span className="text-white font-black uppercase tracking-wider block flex items-center gap-1.5">
@@ -3121,7 +3175,7 @@ export default function OConfrontoModule({
                   </div>
 
                   {/* REGISTRATIONS FILTERING & LISTING */}
-                  <div className="bg-[#141414] border border-neutral-850 rounded-3xl p-5 space-y-4">
+                  <div data-tour="homologacao-inscricoes" className="bg-[#141414] border border-neutral-850 rounded-3xl p-5 space-y-4">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-neutral-900 pb-3">
                       <span className="text-xs font-black text-white uppercase tracking-widest">Inscrições de Competidores ({filteredRegs.length})</span>
                       
@@ -3249,7 +3303,7 @@ export default function OConfrontoModule({
                   </div>
 
                   {/* AUDIT LOGS DISPLAY */}
-                  <div className="bg-[#141414] border border-neutral-850 rounded-3xl p-5 space-y-4">
+                  <div data-tour="homologacao-auditoria" className="bg-[#141414] border border-neutral-850 rounded-3xl p-5 space-y-4">
                     <div className="flex justify-between items-center border-b border-neutral-900 pb-2">
                       <span className="text-xs font-black text-white uppercase tracking-widest flex items-center gap-1.5">
                         <Activity className="w-4 h-4 text-orange-500" />
@@ -3544,6 +3598,33 @@ export default function OConfrontoModule({
           setAuthModalOpen(false);
           setActiveTab('admin');
           setAdminSubTab('campeonatos');
+        }}
+      />
+
+      {/* Tour Guiado Interativo para Organizadores Terceiros */}
+      <OrganizadorTour
+        isOpen={isTourOpen}
+        onClose={() => setIsTourOpen(false)}
+        currentSubTab={adminSubTab as any}
+        onNavigateSubTab={(tab) => setAdminSubTab(tab)}
+        organizadorId={campAdminUser?.id}
+        initialStepIndex={tourInitialStep}
+      />
+
+      {/* Menu do Tour Guiado */}
+      <TourMenuModal
+        isOpen={isTourMenuOpen}
+        onClose={() => setIsTourMenuOpen(false)}
+        organizadorId={campAdminUser?.id}
+        onStartFullTour={() => {
+          setIsTourMenuOpen(false);
+          setTourInitialStep(0);
+          setIsTourOpen(true);
+        }}
+        onStartModuleTour={(stepIdx) => {
+          setIsTourMenuOpen(false);
+          setTourInitialStep(stepIdx);
+          setIsTourOpen(true);
         }}
       />
     </div>
