@@ -142,6 +142,8 @@ interface ConfrontoAdminCampeonatosProps {
   addAuditLog: (action: string, details: string) => void;
   confrontoInscricoes?: any[];
   campAdminUser?: any;
+  isTourOpen?: boolean;
+  tourStepId?: string | null;
 }
 
 export default function ConfrontoAdminCampeonatos({
@@ -150,6 +152,8 @@ export default function ConfrontoAdminCampeonatos({
   addAuditLog,
   confrontoInscricoes = [],
   campAdminUser = null,
+  isTourOpen = false,
+  tourStepId = null,
 }: ConfrontoAdminCampeonatosProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editingChamp, setEditingChamp] = useState<Partial<Championship> | null>(null);
@@ -424,6 +428,14 @@ export default function ConfrontoAdminCampeonatos({
   const limit = campAdminUser?.limiteCampeonatos ?? 1;
   const isQuotaReached = Boolean(campAdminUser && currentCount >= limit);
 
+  // Quando o organizador não tiver nenhum campeonato real e o tour estiver nas etapas de campeonatos cadastrados ou controles,
+  // exibe uma representação visual fictícia estritamente para demonstração no tour guiado (sem salvar, sem API, sem consumir cota)
+  const showTourDemoCard = Boolean(
+    isTourOpen &&
+    (tourStepId === 'campeonatos-lista' || tourStepId === 'campeonatos-acoes') &&
+    displayedCampeonatos.length === 0
+  );
+
   return (
     <div className="space-y-6 text-left">
       {!isEditing ? (
@@ -565,6 +577,85 @@ export default function ConfrontoAdminCampeonatos({
                 </div>
               </div>
             ))}
+
+            {/* Representação visual fictícia para o Tour Guiado quando não houver campeonatos reais cadastrados */}
+            {displayedCampeonatos.length === 0 && showTourDemoCard && (
+              <div
+                key="tour-demo-championship"
+                data-tour="champ-card"
+                className="bg-neutral-900/60 border border-neutral-850 rounded-2xl p-4 flex flex-col justify-between hover:border-neutral-750 transition duration-200"
+              >
+                <div className="flex gap-4 items-start">
+                  <img
+                    src="/favicon-circular.png"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).src =
+                        'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop';
+                    }}
+                    alt="Copa ACBJJ"
+                    className="w-16 h-16 rounded-xl object-cover border border-neutral-800 shrink-0 bg-neutral-950 p-0.5"
+                  />
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <strong className="text-white text-xs block truncate uppercase font-black tracking-wide">
+                      Copa ACBJJ
+                    </strong>
+                    <span className="text-[10px] text-neutral-400 block truncate">
+                      Campeonato Regional
+                    </span>
+                    <span className="text-[10px] text-neutral-500 block truncate">
+                      📅 15/12/2026 às 09:00 • SÃO PAULO - SP
+                    </span>
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
+                      <span className="text-[9px] font-black uppercase py-1 px-2 rounded text-white shadow-md bg-emerald-600">
+                        ATIVO
+                      </span>
+                      <span className="text-[9px] text-orange-500 font-bold">
+                        R$ 120,00
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  data-tour="champ-action-controls"
+                  className="flex justify-end gap-2 mt-4 pt-3 border-t border-neutral-900"
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    className="p-1.5 bg-neutral-950 border border-neutral-850 hover:border-neutral-700 rounded-lg text-neutral-400 hover:text-white transition cursor-default"
+                    title="Mudar Status"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    className="p-1.5 bg-neutral-950 border border-neutral-850 hover:border-neutral-750 rounded-lg text-neutral-400 hover:text-white transition cursor-default"
+                    title="Editar"
+                  >
+                    <Edit className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    className="p-1.5 bg-neutral-950 border border-neutral-850 hover:border-red-900 rounded-lg text-neutral-500 hover:text-red-500 transition cursor-default"
+                    title="Excluir Campeonato"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       ) : (

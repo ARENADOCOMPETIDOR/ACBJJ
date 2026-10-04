@@ -100,7 +100,6 @@ export const TOUR_STEPS: TourStep[] = [
     moduleIcon: Trophy,
     tab: 'campeonatos',
     selector: '[data-tour="champ-card"]',
-    fallbackSelector: '[data-tour="champ-list-container"]',
     title: 'Campeonatos Cadastrados',
     description:
       'Aqui você visualiza seus campeonatos publicados ou em preparação. Cada card exibe a data, local, valores, contagem de inscritos e a situação do evento.',
@@ -165,6 +164,7 @@ export interface OrganizadorTourProps {
   onNavigateSubTab: (tab: 'inscricoes' | 'campeonatos' | 'chaveamento' | 'modalidades' | 'cupons') => void;
   organizadorId?: string | number;
   initialStepIndex?: number;
+  onStepChange?: (stepIndex: number, stepId: string | null) => void;
 }
 
 export function OrganizadorTour({
@@ -173,7 +173,8 @@ export function OrganizadorTour({
   currentSubTab,
   onNavigateSubTab,
   organizadorId,
-  initialStepIndex = 0
+  initialStepIndex = 0,
+  onStepChange
 }: OrganizadorTourProps) {
   const [currentStepIndex, setCurrentStepIndex] = useState(initialStepIndex);
   const [targetRect, setTargetRect] = useState<DOMRect | null>(null);
@@ -190,6 +191,17 @@ export function OrganizadorTour({
       setCurrentStepIndex(initialStepIndex);
     }
   }, [isOpen, initialStepIndex]);
+
+  // Notifica o componente pai sobre a mudança do passo ativo para sincronização de demonstração
+  useEffect(() => {
+    if (onStepChange) {
+      if (isOpen && step) {
+        onStepChange(currentStepIndex, step.id);
+      } else {
+        onStepChange(-1, null);
+      }
+    }
+  }, [isOpen, currentStepIndex, step?.id, onStepChange]);
 
   // Mede altura real renderizada do tooltip para posicionamento e clamping perfeitos
   useEffect(() => {
@@ -307,6 +319,9 @@ export function OrganizadorTour({
       } catch (err) {
         console.error(err);
       }
+    }
+    if (onStepChange) {
+      onStepChange(-1, null);
     }
     onClose();
   };

@@ -174,6 +174,7 @@ export default function OConfrontoModule({
   // Tour Guiado Interativo para Organizador Terceiro
   const [isTourOpen, setIsTourOpen] = useState(false);
   const [tourInitialStep, setTourInitialStep] = useState(0);
+  const [tourStepId, setTourStepId] = useState<string | null>(null);
   const [isTourMenuOpen, setIsTourMenuOpen] = useState(false);
 
   // Auto-iniciar no primeiro acesso do Organizador Terceiro (nunca para Admin Geral Yuri Cruz nem usuários comuns)
@@ -2669,6 +2670,8 @@ export default function OConfrontoModule({
                   addAuditLog={addAuditLog}
                   confrontoInscricoes={confrontoInscricoes}
                   campAdminUser={campAdminUser}
+                  isTourOpen={isTourOpen}
+                  tourStepId={tourStepId}
                 />
               )}
 
@@ -3603,11 +3606,15 @@ export default function OConfrontoModule({
       {/* Tour Guiado Interativo para Organizadores Terceiros */}
       <OrganizadorTour
         isOpen={isTourOpen}
-        onClose={() => setIsTourOpen(false)}
+        onClose={() => {
+          setIsTourOpen(false);
+          setTourStepId(null);
+        }}
         currentSubTab={adminSubTab as any}
         onNavigateSubTab={(tab) => setAdminSubTab(tab)}
         organizadorId={campAdminUser?.id}
         initialStepIndex={tourInitialStep}
+        onStepChange={(_stepIndex, stepId) => setTourStepId(stepId)}
       />
 
       {/* Menu do Tour Guiado */}
