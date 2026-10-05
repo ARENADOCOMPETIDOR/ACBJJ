@@ -4038,16 +4038,14 @@ export default function OConfrontoModule({
         }}
       />
 
-      {/* Modal de Compartilhamento do Campeonato (Público / Visitante) */}
+      {/* Modal de Compartilhamento do Campeonato (Área Pública de Campeonatos - Somente Compartilhamento) */}
       <ModalShareCampeonato
         isOpen={!!publicChampToShare}
         onClose={() => setPublicChampToShare(null)}
         campeonato={publicChampToShare}
         accountKey={publicChampToShare?.campeonatoAdminId ? String(publicChampToShare.campeonatoAdminId) : 'admin_geral'}
-        canCustomize={Boolean(
-          isGeneralAdmin || (campAdminUser && publicChampToShare && String(campAdminUser.id) === String(publicChampToShare.campeonatoAdminId))
-        )}
-        organizerName={campAdminUser?.nome || (isGeneralAdmin ? 'Administrador Geral' : undefined)}
+        shareContext="public"
+        canCustomize={false}
       />
     </div>
   );

@@ -1308,14 +1308,21 @@ export default function ConfrontoAdminCampeonatos({
         </div>
       )}
 
-      {/* Modal de Compartilhamento do Campeonato (Área Administrativa do Organizador / Yuri Cruz) */}
+      {/* Modal de Compartilhamento do Campeonato (Painel Administrativo do Organizador / Yuri Cruz) */}
       <ModalShareCampeonato
         isOpen={!!champToShare}
         onClose={() => setChampToShare(null)}
         campeonato={champToShare}
         accountKey={campAdminUser ? String(campAdminUser.id) : 'admin_geral'}
         organizerName={campAdminUser?.nome || 'Administrador Geral'}
-        canCustomize={true}
+        shareContext="admin"
+        canCustomize={Boolean(
+          !campAdminUser || // Administrador Geral / Yuri Cruz (autorizado para todos os campeonatos da plataforma)
+          (campAdminUser && champToShare && (
+            !champToShare.campeonatoAdminId ||
+            String(champToShare.campeonatoAdminId) === String(campAdminUser.id)
+          ))
+        )}
       />
     </div>
   );

@@ -5800,6 +5800,9 @@ router.post('/campeonato/share-config/:accountKey', requireCampeonatoAdminOrGene
     if (!req.isGeneralAdmin && req.campeonatoAdminId && req.campeonatoAdminId !== cleanKey) {
       return res.status(403).json({ success: false, error: 'Acesso negado: não é permitido alterar configuração de outro organizador.' });
     }
+    if (!req.isGeneralAdmin && cleanKey === 'admin_geral') {
+      return res.status(403).json({ success: false, error: 'Acesso negado: apenas o Administrador Geral pode alterar a configuração global.' });
+    }
     const config = req.body.config || req.body;
     if (!config || typeof config !== 'object') {
       return res.status(400).json({ success: false, error: 'Configuração inválida' });
@@ -5818,6 +5821,18 @@ router.post('/campeonato/share-config/:accountKey', requireCampeonatoAdminOrGene
           updatedAt: new Date(),
         },
       });
+
+    const { ip, userAgent } = extractClientNetwork(req);
+    await logCampeonatoAdminAction({
+      adminId: req.campeonatoAdminId || 'admin_geral',
+      adminNome: req.campeonatoAdmin?.nome || 'Admin Geral',
+      acao: 'SHARE_CONFIG_ATUALIZADA',
+      alvoTipo: 'share_config',
+      alvoId: cleanKey,
+      detalhe: `Preferências de compartilhamento atualizadas para a conta ${cleanKey}.`,
+      ip,
+      userAgent,
+    });
 
     return res.json({ success: true, config });
   } catch (err: any) {

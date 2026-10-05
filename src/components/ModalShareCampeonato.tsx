@@ -66,12 +66,15 @@ export const DEFAULT_SHARE_CONFIG: ChampionshipShareConfig = {
   customCallToAction: 'Garanta sua vaga na arena oficial ACBJJ Pro:',
 };
 
+export type ShareContext = 'public' | 'admin';
+
 interface ModalShareCampeonatoProps {
   isOpen: boolean;
   onClose: () => void;
   campeonato: ChampionshipShareData | null;
   accountKey?: string;
   organizerName?: string;
+  shareContext?: ShareContext;
   canCustomize?: boolean;
 }
 
@@ -81,6 +84,7 @@ export default function ModalShareCampeonato({
   campeonato,
   accountKey = 'admin_geral',
   organizerName,
+  shareContext = 'public',
   canCustomize = false,
 }: ModalShareCampeonatoProps) {
   const [copied, setCopied] = useState(false);
@@ -89,7 +93,11 @@ export default function ModalShareCampeonato({
   const [activeTab, setActiveTab] = useState<'share' | 'customize'>('share');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
-  const isCustomizationAllowed = Boolean(canCustomize);
+  // REGRA DEFINITIVA:
+  // Se o contexto for 'public', a personalização é SEMPRE e INCONDICIONALMENTE desabilitada (false).
+  // Não importa quem está logado: Organizador Terceiro, dono do campeonato, Administrador Geral ou Yuri Cruz.
+  // A personalização administrativa só é permitida quando shareContext === 'admin' E canCustomize === true.
+  const isCustomizationAllowed = shareContext === 'admin' && Boolean(canCustomize);
   const currentTab = isCustomizationAllowed ? activeTab : 'share';
 
   // Configuração personalizada de compartilhamento por conta
@@ -294,8 +302,12 @@ export default function ModalShareCampeonato({
     document.body.removeChild(a);
   };
 
-  // Salvar configuração na conta do organizador
+  // Salvar configuração na conta do organizador (estritamente bloqueado em contexto público)
   const handleSaveConfig = async (newConfig: ChampionshipShareConfig) => {
+    if (!isCustomizationAllowed) {
+      console.warn('[ModalShareCampeonato] Operação negada: tentativa de alteração em contexto público.');
+      return;
+    }
     setConfig(newConfig);
     setSaveStatus('saving');
 
@@ -329,6 +341,7 @@ export default function ModalShareCampeonato({
   };
 
   const toggleOption = (key: keyof ChampionshipShareConfig) => {
+    if (!isCustomizationAllowed) return;
     const updated = {
       ...config,
       [key]: !config[key],
