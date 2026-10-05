@@ -5777,6 +5777,54 @@ router.delete('/campeonatos/:id', requireCampeonatoAdminOrGeneralAdmin, async (r
   }
 });
 
+// --- 4.2.1 CONFIGURAÇÃO DE COMPARTILHAMENTO DE CAMPEONATOS ---
+router.get('/campeonato/share-config/:accountKey', async (req: Request, res: Response) => {
+  try {
+    const rawKey = req.params.accountKey || 'admin_geral';
+    const cleanKey = String(rawKey).trim();
+    const configKey = `share_config_${cleanKey}`;
+    const rows = await db.select().from(schema.systemConfigs).where(eq(schema.systemConfigs.key, configKey)).limit(1);
+    if (rows.length > 0 && rows[0].value) {
+      return res.json({ success: true, config: rows[0].value });
+    }
+    return res.json({ success: true, config: null });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
+router.post('/campeonato/share-config/:accountKey', requireCampeonatoAdminOrGeneralAdmin, async (req: CampeonatoAdminAuthRequest, res: Response) => {
+  try {
+    const rawKey = req.params.accountKey || 'admin_geral';
+    const cleanKey = String(rawKey).trim();
+    if (!req.isGeneralAdmin && req.campeonatoAdminId && req.campeonatoAdminId !== cleanKey) {
+      return res.status(403).json({ success: false, error: 'Acesso negado: não é permitido alterar configuração de outro organizador.' });
+    }
+    const config = req.body.config || req.body;
+    if (!config || typeof config !== 'object') {
+      return res.status(400).json({ success: false, error: 'Configuração inválida' });
+    }
+    const configKey = `share_config_${cleanKey}`;
+    await db.insert(schema.systemConfigs)
+      .values({
+        key: configKey,
+        value: config,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: schema.systemConfigs.key,
+        set: {
+          value: config,
+          updatedAt: new Date(),
+        },
+      });
+
+    return res.json({ success: true, config });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
 // --- 4.3 INSCRIÇÕES ENDPOINTS ---
 router.get('/inscricoes', async (_req: Request, res: Response) => {
   try {

@@ -4043,6 +4043,7 @@ export default function OConfrontoModule({
         isOpen={!!publicChampToShare}
         onClose={() => setPublicChampToShare(null)}
         campeonato={publicChampToShare}
+        accountKey={publicChampToShare?.campeonatoAdminId ? String(publicChampToShare.campeonatoAdminId) : 'admin_geral'}
       />
     </div>
   );

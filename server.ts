@@ -352,7 +352,11 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
     // Para bots de redes sociais (WhatsApp/Facebook/Twitter/etc.), enriquece o HTML com OpenGraph tags reais
     let champTitle = 'Campeonato ACBJJ Pro - Inscrições Abertas';
     let champDesc = 'Acesse a arena oficial ACBJJ Pro, consulte detalhes e garanta sua vaga online.';
-    let champImage = '/jiujitsu.png';
+    let champImage: string | null = '/jiujitsu.png';
+
+    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'arena.acbjj.com.br';
+    const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
+    const baseUrl = `${proto}://${host}`;
 
     if (isDatabaseUrlConfigured) {
       try {
@@ -364,12 +368,67 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
 
         if (records.length > 0) {
           const c: any = records[0];
-          champTitle = `${c.nome} | ACBJJ Pro`;
-          champDesc = `📅 ${c.data || ''} • 📍 ${c.local || ''} • Inscrições na Arena Oficial ACBJJ Pro.`;
-          if (c.bannerUrl) champImage = c.bannerUrl;
+          const raw = c.rawCampeonato || {};
+          const accountKey = c.campeonatoAdminId || 'admin_geral';
+
+          // Consultar configuração personalizada do organizador na conta
+          let includeBanner = true;
+          let includeSub = true;
+          let includeDt = true;
+          let includeLoc = true;
+          try {
+            const cfgRows = await db
+              .select()
+              .from(schema.systemConfigs)
+              .where(eq(schema.systemConfigs.key, `share_config_${accountKey}`))
+              .limit(1);
+            if (cfgRows.length > 0 && cfgRows[0].value) {
+              const cfg: any = cfgRows[0].value;
+              if (cfg.includeBannerPreview === false) includeBanner = false;
+              if (cfg.includeSubtitle === false) includeSub = false;
+              if (cfg.includeDateTime === false) includeDt = false;
+              if (cfg.includeLocation === false) includeLoc = false;
+            }
+          } catch {}
+
+          const titleName = c.nome || raw.title || 'Campeonato ACBJJ';
+          champTitle = `${titleName} | ACBJJ Pro`;
+
+          const descParts: string[] = [];
+          if (includeSub && (raw.subtitle || c.subtitulo)) {
+            descParts.push(raw.subtitle || c.subtitulo);
+          }
+          if (includeDt && (c.data || raw.date)) {
+            descParts.push(`📅 ${c.data || raw.date}${raw.horario ? ` às ${raw.horario}` : ''}`);
+          }
+          if (includeLoc && (c.local || raw.location || raw.city)) {
+            descParts.push(`📍 ${[c.local || raw.location, raw.city].filter(Boolean).join(' - ')}`);
+          }
+          descParts.push('Garanta sua vaga na arena oficial ACBJJ Pro.');
+          champDesc = descParts.join(' • ');
+
+          if (includeBanner) {
+            const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl;
+            if (realBanner) {
+              champImage = realBanner;
+            }
+          } else {
+            champImage = null;
+          }
         }
       } catch (dbErr) {
         console.warn('[Social Crawler Meta] Notice querying championship for OG meta:', dbErr);
+      }
+    }
+
+    let absoluteImageUrl = '';
+    if (champImage) {
+      if (champImage.startsWith('http://') || champImage.startsWith('https://')) {
+        absoluteImageUrl = champImage;
+      } else if (champImage.startsWith('/')) {
+        absoluteImageUrl = `${baseUrl}${champImage}`;
+      } else {
+        absoluteImageUrl = `${baseUrl}/${champImage}`;
       }
     }
 
@@ -384,13 +443,20 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
     <title>${champTitle}</title>
     <meta property="og:title" content="${champTitle}" />
     <meta property="og:description" content="${champDesc}" />
-    <meta property="og:image" content="${champImage}" />
+    ${absoluteImageUrl ? `
+    <meta property="og:image" content="${absoluteImageUrl}" />
+    <meta property="og:image:secure_url" content="${absoluteImageUrl}" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="${absoluteImageUrl}" />
+    <link rel="image_src" href="${absoluteImageUrl}" />` : `
+    <meta name="twitter:card" content="summary" />`}
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Arena do Competidor ACBJJ" />
-    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${champTitle}" />
-    <meta name="twitter:description" content="${champDesc}" />
-    <meta name="twitter:image" content="${champImage}" />`;
+    <meta name="twitter:description" content="${champDesc}" />`;
 
       html = html.replace('</head>', `${ogMeta}\n  </head>`);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');

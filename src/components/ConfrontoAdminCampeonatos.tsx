@@ -826,7 +826,8 @@ export default function ConfrontoAdminCampeonatos({
                   placeholder="Ex: (98) 9 7014-9967"
                   value={editingChamp.whatsapp}
                   onChange={(e) => setEditingChamp({ ...editingChamp, whatsapp: formatWhatsApp(e.target.value) })}
-                  maxLength={16}
+                  onBlur={() => setEditingChamp({ ...editingChamp, whatsapp: formatWhatsApp(editingChamp.whatsapp || '') })}
+                  maxLength={24}
                   className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none"
                 />
               </div>
@@ -1310,6 +1311,8 @@ export default function ConfrontoAdminCampeonatos({
         isOpen={!!champToShare}
         onClose={() => setChampToShare(null)}
         campeonato={champToShare}
+        accountKey={campAdminUser ? String(campAdminUser.id) : 'admin_geral'}
+        organizerName={campAdminUser?.nome || 'Administrador Geral'}
       />
     </div>
   );

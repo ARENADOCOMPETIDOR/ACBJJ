@@ -9,33 +9,39 @@ export function maskPhone(value: string): string {
 
 /**
  * Formata telefone/WhatsApp no padrão canônico do sistema:
- * (99) 9 9999-9999 para números com 11 dígitos, ou (99) 9999-9999 para 10 dígitos.
+ * (99) 9 9999-9999 para números de celular/WhatsApp no Brasil.
  */
 export function formatWhatsApp(value: string): string {
-  let nums = (value || '').replace(/\D/g, '');
+  if (!value) return '';
+  let nums = String(value).replace(/\D/g, '');
+
   // Se o número foi colado com código do Brasil (+55 ou 55), remove para manter os 11 dígitos
   if ((nums.startsWith('55') && nums.length > 11) || (nums.startsWith('055') && nums.length > 12)) {
     nums = nums.replace(/^0?55/, '');
   }
+
+  // Se o usuário digitou ou colou 10 dígitos (DDD + 8 dígitos sem o nono dígito 9),
+  // insere automaticamente o '9' no início do número para manter o padrão canônico de WhatsApp
+  if (nums.length === 10 && nums[2] !== '9') {
+    nums = nums.slice(0, 2) + '9' + nums.slice(2);
+  }
+
   const limited = nums.slice(0, 11);
   if (limited.length === 0) return '';
   if (limited.length <= 2) return `(${limited}`;
-  
-  // Se o 3º dígito for 9 (celular/WhatsApp padrão brasileiro de 11 dígitos)
-  if (limited.length > 2 && limited[2] === '9') {
-    if (limited.length === 3) {
-      return `(${limited.slice(0, 2)}) 9`;
-    }
-    if (limited.length <= 7) {
-      return `(${limited.slice(0, 2)}) 9 ${limited.slice(3)}`;
-    }
-    return `(${limited.slice(0, 2)}) 9 ${limited.slice(3, 7)}-${limited.slice(7)}`;
+
+  const ddd = limited.slice(0, 2);
+  const ninthDigit = limited.length > 2 ? limited[2] : '9';
+
+  if (limited.length === 3) {
+    return `(${ddd}) ${ninthDigit}`;
   }
-  
-  // Fallback para telefones fixos (10 dígitos)
-  if (limited.length <= 6) return `(${limited.slice(0, 2)}) ${limited.slice(2)}`;
-  if (limited.length <= 10) return `(${limited.slice(0, 2)}) ${limited.slice(2, 6)}-${limited.slice(6)}`;
-  return `(${limited.slice(0, 2)}) 9 ${limited.slice(3, 7)}-${limited.slice(7)}`;
+
+  if (limited.length <= 7) {
+    return `(${ddd}) ${ninthDigit} ${limited.slice(3)}`;
+  }
+
+  return `(${ddd}) ${ninthDigit} ${limited.slice(3, 7)}-${limited.slice(7)}`;
 }
 
 /**
