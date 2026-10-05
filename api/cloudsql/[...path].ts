@@ -27,9 +27,14 @@ function getApp(): express.Express {
   expressApp.use(express.json({ limit: '20mb' }));
   expressApp.use(express.urlencoded({ extended: true, limit: '20mb' }));
 
-  // Set standard JSON headers
+  // Set standard JSON headers (excluding images, files, and OpenGraph HTML preview)
   expressApp.use((req, res, next) => {
-    if (!req.path.includes('/avatar') && !req.path.includes('/documents/file')) {
+    if (
+      !req.path.includes('/avatar') &&
+      !req.path.includes('/documents/file') &&
+      !req.path.includes('/banner') &&
+      !req.path.includes('/og')
+    ) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     }

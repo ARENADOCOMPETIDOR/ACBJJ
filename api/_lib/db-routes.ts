@@ -5840,6 +5840,69 @@ router.post('/campeonato/share-config/:accountKey', requireCampeonatoAdminOrGene
   }
 });
 
+// --- 4.2.2 ROTA PÚBLICA DO BANNER DO CAMPEONATO (SERVE BYTES REAIS / CONVERTE BASE64) ---
+router.get(['/public/campeonato/:id/banner', '/campeonato/:id/banner'], async (req: Request, res: Response) => {
+  try {
+    const champId = String(req.params.id || '').trim();
+    if (!champId) {
+      return res.status(400).send('ID do campeonato não fornecido');
+    }
+
+    const records = await db
+      .select()
+      .from(schema.campeonatos)
+      .where(eq(schema.campeonatos.id, champId))
+      .limit(1);
+
+    if (records.length === 0) {
+      return res.status(404).send('Campeonato não encontrado');
+    }
+
+    const c = records[0];
+    const raw = (c.rawCampeonato as any) || {};
+    const rawBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
+
+    if (!rawBanner || typeof rawBanner !== 'string' || !rawBanner.trim()) {
+      return res.status(404).send('Banner não cadastrado para este campeonato');
+    }
+
+    const trimmed = rawBanner.trim();
+
+    // 1. Caso Base64 data URL: data:image/jpeg;base64,...
+    if (trimmed.startsWith('data:')) {
+      const match = trimmed.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        const mimeType = match[1] || 'image/jpeg';
+        const base64Data = match[2];
+        const buffer = Buffer.from(base64Data, 'base64');
+        res.setHeader('Content-Type', mimeType);
+        res.setHeader('Content-Length', buffer.length);
+        res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
+        return res.end(buffer);
+      }
+    }
+
+    // 2. Caso seja URL externa HTTP / HTTPS
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
+      return res.redirect(302, trimmed);
+    }
+
+    // 3. Caso seja caminho relativo local público
+    if (trimmed.startsWith('/')) {
+      const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'arena.acbjj.com.br';
+      const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
+      return res.redirect(302, `${proto}://${host}${trimmed}`);
+    }
+
+    return res.status(404).send('Formato de banner inválido');
+  } catch (err: any) {
+    console.error('[Public Banner Route Error]:', err);
+    return res.status(500).send('Erro ao processar imagem do banner');
+  }
+});
+
 // Endpoint para visualização Open Graph (WhatsApp, Facebook, Twitter, crawlers)
 router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, res: Response) => {
   try {
@@ -5851,7 +5914,7 @@ router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, re
 
     let champTitle = 'Campeonato ACBJJ Pro - Inscrições Abertas';
     let champDesc = 'Acesse a arena oficial ACBJJ Pro, consulte detalhes e garanta sua vaga online.';
-    let champImage: string | null = '/jiujitsu.png';
+    let champImage: string | null = null;
 
     const records = await db
       .select()
@@ -5901,27 +5964,19 @@ router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, re
       champDesc = descParts.join(' • ');
 
       if (includeBanner) {
-        const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl;
-        if (realBanner) {
-          champImage = realBanner;
+        const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
+        if (realBanner && typeof realBanner === 'string' && realBanner.trim()) {
+          // Aponta sempre para a rota pública dedicada que decodifica Base64 e serve os bytes reais
+          champImage = `${baseUrl}/api/public/campeonato/${encodeURIComponent(champId)}/banner`;
+        } else {
+          champImage = null;
         }
       } else {
         champImage = null;
       }
     }
 
-    let absoluteImageUrl = '';
-    if (champImage) {
-      if (champImage.startsWith('data:')) {
-        absoluteImageUrl = `${baseUrl}/jiujitsu.png`;
-      } else if (champImage.startsWith('http://') || champImage.startsWith('https://')) {
-        absoluteImageUrl = champImage;
-      } else if (champImage.startsWith('/')) {
-        absoluteImageUrl = `${baseUrl}${champImage}`;
-      } else {
-        absoluteImageUrl = `${baseUrl}/${champImage}`;
-      }
-    }
+    const absoluteImageUrl = champImage || '';
 
     const html = `<!DOCTYPE html>
 <html lang="pt-BR">

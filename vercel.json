@@ -137,6 +137,14 @@
       "destination": "/api/cloudsql/[...path]"
     },
     {
+      "source": "/api/public/campeonato/:id/banner",
+      "destination": "/api/cloudsql/public/campeonato/:id/banner"
+    },
+    {
+      "source": "/api/campeonato/:id/banner",
+      "destination": "/api/cloudsql/campeonato/:id/banner"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api/:path*"
     },

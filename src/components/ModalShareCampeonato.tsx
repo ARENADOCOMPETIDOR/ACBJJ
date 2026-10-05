@@ -6,7 +6,6 @@ import {
   X,
   QrCode,
   Download,
-  Smartphone,
   Calendar,
   MapPin,
   Trophy,
@@ -87,7 +86,8 @@ export default function ModalShareCampeonato({
   shareContext = 'public',
   canCustomize = false,
 }: ModalShareCampeonatoProps) {
-  const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedMessage, setCopiedMessage] = useState(false);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [showQrCode, setShowQrCode] = useState(false);
   const [activeTab, setActiveTab] = useState<'share' | 'customize'>('share');
@@ -188,7 +188,8 @@ export default function ModalShareCampeonato({
   // Reseta estado transitório ao abrir
   useEffect(() => {
     if (isOpen) {
-      setCopied(false);
+      setCopiedLink(false);
+      setCopiedMessage(false);
       setShowQrCode(false);
       setSaveStatus('idle');
       setActiveTab('share');
@@ -245,26 +246,44 @@ export default function ModalShareCampeonato({
     return lines.join('\n');
   };
 
+  const copyToClipboard = async (text: string) => {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const textArea = document.createElement('textarea');
+      textArea.value = text;
+      textArea.style.position = 'fixed';
+      textArea.style.opacity = '0';
+      document.body.appendChild(textArea);
+      textArea.focus();
+      textArea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textArea);
+    }
+  };
+
+  // Copia estritamente a URL única do campeonato
   const handleCopyLink = async () => {
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(shareUrl);
-      } else {
-        const textArea = document.createElement('textarea');
-        textArea.value = shareUrl;
-        textArea.style.position = 'fixed';
-        textArea.style.opacity = '0';
-        document.body.appendChild(textArea);
-        textArea.focus();
-        textArea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textArea);
-      }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      await copyToClipboard(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
     } catch (err) {
       console.error('Falha ao copiar link:', err);
       prompt('Copie o link abaixo:', shareUrl);
+    }
+  };
+
+  // Copia o conteúdo completo estruturado da divulgação (título, dados, chamada e link)
+  const handleCopyMessage = async () => {
+    try {
+      const fullText = generateWhatsAppMessage();
+      await copyToClipboard(fullText);
+      setCopiedMessage(true);
+      setTimeout(() => setCopiedMessage(false), 2500);
+    } catch (err) {
+      console.error('Falha ao copiar mensagem de divulgação:', err);
+      prompt('Copie a mensagem de divulgação abaixo:', generateWhatsAppMessage());
     }
   };
 
@@ -272,24 +291,6 @@ export default function ModalShareCampeonato({
     const text = generateWhatsAppMessage();
     const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
     window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
-  };
-
-  const handleNativeShare = async () => {
-    if (typeof navigator !== 'undefined' && navigator.share) {
-      try {
-        await navigator.share({
-          title: campeonato.title,
-          text: `Inscrições para o campeonato ${campeonato.title} na Arena ACBJJ Pro!`,
-          url: shareUrl,
-        });
-      } catch (err: any) {
-        if (err?.name !== 'AbortError') {
-          console.error('Erro no compartilhamento nativo:', err);
-        }
-      }
-    } else {
-      handleCopyLink();
-    }
   };
 
   const handleDownloadQrCode = () => {
@@ -490,14 +491,14 @@ export default function ModalShareCampeonato({
                   <button
                     onClick={handleCopyLink}
                     className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-md cursor-pointer ${
-                      copied
+                      copiedLink
                         ? 'bg-emerald-600 text-white'
                         : 'bg-neutral-800 hover:bg-neutral-700 text-white border border-neutral-700'
                     }`}
-                    title="Copiar link exclusivo"
+                    title="Copiar apenas o link exclusivo"
                   >
-                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copied ? 'Copiado!' : 'Copiar'}</span>
+                    {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedLink ? 'Link Copiado!' : 'Copiar Link'}</span>
                   </button>
                 </div>
               </div>
@@ -519,31 +520,46 @@ export default function ModalShareCampeonato({
                   <span>Compartilhar WhatsApp</span>
                 </button>
 
-                {/* Recurso Nativo / Outros Apps */}
+                {/* Copiar Conteúdo Completo da Divulgação */}
                 <button
-                  onClick={handleNativeShare}
-                  className="w-full py-3 px-4 bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-orange-950/40 cursor-pointer active:scale-95"
+                  onClick={handleCopyMessage}
+                  className={`w-full py-3 px-4 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-95 ${
+                    copiedMessage
+                      ? 'bg-emerald-600 shadow-emerald-950/40'
+                      : 'bg-neutral-800 hover:bg-neutral-750 border border-neutral-700 shadow-neutral-950/40'
+                  }`}
+                  title="Copiar mensagem completa de divulgação com link"
                 >
-                  <Smartphone className="w-4 h-4 shrink-0" />
-                  <span>Compartilhar no Celular</span>
+                  {copiedMessage ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4 text-orange-400" />}
+                  <span>{copiedMessage ? 'Mensagem Copiada!' : 'Copiar Mensagem'}</span>
                 </button>
               </div>
 
               {/* Pré-visualização ao vivo da mensagem do WhatsApp (Somente no contexto administrativo) */}
               {isCustomizationAllowed && (
                 <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <label className="text-[10px] uppercase font-black text-neutral-400 tracking-wider flex items-center gap-1.5">
                       <Eye className="w-3.5 h-3.5 text-orange-400" />
                       <span>Prévia da Mensagem (WhatsApp)</span>
                     </label>
-                    <button
-                      onClick={() => setActiveTab('customize')}
-                      className="text-[10px] text-orange-400 hover:text-orange-300 font-bold uppercase transition flex items-center gap-1 cursor-pointer"
-                    >
-                      <Sliders className="w-3 h-3" />
-                      <span>Personalizar Campos</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={handleCopyMessage}
+                        className="text-[10px] text-neutral-300 hover:text-white font-bold uppercase transition flex items-center gap-1 cursor-pointer bg-neutral-800 hover:bg-neutral-700 px-2 py-1 rounded-lg border border-neutral-700"
+                        title="Copiar texto completo da divulgação"
+                      >
+                        {copiedMessage ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-orange-400" />}
+                        <span>{copiedMessage ? 'Copiada!' : 'Copiar'}</span>
+                      </button>
+                      <button
+                        onClick={() => setActiveTab('customize')}
+                        className="text-[10px] text-orange-400 hover:text-orange-300 font-bold uppercase transition flex items-center gap-1 cursor-pointer"
+                      >
+                        <Sliders className="w-3 h-3" />
+                        <span>Personalizar Campos</span>
+                      </button>
+                    </div>
                   </div>
                   <div className="p-3 bg-[#0d0d0d] border border-neutral-850 rounded-2xl text-[11px] font-mono text-neutral-300 whitespace-pre-wrap leading-relaxed select-text border-l-4 border-l-emerald-600">
                     {generateWhatsAppMessage()}
