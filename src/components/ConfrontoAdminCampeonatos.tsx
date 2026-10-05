@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon, AlertTriangle, AlertCircle, Loader2, Calendar, MapPin, Lock } from 'lucide-react';
+import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon, AlertTriangle, AlertCircle, Loader2, Calendar, MapPin, Lock, Share2 } from 'lucide-react';
 import { getAuthHeaders } from '../utils/authHeaders';
+import ModalShareCampeonato from './ModalShareCampeonato';
 
 const maskDate = (val: string) => {
   const digits = val.replace(/\D/g, '').slice(0, 8);
@@ -160,6 +161,7 @@ export default function ConfrontoAdminCampeonatos({
   const [newModality, setNewModality] = useState('');
   const [imageError, setImageError] = useState(false);
   const [champToDelete, setChampToDelete] = useState<Championship | null>(null);
+  const [champToShare, setChampToShare] = useState<Championship | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [showQuotaModal, setShowQuotaModal] = useState(false);
@@ -553,6 +555,13 @@ export default function ConfrontoAdminCampeonatos({
 
                 <div data-tour={index === 0 ? 'champ-action-controls' : undefined} className="flex justify-end gap-2 mt-4 pt-3 border-t border-neutral-900">
                   <button
+                    onClick={() => setChampToShare(champ)}
+                    className="p-1.5 bg-neutral-950 border border-neutral-850 hover:border-orange-500/50 hover:text-orange-400 rounded-lg text-neutral-400 transition cursor-pointer"
+                    title="Compartilhar Campeonato"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
                     onClick={() => toggleStatus(champ)}
                     className="p-1.5 bg-neutral-950 border border-neutral-850 hover:border-neutral-700 rounded-lg text-neutral-400 hover:text-white transition cursor-pointer"
                     title="Mudar Status"
@@ -616,6 +625,17 @@ export default function ConfrontoAdminCampeonatos({
                   data-tour="champ-action-controls"
                   className="flex justify-end gap-2 mt-4 pt-3 border-t border-neutral-900"
                 >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    className="p-1.5 bg-neutral-950 border border-neutral-850 hover:border-neutral-700 rounded-lg text-neutral-400 hover:text-white transition cursor-default"
+                    title="Compartilhar Campeonato"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1276,6 +1296,13 @@ export default function ConfrontoAdminCampeonatos({
           </div>
         </div>
       )}
+
+      {/* Modal de Compartilhamento do Campeonato */}
+      <ModalShareCampeonato
+        isOpen={!!champToShare}
+        onClose={() => setChampToShare(null)}
+        campeonato={champToShare}
+      />
     </div>
   );
 }

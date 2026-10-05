@@ -1479,7 +1479,58 @@ export default function App() {
     }
   };
 
-  const [currentModule, setCurrentModule] = useState<'arena' | 'confronto'>('arena');
+  const [currentModule, setCurrentModule] = useState<'arena' | 'confronto'>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const path = window.location.pathname;
+        if (path.startsWith('/campeonato/') || path.startsWith('/confronto/') || path.startsWith('/evento/')) {
+          return 'confronto';
+        }
+        const params = new URLSearchParams(window.location.search);
+        if (
+          params.get('campeonato') ||
+          params.get('campeonatoId') ||
+          params.get('c') ||
+          params.get('evento') ||
+          params.get('module') === 'confronto'
+        ) {
+          return 'confronto';
+        }
+      } catch (e) {
+        console.warn('Notice checking URL for initial module:', e);
+      }
+    }
+    return 'arena';
+  });
+
+  const [sharedCampeonatoId, setSharedCampeonatoId] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const path = window.location.pathname;
+        if (path.startsWith('/campeonato/')) {
+          const raw = decodeURIComponent(path.replace('/campeonato/', ''));
+          const id = raw.split('?')[0].split('#')[0].replace(/\/+$/, '').trim();
+          if (id) return id;
+        }
+        if (path.startsWith('/evento/')) {
+          const raw = decodeURIComponent(path.replace('/evento/', ''));
+          const id = raw.split('?')[0].split('#')[0].replace(/\/+$/, '').trim();
+          if (id) return id;
+        }
+        if (path.startsWith('/confronto/')) {
+          const raw = decodeURIComponent(path.replace('/confronto/', ''));
+          const id = raw.split('?')[0].split('#')[0].replace(/\/+$/, '').trim();
+          if (id) return id;
+        }
+        const params = new URLSearchParams(window.location.search);
+        const p = params.get('campeonato') || params.get('campeonatoId') || params.get('c') || params.get('evento');
+        if (p) return p.trim();
+      } catch (e) {
+        console.warn('Notice checking URL for initial shared championship:', e);
+      }
+    }
+    return null;
+  });
 
   const [confrontoInscricoes, setConfrontoInscricoes] = useState<any[]>(() => safeStorageParse('arena_confronto_inscricoes', []));
 
@@ -8082,6 +8133,8 @@ export default function App() {
                 aceitesContratos={contratoAceites}
                 currentUser={usuarioLogado}
                 liveStreams={liveStreams}
+                initialCampeonatoId={sharedCampeonatoId}
+                onClearSharedCampeonatoId={() => setSharedCampeonatoId(null)}
               />
             </div>
           </div>
@@ -9081,7 +9134,22 @@ export default function App() {
         <PlacarModuleGuard isTelao={true} />
       ) : currentModule === 'confronto' ? (
         <OConfrontoModule
-          onBack={() => setCurrentModule('arena')}
+          onBack={() => {
+            setCurrentModule('arena');
+            setSharedCampeonatoId(null);
+            try {
+              if (
+                window.location.pathname.startsWith('/campeonato/') ||
+                window.location.pathname.startsWith('/confronto/') ||
+                window.location.pathname.startsWith('/evento/') ||
+                window.location.search.includes('campeonato')
+              ) {
+                window.history.replaceState({}, '', '/');
+              }
+            } catch (e) {
+              console.warn(e);
+            }
+          }}
           isAdmin={usuarioLogado?.tipo === 'admin'}
           confrontoInscricoes={confrontoInscricoes}
           onUpdateInscricoes={setConfrontoInscricoes}
@@ -9096,6 +9164,8 @@ export default function App() {
           aceitesContratos={contratoAceites}
           currentUser={usuarioLogado}
           liveStreams={liveStreams}
+          initialCampeonatoId={sharedCampeonatoId}
+          onClearSharedCampeonatoId={() => setSharedCampeonatoId(null)}
         />
       ) : usuarioLogado ? (
         isAppFullscreen || isStandaloneTelao ? (

@@ -8,13 +8,14 @@ import {
   Search, Filter, RefreshCw, Layers, Copy, HelpCircle, Activity, 
   Landmark, User, Calendar, Phone, Award, Users, QrCode, Edit, Trash2,
   Menu, X, Radio, CheckCircle2, ShieldCheck, Eye, FileText, LogOut, Lock, Key,
-  GraduationCap
+  GraduationCap, Share2, ChevronRight, MapPin
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import ConfrontoChaveamento from './ConfrontoChaveamento';
 import ConfrontoAdminCampeonatos from './ConfrontoAdminCampeonatos';
 import ConfrontoAdminOrganizadores from './ConfrontoAdminOrganizadores';
 import ModalCampeonatoAdminAuth, { CampeonatoAdminSession } from './ModalCampeonatoAdminAuth';
+import ModalShareCampeonato from './ModalShareCampeonato';
 import { OrganizadorTour, TourMenuModal } from './OrganizadorTour';
 import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
 import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
@@ -42,6 +43,8 @@ interface OConfrontoModuleProps {
   aceitesContratos?: ContractAcceptanceRecord[];
   currentUser?: any;
   liveStreams?: any[];
+  initialCampeonatoId?: string | null;
+  onClearSharedCampeonatoId?: () => void;
 }
 
 // CPF validation algorithm (with provisional CPF support)
@@ -123,9 +126,19 @@ export default function OConfrontoModule({
   contratosOficiais = [],
   aceitesContratos = [],
   currentUser = null,
-  liveStreams = []
+  liveStreams = [],
+  initialCampeonatoId = null,
+  onClearSharedCampeonatoId,
 }: OConfrontoModuleProps) {
   const [activeTab, setActiveTab] = useState<'home' | 'inscricao' | 'status' | 'athletes' | 'brackets' | 'admin'>('home');
+  const [sharedTargetId, setSharedTargetId] = useState<string | null>(initialCampeonatoId || null);
+  const [publicChampToShare, setPublicChampToShare] = useState<any>(null);
+
+  useEffect(() => {
+    if (initialCampeonatoId) {
+      setSharedTargetId(initialCampeonatoId);
+    }
+  }, [initialCampeonatoId]);
   const [mobileConfrontoMenuOpen, setMobileConfrontoMenuOpen] = useState(false);
   const [mobileAdminSubMenuOpen, setMobileAdminSubMenuOpen] = useState(false);
   const [moduleLogoError, setModuleLogoError] = useState(false);
@@ -772,6 +785,39 @@ export default function OConfrontoModule({
     }
 
     return { closed: false, isPrep: false, reason: '', type: 'open' };
+  };
+
+  const handleStartInscricao = (ch: any) => {
+    if (confrontoManutencao && !isAdmin) {
+      setShowManutencaoModal(true);
+      return;
+    }
+    const check = isChampClosed(ch);
+    if (check.closed) {
+      alert(`Inscrições Indisponíveis: ${check.reason}`);
+      return;
+    }
+    setSelectedChampionship(ch);
+    
+    const faixas = ch.allowedFaixas && ch.allowedFaixas.length > 0 ? ch.allowedFaixas : ['Branca'];
+    const categories = ch.allowedCategories && ch.allowedCategories.length > 0 ? ch.allowedCategories : ['Adulto (18-29 anos)'];
+    const pesos = ch.allowedPesos && ch.allowedPesos.length > 0 ? ch.allowedPesos : ['Pena (-64kg)'];
+    const generos = ch.allowedGeneros && ch.allowedGeneros.length > 0 ? ch.allowedGeneros : ['Masculino'];
+    
+    setFormData({
+      nome: '',
+      cpf: '',
+      dataNascimento: '',
+      faixa: faixas[0],
+      categoria: categories[0],
+      peso: pesos[0],
+      modalidade: ch.modalidades && ch.modalidades.length > 0 ? ch.modalidades[0] : 'Gi (Kimono)',
+      genero: generos[0],
+      academia: '',
+      whatsapp: '',
+    });
+
+    setActiveTab('inscricao');
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -1537,157 +1583,329 @@ export default function OConfrontoModule({
               exit={{ opacity: 0, y: -15 }}
               className="space-y-8 text-left"
             >
-              <div className="text-center md:text-left space-y-2">
-                <h2 className="text-2xl md:text-3xl font-black text-white tracking-wide uppercase">🏆 Grandes Confrontos</h2>
-                <p className="text-xs md:text-sm text-neutral-400">Escolha um dos campeonatos abaixo e garanta o seu lugar na arena oficial da ACBJJ Pro.</p>
-              </div>
+              {/* CAMPEONATO COMPARTILHADO / LINK EXCLUSIVO */}
+              {sharedTargetId ? (
+                (() => {
+                  const sharedChamp = confrontoCampeonatos.find(
+                    (c) => String(c.id) === String(sharedTargetId)
+                  );
 
-              {/* Champ list */}
-              {confrontoCampeonatos.filter(c => c.status !== 'Oculto').length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {confrontoCampeonatos.filter(c => c.status !== 'Oculto').map((ch) => {
-                    const limitStatus = isChampClosed(ch);
+                  if (sharedChamp) {
+                    const limitStatus = isChampClosed(sharedChamp);
                     const linkedStream = liveStreams?.find((s) => {
-                      const matchesChamp = String(s.campeonatoId) === String(ch.id);
+                      const matchesChamp = String(s.campeonatoId) === String(sharedChamp.id);
                       const activeStatus = s.status === 'agendada' || s.status === 'ao_vivo' || s.status === 'pausada';
                       return s.isCampeonato && matchesChamp && activeStatus;
                     });
 
                     return (
-                      <div key={ch.id} className="bg-[#141414] rounded-3xl border border-neutral-850 overflow-hidden hover:border-neutral-700 transition duration-300 flex flex-col justify-between shadow-lg">
-                        <div className="h-40 bg-cover bg-center relative bg-neutral-950" style={{ backgroundImage: `url('${ch.banner || 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'}')` }}>
-                          <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
-                          <span className={`absolute top-4 right-4 text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
-                            limitStatus.type === 'prep'
-                              ? 'bg-orange-500'
-                              : limitStatus.type === 'soldout' || limitStatus.type === 'expired' || limitStatus.type === 'closed'
-                              ? 'bg-red-600'
-                              : 'bg-emerald-600'
-                          }`}>
-                            {limitStatus.type === 'prep'
-                              ? 'Em Preparação'
-                              : limitStatus.type === 'soldout'
-                              ? 'Vagas Esgotadas'
-                              : limitStatus.type === 'expired'
-                              ? 'Prazo Encerrado'
-                              : limitStatus.type === 'closed'
-                              ? 'Inscrições Encerradas'
-                              : 'Inscrições Abertas'}
-                          </span>
+                      <div className="bg-[#141414] border-2 border-orange-500/50 rounded-3xl overflow-hidden shadow-2xl space-y-0 relative animate-scale-up">
+                        {/* Header superior do destaque compartilhado */}
+                        <div className="bg-gradient-to-r from-orange-500/20 via-orange-600/10 to-transparent p-4 sm:p-5 border-b border-orange-500/20 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-ping" />
+                            <span className="text-xs sm:text-sm font-black uppercase text-orange-400 tracking-wider">
+                              🏆 Link Oficial do Campeonato • Acesso Direto
+                            </span>
+                          </div>
+                          <button
+                            onClick={() => {
+                              setSharedTargetId(null);
+                              if (onClearSharedCampeonatoId) onClearSharedCampeonatoId();
+                              try {
+                                if (window.location.pathname.startsWith('/campeonato/')) {
+                                  window.history.replaceState({}, '', '/');
+                                }
+                              } catch (e) {}
+                            }}
+                            className="text-xs text-neutral-400 hover:text-white transition underline cursor-pointer flex items-center gap-1.5"
+                          >
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                            <span>Ver todos os campeonatos</span>
+                          </button>
                         </div>
 
-                        <div className="p-6 space-y-4 flex-1 flex flex-col justify-between">
-                          <div className="space-y-2">
-                            <h3 className="text-lg font-extrabold text-white leading-snug">{ch.title}</h3>
-                            {ch.subtitle && <p className="text-xs text-orange-500 font-bold">{ch.subtitle}</p>}
-                            <div className="text-xs text-neutral-400 space-y-1 pt-1.5">
-                              <div>📅 {ch.date} às {ch.horario}</div>
-                              <div>📍 {ch.location} - {ch.city}</div>
-                              <div>🥋 Modalidades: <strong className="text-white">{ch.modalidades?.join(', ') || 'Gi, No-Gi'}</strong></div>
-                              <div>📊 Disputa: <strong className="text-white">{ch.disputa}</strong></div>
-                            </div>
-
-                            {linkedStream && limitStatus.type !== 'open' && (
-                              <button
-                                onClick={() => {
-                                  const url = linkedStream.meetUrl?.trim();
-                                  if (url && url.length > 5) {
-                                    let fullUrl = url;
-                                    if (!fullUrl.startsWith('http://') && !fullUrl.startsWith('https://')) {
-                                      fullUrl = 'https://' + fullUrl;
-                                    }
-                                    window.open(fullUrl, '_blank', 'noopener,noreferrer');
-                                  } else {
-                                    alert('A transmissão ao vivo ainda não foi iniciada pelo organizador. Aguarde alguns instantes.');
-                                  }
+                        <div className="p-5 sm:p-8 space-y-6">
+                          {/* Banner e Título */}
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                            <div className="lg:col-span-5 relative rounded-2xl overflow-hidden border border-neutral-800 shadow-xl bg-neutral-950 aspect-video sm:aspect-[16/10]">
+                              <img
+                                src={sharedChamp.banner || '/jiujitsu.png'}
+                                alt={sharedChamp.title}
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).src = '/jiujitsu.png';
                                 }}
-                                className="w-full mt-3 bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-red-600/25 cursor-pointer animate-pulse"
-                              >
-                                <Radio className="w-4 h-4 text-white" />
-                                <span>ASSISTIR AO VIVO</span>
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="pt-4 border-t border-neutral-900/60 flex items-center justify-between gap-2 mt-4">
-                            <div>
-                              <span className="text-[10px] text-neutral-400 block uppercase font-bold tracking-wider">Inscrição</span>
-                              <span className="text-lg font-black text-orange-500">R$ {ch.price.toFixed(2).replace('.', ',')}</span>
-                            </div>
-                            <button
-                              onClick={() => {
-                                if (confrontoManutencao && !isAdmin) {
-                                  setShowManutencaoModal(true);
-                                  return;
-                                }
-                                const check = isChampClosed(ch);
-                                if (check.closed) {
-                                  alert(`Inscrições Indisponíveis: ${check.reason}`);
-                                  return;
-                                }
-                                setSelectedChampionship(ch);
-                                
-                                const faixas = ch.allowedFaixas && ch.allowedFaixas.length > 0 ? ch.allowedFaixas : ['Branca'];
-                                const categories = ch.allowedCategories && ch.allowedCategories.length > 0 ? ch.allowedCategories : ['Adulto (18-29 anos)'];
-                                const pesos = ch.allowedPesos && ch.allowedPesos.length > 0 ? ch.allowedPesos : ['Pena (-64kg)'];
-                                const generos = ch.allowedGeneros && ch.allowedGeneros.length > 0 ? ch.allowedGeneros : ['Masculino'];
-                                
-                                setFormData({
-                                  nome: '',
-                                  cpf: '',
-                                  dataNascimento: '',
-                                  faixa: faixas[0],
-                                  categoria: categories[0],
-                                  peso: pesos[0],
-                                  modalidade: ch.modalidades && ch.modalidades.length > 0 ? ch.modalidades[0] : 'Gi (Kimono)',
-                                  genero: generos[0],
-                                  academia: '',
-                                  whatsapp: '',
-                                });
-
-                                setActiveTab('inscricao');
-                              }}
-                              disabled={limitStatus.type !== 'open'}
-                              className={`text-xs font-black uppercase py-3 px-6 rounded-xl transition cursor-pointer shadow-md ${
+                                className="w-full h-full object-cover"
+                              />
+                              <span className={`absolute top-3 right-3 text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
                                 limitStatus.type === 'prep'
-                                  ? 'bg-orange-500/10 border border-orange-500/20 text-orange-400 cursor-not-allowed'
+                                  ? 'bg-orange-500'
                                   : limitStatus.type !== 'open'
-                                  ? 'bg-neutral-850 text-neutral-500 cursor-not-allowed border border-neutral-800'
-                                  : 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-orange-500/10'
-                              }`}
-                            >
-                              {limitStatus.type === 'prep' ? 'Em Preparação' : limitStatus.type !== 'open' ? 'Inscrições Encerradas' : 'Inscrever-se'}
-                            </button>
+                                  ? 'bg-red-600'
+                                  : 'bg-emerald-600'
+                              }`}>
+                                {limitStatus.type === 'prep'
+                                  ? 'Em Preparação'
+                                  : limitStatus.type === 'soldout'
+                                  ? 'Vagas Esgotadas'
+                                  : limitStatus.type === 'expired'
+                                  ? 'Prazo Encerrado'
+                                  : limitStatus.type === 'closed'
+                                  ? 'Inscrições Encerradas'
+                                  : 'Inscrições Abertas'}
+                              </span>
+                            </div>
+
+                            <div className="lg:col-span-7 space-y-4">
+                              <div className="space-y-1.5">
+                                <h2 className="text-2xl sm:text-3xl font-black text-white uppercase tracking-wide leading-tight">
+                                  {sharedChamp.title}
+                                </h2>
+                                {sharedChamp.subtitle && (
+                                  <p className="text-sm font-bold text-orange-500">{sharedChamp.subtitle}</p>
+                                )}
+                              </div>
+
+                              {/* Grid de detalhes do evento */}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-neutral-300">
+                                <div className="p-3 bg-neutral-900/80 border border-neutral-850 rounded-xl space-y-1">
+                                  <span className="text-[10px] uppercase font-bold text-neutral-500 block">📅 Data e Horário</span>
+                                  <span className="font-semibold text-white block">{sharedChamp.date} às {sharedChamp.horario}</span>
+                                </div>
+                                <div className="p-3 bg-neutral-900/80 border border-neutral-850 rounded-xl space-y-1">
+                                  <span className="text-[10px] uppercase font-bold text-neutral-500 block">📍 Local e Cidade</span>
+                                  <span className="font-semibold text-white block truncate">{sharedChamp.location} - {sharedChamp.city}</span>
+                                </div>
+                                <div className="p-3 bg-neutral-900/80 border border-neutral-850 rounded-xl space-y-1">
+                                  <span className="text-[10px] uppercase font-bold text-neutral-500 block">🥋 Modalidades</span>
+                                  <span className="font-semibold text-white block truncate">{sharedChamp.modalidades?.join(', ') || 'Gi, No-Gi'}</span>
+                                </div>
+                                <div className="p-3 bg-neutral-900/80 border border-neutral-850 rounded-xl space-y-1">
+                                  <span className="text-[10px] uppercase font-bold text-neutral-500 block">📊 Disputa</span>
+                                  <span className="font-semibold text-white block truncate">{sharedChamp.disputa}</span>
+                                </div>
+                              </div>
+
+                              {/* Transmissão ao vivo se ativa */}
+                              {linkedStream && limitStatus.type !== 'open' && (
+                                <button
+                                  onClick={() => {
+                                    const url = linkedStream.meetUrl?.trim();
+                                    if (url && url.length > 5) {
+                                      let fullUrl = url;
+                                      if (!fullUrl.startsWith('http://') && !fullUrl.startsWith('https://')) {
+                                        fullUrl = 'https://' + fullUrl;
+                                      }
+                                      window.open(fullUrl, '_blank', 'noopener,noreferrer');
+                                    } else {
+                                      alert('A transmissão ao vivo ainda não foi iniciada pelo organizador.');
+                                    }
+                                  }}
+                                  className="w-full bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-red-600/25 cursor-pointer animate-pulse"
+                                >
+                                  <Radio className="w-4 h-4 text-white" />
+                                  <span>ASSISTIR TRANSMISSÃO AO VIVO</span>
+                                </button>
+                              )}
+
+                              {/* Preço e Botões de Ação Imediata */}
+                              <div className="pt-4 border-t border-neutral-850 flex flex-wrap items-center justify-between gap-4">
+                                <div>
+                                  <span className="text-[10px] text-neutral-400 block uppercase font-bold tracking-wider">Valor da Inscrição</span>
+                                  <span className="text-2xl font-black text-orange-500">R$ {sharedChamp.price.toFixed(2).replace('.', ',')}</span>
+                                </div>
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                  <button
+                                    onClick={() => setPublicChampToShare(sharedChamp)}
+                                    className="py-3 px-4 bg-neutral-900 hover:bg-neutral-800 border border-neutral-750 text-neutral-200 hover:text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-md"
+                                    title="Compartilhar este evento"
+                                  >
+                                    <Share2 className="w-4 h-4 text-orange-400" />
+                                    <span>Compartilhar</span>
+                                  </button>
+                                  <button
+                                    onClick={() => handleStartInscricao(sharedChamp)}
+                                    disabled={limitStatus.type !== 'open'}
+                                    className={`py-3 px-6 rounded-xl font-black text-xs uppercase tracking-wider transition flex items-center gap-2 shadow-lg cursor-pointer ${
+                                      limitStatus.type === 'prep'
+                                        ? 'bg-orange-500/10 border border-orange-500/20 text-orange-400 cursor-not-allowed'
+                                        : limitStatus.type !== 'open'
+                                        ? 'bg-neutral-850 text-neutral-500 cursor-not-allowed border border-neutral-800'
+                                        : 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-orange-500/20 active:scale-95'
+                                    }`}
+                                  >
+                                    <span>{limitStatus.type === 'prep' ? 'Em Preparação' : limitStatus.type !== 'open' ? 'Inscrições Encerradas' : 'Inscrever-se Agora'}</span>
+                                    {limitStatus.type === 'open' && <ChevronRight className="w-4 h-4" />}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
                           </div>
                         </div>
                       </div>
                     );
-                  })}
-                </div>
+                  }
+
+                  // Campeonato não localizado na lista
+                  return (
+                    <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-8 text-center space-y-4 max-w-md mx-auto shadow-2xl">
+                      <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-500 flex items-center justify-center mx-auto">
+                        <AlertTriangle className="w-7 h-7" />
+                      </div>
+                      <h3 className="text-base font-bold text-white uppercase tracking-wide">Campeonato Não Localizado</h3>
+                      <p className="text-xs text-neutral-400">
+                        O campeonato compartilhado pelo link não foi encontrado ou não está mais ativo na arena ACBJJ Pro.
+                      </p>
+                      <button
+                        onClick={() => {
+                          setSharedTargetId(null);
+                          if (onClearSharedCampeonatoId) onClearSharedCampeonatoId();
+                          try {
+                            if (window.location.pathname.startsWith('/campeonato/')) {
+                              window.history.replaceState({}, '', '/');
+                            }
+                          } catch (e) {}
+                        }}
+                        className="w-full py-3 bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition cursor-pointer"
+                      >
+                        Ver Campeonatos Disponíveis
+                      </button>
+                    </div>
+                  );
+                })()
               ) : (
-                <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-8 md:p-12 text-center space-y-5 shadow-2xl relative overflow-hidden my-4">
-                  {/* Glowing background circles */}
-                  <div className="absolute -top-24 -left-24 w-60 h-60 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
-                  <div className="absolute -bottom-24 -right-24 w-60 h-60 bg-red-600/10 rounded-full blur-3xl pointer-events-none" />
-                  
-                  <div className="w-16 h-16 md:w-20 md:h-20 bg-gradient-to-br from-orange-500/20 to-red-600/20 border border-orange-500/30 rounded-3xl flex items-center justify-center mx-auto shadow-inner relative z-10">
-                    <Trophy className="w-8 h-8 md:w-10 md:h-10 text-orange-500 animate-pulse" />
+                <>
+                  <div className="text-center md:text-left space-y-2">
+                    <h2 className="text-2xl md:text-3xl font-black text-white tracking-wide uppercase">🏆 Grandes Confrontos</h2>
+                    <p className="text-xs md:text-sm text-neutral-400">Escolha um dos campeonatos abaixo e garanta o seu lugar na arena oficial da ACBJJ Pro.</p>
                   </div>
 
-                  <div className="max-w-md mx-auto space-y-2 relative z-10">
-                    <h3 className="text-lg md:text-xl font-black text-white uppercase tracking-wider">
-                      Nenhum Campeonato Vigente no Momento
-                    </h3>
-                    <p className="text-xs md:text-sm text-neutral-400 leading-relaxed font-medium">
-                      No momento não há nenhum campeonato ativo com inscrições abertas na arena da ACBJJ Pro.
-                    </p>
-                  </div>
+                  {/* Champ list */}
+                  {confrontoCampeonatos.filter(c => c.status !== 'Oculto').length > 0 ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      {confrontoCampeonatos.filter(c => c.status !== 'Oculto').map((ch) => {
+                        const limitStatus = isChampClosed(ch);
+                        const linkedStream = liveStreams?.find((s) => {
+                          const matchesChamp = String(s.campeonatoId) === String(ch.id);
+                          const activeStatus = s.status === 'agendada' || s.status === 'ao_vivo' || s.status === 'pausada';
+                          return s.isCampeonato && matchesChamp && activeStatus;
+                        });
 
-                  <div className="inline-flex items-center gap-2 bg-neutral-900/80 border border-neutral-800 px-4 py-2.5 rounded-2xl text-[11px] font-extrabold text-orange-400 uppercase tracking-widest relative z-10 shadow-md">
-                    <span className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-ping" />
-                    Fique atento! Novas edições e confrontos serão divulgados em breve.
-                  </div>
-                </div>
+                        return (
+                          <div key={ch.id} className="bg-[#141414] rounded-3xl border border-neutral-850 overflow-hidden hover:border-neutral-700 transition duration-300 flex flex-col justify-between shadow-lg">
+                            <div className="h-40 bg-cover bg-center relative bg-neutral-950" style={{ backgroundImage: `url('${ch.banner || 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'}')` }}>
+                              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
+                              <span className={`absolute top-4 right-4 text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
+                                limitStatus.type === 'prep'
+                                  ? 'bg-orange-500'
+                                  : limitStatus.type === 'soldout' || limitStatus.type === 'expired' || limitStatus.type === 'closed'
+                                  ? 'bg-red-600'
+                                  : 'bg-emerald-600'
+                              }`}>
+                                {limitStatus.type === 'prep'
+                                  ? 'Em Preparação'
+                                  : limitStatus.type === 'soldout'
+                                  ? 'Vagas Esgotadas'
+                                  : limitStatus.type === 'expired'
+                                  ? 'Prazo Encerrado'
+                                  : limitStatus.type === 'closed'
+                                  ? 'Inscrições Encerradas'
+                                  : 'Inscrições Abertas'}
+                              </span>
+                            </div>
+
+                            <div className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                              <div className="space-y-2">
+                                <h3 className="text-lg font-extrabold text-white leading-snug">{ch.title}</h3>
+                                {ch.subtitle && <p className="text-xs text-orange-500 font-bold">{ch.subtitle}</p>}
+                                <div className="text-xs text-neutral-400 space-y-1 pt-1.5">
+                                  <div>📅 {ch.date} às {ch.horario}</div>
+                                  <div>📍 {ch.location} - {ch.city}</div>
+                                  <div>🥋 Modalidades: <strong className="text-white">{ch.modalidades?.join(', ') || 'Gi, No-Gi'}</strong></div>
+                                  <div>📊 Disputa: <strong className="text-white">{ch.disputa}</strong></div>
+                                </div>
+
+                                {linkedStream && limitStatus.type !== 'open' && (
+                                  <button
+                                    onClick={() => {
+                                      const url = linkedStream.meetUrl?.trim();
+                                      if (url && url.length > 5) {
+                                        let fullUrl = url;
+                                        if (!fullUrl.startsWith('http://') && !fullUrl.startsWith('https://')) {
+                                          fullUrl = 'https://' + fullUrl;
+                                        }
+                                        window.open(fullUrl, '_blank', 'noopener,noreferrer');
+                                      } else {
+                                        alert('A transmissão ao vivo ainda não foi iniciada pelo organizador. Aguarde alguns instantes.');
+                                      }
+                                    }}
+                                    className="w-full mt-3 bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-red-600/25 cursor-pointer animate-pulse"
+                                  >
+                                    <Radio className="w-4 h-4 text-white" />
+                                    <span>ASSISTIR AO VIVO</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="pt-4 border-t border-neutral-900/60 flex items-center justify-between gap-2 mt-4">
+                                <div>
+                                  <span className="text-[10px] text-neutral-400 block uppercase font-bold tracking-wider">Inscrição</span>
+                                  <span className="text-lg font-black text-orange-500">R$ {ch.price.toFixed(2).replace('.', ',')}</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    onClick={() => setPublicChampToShare(ch)}
+                                    className="p-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-neutral-400 hover:text-white rounded-xl transition cursor-pointer"
+                                    title="Compartilhar Campeonato"
+                                  >
+                                    <Share2 className="w-4 h-4 text-orange-400" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleStartInscricao(ch)}
+                                    disabled={limitStatus.type !== 'open'}
+                                    className={`text-xs font-black uppercase py-3 px-6 rounded-xl transition cursor-pointer shadow-md ${
+                                      limitStatus.type === 'prep'
+                                        ? 'bg-orange-500/10 border border-orange-500/20 text-orange-400 cursor-not-allowed'
+                                        : limitStatus.type !== 'open'
+                                        ? 'bg-neutral-850 text-neutral-500 cursor-not-allowed border border-neutral-800'
+                                        : 'bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-orange-500/10'
+                                    }`}
+                                  >
+                                    {limitStatus.type === 'prep' ? 'Em Preparação' : limitStatus.type !== 'open' ? 'Inscrições Encerradas' : 'Inscrever-se'}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="bg-[#141414] border border-neutral-800 rounded-3xl p-8 md:p-12 text-center space-y-5 shadow-2xl relative overflow-hidden my-4">
+                      {/* Glowing background circles */}
+                      <div className="absolute -top-24 -left-24 w-60 h-60 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
+                      <div className="absolute -bottom-24 -right-24 w-60 h-60 bg-red-600/10 rounded-full blur-3xl pointer-events-none" />
+                      
+                      <div className="w-16 h-16 md:w-20 md:h-20 bg-gradient-to-br from-orange-500/20 to-red-600/20 border border-orange-500/30 rounded-3xl flex items-center justify-center mx-auto shadow-inner relative z-10">
+                        <Trophy className="w-8 h-8 md:w-10 md:h-10 text-orange-500 animate-pulse" />
+                      </div>
+
+                      <div className="max-w-md mx-auto space-y-2 relative z-10">
+                        <h3 className="text-lg md:text-xl font-black text-white uppercase tracking-wider">
+                          Nenhum Campeonato Vigente no Momento
+                        </h3>
+                        <p className="text-xs md:text-sm text-neutral-400 leading-relaxed font-medium">
+                          No momento não há nenhum campeonato ativo com inscrições abertas na arena da ACBJJ Pro.
+                        </p>
+                      </div>
+
+                      <div className="inline-flex items-center gap-2 bg-neutral-900/80 border border-neutral-800 px-4 py-2.5 rounded-2xl text-[11px] font-extrabold text-orange-400 uppercase tracking-widest relative z-10 shadow-md">
+                        <span className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-ping" />
+                        Fique atento! Novas edições e confrontos serão divulgados em breve.
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </motion.div>
           )}
@@ -3817,6 +4035,13 @@ export default function OConfrontoModule({
           setTourInitialStep(stepIdx);
           setIsTourOpen(true);
         }}
+      />
+
+      {/* Modal de Compartilhamento do Campeonato (Público / Visitante) */}
+      <ModalShareCampeonato
+        isOpen={!!publicChampToShare}
+        onClose={() => setPublicChampToShare(null)}
+        campeonato={publicChampToShare}
       />
     </div>
   );

@@ -7,6 +7,7 @@ import dbRouter, { handleAvatarRequest } from './src/server/db-routes';
 import { migrateDataToCloudSQL } from './src/server/migration';
 import { db, ensureSchema, isDatabaseUrlConfigured, checkSchemaExists, pool } from './src/db/index';
 import * as schema from './src/db/schema';
+import { eq } from 'drizzle-orm';
 
 const app = express();
 const PORT = 3000;
@@ -332,6 +333,73 @@ app.use('/api', (err: any, req: express.Request, res: express.Response, next: ex
       success: false,
       error: err?.message || 'Internal API Error',
     });
+  }
+});
+
+// Rota pública para links compartilhados de campeonatos com suporte a OpenGraph para WhatsApp e redes sociais
+app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
+  const champId = req.params.id;
+  try {
+    const isBot = /bot|facebookexternalhit|WhatsApp|Twitterbot|Pinterest|Googlebot|TelegramBot|Discordbot/i.test(
+      req.headers['user-agent'] || ''
+    );
+
+    // Para usuários comuns no dev, delega ao middleware SPA do Vite
+    if (!isBot && process.env.NODE_ENV !== 'production') {
+      return next();
+    }
+
+    // Para bots de redes sociais (WhatsApp/Facebook/Twitter/etc.), enriquece o HTML com OpenGraph tags reais
+    let champTitle = 'Campeonato ACBJJ Pro - Inscrições Abertas';
+    let champDesc = 'Acesse a arena oficial ACBJJ Pro, consulte detalhes e garanta sua vaga online.';
+    let champImage = '/jiujitsu.png';
+
+    if (isDatabaseUrlConfigured) {
+      try {
+        const records = await db
+          .select()
+          .from(schema.campeonatos)
+          .where(eq(schema.campeonatos.id, champId))
+          .limit(1);
+
+        if (records.length > 0) {
+          const c: any = records[0];
+          champTitle = `${c.nome} | ACBJJ Pro`;
+          champDesc = `📅 ${c.data || ''} • 📍 ${c.local || ''} • Inscrições na Arena Oficial ACBJJ Pro.`;
+          if (c.bannerUrl) champImage = c.bannerUrl;
+        }
+      } catch (dbErr) {
+        console.warn('[Social Crawler Meta] Notice querying championship for OG meta:', dbErr);
+      }
+    }
+
+    const htmlPath = process.env.NODE_ENV === 'production'
+      ? path.join(process.cwd(), 'dist', 'index.html')
+      : path.join(process.cwd(), 'index.html');
+
+    if (fs.existsSync(htmlPath)) {
+      let html = fs.readFileSync(htmlPath, 'utf-8');
+      const ogMeta = `
+    <!-- Open Graph / WhatsApp Preview Tags -->
+    <title>${champTitle}</title>
+    <meta property="og:title" content="${champTitle}" />
+    <meta property="og:description" content="${champDesc}" />
+    <meta property="og:image" content="${champImage}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Arena do Competidor ACBJJ" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${champTitle}" />
+    <meta name="twitter:description" content="${champDesc}" />
+    <meta name="twitter:image" content="${champImage}" />`;
+
+      html = html.replace('</head>', `${ogMeta}\n  </head>`);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.send(html);
+    }
+
+    return next();
+  } catch (err) {
+    return next();
   }
 });
 
