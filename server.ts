@@ -340,8 +340,9 @@ app.use('/api', (err: any, req: express.Request, res: express.Response, next: ex
 app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
   const champId = req.params.id;
   try {
-    const isBot = /bot|facebookexternalhit|WhatsApp|Twitterbot|Pinterest|Googlebot|TelegramBot|Discordbot/i.test(
-      req.headers['user-agent'] || ''
+    const userAgent = req.headers['user-agent'] || '';
+    const isBot = /bot|facebookexternalhit|WhatsApp|Twitterbot|Pinterest|Googlebot|TelegramBot|Discordbot|Slackbot|LinkedInBot|Applebot|Facebot/i.test(
+      userAgent
     );
 
     // Para usuários comuns no dev, delega ao middleware SPA do Vite
@@ -349,7 +350,8 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
       return next();
     }
 
-    // Para bots de redes sociais (WhatsApp/Facebook/Twitter/etc.), enriquece o HTML com OpenGraph tags reais
+    // Para bots de redes sociais (WhatsApp/Facebook/Twitter/etc.) e no servidor de produção,
+    // enriquece o HTML com OpenGraph tags reais e dados do campeonato
     let champTitle = 'Campeonato ACBJJ Pro - Inscrições Abertas';
     let champDesc = 'Acesse a arena oficial ACBJJ Pro, consulte detalhes e garanta sua vaga online.';
     let champImage: string | null = '/jiujitsu.png';
@@ -357,6 +359,7 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
     const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'arena.acbjj.com.br';
     const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
     const baseUrl = `${proto}://${host}`;
+    const canonicalUrl = `${baseUrl}/campeonato/${encodeURIComponent(champId)}`;
 
     if (isDatabaseUrlConfigured) {
       try {
@@ -423,7 +426,10 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
 
     let absoluteImageUrl = '';
     if (champImage) {
-      if (champImage.startsWith('http://') || champImage.startsWith('https://')) {
+      if (champImage.startsWith('data:')) {
+        // WhatsApp e Facebook scrapers não aceitam data URI base64 no og:image, fallback para imagem oficial pública
+        absoluteImageUrl = `${baseUrl}/jiujitsu.png`;
+      } else if (champImage.startsWith('http://') || champImage.startsWith('https://')) {
         absoluteImageUrl = champImage;
       } else if (champImage.startsWith('/')) {
         absoluteImageUrl = `${baseUrl}${champImage}`;
@@ -438,14 +444,22 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
 
     if (fs.existsSync(htmlPath)) {
       let html = fs.readFileSync(htmlPath, 'utf-8');
+
+      // Atualiza tags fundamentais no <head> para que crawlers que leem apenas a primeira tag não vejam o padrão estático
+      html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${champTitle}</title>`);
+      html = html.replace(/<meta\s+name=["']description["'][^>]*>/i, `<meta name="description" content="${champDesc}" />`);
+
       const ogMeta = `
     <!-- Open Graph / WhatsApp Preview Tags -->
-    <title>${champTitle}</title>
     <meta property="og:title" content="${champTitle}" />
     <meta property="og:description" content="${champDesc}" />
+    <meta property="og:url" content="${canonicalUrl}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Arena do Competidor ACBJJ" />
     ${absoluteImageUrl ? `
     <meta property="og:image" content="${absoluteImageUrl}" />
     <meta property="og:image:secure_url" content="${absoluteImageUrl}" />
+    <meta property="og:image:alt" content="${champTitle}" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -453,8 +467,6 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
     <meta name="twitter:image" content="${absoluteImageUrl}" />
     <link rel="image_src" href="${absoluteImageUrl}" />` : `
     <meta name="twitter:card" content="summary" />`}
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Arena do Competidor ACBJJ" />
     <meta name="twitter:title" content="${champTitle}" />
     <meta name="twitter:description" content="${champDesc}" />`;
 

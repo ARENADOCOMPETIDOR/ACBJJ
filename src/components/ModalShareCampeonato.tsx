@@ -529,14 +529,14 @@ export default function ModalShareCampeonato({
                 </button>
               </div>
 
-              {/* Pré-visualização ao vivo da mensagem do WhatsApp */}
-              <div className="space-y-1.5 pt-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-[10px] uppercase font-black text-neutral-400 tracking-wider flex items-center gap-1.5">
-                    <Eye className="w-3.5 h-3.5 text-orange-400" />
-                    <span>Prévia da Mensagem (WhatsApp)</span>
-                  </label>
-                  {isCustomizationAllowed && (
+              {/* Pré-visualização ao vivo da mensagem do WhatsApp (Somente no contexto administrativo) */}
+              {isCustomizationAllowed && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] uppercase font-black text-neutral-400 tracking-wider flex items-center gap-1.5">
+                      <Eye className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Prévia da Mensagem (WhatsApp)</span>
+                    </label>
                     <button
                       onClick={() => setActiveTab('customize')}
                       className="text-[10px] text-orange-400 hover:text-orange-300 font-bold uppercase transition flex items-center gap-1 cursor-pointer"
@@ -544,33 +544,33 @@ export default function ModalShareCampeonato({
                       <Sliders className="w-3 h-3" />
                       <span>Personalizar Campos</span>
                     </button>
-                  )}
+                  </div>
+                  <div className="p-3 bg-[#0d0d0d] border border-neutral-850 rounded-2xl text-[11px] font-mono text-neutral-300 whitespace-pre-wrap leading-relaxed select-text border-l-4 border-l-emerald-600">
+                    {generateWhatsAppMessage()}
+                  </div>
                 </div>
-                <div className="p-3 bg-[#0d0d0d] border border-neutral-850 rounded-2xl text-[11px] font-mono text-neutral-300 whitespace-pre-wrap leading-relaxed select-text border-l-4 border-l-emerald-600">
-                  {generateWhatsAppMessage()}
-                </div>
-              </div>
+              )}
 
-              {/* Informação sobre a imagem no preview */}
-              <div className="p-3 bg-neutral-900/60 border border-neutral-850 rounded-xl flex items-center justify-between gap-3 text-[11px]">
-                <div className="flex items-center gap-2 text-neutral-300">
-                  <ImageIcon className="w-4 h-4 text-orange-400 shrink-0" />
-                  <span>
-                    Preview com imagem real:{' '}
-                    <strong className={config.includeBannerPreview ? 'text-emerald-400' : 'text-neutral-500'}>
-                      {config.includeBannerPreview ? 'Ativo (Banner Oficial)' : 'Desativado'}
-                    </strong>
-                  </span>
-                </div>
-                {isCustomizationAllowed && (
+              {/* Informação sobre a imagem no preview (Somente no contexto administrativo) */}
+              {isCustomizationAllowed && (
+                <div className="p-3 bg-neutral-900/60 border border-neutral-850 rounded-xl flex items-center justify-between gap-3 text-[11px]">
+                  <div className="flex items-center gap-2 text-neutral-300">
+                    <ImageIcon className="w-4 h-4 text-orange-400 shrink-0" />
+                    <span>
+                      Preview com imagem real:{' '}
+                      <strong className={config.includeBannerPreview ? 'text-emerald-400' : 'text-neutral-500'}>
+                        {config.includeBannerPreview ? 'Ativo (Banner Oficial)' : 'Desativado'}
+                      </strong>
+                    </span>
+                  </div>
                   <button
                     onClick={() => setActiveTab('customize')}
                     className="text-[10px] text-orange-400 hover:underline font-bold uppercase cursor-pointer shrink-0"
                   >
                     Alterar
                   </button>
-                )}
-              </div>
+                </div>
+              )}
 
               {/* Seção retrátil de QR Code para impressão / banners */}
               <div className="pt-2 border-t border-neutral-850">

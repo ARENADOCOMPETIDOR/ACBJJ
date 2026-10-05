@@ -141,6 +141,28 @@
       "destination": "/api/:path*"
     },
     {
+      "source": "/campeonato/:id",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(bot|facebookexternalhit|WhatsApp|Twitterbot|Pinterest|Googlebot|TelegramBot|Discordbot|Slackbot|LinkedInBot|Applebot|Facebot).*"
+        }
+      ],
+      "destination": "/api/cloudsql/campeonato/og/:id"
+    },
+    {
+      "source": "/evento/:id",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(bot|facebookexternalhit|WhatsApp|Twitterbot|Pinterest|Googlebot|TelegramBot|Discordbot|Slackbot|LinkedInBot|Applebot|Facebot).*"
+        }
+      ],
+      "destination": "/api/cloudsql/campeonato/og/:id"
+    },
+    {
       "source": "/((?!api/|assets/|.*\\..*).*)",
       "destination": "/index.html"
     }

@@ -5840,6 +5840,132 @@ router.post('/campeonato/share-config/:accountKey', requireCampeonatoAdminOrGene
   }
 });
 
+// Endpoint para visualização Open Graph (WhatsApp, Facebook, Twitter, crawlers)
+router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, res: Response) => {
+  try {
+    const champId = String(req.params.id || '').trim();
+    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'arena.acbjj.com.br';
+    const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
+    const baseUrl = `${proto}://${host}`;
+    const canonicalUrl = `${baseUrl}/campeonato/${encodeURIComponent(champId)}`;
+
+    let champTitle = 'Campeonato ACBJJ Pro - Inscrições Abertas';
+    let champDesc = 'Acesse a arena oficial ACBJJ Pro, consulte detalhes e garanta sua vaga online.';
+    let champImage: string | null = '/jiujitsu.png';
+
+    const records = await db
+      .select()
+      .from(schema.campeonatos)
+      .where(eq(schema.campeonatos.id, champId))
+      .limit(1);
+
+    if (records.length > 0) {
+      const c: any = records[0];
+      const raw = c.rawCampeonato || {};
+      const accountKey = c.campeonatoAdminId || 'admin_geral';
+
+      let includeBanner = true;
+      let includeSub = true;
+      let includeDt = true;
+      let includeLoc = true;
+
+      try {
+        const cfgRows = await db
+          .select()
+          .from(schema.systemConfigs)
+          .where(eq(schema.systemConfigs.key, `share_config_${accountKey}`))
+          .limit(1);
+        if (cfgRows.length > 0 && cfgRows[0].value) {
+          const cfg: any = cfgRows[0].value;
+          if (cfg.includeBannerPreview === false) includeBanner = false;
+          if (cfg.includeSubtitle === false) includeSub = false;
+          if (cfg.includeDateTime === false) includeDt = false;
+          if (cfg.includeLocation === false) includeLoc = false;
+        }
+      } catch {}
+
+      const titleName = c.nome || raw.title || 'Campeonato ACBJJ';
+      champTitle = `${titleName} | ACBJJ Pro`;
+
+      const descParts: string[] = [];
+      if (includeSub && (raw.subtitle || c.subtitulo)) {
+        descParts.push(raw.subtitle || c.subtitulo);
+      }
+      if (includeDt && (c.data || raw.date)) {
+        descParts.push(`📅 ${c.data || raw.date}${raw.horario ? ` às ${raw.horario}` : ''}`);
+      }
+      if (includeLoc && (c.local || raw.location || raw.city)) {
+        descParts.push(`📍 ${[c.local || raw.location, raw.city].filter(Boolean).join(' - ')}`);
+      }
+      descParts.push('Garanta sua vaga na arena oficial ACBJJ Pro.');
+      champDesc = descParts.join(' • ');
+
+      if (includeBanner) {
+        const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl;
+        if (realBanner) {
+          champImage = realBanner;
+        }
+      } else {
+        champImage = null;
+      }
+    }
+
+    let absoluteImageUrl = '';
+    if (champImage) {
+      if (champImage.startsWith('data:')) {
+        absoluteImageUrl = `${baseUrl}/jiujitsu.png`;
+      } else if (champImage.startsWith('http://') || champImage.startsWith('https://')) {
+        absoluteImageUrl = champImage;
+      } else if (champImage.startsWith('/')) {
+        absoluteImageUrl = `${baseUrl}${champImage}`;
+      } else {
+        absoluteImageUrl = `${baseUrl}/${champImage}`;
+      }
+    }
+
+    const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${champTitle}</title>
+  <meta name="description" content="${champDesc}">
+  <!-- Open Graph / WhatsApp Preview Tags -->
+  <meta property="og:title" content="${champTitle}">
+  <meta property="og:description" content="${champDesc}">
+  <meta property="og:url" content="${canonicalUrl}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Arena do Competidor ACBJJ">
+  ${absoluteImageUrl ? `
+  <meta property="og:image" content="${absoluteImageUrl}">
+  <meta property="og:image:secure_url" content="${absoluteImageUrl}">
+  <meta property="og:image:alt" content="${champTitle}">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="${absoluteImageUrl}">
+  <link rel="image_src" href="${absoluteImageUrl}">` : `
+  <meta name="twitter:card" content="summary">`}
+  <meta name="twitter:title" content="${champTitle}">
+  <meta name="twitter:description" content="${champDesc}">
+  <meta http-equiv="refresh" content="0;url=/campeonato/${encodeURIComponent(champId)}">
+</head>
+<body style="background:#0a0a0a;color:#fff;font-family:sans-serif;padding:24px;text-align:center;">
+  <h2>${champTitle}</h2>
+  <p>${champDesc}</p>
+  <p>Redirecionando para a arena oficial... <a href="/campeonato/${encodeURIComponent(champId)}" style="color:#f97316;">Clique aqui</a></p>
+</body>
+</html>`;
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+    return res.send(html);
+  } catch (err: any) {
+    res.status(500).send(`<!DOCTYPE html><html><body><h1>ACBJJ Pro</h1><p>Redirecionando...</p></body></html>`);
+  }
+});
+
 // --- 4.3 INSCRIÇÕES ENDPOINTS ---
 router.get('/inscricoes', async (_req: Request, res: Response) => {
   try {
