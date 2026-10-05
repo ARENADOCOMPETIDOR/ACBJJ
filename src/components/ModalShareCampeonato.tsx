@@ -86,8 +86,7 @@ export default function ModalShareCampeonato({
   shareContext = 'public',
   canCustomize = false,
 }: ModalShareCampeonatoProps) {
-  const [copiedLink, setCopiedLink] = useState(false);
-  const [copiedMessage, setCopiedMessage] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [showQrCode, setShowQrCode] = useState(false);
   const [activeTab, setActiveTab] = useState<'share' | 'customize'>('share');
@@ -188,8 +187,7 @@ export default function ModalShareCampeonato({
   // Reseta estado transitório ao abrir
   useEffect(() => {
     if (isOpen) {
-      setCopiedLink(false);
-      setCopiedMessage(false);
+      setCopied(false);
       setShowQrCode(false);
       setSaveStatus('idle');
       setActiveTab('share');
@@ -262,28 +260,16 @@ export default function ModalShareCampeonato({
     }
   };
 
-  // Copia estritamente a URL única do campeonato
-  const handleCopyLink = async () => {
-    try {
-      await copyToClipboard(shareUrl);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2500);
-    } catch (err) {
-      console.error('Falha ao copiar link:', err);
-      prompt('Copie o link abaixo:', shareUrl);
-    }
-  };
-
   // Copia o conteúdo completo estruturado da divulgação (título, dados, chamada e link)
-  const handleCopyMessage = async () => {
+  const handleCopy = async () => {
     try {
       const fullText = generateWhatsAppMessage();
       await copyToClipboard(fullText);
-      setCopiedMessage(true);
-      setTimeout(() => setCopiedMessage(false), 2500);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
     } catch (err) {
-      console.error('Falha ao copiar mensagem de divulgação:', err);
-      prompt('Copie a mensagem de divulgação abaixo:', generateWhatsAppMessage());
+      console.error('Falha ao copiar divulgação:', err);
+      prompt('Copie o conteúdo abaixo:', generateWhatsAppMessage());
     }
   };
 
@@ -483,29 +469,28 @@ export default function ModalShareCampeonato({
                     <input
                       type="text"
                       readOnly
+                      tabIndex={-1}
                       value={shareUrl}
-                      onClick={(e) => (e.target as HTMLInputElement).select()}
-                      className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 focus:border-orange-500 rounded-xl py-2.5 px-3.5 pr-8 outline-none font-mono selection:bg-orange-500 selection:text-white"
+                      className="w-full bg-[#1c1c1c] text-neutral-300 text-xs border border-neutral-800 rounded-xl py-2.5 px-3.5 pr-4 outline-none font-mono select-none cursor-default pointer-events-none"
                     />
                   </div>
                   <button
-                    onClick={handleCopyLink}
+                    onClick={handleCopy}
                     className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-md cursor-pointer ${
-                      copiedLink
+                      copied
                         ? 'bg-emerald-600 text-white'
                         : 'bg-neutral-800 hover:bg-neutral-700 text-white border border-neutral-700'
                     }`}
-                    title="Copiar apenas o link exclusivo"
+                    title="Copiar divulgação completa com link"
                   >
-                    {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedLink ? 'Link Copiado!' : 'Copiar Link'}</span>
+                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copied ? 'Copiado!' : 'Copiar'}</span>
                   </button>
                 </div>
               </div>
 
-              {/* Botões de Ação de Compartilhamento */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                {/* WhatsApp */}
+              {/* Botão de Ação: Compartilhar no WhatsApp ocupando toda a largura */}
+              <div className="pt-1">
                 <button
                   onClick={handleShareWhatsApp}
                   className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 cursor-pointer active:scale-95"
@@ -519,20 +504,6 @@ export default function ModalShareCampeonato({
                   </svg>
                   <span>Compartilhar WhatsApp</span>
                 </button>
-
-                {/* Copiar Conteúdo Completo da Divulgação */}
-                <button
-                  onClick={handleCopyMessage}
-                  className={`w-full py-3 px-4 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-95 ${
-                    copiedMessage
-                      ? 'bg-emerald-600 shadow-emerald-950/40'
-                      : 'bg-neutral-800 hover:bg-neutral-750 border border-neutral-700 shadow-neutral-950/40'
-                  }`}
-                  title="Copiar mensagem completa de divulgação com link"
-                >
-                  {copiedMessage ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4 text-orange-400" />}
-                  <span>{copiedMessage ? 'Mensagem Copiada!' : 'Copiar Mensagem'}</span>
-                </button>
               </div>
 
               {/* Pré-visualização ao vivo da mensagem do WhatsApp (Somente no contexto administrativo) */}
@@ -545,12 +516,12 @@ export default function ModalShareCampeonato({
                     </label>
                     <div className="flex items-center gap-2">
                       <button
-                        onClick={handleCopyMessage}
+                        onClick={handleCopy}
                         className="text-[10px] text-neutral-300 hover:text-white font-bold uppercase transition flex items-center gap-1 cursor-pointer bg-neutral-800 hover:bg-neutral-700 px-2 py-1 rounded-lg border border-neutral-700"
                         title="Copiar texto completo da divulgação"
                       >
-                        {copiedMessage ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-orange-400" />}
-                        <span>{copiedMessage ? 'Copiada!' : 'Copiar'}</span>
+                        {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-orange-400" />}
+                        <span>{copied ? 'Copiado!' : 'Copiar'}</span>
                       </button>
                       <button
                         onClick={() => setActiveTab('customize')}
