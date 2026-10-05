@@ -4044,6 +4044,10 @@ export default function OConfrontoModule({
         onClose={() => setPublicChampToShare(null)}
         campeonato={publicChampToShare}
         accountKey={publicChampToShare?.campeonatoAdminId ? String(publicChampToShare.campeonatoAdminId) : 'admin_geral'}
+        canCustomize={Boolean(
+          isGeneralAdmin || (campAdminUser && publicChampToShare && String(campAdminUser.id) === String(publicChampToShare.campeonatoAdminId))
+        )}
+        organizerName={campAdminUser?.nome || (isGeneralAdmin ? 'Administrador Geral' : undefined)}
       />
     </div>
   );

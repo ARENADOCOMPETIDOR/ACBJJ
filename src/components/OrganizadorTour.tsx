@@ -15,7 +15,8 @@ import {
   Landmark,
   Sparkles,
   HelpCircle,
-  RotateCcw
+  RotateCcw,
+  Share2
 } from 'lucide-react';
 
 export interface TourStep {
@@ -117,6 +118,19 @@ export const TOUR_STEPS: TourStep[] = [
     description:
       'Use os botões de ação do campeonato para alternar a visibilidade (Inscrições Abertas, Em Preparação, Oculto), editar dados cadastrais ou excluir o evento quando necessário.',
     tip: 'O ícone do olho permite abrir ou fechar inscrições imediatamente sem precisar reabrir o formulário.'
+  },
+  {
+    id: 'campeonatos-compartilhar',
+    module: 'campeonatos',
+    moduleLabel: 'Campeonatos',
+    moduleIcon: Share2,
+    tab: 'campeonatos',
+    selector: '[data-tour="champ-share-btn"]',
+    fallbackSelector: '[data-tour="champ-action-controls"]',
+    title: 'Compartilhamento & Personalização',
+    description:
+      'Aqui você define quais informações aparecerão nos compartilhamentos dos seus campeonatos. Personalize a mensagem de WhatsApp, ative o banner oficial na prévia das redes sociais e gere links diretos exclusivos e QR Code para divulgação.',
+    tip: 'Suas preferências de campos ficam salvas na sua conta e são aplicadas automaticamente em todos os seus eventos.'
   },
   {
     id: 'chaveamento-modulo',

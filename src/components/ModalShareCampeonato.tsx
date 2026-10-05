@@ -72,6 +72,7 @@ interface ModalShareCampeonatoProps {
   campeonato: ChampionshipShareData | null;
   accountKey?: string;
   organizerName?: string;
+  canCustomize?: boolean;
 }
 
 export default function ModalShareCampeonato({
@@ -80,12 +81,16 @@ export default function ModalShareCampeonato({
   campeonato,
   accountKey = 'admin_geral',
   organizerName,
+  canCustomize = false,
 }: ModalShareCampeonatoProps) {
   const [copied, setCopied] = useState(false);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [showQrCode, setShowQrCode] = useState(false);
   const [activeTab, setActiveTab] = useState<'share' | 'customize'>('share');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+
+  const isCustomizationAllowed = Boolean(canCustomize);
+  const currentTab = isCustomizationAllowed ? activeTab : 'share';
 
   // Configuração personalizada de compartilhamento por conta
   const [config, setConfig] = useState<ChampionshipShareConfig>(DEFAULT_SHARE_CONFIG);
@@ -348,7 +353,7 @@ export default function ModalShareCampeonato({
                 <h3 className="text-sm font-extrabold text-white tracking-wide uppercase">
                   Compartilhar Campeonato
                 </h3>
-                {saveStatus === 'saved' && (
+                {isCustomizationAllowed && saveStatus === 'saved' && (
                   <span className="flex items-center gap-1 text-[9px] font-black uppercase text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full animate-fade-in">
                     <CheckCircle2 className="w-3 h-3" />
                     Preferências Salvas
@@ -356,7 +361,9 @@ export default function ModalShareCampeonato({
                 )}
               </div>
               <p className="text-[10px] text-neutral-400">
-                Link exclusivo, WhatsApp personalizado e QR Code
+                {isCustomizationAllowed
+                  ? 'Link exclusivo, WhatsApp personalizado e QR Code'
+                  : 'Link exclusivo oficial, WhatsApp e QR Code'}
               </p>
             </div>
           </div>
@@ -369,35 +376,37 @@ export default function ModalShareCampeonato({
           </button>
         </div>
 
-        {/* Abas: Compartilhar | Personalizar */}
-        <div className="px-5 pt-3 border-b border-neutral-850 bg-neutral-950/40 flex items-center gap-2">
-          <button
-            onClick={() => setActiveTab('share')}
-            className={`pb-2.5 px-3 text-xs font-extrabold tracking-wide uppercase transition border-b-2 cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'share'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-transparent text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Share2 className="w-3.5 h-3.5" />
-            <span>Compartilhar</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('customize')}
-            className={`pb-2.5 px-3 text-xs font-extrabold tracking-wide uppercase transition border-b-2 cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'customize'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-transparent text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            <span>Personalizar Mensagem & Preview</span>
-          </button>
-        </div>
+        {/* Abas: Compartilhar | Personalizar (Somente para Organizadores / Administradores autenticados) */}
+        {isCustomizationAllowed && (
+          <div className="px-5 pt-3 border-b border-neutral-850 bg-neutral-950/40 flex items-center gap-2">
+            <button
+              onClick={() => setActiveTab('share')}
+              className={`pb-2.5 px-3 text-xs font-extrabold tracking-wide uppercase transition border-b-2 cursor-pointer flex items-center gap-1.5 ${
+                currentTab === 'share'
+                  ? 'border-orange-500 text-orange-400'
+                  : 'border-transparent text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Compartilhar</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('customize')}
+              className={`pb-2.5 px-3 text-xs font-extrabold tracking-wide uppercase transition border-b-2 cursor-pointer flex items-center gap-1.5 ${
+                currentTab === 'customize'
+                  ? 'border-orange-500 text-orange-400'
+                  : 'border-transparent text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Personalizar Mensagem & Preview</span>
+            </button>
+          </div>
+        )}
 
         {/* Content */}
         <div className="p-5 overflow-y-auto space-y-4">
-          {activeTab === 'share' ? (
+          {currentTab === 'share' ? (
             <>
               {/* Resumo visual do campeonato */}
               <div className="bg-[#181818] border border-neutral-800/80 rounded-2xl p-3.5 flex gap-3.5 items-start">
@@ -514,13 +523,15 @@ export default function ModalShareCampeonato({
                     <Eye className="w-3.5 h-3.5 text-orange-400" />
                     <span>Prévia da Mensagem (WhatsApp)</span>
                   </label>
-                  <button
-                    onClick={() => setActiveTab('customize')}
-                    className="text-[10px] text-orange-400 hover:text-orange-300 font-bold uppercase transition flex items-center gap-1 cursor-pointer"
-                  >
-                    <Sliders className="w-3 h-3" />
-                    <span>Personalizar Campos</span>
-                  </button>
+                  {isCustomizationAllowed && (
+                    <button
+                      onClick={() => setActiveTab('customize')}
+                      className="text-[10px] text-orange-400 hover:text-orange-300 font-bold uppercase transition flex items-center gap-1 cursor-pointer"
+                    >
+                      <Sliders className="w-3 h-3" />
+                      <span>Personalizar Campos</span>
+                    </button>
+                  )}
                 </div>
                 <div className="p-3 bg-[#0d0d0d] border border-neutral-850 rounded-2xl text-[11px] font-mono text-neutral-300 whitespace-pre-wrap leading-relaxed select-text border-l-4 border-l-emerald-600">
                   {generateWhatsAppMessage()}
@@ -538,12 +549,14 @@ export default function ModalShareCampeonato({
                     </strong>
                   </span>
                 </div>
-                <button
-                  onClick={() => setActiveTab('customize')}
-                  className="text-[10px] text-orange-400 hover:underline font-bold uppercase cursor-pointer shrink-0"
-                >
-                  Alterar
-                </button>
+                {isCustomizationAllowed && (
+                  <button
+                    onClick={() => setActiveTab('customize')}
+                    className="text-[10px] text-orange-400 hover:underline font-bold uppercase cursor-pointer shrink-0"
+                  >
+                    Alterar
+                  </button>
+                )}
               </div>
 
               {/* Seção retrátil de QR Code para impressão / banners */}
@@ -592,7 +605,7 @@ export default function ModalShareCampeonato({
                 )}
               </div>
             </>
-          ) : (
+          ) : isCustomizationAllowed ? (
             /* Painel de Personalização */
             <div className="space-y-4 animate-fade-in">
               <div className="p-3.5 bg-neutral-900/60 border border-neutral-800 rounded-2xl space-y-1">
@@ -762,7 +775,7 @@ export default function ModalShareCampeonato({
                 </button>
               </div>
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Footer */}

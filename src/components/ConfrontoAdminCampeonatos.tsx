@@ -562,6 +562,7 @@ export default function ConfrontoAdminCampeonatos({
 
                 <div data-tour={index === 0 ? 'champ-action-controls' : undefined} className="flex justify-end gap-2 mt-4 pt-3 border-t border-neutral-900">
                   <button
+                    data-tour={index === 0 ? 'champ-share-btn' : undefined}
                     onClick={() => setChampToShare(champ)}
                     className="p-1.5 bg-neutral-950 border border-neutral-850 hover:border-orange-500/50 hover:text-orange-400 rounded-lg text-neutral-400 transition cursor-pointer"
                     title="Compartilhar Campeonato"
@@ -633,6 +634,7 @@ export default function ConfrontoAdminCampeonatos({
                   className="flex justify-end gap-2 mt-4 pt-3 border-t border-neutral-900"
                 >
                   <button
+                    data-tour="champ-share-btn"
                     type="button"
                     onClick={(e) => {
                       e.preventDefault();
@@ -1306,13 +1308,14 @@ export default function ConfrontoAdminCampeonatos({
         </div>
       )}
 
-      {/* Modal de Compartilhamento do Campeonato */}
+      {/* Modal de Compartilhamento do Campeonato (Área Administrativa do Organizador / Yuri Cruz) */}
       <ModalShareCampeonato
         isOpen={!!champToShare}
         onClose={() => setChampToShare(null)}
         campeonato={champToShare}
         accountKey={campAdminUser ? String(campAdminUser.id) : 'admin_geral'}
         organizerName={campAdminUser?.nome || 'Administrador Geral'}
+        canCustomize={true}
       />
     </div>
   );
