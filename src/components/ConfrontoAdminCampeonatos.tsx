@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon, AlertTriangle, AlertCircle, Loader2, Calendar, MapPin, Lock, Share2 } from 'lucide-react';
 import { getAuthHeaders } from '../utils/authHeaders';
 import ModalShareCampeonato from './ModalShareCampeonato';
+import { formatWhatsApp } from '../utils/formatters';
 
 const maskDate = (val: string) => {
   const digits = val.replace(/\D/g, '').slice(0, 8);
@@ -275,7 +276,10 @@ export default function ConfrontoAdminCampeonatos({
   };
 
   const handleStartEdit = (champ: Championship) => {
-    setEditingChamp({ ...champ });
+    setEditingChamp({
+      ...champ,
+      whatsapp: formatWhatsApp(champ.whatsapp || ''),
+    });
     setIsEditing(true);
   };
 
@@ -316,6 +320,7 @@ export default function ConfrontoAdminCampeonatos({
     }
 
     try {
+      const formattedWhatsapp = formatWhatsApp(editingChamp.whatsapp || '');
       const payload = {
         id: editingChamp.id,
         nome: editingChamp.title,
@@ -324,7 +329,8 @@ export default function ConfrontoAdminCampeonatos({
         status: editingChamp.status || 'Em Preparação',
         bannerUrl: editingChamp.banner,
         campeonatoAdminId: campAdminUser ? campAdminUser.id : (editingChamp.campeonatoAdminId || null),
-        ...editingChamp
+        ...editingChamp,
+        whatsapp: formattedWhatsapp,
       };
       const res = await fetch('/api/cloudsql/campeonatos/save', {
         method: 'POST',
@@ -338,6 +344,7 @@ export default function ConfrontoAdminCampeonatos({
 
       const savedChampObj: Championship = {
         ...(editingChamp as Championship),
+        whatsapp: formattedWhatsapp,
         campeonatoAdminId: campAdminUser ? campAdminUser.id : (editingChamp.campeonatoAdminId || null),
       };
 
@@ -816,9 +823,10 @@ export default function ConfrontoAdminCampeonatos({
                 <input
                   type="text"
                   required
-                  placeholder="Ex: (98) 97014-9967"
+                  placeholder="Ex: (98) 9 7014-9967"
                   value={editingChamp.whatsapp}
-                  onChange={(e) => setEditingChamp({ ...editingChamp, whatsapp: e.target.value })}
+                  onChange={(e) => setEditingChamp({ ...editingChamp, whatsapp: formatWhatsApp(e.target.value) })}
+                  maxLength={16}
                   className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-850 focus:border-orange-500 rounded-xl py-3 px-4 outline-none"
                 />
               </div>

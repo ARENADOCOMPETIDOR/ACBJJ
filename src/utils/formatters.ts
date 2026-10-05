@@ -12,12 +12,30 @@ export function maskPhone(value: string): string {
  * (99) 9 9999-9999 para números com 11 dígitos, ou (99) 9999-9999 para 10 dígitos.
  */
 export function formatWhatsApp(value: string): string {
-  const nums = (value || '').replace(/\D/g, '');
+  let nums = (value || '').replace(/\D/g, '');
+  // Se o número foi colado com código do Brasil (+55 ou 55), remove para manter os 11 dígitos
+  if ((nums.startsWith('55') && nums.length > 11) || (nums.startsWith('055') && nums.length > 12)) {
+    nums = nums.replace(/^0?55/, '');
+  }
   const limited = nums.slice(0, 11);
-  if (limited.length <= 2) return limited.length > 0 ? `(${limited}` : '';
+  if (limited.length === 0) return '';
+  if (limited.length <= 2) return `(${limited}`;
+  
+  // Se o 3º dígito for 9 (celular/WhatsApp padrão brasileiro de 11 dígitos)
+  if (limited.length > 2 && limited[2] === '9') {
+    if (limited.length === 3) {
+      return `(${limited.slice(0, 2)}) 9`;
+    }
+    if (limited.length <= 7) {
+      return `(${limited.slice(0, 2)}) 9 ${limited.slice(3)}`;
+    }
+    return `(${limited.slice(0, 2)}) 9 ${limited.slice(3, 7)}-${limited.slice(7)}`;
+  }
+  
+  // Fallback para telefones fixos (10 dígitos)
   if (limited.length <= 6) return `(${limited.slice(0, 2)}) ${limited.slice(2)}`;
   if (limited.length <= 10) return `(${limited.slice(0, 2)}) ${limited.slice(2, 6)}-${limited.slice(6)}`;
-  return `(${limited.slice(0, 2)}) ${limited.slice(2, 3)} ${limited.slice(3, 7)}-${limited.slice(7)}`;
+  return `(${limited.slice(0, 2)}) 9 ${limited.slice(3, 7)}-${limited.slice(7)}`;
 }
 
 /**

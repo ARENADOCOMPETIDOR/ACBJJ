@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { formatCPF } from '../utils/cpfUtils';
+import { formatWhatsApp } from '../utils/formatters';
 
 export interface CampeonatoAdminItem {
   id: string;
@@ -170,7 +171,7 @@ export default function ConfrontoAdminOrganizadores({
       setEditForm({
         nome: admin.nome || '',
         email: admin.email || '',
-        telefone: admin.telefone || '',
+        telefone: formatWhatsApp(admin.telefone || ''),
         dataNascimento: admin.dataNascimento || '',
         projetoNome: admin.projetoNome || '',
         limiteCampeonatos: admin.limiteCampeonatos || 1,
@@ -253,7 +254,10 @@ export default function ConfrontoAdminOrganizadores({
           break;
         case 'editar':
           endpoint = `/api/cloudsql/campeonato-admins/${selectedAdmin.id}/edit`;
-          payload = editForm;
+          payload = {
+            ...editForm,
+            telefone: formatWhatsApp(editForm.telefone || ''),
+          };
           break;
       }
 
@@ -1086,8 +1090,10 @@ export default function ConfrontoAdminOrganizadores({
                   </label>
                   <input
                     type="text"
+                    placeholder="Ex: (98) 9 7014-9967"
                     value={editForm.telefone}
-                    onChange={(e) => setEditForm({ ...editForm, telefone: e.target.value })}
+                    onChange={(e) => setEditForm({ ...editForm, telefone: formatWhatsApp(e.target.value) })}
+                    maxLength={16}
                     className="w-full bg-[#0c0c0c] border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
                   />
                 </div>

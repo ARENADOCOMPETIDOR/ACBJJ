@@ -1555,7 +1555,7 @@ export default function App() {
         status: 'Publicado', // Publicado, Oculto, Em preparação, Encerrado
         limitDate: '10/11/2026',
         maxInscritos: 200,
-        whatsapp: '(98) 97014-9967',
+        whatsapp: '(98) 9 7014-9967',
         banner: 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'
       },
       {
@@ -1572,7 +1572,7 @@ export default function App() {
         status: 'Publicado',
         limitDate: '15/12/2026',
         maxInscritos: 300,
-        whatsapp: '(98) 97014-9967',
+        whatsapp: '(98) 9 7014-9967',
         banner: 'https://images.unsplash.com/photo-1549576490-b0b4831ef60a?q=80&w=600&auto=format&fit=crop'
       }
     ];

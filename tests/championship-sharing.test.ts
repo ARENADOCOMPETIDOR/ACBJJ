@@ -121,4 +121,22 @@ describe('Sistema de Compartilhamento de Campeonatos', () => {
     assert.equal(normalTab, null);
     console.log('✅ [PASS] 5. URLs sem campeonato retornam null sem interferir na navegação.');
   });
+
+  it('6. Deve formatar o Contato WhatsApp rigorosamente no padrão (99) 9 9999-9999', async () => {
+    const { formatWhatsApp } = await import('../src/utils/formatters.js');
+
+    // Teste com o número exato da imagem enviada pelo usuário: "98987888702"
+    assert.equal(formatWhatsApp('98987888702'), '(98) 9 8788-8702');
+
+    // Teste com DDI colado: "+5598987888702"
+    assert.equal(formatWhatsApp('+5598987888702'), '(98) 9 8788-8702');
+
+    // Teste progressivo durante digitação
+    assert.equal(formatWhatsApp('98'), '(98');
+    assert.equal(formatWhatsApp('989'), '(98) 9');
+    assert.equal(formatWhatsApp('9898788'), '(98) 9 8788');
+    assert.equal(formatWhatsApp('98987888702'), '(98) 9 8788-8702');
+
+    console.log('✅ [PASS] 6. Contato WhatsApp formatado perfeitamente no padrão (99) 9 9999-9999.');
+  });
 });

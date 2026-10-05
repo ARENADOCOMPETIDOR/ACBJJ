@@ -18,6 +18,7 @@ import ModalCampeonatoAdminAuth, { CampeonatoAdminSession } from './ModalCampeon
 import ModalShareCampeonato from './ModalShareCampeonato';
 import { OrganizadorTour, TourMenuModal } from './OrganizadorTour';
 import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
+import { formatWhatsApp } from '../utils/formatters';
 import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
 import { OfficialContract, ContractAcceptanceRecord } from '../types';
@@ -1983,10 +1984,10 @@ export default function OConfrontoModule({
                     <input
                       type="text"
                       required
-                      placeholder="Ex: (21) 99999-9999"
+                      placeholder="Ex: (21) 9 9999-9999"
                       value={formData.whatsapp}
-                      onChange={(e) => setFormData({ ...formData, whatsapp: maskPhone(e.target.value) })}
-                      maxLength={15}
+                      onChange={(e) => setFormData({ ...formData, whatsapp: formatWhatsApp(e.target.value) })}
+                      maxLength={16}
                       className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 focus:border-orange-500 rounded-xl py-3 px-4 outline-none transition"
                     />
                     {formErrors.whatsapp && <span className="text-[10px] text-red-500 block font-semibold">{formErrors.whatsapp}</span>}
