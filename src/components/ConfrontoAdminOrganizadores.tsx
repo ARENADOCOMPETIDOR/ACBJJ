@@ -28,6 +28,8 @@ import {
   Hash,
   Loader2,
   Wrench,
+  LayoutGrid,
+  List,
 } from 'lucide-react';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { formatCPF } from '../utils/cpfUtils';
@@ -84,6 +86,7 @@ export default function ConfrontoAdminOrganizadores({
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('todos');
   const [activeView, setActiveView] = useState<'lista' | 'logs'>('lista');
+  const [displayMode, setDisplayMode] = useState<'cards' | 'tabela'>('cards');
   const [logs, setLogs] = useState<AdminLogItem[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
 
@@ -234,7 +237,7 @@ export default function ConfrontoAdminOrganizadores({
   }, []);
 
   const openModal = async (
-    type: 'aprovar' | 'rejeitar' | 'bloquear' | 'desbloquear' | 'limite' | 'senha' | 'editar' | 'detalhes',
+    type: 'aprovar' | 'rejeitar' | 'bloquear' | 'desbloquear' | 'limite' | 'senha' | 'editar' | 'detalhes' | 'aprovar_reset' | 'recusar_reset',
     admin: CampeonatoAdminItem
   ) => {
     setSelectedAdmin(admin);
@@ -455,7 +458,7 @@ export default function ConfrontoAdminOrganizadores({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => {
                 setActiveView('lista');
@@ -528,46 +531,79 @@ export default function ConfrontoAdminOrganizadores({
 
       {/* VIEW: LISTA DE ORGANIZADORES */}
       {activeView === 'lista' && (
-        <div className="bg-[#141414] border border-neutral-850 p-6 rounded-3xl space-y-4">
-          {/* BARRA DE FILTROS */}
-          <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
-            <div className="relative w-full sm:w-80">
+        <div className="bg-[#141414] border border-neutral-850 p-4 sm:p-6 rounded-3xl space-y-4">
+          {/* BARRA DE FILTROS E BUSCA RESPONSIVA (SEM SCROLLBAR HORIZONTAL) */}
+          <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+            <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Buscar por nome, CPF, e-mail, projeto..."
-                className="w-full bg-[#0c0c0c] border border-neutral-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-orange-500 transition"
+                className="w-full bg-[#0c0c0c] border border-neutral-800 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-orange-500 transition"
               />
             </div>
 
-            <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
-              <Filter className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-              {[
-                { id: 'todos', label: 'Todos' },
-                { id: 'pendente', label: `Pendentes (${totalPendentes})` },
-                { id: 'reset_pendente', label: `Senha Pendente (${totalResetsPendentes})` },
-                { id: 'aprovado', label: `Aprovados (${totalAprovados})` },
-                { id: 'bloqueado', label: `Bloqueados (${totalBloqueados})` },
-                { id: 'rejeitado', label: 'Rejeitados' },
-              ].map((f) => (
+            <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5">
+              {/* Botões de Filtro com flex-wrap (sem overflow horizontal) */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Filter className="w-3.5 h-3.5 text-neutral-500 shrink-0 mr-0.5" />
+                {[
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'pendente', label: `Pendentes (${totalPendentes})` },
+                  { id: 'reset_pendente', label: `Senha Pendente (${totalResetsPendentes})` },
+                  { id: 'aprovado', label: `Aprovados (${totalAprovados})` },
+                  { id: 'bloqueado', label: `Bloqueados (${totalBloqueados})` },
+                  { id: 'rejeitado', label: 'Rejeitados' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setStatusFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition whitespace-nowrap cursor-pointer ${
+                      statusFilter === f.id
+                        ? f.id === 'reset_pendente'
+                          ? 'bg-amber-600 text-white border border-amber-500 shadow-md'
+                          : 'bg-neutral-800 text-white border border-neutral-700'
+                        : f.id === 'reset_pendente' && totalResetsPendentes > 0
+                          ? 'bg-amber-950/40 text-amber-300 hover:text-white border border-amber-500/40 animate-pulse'
+                          : 'bg-[#0c0c0c] text-neutral-400 hover:text-white border border-neutral-850'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Seletor de Modo: Cards ou Tabela */}
+              <div className="flex items-center gap-1 bg-[#0c0c0c] p-1 rounded-xl border border-neutral-850 shrink-0">
                 <button
-                  key={f.id}
-                  onClick={() => setStatusFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition whitespace-nowrap cursor-pointer ${
-                    statusFilter === f.id
-                      ? f.id === 'reset_pendente'
-                        ? 'bg-amber-600 text-white border border-amber-500 shadow-md'
-                        : 'bg-neutral-800 text-white border border-neutral-700'
-                      : f.id === 'reset_pendente' && totalResetsPendentes > 0
-                        ? 'bg-amber-950/40 text-amber-300 hover:text-white border border-amber-500/40 animate-pulse'
-                        : 'bg-[#0c0c0c] text-neutral-400 hover:text-white border border-neutral-850'
+                  type="button"
+                  onClick={() => setDisplayMode('cards')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                    displayMode === 'cards'
+                      ? 'bg-neutral-800 text-white shadow-sm'
+                      : 'text-neutral-400 hover:text-white'
                   }`}
+                  title="Visualização em Cards Detalhados (todas as informações visíveis sem corte)"
                 >
-                  {f.label}
+                  <LayoutGrid className="w-3.5 h-3.5 text-orange-400" />
+                  <span className="text-[10px] uppercase font-bold tracking-wider">Cards</span>
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setDisplayMode('tabela')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                    displayMode === 'tabela'
+                      ? 'bg-neutral-800 text-white shadow-sm'
+                      : 'text-neutral-400 hover:text-white'
+                  }`}
+                  title="Visualização em Tabela Compacta"
+                >
+                  <List className="w-3.5 h-3.5 text-orange-400" />
+                  <span className="text-[10px] uppercase font-bold tracking-wider">Tabela</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -596,7 +632,7 @@ export default function ConfrontoAdminOrganizadores({
             </div>
           )}
 
-          {/* TABELA DE ORGANIZADORES */}
+          {/* LISTA DE ORGANIZADORES */}
           {loading ? (
             <div className="py-16 text-center text-neutral-400 flex flex-col items-center justify-center gap-2">
               <RefreshCw className="w-6 h-6 animate-spin text-orange-500" />
@@ -618,65 +654,288 @@ export default function ConfrontoAdminOrganizadores({
               <Users className="w-8 h-8 mx-auto mb-2 opacity-30" />
               <p className="text-xs font-bold">Nenhum administrador de campeonato localizado com os filtros atuais.</p>
             </div>
+          ) : displayMode === 'cards' ? (
+            /* ========================================================================= */
+            /* MODO 1: CARDS DETALHADOS (SEM BARRAS HORIZONTAIS, INFORMAÇÃO COMPLETA) */
+            /* ========================================================================= */
+            <div className="space-y-3.5">
+              {filteredAdmins.map((admin) => (
+                <div
+                  key={admin.id}
+                  className="bg-[#0c0c0c] border border-neutral-850 hover:border-neutral-750 rounded-2xl p-4 sm:p-5 transition shadow-sm hover:shadow-md space-y-3.5 text-left"
+                >
+                  {/* Linha Superior: Identificação do Organizador + Ações de Governança */}
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-neutral-850/60 pb-3.5">
+                    {/* Identidade */}
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500/20 to-neutral-900 border border-orange-500/30 flex items-center justify-center text-orange-400 shrink-0 font-black text-sm uppercase shadow-inner">
+                        {admin.nome?.charAt(0) || 'O'}
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-black text-white tracking-wide uppercase">
+                            {admin.nome}
+                          </h4>
+                          {getStatusBadge(admin.status)}
+                          {admin.temNovaSenhaPendente && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30 animate-pulse">
+                              <Key className="w-3 h-3" /> Nova Senha Solicitada
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2.5 text-xs text-neutral-400 flex-wrap">
+                          <span className="font-mono text-[11px] text-neutral-300 bg-neutral-900 px-2 py-0.5 rounded-md border border-neutral-800">
+                            CPF: {formatCPF(admin.cpf)}
+                          </span>
+                          {admin.projetoNome && (
+                            <span className="font-bold text-orange-400 bg-orange-950/30 px-2 py-0.5 rounded-md border border-orange-500/30 text-[11px] flex items-center gap-1">
+                              <span>🥋</span> {admin.projetoNome}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Barra de Ações de Governança Rápidas */}
+                    <div className="flex items-center gap-1.5 flex-wrap self-start lg:self-center">
+                      {/* SE PENDENTE: APROVAR OU REJEITAR */}
+                      {admin.status === 'pendente' && (
+                        <>
+                          <button
+                            onClick={() => openModal('aprovar', admin)}
+                            className="px-3 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1 transition cursor-pointer active:scale-95"
+                            title="Aprovar Cadastro e Liberar Cota"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Aprovar
+                          </button>
+                          <button
+                            onClick={() => openModal('rejeitar', admin)}
+                            className="px-3 py-1.5 bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/40 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1 transition cursor-pointer active:scale-95"
+                            title="Recusar Cadastro"
+                          >
+                            <XCircle className="w-3.5 h-3.5" /> Rejeitar
+                          </button>
+                        </>
+                      )}
+
+                      {/* SE SENHA PENDENTE: APROVAR OU RECUSAR SENHA */}
+                      {admin.temNovaSenhaPendente && (
+                        <>
+                          <button
+                            onClick={() => openModal('aprovar_reset', admin)}
+                            className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-black rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1 transition cursor-pointer shadow-md active:scale-95"
+                            title="Aprovar Nova Senha Solicitada"
+                          >
+                            <Key className="w-3.5 h-3.5" /> Aprovar Senha
+                          </button>
+                          <button
+                            onClick={() => openModal('recusar_reset', admin)}
+                            className="px-2.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800 rounded-xl text-xs font-bold transition cursor-pointer"
+                            title="Recusar Solicitação de Troca de Senha"
+                          >
+                            Recusar
+                          </button>
+                        </>
+                      )}
+
+                      {/* SE APROVADO: BLOQUEAR */}
+                      {admin.status === 'aprovado' && (
+                        <button
+                          onClick={() => openModal('bloquear', admin)}
+                          className="px-2.5 py-1.5 bg-neutral-900 hover:bg-red-500/15 text-neutral-400 hover:text-red-300 border border-neutral-800 hover:border-red-500/30 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                          title="Bloquear Acesso"
+                        >
+                          <Lock className="w-3.5 h-3.5" /> Bloquear
+                        </button>
+                      )}
+
+                      {/* SE BLOQUEADO: DESBLOQUEAR */}
+                      {admin.status === 'bloqueado' && (
+                        <button
+                          onClick={() => openModal('desbloquear', admin)}
+                          className="px-3 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-black uppercase flex items-center gap-1 transition cursor-pointer"
+                          title="Desbloquear e Reativar Conta"
+                        >
+                          <Unlock className="w-3.5 h-3.5" /> Desbloquear
+                        </button>
+                      )}
+
+                      {/* BOTÕES DE FERRAMENTAS */}
+                      <button
+                        onClick={() => openModal('limite', admin)}
+                        className="px-2.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1"
+                        title="Ajustar Cota / Limite de Campeonatos"
+                      >
+                        <Trophy className="w-3.5 h-3.5 text-orange-400" />
+                        <span className="hidden sm:inline">Cota</span>
+                      </button>
+
+                      <button
+                        onClick={() => openModal('senha', admin)}
+                        className="px-2.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1"
+                        title="Redefinir Senha do Organizador"
+                      >
+                        <Key className="w-3.5 h-3.5 text-amber-400" />
+                        <span className="hidden sm:inline">Senha</span>
+                      </button>
+
+                      <button
+                        onClick={() => openModal('editar', admin)}
+                        className="px-2.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1"
+                        title="Editar Cadastro"
+                      >
+                        <Edit className="w-3.5 h-3.5 text-neutral-400" />
+                        <span className="hidden sm:inline">Editar</span>
+                      </button>
+
+                      <button
+                        onClick={() => openModal('detalhes', admin)}
+                        className="px-2.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1"
+                        title="Ver Detalhes 360 / Campeonatos e Inscrições"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-cyan-400" />
+                        <span className="hidden sm:inline">360°</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Grid de Informações: Contatos e Métricas (Sem Scrollbar) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-0.5 text-xs">
+                    {/* E-mail */}
+                    <div className="flex items-center gap-2.5 p-3 rounded-xl bg-neutral-900/60 border border-neutral-850">
+                      <Mail className="w-4 h-4 text-neutral-500 shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-[10px] text-neutral-500 uppercase tracking-wider block font-bold">E-mail</span>
+                        <span className="text-neutral-200 truncate block text-xs font-medium" title={admin.email}>{admin.email}</span>
+                      </div>
+                    </div>
+
+                    {/* Telefone */}
+                    <div className="flex items-center gap-2.5 p-3 rounded-xl bg-neutral-900/60 border border-neutral-850">
+                      <Phone className="w-4 h-4 text-neutral-500 shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-[10px] text-neutral-500 uppercase tracking-wider block font-bold">Telefone / WhatsApp</span>
+                        <span className="text-neutral-200 truncate block text-xs font-medium">{admin.telefone || 'Não informado'}</span>
+                      </div>
+                    </div>
+
+                    {/* Cota de Eventos */}
+                    <div className="flex items-center justify-between p-3 rounded-xl bg-neutral-900/60 border border-neutral-850">
+                      <div>
+                        <span className="text-[10px] text-neutral-500 uppercase tracking-wider block font-bold flex items-center gap-1">
+                          <Trophy className="w-3 h-3 text-orange-400" /> Cota de Eventos
+                        </span>
+                        <span className="text-xs font-mono font-bold text-white mt-0.5 block">
+                          <strong className={admin.totalCampeonatos >= admin.limiteCampeonatos ? 'text-amber-400' : 'text-white'}>
+                            {admin.totalCampeonatos}
+                          </strong>
+                          <span className="text-neutral-500"> / </span>
+                          <span className="text-neutral-300">{admin.limiteCampeonatos} permitido{admin.limiteCampeonatos > 1 ? 's' : ''}</span>
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-neutral-400 font-bold px-2 py-0.5 rounded bg-neutral-800">
+                        {admin.limiteCampeonatos - admin.totalCampeonatos > 0
+                          ? `${admin.limiteCampeonatos - admin.totalCampeonatos} disp.`
+                          : 'Esgotado'}
+                      </div>
+                    </div>
+
+                    {/* Inscrições */}
+                    <div className="flex items-center justify-between p-3 rounded-xl bg-neutral-900/60 border border-neutral-850">
+                      <div>
+                        <span className="text-[10px] text-neutral-500 uppercase tracking-wider block font-bold flex items-center gap-1">
+                          <Users className="w-3 h-3 text-cyan-400" /> Total Inscrições
+                        </span>
+                        <span className="text-xs font-mono font-black text-white mt-0.5 block">
+                          {admin.totalInscricoes} atletas
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-emerald-400 font-bold px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20">
+                        {admin.totalInscricoesPagas} pagas
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Avisos de Rejeição ou Bloqueio se houver */}
+                  {admin.motivoRejeicao && admin.status === 'rejeitado' && (
+                    <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-300 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                      <span><strong>Motivo da Rejeição:</strong> {admin.motivoRejeicao}</span>
+                    </div>
+                  )}
+                  {admin.motivoBloqueio && admin.status === 'bloqueado' && (
+                    <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-300 flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-red-400 shrink-0" />
+                      <span><strong>Motivo do Bloqueio:</strong> {admin.motivoBloqueio}</span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           ) : (
-            <div className="overflow-x-auto border border-neutral-850 rounded-2xl bg-[#0c0c0c]">
+            /* ========================================================================= */
+            /* MODO 2: TABELA COMPACTA OTIMIZADA (SEM ESTOURAR A TELA / SEM SCROLLBAR) */
+            /* ========================================================================= */
+            <div className="border border-neutral-850 rounded-2xl bg-[#0c0c0c] overflow-hidden">
               <table className="w-full text-left text-xs text-neutral-300">
                 <thead className="bg-[#141414] text-neutral-400 uppercase text-[10px] font-black tracking-wider border-b border-neutral-850">
                   <tr>
-                    <th className="py-3 px-4">Organizador</th>
-                    <th className="py-3 px-4">Projeto / Equipe</th>
-                    <th className="py-3 px-4">Contato</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-center">Cota / Eventos</th>
-                    <th className="py-3 px-4 text-center">Inscrições</th>
-                    <th className="py-3 px-4 text-right">Ações de Governança</th>
+                    <th className="py-3 px-3 sm:px-4">Organizador & Projeto</th>
+                    <th className="py-3 px-3 sm:px-4 hidden md:table-cell">Contato</th>
+                    <th className="py-3 px-3 sm:px-4 text-center">Status</th>
+                    <th className="py-3 px-3 sm:px-4 text-center">Cota / Insc.</th>
+                    <th className="py-3 px-3 sm:px-4 text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-850/60">
                   {filteredAdmins.map((admin) => (
                     <tr key={admin.id} className="hover:bg-neutral-900/40 transition">
-                      <td className="py-3.5 px-4">
-                        <div className="font-bold text-white flex items-center gap-1.5">
-                          {admin.nome}
+                      {/* Organizador e Projeto */}
+                      <td className="py-3.5 px-3 sm:px-4">
+                        <div className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                          <span>{admin.nome}</span>
+                          {admin.temNovaSenhaPendente && (
+                            <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping inline-block" title="Nova senha solicitada" />
+                          )}
                         </div>
                         <div className="text-[10px] text-neutral-400 font-mono mt-0.5">
                           CPF: {formatCPF(admin.cpf)}
                         </div>
+                        {admin.projetoNome && (
+                          <div className="text-[10px] text-orange-400 font-semibold mt-0.5">
+                            🥋 {admin.projetoNome}
+                          </div>
+                        )}
                       </td>
 
-                      <td className="py-3.5 px-4">
-                        <span className="font-bold text-neutral-200">
-                          {admin.projetoNome || <span className="text-neutral-500 italic">Não informado</span>}
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-4 space-y-0.5">
-                        <div className="text-[11px] text-neutral-300 flex items-center gap-1">
-                          <Mail className="w-3 h-3 text-neutral-500" /> {admin.email}
+                      {/* Contato (E-mail e Telefone) */}
+                      <td className="py-3.5 px-3 sm:px-4 hidden md:table-cell">
+                        <div className="text-[11px] text-neutral-300 flex items-center gap-1 truncate max-w-[220px]" title={admin.email}>
+                          <Mail className="w-3 h-3 text-neutral-500 shrink-0" />
+                          <span className="truncate">{admin.email}</span>
                         </div>
                         {admin.telefone && (
-                          <div className="text-[10px] text-neutral-400 flex items-center gap-1">
-                            <Phone className="w-3 h-3 text-neutral-500" /> {admin.telefone}
+                          <div className="text-[10px] text-neutral-400 flex items-center gap-1 mt-0.5">
+                            <Phone className="w-3 h-3 text-neutral-500 shrink-0" />
+                            <span>{admin.telefone}</span>
                           </div>
                         )}
                       </td>
 
-                      <td className="py-3.5 px-4">
+                      {/* Status */}
+                      <td className="py-3.5 px-3 sm:px-4 text-center">
                         {getStatusBadge(admin.status)}
-                        {admin.motivoRejeicao && admin.status === 'rejeitado' && (
-                          <div className="text-[9px] text-red-400 mt-1 max-w-xs truncate" title={admin.motivoRejeicao}>
-                            Motivo: {admin.motivoRejeicao}
-                          </div>
-                        )}
-                        {admin.motivoBloqueio && admin.status === 'bloqueado' && (
-                          <div className="text-[9px] text-red-400 mt-1 max-w-xs truncate" title={admin.motivoBloqueio}>
-                            Motivo: {admin.motivoBloqueio}
+                        {admin.temNovaSenhaPendente && (
+                          <div className="text-[9px] text-amber-400 font-bold mt-1">
+                            Senha Pendente
                           </div>
                         )}
                       </td>
 
-                      <td className="py-3.5 px-4 text-center">
-                        <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-neutral-900 border border-neutral-800 text-xs font-mono font-bold">
+                      {/* Cota e Inscrições */}
+                      <td className="py-3.5 px-3 sm:px-4 text-center">
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[11px] font-mono font-bold">
                           <Trophy className="w-3 h-3 text-orange-400" />
                           <span className={admin.totalCampeonatos >= admin.limiteCampeonatos ? 'text-amber-400 font-black' : 'text-white'}>
                             {admin.totalCampeonatos}
@@ -684,48 +943,53 @@ export default function ConfrontoAdminOrganizadores({
                           <span className="text-neutral-500">/</span>
                           <span className="text-neutral-300">{admin.limiteCampeonatos}</span>
                         </div>
-                        <div className="text-[9px] text-neutral-500 mt-0.5">limite concedido</div>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-center">
-                        <div className="text-xs font-black text-white">
-                          {admin.totalInscricoes}
-                        </div>
-                        <div className="text-[9px] text-emerald-400">
-                          {admin.totalInscricoesPagas} pagas
+                        <div className="text-[10px] text-neutral-400 mt-1">
+                          <strong className="text-white">{admin.totalInscricoes}</strong> insc. <span className="text-emerald-400">({admin.totalInscricoesPagas} pagas)</span>
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                          {/* SE PENDENTE: APROVAR OU REJEITAR */}
+                      {/* Ações de Governança */}
+                      <td className="py-3.5 px-3 sm:px-4 text-right">
+                        <div className="flex items-center justify-end gap-1 flex-wrap">
+                          {/* SE PENDENTE */}
                           {admin.status === 'pendente' && (
                             <>
                               <button
                                 onClick={() => openModal('aprovar', admin)}
-                                className="px-2.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition cursor-pointer"
-                                title="Aprovar Cadastro e Liberar Cota"
+                                className="px-2 py-1 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 transition cursor-pointer"
+                                title="Aprovar Cadastro"
                               >
                                 <CheckCircle2 className="w-3 h-3" /> Aprovar
                               </button>
                               <button
                                 onClick={() => openModal('rejeitar', admin)}
-                                className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition cursor-pointer"
-                                title="Recusar Cadastro"
+                                className="px-2 py-1 bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 transition cursor-pointer"
+                                title="Rejeitar Cadastro"
                               >
                                 <XCircle className="w-3 h-3" /> Rejeitar
                               </button>
                             </>
                           )}
 
+                          {/* SE SENHA PENDENTE */}
+                          {admin.temNovaSenhaPendente && (
+                            <button
+                              onClick={() => openModal('aprovar_reset', admin)}
+                              className="px-2 py-1 bg-amber-500 hover:bg-amber-400 text-black rounded-lg text-[10px] font-black uppercase flex items-center gap-1 transition cursor-pointer shadow-sm"
+                              title="Aprovar Nova Senha"
+                            >
+                              <Key className="w-3 h-3" /> Aprovar Senha
+                            </button>
+                          )}
+
                           {/* SE APROVADO: BLOQUEAR */}
                           {admin.status === 'aprovado' && (
                             <button
                               onClick={() => openModal('bloquear', admin)}
-                              className="px-2 py-1.5 bg-neutral-900 hover:bg-red-500/10 text-neutral-400 hover:text-red-400 border border-neutral-800 hover:border-red-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                              className="p-1.5 bg-neutral-900 hover:bg-red-500/15 text-neutral-400 hover:text-red-300 border border-neutral-800 rounded-lg transition cursor-pointer"
                               title="Bloquear Acesso"
                             >
-                              <Lock className="w-3 h-3" /> Bloquear
+                              <Lock className="w-3 h-3" />
                             </button>
                           )}
 
@@ -733,47 +997,44 @@ export default function ConfrontoAdminOrganizadores({
                           {admin.status === 'bloqueado' && (
                             <button
                               onClick={() => openModal('desbloquear', admin)}
-                              className="px-2 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 transition cursor-pointer"
-                              title="Desbloquear e Reativar Conta"
+                              className="px-2 py-1 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 transition cursor-pointer"
+                              title="Desbloquear Acesso"
                             >
-                              <Unlock className="w-3 h-3" /> Desbloquear
+                              <Unlock className="w-3 h-3" />
                             </button>
                           )}
 
-                          {/* GERENCIAR COTA */}
+                          {/* FERRAMENTAS */}
                           <button
                             onClick={() => openModal('limite', admin)}
                             className="p-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg transition cursor-pointer"
-                            title="Ajustar Cota / Limite de Campeonatos"
+                            title="Ajustar Cota de Campeonatos"
                           >
-                            <Trophy className="w-3.5 h-3.5 text-orange-400" />
+                            <Trophy className="w-3 h-3 text-orange-400" />
                           </button>
 
-                          {/* REDEFINIR SENHA */}
                           <button
                             onClick={() => openModal('senha', admin)}
                             className="p-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg transition cursor-pointer"
                             title="Redefinir Senha do Organizador"
                           >
-                            <Key className="w-3.5 h-3.5 text-amber-400" />
+                            <Key className="w-3 h-3 text-amber-400" />
                           </button>
 
-                          {/* EDITAR CADASTRO */}
                           <button
                             onClick={() => openModal('editar', admin)}
                             className="p-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg transition cursor-pointer"
-                            title="Editar Dados Cadastrais"
+                            title="Editar Cadastro"
                           >
-                            <Edit className="w-3.5 h-3.5" />
+                            <Edit className="w-3 h-3 text-neutral-400" />
                           </button>
 
-                          {/* DETALHES 360 */}
                           <button
                             onClick={() => openModal('detalhes', admin)}
                             className="p-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg transition cursor-pointer"
-                            title="Ver Detalhes 360 / Campeonatos e Inscrições"
+                            title="Ver Detalhes 360"
                           >
-                            <Eye className="w-3.5 h-3.5 text-cyan-400" />
+                            <Eye className="w-3 h-3 text-cyan-400" />
                           </button>
                         </div>
                       </td>
