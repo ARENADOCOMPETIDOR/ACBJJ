@@ -1077,42 +1077,74 @@ export default function ConfrontoAdminOrganizadores({
               Nenhum registro de auditoria disponível no momento.
             </div>
           ) : (
-            <div className="overflow-x-auto border border-neutral-850 rounded-2xl bg-[#0c0c0c]">
-              <table className="w-full text-left text-xs text-neutral-300">
-                <thead className="bg-[#141414] text-neutral-400 uppercase text-[10px] font-black tracking-wider border-b border-neutral-850">
-                  <tr>
-                    <th className="py-3 px-4">Data / Hora</th>
-                    <th className="py-3 px-4">Ação</th>
-                    <th className="py-3 px-4">Responsável / Organizador</th>
-                    <th className="py-3 px-4">Detalhes</th>
-                    <th className="py-3 px-4">IP / Origem</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-850/60 font-mono text-[11px]">
-                  {logs.map((log) => (
-                    <tr key={log.id} className="hover:bg-neutral-900/40">
-                      <td className="py-3 px-4 text-neutral-400 whitespace-nowrap">
+            <>
+              {/* Visualização Mobile em Cards (sem rolagem horizontal) */}
+              <div className="space-y-2.5 sm:hidden">
+                {logs.map((log) => (
+                  <div key={log.id} className="bg-[#0c0c0c] border border-neutral-850 rounded-xl p-3 text-xs space-y-1.5 text-left">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2 py-0.5 rounded bg-neutral-850 text-neutral-200 border border-neutral-750 font-bold text-[10px]">
+                        {log.acao}
+                      </span>
+                      <span className="text-[10px] text-neutral-500 font-mono">
                         {log.createdAt ? new Date(log.createdAt).toLocaleString('pt-BR') : '—'}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="px-2 py-0.5 rounded bg-neutral-850 text-neutral-200 border border-neutral-750 font-bold">
-                          {log.acao}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-white font-sans font-bold">
-                        {log.adminNome || log.adminId || 'Sistema'}
-                      </td>
-                      <td className="py-3 px-4 font-sans text-neutral-300">
-                        {log.detalhe || '—'}
-                      </td>
-                      <td className="py-3 px-4 text-neutral-500 text-[10px]">
-                        {log.ip || '—'}
-                      </td>
+                      </span>
+                    </div>
+                    <div className="text-white font-bold text-xs">
+                      {log.adminNome || log.adminId || 'Sistema'}
+                    </div>
+                    {log.detalhe && (
+                      <p className="text-neutral-300 text-[11px] leading-relaxed">
+                        {log.detalhe}
+                      </p>
+                    )}
+                    {log.ip && (
+                      <div className="text-[10px] text-neutral-500 font-mono">
+                        Origem: {log.ip}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Visualização Desktop em Tabela Estruturada (sem overflow desnecessário) */}
+              <div className="hidden sm:block border border-neutral-850 rounded-2xl bg-[#0c0c0c] overflow-hidden">
+                <table className="w-full text-left text-xs text-neutral-300">
+                  <thead className="bg-[#141414] text-neutral-400 uppercase text-[10px] font-black tracking-wider border-b border-neutral-850">
+                    <tr>
+                      <th className="py-3 px-4">Data / Hora</th>
+                      <th className="py-3 px-4">Ação</th>
+                      <th className="py-3 px-4">Responsável</th>
+                      <th className="py-3 px-4">Detalhes</th>
+                      <th className="py-3 px-4">Origem</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-850/60 font-mono text-[11px]">
+                    {logs.map((log) => (
+                      <tr key={log.id} className="hover:bg-neutral-900/40">
+                        <td className="py-3 px-4 text-neutral-400 whitespace-nowrap">
+                          {log.createdAt ? new Date(log.createdAt).toLocaleString('pt-BR') : '—'}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className="px-2 py-0.5 rounded bg-neutral-850 text-neutral-200 border border-neutral-750 font-bold">
+                            {log.acao}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-white font-sans font-bold">
+                          {log.adminNome || log.adminId || 'Sistema'}
+                        </td>
+                        <td className="py-3 px-4 font-sans text-neutral-300">
+                          {log.detalhe || '—'}
+                        </td>
+                        <td className="py-3 px-4 text-neutral-500 text-[10px]">
+                          {log.ip || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       )}
