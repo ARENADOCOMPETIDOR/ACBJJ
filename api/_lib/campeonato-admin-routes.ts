@@ -436,13 +436,16 @@ router.post('/campeonato-admins/reset-password', async (req: Request, res: Respo
 
     const { hash, salt } = hashAdminPassword(password);
 
+    // [ACBJJ Oficial] Governança e Segurança: A nova senha NÃO é ativada imediatamente.
+    // Ela fica armazenada seguramente em hash/salt pendente e aguarda aprovação obrigatória do Administrador Geral (Yuri Cruz).
+    // A senha antiga do organizador permanece válida até a homologação.
     await db.update(schema.campeonatoAdmins).set({
-      senhaHash: hash,
-      senhaSalt: salt,
-      resetStatus: 'concluido',
+      senhaHashPendente: hash,
+      senhaSaltPendente: salt,
+      resetStatus: 'aguardando_aprovacao',
+      resetSolicitadoEm: new Date(),
       resetToken: null,
       resetTokenExpiresAt: null,
-      token: null, // Invalida sessões anteriores
       updatedAt: new Date(),
     }).where(eq(schema.campeonatoAdmins.id, admin.id));
 
@@ -450,15 +453,19 @@ router.post('/campeonato-admins/reset-password', async (req: Request, res: Respo
     await logCampeonatoAdminAction({
       adminId: admin.id,
       adminNome: admin.nome,
-      acao: 'RESET_SENHA_CONCLUIDO',
+      acao: 'RESET_SENHA_AGUARDANDO_APROVACAO',
       alvoTipo: 'admin',
       alvoId: admin.id,
-      detalhe: `Senha do organizador ${admin.nome} foi redefinida com sucesso.`,
+      detalhe: `Solicitação de nova senha para ${admin.nome} (CPF: ${admin.cpf}) enviada para análise e aprovação do Administrador Geral.`,
       ip,
       userAgent,
     });
 
-    return res.json({ success: true, message: 'Senha redefinida com sucesso! Você já pode efetuar login.' });
+    return res.json({
+      success: true,
+      pendingApproval: true,
+      message: 'Solicitação de nova senha enviada com sucesso! Por segurança, a alteração aguarda aprovação do Administrador Geral (Yuri Cruz). Sua senha anterior continuará ativa até a validação.',
+    });
   } catch (err: any) {
     console.error('[ResetPasswordCampeonatoAdmin] Erro:', err);
     return res.status(500).json({ error: 'Erro ao redefinir senha.', details: err?.message || String(err) });
@@ -549,18 +556,15 @@ router.get(['/campeonato-admins/me/pix-key', '/campeonato-admins/pix-key'], asyn
         const id = parts[0];
         if (id) {
           const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, id)).limit(1);
-          if (idMatches.length > 0) adminRecord = idMatches[0];
+          if (idMatches.length > 0 && idMatches[0].token && idMatches[0].token === token) {
+            adminRecord = idMatches[0];
+          }
         }
       }
     }
 
-    if (!adminRecord && queryAdminId) {
-      const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, queryAdminId.trim())).limit(1);
-      if (idMatches.length > 0) adminRecord = idMatches[0];
-    }
-
     if (!adminRecord) {
-      return res.status(401).json({ error: 'Organizador não autenticado.', code: 'UNAUTHORIZED' });
+      return res.status(401).json({ error: 'Organizador não autenticado ou sessão inválida.', code: 'UNAUTHORIZED' });
     }
 
     const pixKey = adminRecord.pixKey || (adminRecord.rawAdmin as any)?.pixKey || '';
@@ -584,7 +588,7 @@ router.post(['/campeonato-admins/me/pix-key', '/campeonato-admins/pix-key'], asy
     }
 
     const token = extractRequestToken(req);
-    const { pixKey, adminId: bodyAdminId } = req.body || {};
+    const { pixKey } = req.body || {};
     const cleanPixKey = typeof pixKey === 'string' ? pixKey.trim() : '';
 
     let adminRecord: any = null;
@@ -597,18 +601,15 @@ router.post(['/campeonato-admins/me/pix-key', '/campeonato-admins/pix-key'], asy
         const id = parts[0];
         if (id) {
           const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, id)).limit(1);
-          if (idMatches.length > 0) adminRecord = idMatches[0];
+          if (idMatches.length > 0 && idMatches[0].token && idMatches[0].token === token) {
+            adminRecord = idMatches[0];
+          }
         }
       }
     }
 
-    if (!adminRecord && bodyAdminId) {
-      const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, String(bodyAdminId).trim())).limit(1);
-      if (idMatches.length > 0) adminRecord = idMatches[0];
-    }
-
     if (!adminRecord) {
-      return res.status(401).json({ error: 'Organizador não autenticado.', code: 'UNAUTHORIZED' });
+      return res.status(401).json({ error: 'Organizador não autenticado ou sessão inválida.', code: 'UNAUTHORIZED' });
     }
 
     const existingRaw = (adminRecord.rawAdmin as any) || {};
@@ -691,6 +692,8 @@ router.get('/campeonato-admins/list', requireAdmin, async (_req: Request, res: R
         motivoRejeicao: adm.motivoRejeicao,
         motivoBloqueio: adm.motivoBloqueio,
         resetStatus: adm.resetStatus,
+        resetSolicitadoEm: adm.resetSolicitadoEm,
+        temNovaSenhaPendente: !!adm.senhaHashPendente,
         aprovadoPor: adm.aprovadoPor,
         aprovadoEm: adm.aprovadoEm,
         createdAt: adm.createdAt,
@@ -955,6 +958,131 @@ router.post('/campeonato-admins/:id/admin-reset-password', requireAdmin, async (
     return res.json({ success: true, message: `Senha do organizador ${current.nome} redefinida com sucesso!` });
   } catch (err: any) {
     return res.status(500).json({ error: 'Erro ao redefinir senha.', details: err?.message || String(err) });
+  }
+});
+
+/**
+ * Aprovar Solicitação de Redefinição de Senha de Organizador (Admin Geral)
+ */
+router.post('/campeonato-admins/:id/approve-password-reset', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const matches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, id)).limit(1);
+    if (matches.length === 0) {
+      return res.status(404).json({ error: 'Organizador não encontrado.' });
+    }
+
+    const current = matches[0];
+    if (current.resetStatus !== 'aguardando_aprovacao' || !current.senhaHashPendente) {
+      return res.status(400).json({
+        error: 'Este organizador não possui solicitação de redefinição de senha aguardando aprovação.',
+        code: 'NO_PENDING_RESET',
+      });
+    }
+
+    // Aplica a nova senha, limpa campos pendentes e invalida sessões antigas (token = null)
+    await db.update(schema.campeonatoAdmins).set({
+      senhaHash: current.senhaHashPendente,
+      senhaSalt: current.senhaSaltPendente || null,
+      senhaHashPendente: null,
+      senhaSaltPendente: null,
+      resetStatus: 'concluido',
+      resetToken: null,
+      resetTokenExpiresAt: null,
+      token: null, // Invalida todas as sessões anteriores ativas
+      updatedAt: new Date(),
+    }).where(eq(schema.campeonatoAdmins.id, id));
+
+    const { ip, userAgent } = extractClientNetwork(req);
+    await logCampeonatoAdminAction({
+      adminId: current.id,
+      adminNome: current.nome,
+      acao: 'RESET_SENHA_APROVADO_ADMIN_GERAL',
+      alvoTipo: 'admin',
+      alvoId: current.id,
+      detalhe: `Solicitação de redefinição de senha de ${current.nome} aprovada pelo Administrador Geral. Nova senha ativada e sessões anteriores encerradas.`,
+      ip,
+      userAgent,
+    });
+
+    return res.json({
+      success: true,
+      message: `Redefinição de senha de ${current.nome} aprovada com sucesso! A nova credencial está ativa e sessões antigas foram invalidadas.`,
+    });
+  } catch (err: any) {
+    console.error('[ApprovePasswordReset] Erro:', err);
+    return res.status(500).json({ error: 'Erro ao aprovar redefinição de senha.', details: err?.message || String(err) });
+  }
+});
+
+/**
+ * Recusar Solicitação de Redefinição de Senha de Organizador (Admin Geral)
+ */
+router.post('/campeonato-admins/:id/reject-password-reset', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { motivo } = req.body || {};
+
+    const matches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, id)).limit(1);
+    if (matches.length === 0) {
+      return res.status(404).json({ error: 'Organizador não encontrado.' });
+    }
+
+    const current = matches[0];
+    if (current.resetStatus !== 'aguardando_aprovacao') {
+      return res.status(400).json({
+        error: 'Este organizador não possui solicitação de redefinição aguardando aprovação.',
+        code: 'NO_PENDING_RESET',
+      });
+    }
+
+    // Limpa a proposta pendente e mantém a senha anterior inalterada
+    await db.update(schema.campeonatoAdmins).set({
+      senhaHashPendente: null,
+      senhaSaltPendente: null,
+      resetStatus: 'rejeitado',
+      resetToken: null,
+      resetTokenExpiresAt: null,
+      updatedAt: new Date(),
+    }).where(eq(schema.campeonatoAdmins.id, id));
+
+    const { ip, userAgent } = extractClientNetwork(req);
+    await logCampeonatoAdminAction({
+      adminId: current.id,
+      adminNome: current.nome,
+      acao: 'RESET_SENHA_REJEITADO_ADMIN_GERAL',
+      alvoTipo: 'admin',
+      alvoId: current.id,
+      detalhe: `Solicitação de redefinição de senha de ${current.nome} recusada pelo Administrador Geral.${motivo ? ` Motivo: ${motivo}` : ''} Senha anterior mantida.`,
+      ip,
+      userAgent,
+    });
+
+    return res.json({
+      success: true,
+      message: `Solicitação de redefinição de senha de ${current.nome} foi recusada. A senha anterior continua ativa.`,
+    });
+  } catch (err: any) {
+    console.error('[RejectPasswordReset] Erro:', err);
+    return res.status(500).json({ error: 'Erro ao recusar redefinição de senha.', details: err?.message || String(err) });
+  }
+});
+
+/**
+ * Logout do Organizador: Invalida o token no banco de dados imediatamente
+ */
+router.post('/campeonato-admins/logout', async (req: Request, res: Response) => {
+  try {
+    const token = extractRequestToken(req);
+    if (token) {
+      await db.update(schema.campeonatoAdmins)
+        .set({ token: null, updatedAt: new Date() })
+        .where(eq(schema.campeonatoAdmins.token, token));
+    }
+    return res.json({ success: true, message: 'Sessão encerrada com sucesso no servidor.' });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Erro ao encerrar sessão.', details: err?.message || String(err) });
   }
 });
 

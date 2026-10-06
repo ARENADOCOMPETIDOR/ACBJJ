@@ -175,13 +175,21 @@ export default function OConfrontoModule({
     setShowLogoutModal(true);
   };
 
-  const confirmLogoutCampAdmin = () => {
-    localStorage.removeItem('arena_campadmin_session');
-    sessionStorage.removeItem('arena_campadmin_session');
-    setCampAdminUser(null);
-    setShowLogoutModal(false);
-    if (!isAdmin) {
-      setActiveTab('home');
+  const confirmLogoutCampAdmin = async () => {
+    try {
+      await fetch('/api/cloudsql/campeonato-admins/logout', {
+        method: 'POST',
+        headers: getCampAdminAuthHeaders(),
+      }).catch(() => {});
+    } finally {
+      localStorage.removeItem('arena_campadmin_session');
+      sessionStorage.removeItem('arena_campadmin_session');
+      setCampAdminUser(null);
+      setOrganizerOwnedCampeonatos(null);
+      setShowLogoutModal(false);
+      if (!isAdmin) {
+        setActiveTab('home');
+      }
     }
   };
 
@@ -725,6 +733,14 @@ export default function OConfrontoModule({
         headers: getCampAdminAuthHeaders(),
       });
       if (!res.ok) {
+        if (res.status === 401) {
+          localStorage.removeItem('arena_campadmin_session');
+          sessionStorage.removeItem('arena_campadmin_session');
+          setCampAdminUser(null);
+          setOrganizerOwnedCampeonatos(null);
+          setAuthModalOpen(true);
+          throw new Error('Sua sessão foi encerrada ou expirou. Por favor, efetue login novamente.');
+        }
         throw new Error(`Servidor retornou status HTTP ${res.status}`);
       }
       const data = await res.json();

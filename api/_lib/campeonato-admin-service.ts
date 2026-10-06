@@ -134,7 +134,7 @@ export const requireCampeonatoAdmin = async (
       return res.status(503).json({ error: 'Database not available', code: 'DB_UNAVAILABLE' });
     }
 
-    // Busca o administrador terceiro por token de sessão ou ID embutido
+    // Busca o administrador terceiro por token de sessão ativo
     let adminRecord: any = null;
     const directMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.token, token)).limit(1);
     if (directMatches.length > 0) {
@@ -144,7 +144,9 @@ export const requireCampeonatoAdmin = async (
       const adminId = parts[0];
       if (adminId) {
         const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, adminId)).limit(1);
-        if (idMatches.length > 0) {
+        // SEGURANÇA CRÍTICA: O token apresentado DEVE corresponder exatamente ao token atualmente ativo salvo no banco!
+        // Se a sessão foi invalidada (token: null no logout ou reset) ou o token expirou, NUNCA autenticar.
+        if (idMatches.length > 0 && idMatches[0].token && idMatches[0].token === token) {
           adminRecord = idMatches[0];
         }
       }
@@ -218,7 +220,8 @@ export async function resolveRequestAuth(req: Request): Promise<{
     const adminId = parts[0];
     if (adminId) {
       const match = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, adminId)).limit(1);
-      if (match.length > 0 && match[0].status === 'aprovado') {
+      // SEGURANÇA CRÍTICA: Confere se o token bate rigorosamente com o token salvo e se está aprovado
+      if (match.length > 0 && match[0].token && match[0].token === token && match[0].status === 'aprovado') {
         return {
           isGeneralAdmin: false,
           isThirdPartyAdmin: true,

@@ -388,7 +388,10 @@ export default function ModalCampeonatoAdminAuth({
           throw new Error(data.error || 'Código inválido ou expirado.');
         }
 
-        alert('Senha redefinida com sucesso! Você já pode efetuar o login com sua nova credencial.');
+        alert(
+          data.message ||
+            'Solicitação de nova senha enviada com sucesso! Por segurança, a alteração aguarda aprovação do Administrador Geral (Yuri Cruz). Sua senha anterior continuará ativa até a validação.'
+        );
         setShowForgotModal(false);
         setForgotStep(1);
         setForgotCpfOrEmail('');

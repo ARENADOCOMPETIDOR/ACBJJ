@@ -46,6 +46,8 @@ export interface CampeonatoAdminItem {
   motivoRejeicao?: string | null;
   motivoBloqueio?: string | null;
   resetStatus?: string | null;
+  resetSolicitadoEm?: string | null;
+  temNovaSenhaPendente?: boolean;
   aprovadoPor?: string | null;
   aprovadoEm?: string | null;
   createdAt?: string | null;
@@ -88,7 +90,7 @@ export default function ConfrontoAdminOrganizadores({
   // Modais de Gestão
   const [selectedAdmin, setSelectedAdmin] = useState<CampeonatoAdminItem | null>(null);
   const [modalType, setModalType] = useState<
-    'aprovar' | 'rejeitar' | 'bloquear' | 'desbloquear' | 'limite' | 'senha' | 'editar' | 'detalhes' | null
+    'aprovar' | 'rejeitar' | 'bloquear' | 'desbloquear' | 'limite' | 'senha' | 'editar' | 'detalhes' | 'aprovar_reset' | 'recusar_reset' | null
   >(null);
 
   // Form states
@@ -327,6 +329,13 @@ export default function ConfrontoAdminOrganizadores({
           endpoint = `/api/cloudsql/campeonato-admins/${selectedAdmin.id}/admin-reset-password`;
           payload = { novaSenha: novaSenhaForm.trim() };
           break;
+        case 'aprovar_reset':
+          endpoint = `/api/cloudsql/campeonato-admins/${selectedAdmin.id}/approve-password-reset`;
+          break;
+        case 'recusar_reset':
+          endpoint = `/api/cloudsql/campeonato-admins/${selectedAdmin.id}/reject-password-reset`;
+          payload = { motivo: motivoForm.trim() || 'Recusado pelo Administrador Geral.' };
+          break;
         case 'editar':
           endpoint = `/api/cloudsql/campeonato-admins/${selectedAdmin.id}/edit`;
           payload = {
@@ -368,7 +377,11 @@ export default function ConfrontoAdminOrganizadores({
 
   // Filtragem
   const filteredAdmins = admins.filter((a) => {
-    if (statusFilter !== 'todos' && a.status !== statusFilter) return false;
+    if (statusFilter === 'reset_pendente') {
+      if (a.resetStatus !== 'aguardando_aprovacao' && !a.temNovaSenhaPendente) return false;
+    } else if (statusFilter !== 'todos' && a.status !== statusFilter) {
+      return false;
+    }
     if (searchTerm.trim()) {
       const term = searchTerm.toLowerCase();
       const matchNome = (a.nome || '').toLowerCase().includes(term);
@@ -382,6 +395,7 @@ export default function ConfrontoAdminOrganizadores({
 
   // Estatísticas
   const totalPendentes = admins.filter((a) => a.status === 'pendente').length;
+  const totalResetsPendentes = admins.filter((a) => a.resetStatus === 'aguardando_aprovacao' || a.temNovaSenhaPendente).length;
   const totalAprovados = admins.filter((a) => a.status === 'aprovado').length;
   const totalBloqueados = admins.filter((a) => a.status === 'bloqueado').length;
   const totalChampsCriados = admins.reduce((acc, curr) => acc + (curr.totalCampeonatos || 0), 0);
@@ -533,6 +547,7 @@ export default function ConfrontoAdminOrganizadores({
               {[
                 { id: 'todos', label: 'Todos' },
                 { id: 'pendente', label: `Pendentes (${totalPendentes})` },
+                { id: 'reset_pendente', label: `Senha Pendente (${totalResetsPendentes})` },
                 { id: 'aprovado', label: `Aprovados (${totalAprovados})` },
                 { id: 'bloqueado', label: `Bloqueados (${totalBloqueados})` },
                 { id: 'rejeitado', label: 'Rejeitados' },
@@ -542,8 +557,12 @@ export default function ConfrontoAdminOrganizadores({
                   onClick={() => setStatusFilter(f.id)}
                   className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition whitespace-nowrap cursor-pointer ${
                     statusFilter === f.id
-                      ? 'bg-neutral-800 text-white border border-neutral-700'
-                      : 'bg-[#0c0c0c] text-neutral-400 hover:text-white border border-neutral-850'
+                      ? f.id === 'reset_pendente'
+                        ? 'bg-amber-600 text-white border border-amber-500 shadow-md'
+                        : 'bg-neutral-800 text-white border border-neutral-700'
+                      : f.id === 'reset_pendente' && totalResetsPendentes > 0
+                        ? 'bg-amber-950/40 text-amber-300 hover:text-white border border-amber-500/40 animate-pulse'
+                        : 'bg-[#0c0c0c] text-neutral-400 hover:text-white border border-neutral-850'
                   }`}
                 >
                   {f.label}
@@ -551,6 +570,31 @@ export default function ConfrontoAdminOrganizadores({
               ))}
             </div>
           </div>
+
+          {/* BANNER DE ALERTA: REDEFINIÇÕES DE SENHA PENDENTES DE APROVAÇÃO */}
+          {totalResetsPendentes > 0 && (
+            <div className="p-4 bg-gradient-to-r from-amber-950/40 via-amber-900/20 to-neutral-900 border border-amber-500/40 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-fade-in shadow-lg">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                  <Key className="w-5 h-5 animate-pulse" />
+                </div>
+                <div>
+                  <h4 className="font-black text-amber-300 uppercase tracking-wider text-xs flex items-center gap-1.5">
+                    <span>{totalResetsPendentes} Solicitação{totalResetsPendentes > 1 ? 'ões' : ''} de Redefinição de Senha Aguardando Sua Aprovação</span>
+                  </h4>
+                  <p className="text-[11px] text-neutral-300 mt-0.5">
+                    Organizadores cadastraram nova proposta de senha. Por segurança da plataforma, a nova senha só passa a valer após sua autorização formal.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setStatusFilter(statusFilter === 'reset_pendente' ? 'todos' : 'reset_pendente')}
+                className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-black font-black uppercase text-[11px] rounded-xl transition shadow cursor-pointer shrink-0 active:scale-95"
+              >
+                {statusFilter === 'reset_pendente' ? 'Ver Todos os Organizadores' : 'Exibir Apenas Pendentes de Senha'}
+              </button>
+            </div>
+          )}
 
           {/* TABELA DE ORGANIZADORES */}
           {loading ? (

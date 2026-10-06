@@ -854,9 +854,12 @@ export const campeonatoAdmins = pgTable('campeonato_admins', {
   token: text('token'),
   motivoRejeicao: text('motivo_rejeicao'),
   motivoBloqueio: text('motivo_bloqueio'),
-  resetStatus: text('reset_status').default('nenhum'), // 'nenhum' | 'solicitado' | 'aprovado' | 'concluido'
+  resetStatus: text('reset_status').default('nenhum'), // 'nenhum' | 'solicitado' | 'aguardando_aprovacao' | 'concluido' | 'rejeitado'
   resetToken: text('reset_token'),
   resetTokenExpiresAt: timestamp('reset_token_expires_at'),
+  senhaHashPendente: text('senha_hash_pendente'),
+  senhaSaltPendente: text('senha_salt_pendente'),
+  resetSolicitadoEm: timestamp('reset_solicitado_em'),
   aprovadoPor: text('aprovado_por'),
   aprovadoEm: timestamp('aprovado_em'),
   pixKey: text('pix_key'),
