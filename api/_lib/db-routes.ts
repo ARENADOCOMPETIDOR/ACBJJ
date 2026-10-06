@@ -102,6 +102,9 @@ import {
   CampeonatoAdminAuthRequest,
   isChampionshipOwnedBy,
   resolveRequestAuth,
+  filterChampionshipsForOrganizer,
+  filterInscricoesForOrganizer,
+  normalizeChampionshipNames,
 } from './campeonato-admin-service.js';
 
 const router = Router();
@@ -5709,13 +5712,22 @@ router.post('/campeonatos/save', requireCampeonatoAdminOrGeneralAdmin, async (re
     }
 
     const isCriadoPorAdminGeral = req.isGeneralAdmin ? (c.criadoPorAdminGeral ?? true) : false;
+    const { nome: nomeCanônico, title: titleCanônico } = normalizeChampionshipNames(c);
+    c.nome = nomeCanônico;
+    c.title = titleCanônico;
     c.campeonatoAdminId = champAdminId;
     c.criadoPorAdminGeral = isCriadoPorAdminGeral;
+    if (c.rawCampeonato && typeof c.rawCampeonato === 'object') {
+      c.rawCampeonato.nome = nomeCanônico;
+      c.rawCampeonato.title = titleCanônico;
+      c.rawCampeonato.campeonatoAdminId = champAdminId;
+      c.rawCampeonato.criadoPorAdminGeral = isCriadoPorAdminGeral;
+    }
 
     const result = await db.insert(schema.campeonatos)
       .values({
         id,
-        nome: c.nome || c.titulo || c.title || 'Campeonato Arena',
+        nome: nomeCanônico,
         data: c.data || c.date || null,
         local: c.local || c.location || null,
         status: c.status || 'aberto',
@@ -5727,7 +5739,7 @@ router.post('/campeonatos/save', requireCampeonatoAdminOrGeneralAdmin, async (re
       .onConflictDoUpdate({
         target: schema.campeonatos.id,
         set: {
-          nome: c.nome || c.titulo || c.title || 'Campeonato Arena',
+          nome: nomeCanônico,
           data: c.data || c.date || null,
           local: c.local || c.location || null,
           status: c.status || 'aberto',

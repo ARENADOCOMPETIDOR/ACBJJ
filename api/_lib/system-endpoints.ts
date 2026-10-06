@@ -252,6 +252,15 @@ export async function handleUpdateStateRoute(req: Request, res: Response) {
       });
     }
 
+    // Rejeição de gravação genérica de campeonatos: operações devem passar pelo endpoint canônico /api/cloudsql/campeonatos/save
+    if (key === 'confrontoCampeonatos' || key === 'campeonatos') {
+      return res.status(403).json({
+        success: false,
+        error: 'Sincronização genérica de campeonatos rejeitada. A criação, edição e exclusão de campeonatos devem utilizar exclusivamente o endpoint canônico protegido /api/cloudsql/campeonatos/save.',
+        code: 'CANONICAL_CHAMPIONSHIP_ENDPOINT_REQUIRED',
+      });
+    }
+
     // Safeguard against wiping critical collections with empty arrays
     if (CRITICAL_COLLECTIONS.has(String(key)) && Array.isArray(data) && data.length === 0) {
       console.warn(`[update-state] Refusing to wipe critical collection '${key}' with empty array`);

@@ -24,6 +24,8 @@ import {
   CHAMPIONSHIP_ADMIN_DOCUMENT_IDS,
   resolveRequestAuth,
   isChampionshipOwnedBy,
+  auditChampionshipIsolation,
+  computeDeterministicRepairs,
 } from './campeonato-admin-service.js';
 import { validateCPF } from './input-validation.js';
 import { registerBatchContractAcceptance, ContractAcceptanceInput } from './contract-acceptance-service.js';
@@ -1350,6 +1352,113 @@ router.delete('/campeonatos/modalidades/:id', requireCampeonatoAdminOrGeneralAdm
     return res.json({ success: true, deletedId: id });
   } catch (err: any) {
     return res.status(500).json({ error: 'Erro ao excluir modalidade.', details: err?.message || String(err) });
+  }
+});
+
+/**
+ * 7. AUDITORIA CENTRAL DE ISOLAMENTO DE CAMPEONATOS (Exclusivo Administrador Geral)
+ */
+router.get('/campeonato-admins/isolation-audit', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const [championships, organizers, inscricoes] = await Promise.all([
+      db.select().from(schema.campeonatos),
+      db.select().from(schema.campeonatoAdmins),
+      db.select().from(schema.campeonatoInscricoes),
+    ]);
+
+    const audit = auditChampionshipIsolation(championships, organizers, inscricoes);
+
+    const { ip, userAgent } = extractClientNetwork(req);
+    await logCampeonatoAdminAction({
+      adminId: 'admin_geral',
+      adminNome: 'Admin Geral Yuri Cruz',
+      acao: 'AUDITORIA_ISOLAMENTO_EXECUTADA',
+      alvoTipo: 'auditoria',
+      alvoId: 'global',
+      detalhe: audit.resumo,
+      ip,
+      userAgent,
+    });
+
+    return res.json({ success: true, audit });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Erro ao executar auditoria de isolamento.', details: err?.message || String(err) });
+  }
+});
+
+/**
+ * 8. REPARO DETERMINÍSTICO SEGURO DE INCONSISTÊNCIAS DE ISOLAMENTO (Exclusivo Administrador Geral)
+ */
+router.post('/campeonato-admins/isolation-audit/repair', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const [championships, organizers] = await Promise.all([
+      db.select().from(schema.campeonatos),
+      db.select().from(schema.campeonatoAdmins),
+    ]);
+
+    const repairResult = computeDeterministicRepairs(championships, organizers);
+    const { ip, userAgent } = extractClientNetwork(req);
+
+    // Aplica cada correção determinística no banco
+    for (const item of repairResult.correcoes) {
+      const champRow = championships.find((c) => String(c.id) === String(item.champId));
+      if (!champRow) continue;
+
+      const raw = (champRow.rawCampeonato as any) || {};
+      const updatedRaw = { ...raw };
+
+      let updatedNome = champRow.nome;
+      let updatedOwner = champRow.campeonatoAdminId;
+      let updatedCriadoGeral = champRow.criadoPorAdminGeral;
+
+      for (const [key, change] of Object.entries(item.alteracoes)) {
+        if (key === 'nome') updatedNome = change.depois;
+        if (key === 'campeonatoAdminId') updatedOwner = change.depois;
+        if (key === 'criadoPorAdminGeral') updatedCriadoGeral = change.depois;
+        if (key.startsWith('rawCampeonato.')) {
+          const subKey = key.replace('rawCampeonato.', '');
+          updatedRaw[subKey] = change.depois;
+        }
+      }
+
+      await db.update(schema.campeonatos)
+        .set({
+          nome: updatedNome,
+          campeonatoAdminId: updatedOwner,
+          criadoPorAdminGeral: updatedCriadoGeral,
+          rawCampeonato: updatedRaw,
+        })
+        .where(eq(schema.campeonatos.id, item.champId));
+
+      await logCampeonatoAdminAction({
+        adminId: 'admin_geral',
+        adminNome: 'Admin Geral Yuri Cruz',
+        acao: 'ISOLAMENTO_CORRECAO_EXECUTADA',
+        alvoTipo: 'campeonato',
+        alvoId: item.champId,
+        detalhe: `${item.descricao} Alterações: ${JSON.stringify(item.alteracoes)}`,
+        ip,
+        userAgent,
+      });
+    }
+
+    // Registra auditoria para itens bloqueados
+    for (const b of repairResult.bloqueados) {
+      await logCampeonatoAdminAction({
+        adminId: 'admin_geral',
+        adminNome: 'Admin Geral Yuri Cruz',
+        acao: 'ISOLAMENTO_CORRECAO_BLOQUEADA',
+        alvoTipo: 'campeonato',
+        alvoId: b.champId,
+        detalhe: `Correção automática bloqueada: ${b.motivo}`,
+        ip,
+        userAgent,
+      });
+    }
+
+    return res.json({ success: true, repair: repairResult });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Erro ao executar reparo de isolamento.', details: err?.message || String(err) });
   }
 });
 

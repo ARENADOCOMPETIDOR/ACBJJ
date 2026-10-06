@@ -8,7 +8,7 @@ import {
   Search, Filter, RefreshCw, Layers, Copy, HelpCircle, Activity, 
   Landmark, User, Calendar, Phone, Award, Users, QrCode, Edit, Trash2,
   Menu, X, Radio, CheckCircle2, ShieldCheck, Eye, FileText, LogOut, Lock, Key,
-  GraduationCap, Share2, ChevronRight, MapPin
+  GraduationCap, Share2, ChevronRight, MapPin, Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import ConfrontoChaveamento from './ConfrontoChaveamento';
@@ -711,24 +711,69 @@ export default function OConfrontoModule({
   const [adminSearch, setAdminSearch] = useState<string>('');
   const [adminSubTab, setAdminSubTab] = useState<'inscricoes' | 'campeonatos' | 'chaveamento' | 'modalidades' | 'cupons' | 'organizadores'>('inscricoes');
 
-  // [ACBJJ Oficial] Isolamento Lógico de Campeonatos e Inscrições por Organizador
+  // [ACBJJ Oficial] Fonte Administrativa Própria e Isolada do Organizador Terceiro
+  const [organizerOwnedCampeonatos, setOrganizerOwnedCampeonatos] = useState<any[] | null>(null);
+  const [isLoadingOrganizerCampeonatos, setIsLoadingOrganizerCampeonatos] = useState<boolean>(false);
+  const [organizerCampeonatosError, setOrganizerCampeonatosError] = useState<string | null>(null);
+
+  const fetchOrganizerCampeonatos = React.useCallback(async () => {
+    if (!campAdminUser?.id) return;
+    setIsLoadingOrganizerCampeonatos(true);
+    setOrganizerCampeonatosError(null);
+    try {
+      const res = await fetch('/api/cloudsql/campeonato-admins/me/campeonatos', {
+        headers: getCampAdminAuthHeaders(),
+      });
+      if (!res.ok) {
+        throw new Error(`Servidor retornou status HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      if (data.success && Array.isArray(data.campeonatos)) {
+        setOrganizerOwnedCampeonatos(data.campeonatos);
+      } else {
+        throw new Error(data.error || 'Falha ao carregar campeonatos');
+      }
+    } catch (err: any) {
+      console.error('[OConfrontoModule] Erro ao carregar campeonatos exclusivos do organizador:', err);
+      setOrganizerCampeonatosError('Não foi possível carregar seus eventos autorizados. Verifique sua conexão.');
+      // FAIL-CLOSED: Nunca faz fallback para coleção global!
+      setOrganizerOwnedCampeonatos([]);
+    } finally {
+      setIsLoadingOrganizerCampeonatos(false);
+    }
+  }, [campAdminUser?.id]);
+
+  useEffect(() => {
+    if (campAdminUser?.id) {
+      fetchOrganizerCampeonatos();
+    } else {
+      setOrganizerOwnedCampeonatos(null);
+      setOrganizerCampeonatosError(null);
+    }
+  }, [campAdminUser?.id, fetchOrganizerCampeonatos]);
+
+  // Coleção Canônica de Campeonatos Administrativos
+  // FAIL-CLOSED: Para Organizador Terceiro, NUNCA usa confrontoCampeonatos global.
   const effectiveAdminCampeonatos = React.useMemo(() => {
     if (campAdminUser) {
-      return (confrontoCampeonatos || []).filter((c: any) => {
-        const isGeral = c.criadoPorAdminGeral === true || c.rawCampeonato?.criadoPorAdminGeral === true;
-        if (isGeral) return false;
-        const ownerId = c.campeonatoAdminId || c.rawCampeonato?.campeonatoAdminId;
-        return Boolean(ownerId && String(ownerId) === String(campAdminUser.id));
-      });
+      // Se já carregou pela rota me/campeonatos, usa exclusivamente essa coleção autorizada
+      if (organizerOwnedCampeonatos !== null) {
+        return organizerOwnedCampeonatos;
+      }
+      // Se ainda estiver carregando ou em erro, retorna array vazio [] (FAIL-CLOSED)
+      return [];
     }
+    // Administrador Geral Yuri Cruz: todos os campeonatos
     return confrontoCampeonatos || [];
-  }, [confrontoCampeonatos, campAdminUser]);
+  }, [campAdminUser, organizerOwnedCampeonatos, confrontoCampeonatos]);
 
   const handleUpdateAdminCampeonatos = (updatedListForThisAdmin: any[]) => {
     if (!campAdminUser) {
       onUpdateCampeonatos(updatedListForThisAdmin);
       return;
     }
+    // Atualiza o estado administrativo isolado do organizador
+    setOrganizerOwnedCampeonatos(updatedListForThisAdmin);
     // Preserva os outros campeonatos que NÃO pertencem a este organizador e mescla a lista atualizada dele
     const others = (confrontoCampeonatos || []).filter((c: any) => {
       const isGeral = c.criadoPorAdminGeral === true || c.rawCampeonato?.criadoPorAdminGeral === true;
@@ -769,26 +814,55 @@ export default function OConfrontoModule({
     setRefreshBracketsError(null);
 
     try {
-      const response = await fetch('/api/data', {
-        headers: {
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache',
-          'Expires': '0',
-        },
-      });
+      if (campAdminUser) {
+        // REFRESH SEGURO DO ORGANIZADOR TERCEIRO:
+        // 1. Atualiza campeonatos do organizador exclusivamente pela rota autenticada me/campeonatos
+        await fetchOrganizerCampeonatos();
 
-      if (!response.ok) {
-        throw new Error(`Servidor retornou status HTTP ${response.status}`);
-      }
-
-      const data = await response.json();
-
-      if (data) {
-        if (Array.isArray(data.confrontoCampeonatos)) {
-          onUpdateCampeonatos(data.confrontoCampeonatos);
+        // 2. Atualiza inscrições filtradas estritamente pelos campeonatos do organizador
+        const response = await fetch('/api/data', {
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache',
+            'Expires': '0',
+          },
+        });
+        if (response.ok) {
+          const data = await response.json();
+          if (Array.isArray(data?.confrontoInscricoes)) {
+            const currentOwnedIds = effectiveAdminChampIds;
+            const updatedOwnedInscricoes = data.confrontoInscricoes.filter(
+              (ins: any) => ins.campeonatoId && currentOwnedIds.has(String(ins.campeonatoId))
+            );
+            const othersInscricoes = (confrontoInscricoes || []).filter(
+              (ins: any) => !ins.campeonatoId || !currentOwnedIds.has(String(ins.campeonatoId))
+            );
+            onUpdateInscricoes([...othersInscricoes, ...updatedOwnedInscricoes]);
+          }
         }
-        if (Array.isArray(data.confrontoInscricoes)) {
-          onUpdateInscricoes(data.confrontoInscricoes);
+      } else {
+        // Administrador Geral: comportamento global padrão
+        const response = await fetch('/api/data', {
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache',
+            'Expires': '0',
+          },
+        });
+
+        if (!response.ok) {
+          throw new Error(`Servidor retornou status HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        if (data) {
+          if (Array.isArray(data.confrontoCampeonatos)) {
+            onUpdateCampeonatos(data.confrontoCampeonatos);
+          }
+          if (Array.isArray(data.confrontoInscricoes)) {
+            onUpdateInscricoes(data.confrontoInscricoes);
+          }
         }
       }
     } catch (err: any) {
@@ -3105,15 +3179,37 @@ export default function OConfrontoModule({
               )}
 
               {adminSubTab === 'campeonatos' && (
-                <ConfrontoAdminCampeonatos
-                  confrontoCampeonatos={effectiveAdminCampeonatos}
-                  onUpdateCampeonatos={handleUpdateAdminCampeonatos}
-                  addAuditLog={addAuditLog}
-                  confrontoInscricoes={effectiveAdminInscricoes}
-                  campAdminUser={campAdminUser}
-                  isTourOpen={isTourOpen}
-                  tourStepId={tourStepId}
-                />
+                <div className="space-y-4">
+                  {campAdminUser && isLoadingOrganizerCampeonatos && (
+                    <div className="p-4 bg-[#141414] border border-neutral-850 rounded-2xl flex items-center justify-center gap-2 text-neutral-400 text-xs">
+                      <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+                      <span>Carregando seus campeonatos autorizados...</span>
+                    </div>
+                  )}
+                  {campAdminUser && !isLoadingOrganizerCampeonatos && organizerCampeonatosError && (
+                    <div className="p-4 bg-red-950/40 border border-red-800/60 rounded-2xl flex items-center justify-between gap-3 text-red-300 text-xs">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                        <span>{organizerCampeonatosError}</span>
+                      </div>
+                      <button
+                        onClick={fetchOrganizerCampeonatos}
+                        className="px-3 py-1 bg-red-850 hover:bg-red-800 text-white rounded-lg font-bold text-[11px] transition cursor-pointer"
+                      >
+                        Tentar novamente
+                      </button>
+                    </div>
+                  )}
+                  <ConfrontoAdminCampeonatos
+                    confrontoCampeonatos={effectiveAdminCampeonatos}
+                    onUpdateCampeonatos={handleUpdateAdminCampeonatos}
+                    addAuditLog={addAuditLog}
+                    confrontoInscricoes={effectiveAdminInscricoes}
+                    campAdminUser={campAdminUser}
+                    isTourOpen={isTourOpen}
+                    tourStepId={tourStepId}
+                  />
+                </div>
               )}
 
               {adminSubTab === 'organizadores' && isAdmin && (
@@ -3152,15 +3248,23 @@ export default function OConfrontoModule({
 
                   <div data-tour="chaveamento-select" className="bg-[#141414] border border-neutral-850 p-4 rounded-3xl">
                     <label className="text-[10px] uppercase font-black text-neutral-400 tracking-wider block mb-1">Selecione o Campeonato para Gerar/Ver Chaves</label>
-                    <select
-                      value={publicBracketChampId}
-                      onChange={(e) => setPublicBracketChampId(e.target.value)}
-                      className="w-full sm:max-w-md bg-[#1c1c1c] text-white text-xs border border-neutral-850 rounded-xl py-3 px-3 outline-none cursor-pointer"
-                    >
-                      {effectiveAdminCampeonatos.map(c => (
-                        <option key={c.id} value={c.id}>{c.title}</option>
-                      ))}
-                    </select>
+                    {effectiveAdminCampeonatos.length === 0 ? (
+                      <div className="p-3 bg-neutral-900 border border-neutral-800 rounded-xl text-neutral-400 text-xs">
+                        {campAdminUser
+                          ? 'Nenhum campeonato cadastrado para este organizador. Crie um campeonato para gerar as chaves de lutas.'
+                          : 'Nenhum campeonato cadastrado na plataforma.'}
+                      </div>
+                    ) : (
+                      <select
+                        value={publicBracketChampId}
+                        onChange={(e) => setPublicBracketChampId(e.target.value)}
+                        className="w-full sm:max-w-md bg-[#1c1c1c] text-white text-xs border border-neutral-850 rounded-xl py-3 px-3 outline-none cursor-pointer"
+                      >
+                        {effectiveAdminCampeonatos.map(c => (
+                          <option key={c.id} value={c.id}>{c.title}</option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                   {adminBracketActiveChamp && (
                     <ConfrontoChaveamento

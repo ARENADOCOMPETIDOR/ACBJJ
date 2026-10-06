@@ -4,6 +4,7 @@ import * as schema from './schema.js';
 import { eq, not, inArray, like } from 'drizzle-orm';
 import { getTurmaBusinessSignature } from './turma-dedup.js';
 import { saveOrDeduplicateDocumentFile } from './document-storage-service.js';
+import { resolveCanonicalChampionshipOwner, normalizeChampionshipNames } from './campeonato-isolation-shield.js';
 
 function normalizeList(val: any): any[] {
   if (Array.isArray(val)) return val;
@@ -724,30 +725,53 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
       if (!c) continue;
       try {
         const id = String(c.id || `champ-${champCount + 1}`);
+        const existingRows = await db.select().from(schema.campeonatos).where(eq(schema.campeonatos.id, id)).limit(1);
+        const existing = existingRows[0];
+
+        // Preserva estritamente ownership existente ou resolve canonicamente do payload
+        const existingOwner = existing?.campeonatoAdminId || (existing?.rawCampeonato as any)?.campeonatoAdminId;
+        const payloadOwner = c.campeonatoAdminId || c.rawCampeonato?.campeonatoAdminId;
+        const finalOwner = existingOwner || payloadOwner || null;
+
+        const isGeral = existing
+          ? (existing.criadoPorAdminGeral ?? (existing.rawCampeonato as any)?.criadoPorAdminGeral ?? (finalOwner ? false : true))
+          : (c.criadoPorAdminGeral ?? c.rawCampeonato?.criadoPorAdminGeral ?? (finalOwner ? false : true));
+
+        const { nome: nomeCanônico, title: titleCanônico } = normalizeChampionshipNames(c);
+        const rawObj = typeof c === 'object' ? { ...c } : { val: c };
+        rawObj.nome = nomeCanônico;
+        rawObj.title = titleCanônico;
+        rawObj.campeonatoAdminId = finalOwner;
+        rawObj.criadoPorAdminGeral = isGeral;
+
         await db.insert(schema.campeonatos)
           .values({
             id,
-            nome: c.nome || c.titulo || 'Campeonato Arena',
-            data: c.data || null,
-            local: c.local || null,
+            nome: nomeCanônico,
+            data: c.data || c.date || null,
+            local: c.local || c.location || null,
             status: c.status || 'aberto',
-            bannerUrl: c.bannerUrl || c.imagem || null,
-            rawCampeonato: typeof c === 'object' ? c : { val: c },
+            bannerUrl: c.bannerUrl || c.banner || c.imagem || null,
+            campeonatoAdminId: finalOwner,
+            criadoPorAdminGeral: isGeral,
+            rawCampeonato: rawObj,
           })
           .onConflictDoUpdate({
             target: schema.campeonatos.id,
             set: {
-              nome: c.nome || c.titulo || 'Campeonato Arena',
-              data: c.data || null,
-              local: c.local || null,
+              nome: nomeCanônico,
+              data: c.data || c.date || null,
+              local: c.local || c.location || null,
               status: c.status || 'aberto',
-              bannerUrl: c.bannerUrl || c.imagem || null,
-              rawCampeonato: typeof c === 'object' ? c : { val: c },
+              bannerUrl: c.bannerUrl || c.banner || c.imagem || null,
+              campeonatoAdminId: finalOwner,
+              criadoPorAdminGeral: isGeral,
+              rawCampeonato: rawObj,
             },
           });
         champCount++;
       } catch (err) {
-        console.error('Error inserting campeonato record:', err);
+        console.error('Error inserting campeonato record in migration:', err);
       }
     }
     stats.campeonatos = champCount;

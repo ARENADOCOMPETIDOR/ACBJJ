@@ -304,38 +304,18 @@ export const requireCampeonatoAdminOrGeneralAdmin = async (
   }
 };
 
-/**
- * Regra Canônica de Ownership de Campeonatos:
- * Um campeonato pertence ao organizador terceiro (adminId) se e somente se:
- * 1. Não foi criado pela Administração Geral (criadoPorAdminGeral !== true)
- * 2. O campo campeonatoAdminId corresponde estritamente ao adminId do organizador.
- */
-export function isChampionshipOwnedBy(champ: any, adminId: string | number | undefined | null): boolean {
-  if (!champ || !adminId) return false;
-  const raw = (champ.rawCampeonato as any) || champ;
-  
-  // Campeonatos criados pela Administração Geral / Yuri Cruz pertencem exclusivamente ao Admin Geral
-  if (champ.criadoPorAdminGeral === true || raw.criadoPorAdminGeral === true) {
-    return false;
-  }
-  
-  const ownerId = champ.campeonatoAdminId || raw.campeonatoAdminId;
-  if (!ownerId) return false;
-  
-  const cleanOwnerId = String(ownerId).trim();
-  const cleanAdminId = String(adminId).trim();
-  return cleanOwnerId !== '' && cleanOwnerId === cleanAdminId;
-}
-
-export function isChampionshipOwnedByGeneralAdmin(champ: any): boolean {
-  if (!champ) return false;
-  const raw = (champ.rawCampeonato as any) || champ;
-  if (champ.criadoPorAdminGeral === true || raw.criadoPorAdminGeral === true) {
-    return true;
-  }
-  const ownerId = champ.campeonatoAdminId || raw.campeonatoAdminId;
-  return !ownerId || ownerId === 'admin_geral';
-}
+// [ACBJJ Oficial] Integração com o Shield Central de Isolamento
+export {
+  resolveCanonicalChampionshipOwner,
+  isChampionshipOwnedByGeneralAdmin,
+  isChampionshipOwnedBy,
+  filterChampionshipsForOrganizer,
+  filterInscricoesForOrganizer,
+  normalizeChampionshipNames,
+  auditChampionshipIsolation,
+  computeDeterministicRepairs,
+} from './campeonato-isolation-shield.js';
+import { isChampionshipOwnedBy } from './campeonato-isolation-shield.js';
 
 /**
  * Validação de propriedade e autorização sobre um campeonato específico

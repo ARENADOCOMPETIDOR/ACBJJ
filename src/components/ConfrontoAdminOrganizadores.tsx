@@ -26,6 +26,8 @@ import {
   ShieldCheck,
   AlertOctagon,
   Hash,
+  Loader2,
+  Wrench,
 } from 'lucide-react';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { formatCPF } from '../utils/cpfUtils';
@@ -109,6 +111,79 @@ export default function ConfrontoAdminOrganizadores({
     logs: any[];
   } | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
+
+  // [ACBJJ Oficial] Auditoria e Reparo Central de Isolamento
+  const [isolationModalOpen, setIsolationModalOpen] = useState(false);
+  const [isolationAuditLoading, setIsolationAuditLoading] = useState(false);
+  const [isolationAuditResult, setIsolationAuditResult] = useState<any | null>(null);
+  const [isolationAuditError, setIsolationAuditError] = useState<string | null>(null);
+  const [isolationRepairLoading, setIsolationRepairLoading] = useState(false);
+  const [isolationRepairResult, setIsolationRepairResult] = useState<any | null>(null);
+
+  const handleOpenIsolationModal = async () => {
+    setIsolationModalOpen(true);
+    setIsolationAuditResult(null);
+    setIsolationAuditError(null);
+    setIsolationRepairResult(null);
+    await runIsolationAudit();
+  };
+
+  const runIsolationAudit = async () => {
+    setIsolationAuditLoading(true);
+    setIsolationAuditError(null);
+    try {
+      const res = await fetch('/api/cloudsql/campeonato-admins/isolation-audit', {
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        throw new Error(`Erro ao auditar isolamento (HTTP ${res.status})`);
+      }
+      const data = await res.json();
+      if (data.success && data.audit) {
+        setIsolationAuditResult(data.audit);
+      } else {
+        throw new Error(data.error || 'Falha ao processar resultado da auditoria.');
+      }
+    } catch (err: any) {
+      console.error('[runIsolationAudit] Erro:', err);
+      setIsolationAuditError(err?.message || 'Falha ao executar auditoria de isolamento.');
+    } finally {
+      setIsolationAuditLoading(false);
+    }
+  };
+
+  const handleRunIsolationRepair = async () => {
+    if (!window.confirm('Deseja executar a correção automática de inconsistências determinísticas? Nenhuma inferência arbitrária de proprietário será realizada.')) {
+      return;
+    }
+    setIsolationRepairLoading(true);
+    try {
+      const res = await fetch('/api/cloudsql/campeonato-admins/isolation-audit/repair', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        throw new Error(`Erro ao reparar isolamento (HTTP ${res.status})`);
+      }
+      const data = await res.json();
+      if (data.success && data.repair) {
+        setIsolationRepairResult(data.repair);
+        if (addAuditLog) {
+          addAuditLog(
+            'Reparo de Isolamento de Campeonatos',
+            `Corrigidos: ${data.repair.totalCorrigidos}, Bloqueados por ambiguidade: ${data.repair.totalBloqueados}`
+          );
+        }
+        await runIsolationAudit();
+      } else {
+        throw new Error(data.error || 'Falha ao processar reparo.');
+      }
+    } catch (err: any) {
+      alert(`Erro ao reparar: ${err?.message || err}`);
+    } finally {
+      setIsolationRepairLoading(false);
+    }
+  };
 
   const fetchAdmins = async () => {
     setLoading(true);
@@ -392,6 +467,13 @@ export default function ConfrontoAdminOrganizadores({
               }`}
             >
               <FileText className="w-3.5 h-3.5" /> Logs de Auditoria
+            </button>
+            <button
+              onClick={handleOpenIsolationModal}
+              className="px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer bg-gradient-to-r from-orange-500/20 to-red-500/20 hover:from-orange-500/30 hover:to-red-500/30 text-orange-400 hover:text-orange-300 border border-orange-500/40 shadow-sm active:scale-95"
+              title="Executar auditoria central de isolamento e integridade de campeonatos"
+            >
+              <span>🛡️ Verificar Isolamento</span>
             </button>
             <button
               onClick={activeView === 'lista' ? fetchAdmins : fetchLogs}
@@ -1287,6 +1369,222 @@ export default function ConfrontoAdminOrganizadores({
               >
                 Fechar
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE AUDITORIA E REPARO DE ISOLAMENTO */}
+      {isolationModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="bg-[#141414] border border-neutral-800 rounded-3xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            {/* Modal Header */}
+            <div className="p-5 border-b border-neutral-850 flex items-center justify-between gap-3 bg-neutral-900/50">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-orange-500/10 border border-orange-500/30 rounded-2xl text-orange-400">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                    Auditoria Central de Isolamento e Governança
+                  </h3>
+                  <p className="text-[11px] text-neutral-400 mt-0.5">
+                    Verificação e validação estrita de escopo por organizador (Shield Fail-Closed).
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsolationModalOpen(false)}
+                className="p-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 overflow-y-auto space-y-5 flex-1">
+              {isolationAuditLoading ? (
+                <div className="py-16 text-center space-y-3">
+                  <Loader2 className="w-8 h-8 animate-spin text-orange-500 mx-auto" />
+                  <p className="text-xs text-neutral-400 font-bold uppercase tracking-wider">
+                    Analisando banco de dados, escopo e vínculos canônicos...
+                  </p>
+                </div>
+              ) : isolationAuditError ? (
+                <div className="p-4 bg-red-950/40 border border-red-800/60 rounded-2xl text-red-300 text-xs flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                    <span>{isolationAuditError}</span>
+                  </div>
+                  <button
+                    onClick={runIsolationAudit}
+                    className="px-3 py-1 bg-red-850 hover:bg-red-800 text-white rounded-lg font-bold text-[11px] transition cursor-pointer"
+                  >
+                    Tentar novamente
+                  </button>
+                </div>
+              ) : isolationAuditResult ? (
+                <>
+                  {/* Status Geral Banner */}
+                  <div
+                    className={`p-4 rounded-2xl border flex items-center justify-between gap-4 ${
+                      isolationAuditResult.statusGeral === 'INTEGRO'
+                        ? 'bg-emerald-950/30 border-emerald-500/30 text-emerald-300'
+                        : 'bg-amber-950/30 border-amber-500/30 text-amber-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      {isolationAuditResult.statusGeral === 'INTEGRO' ? (
+                        <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-6 h-6 text-amber-400 shrink-0" />
+                      )}
+                      <div>
+                        <span className="text-xs font-black uppercase tracking-wider block">
+                          Status Geral: {isolationAuditResult.statusGeral === 'INTEGRO' ? '✅ ÍNTEGRO' : '⚠️ INCONSISTÊNCIAS'}
+                        </span>
+                        <p className="text-[11px] opacity-90 mt-0.5">
+                          {isolationAuditResult.resumo}
+                        </p>
+                      </div>
+                    </div>
+                    {isolationAuditResult.statusGeral !== 'INTEGRO' && (
+                      <button
+                        onClick={handleRunIsolationRepair}
+                        disabled={isolationRepairLoading}
+                        className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shrink-0 shadow-md disabled:opacity-50"
+                      >
+                        <Wrench className={`w-3.5 h-3.5 ${isolationRepairLoading ? 'animate-spin' : ''}`} />
+                        <span>{isolationRepairLoading ? 'Corrigindo...' : '🔧 Corrigir Inconsistências'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Grid de Métricas */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="bg-[#0c0c0c] border border-neutral-850 p-3.5 rounded-2xl">
+                      <span className="text-[10px] font-black text-neutral-500 uppercase tracking-widest block">Total Organizadores</span>
+                      <span className="text-xl font-black text-white mt-1 block">{isolationAuditResult.totalOrganizadores}</span>
+                    </div>
+                    <div className="bg-[#0c0c0c] border border-neutral-850 p-3.5 rounded-2xl">
+                      <span className="text-[10px] font-black text-neutral-500 uppercase tracking-widest block">Total Campeonatos</span>
+                      <span className="text-xl font-black text-white mt-1 block">{isolationAuditResult.totalCampeonatos}</span>
+                    </div>
+                    <div className="bg-[#0c0c0c] border border-emerald-500/20 p-3.5 rounded-2xl">
+                      <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest block">Vinculados a Terceiros</span>
+                      <span className="text-xl font-black text-emerald-300 mt-1 block">{isolationAuditResult.campeonatosCorretamenteVinculados}</span>
+                    </div>
+                    <div className="bg-[#0c0c0c] border border-cyan-500/20 p-3.5 rounded-2xl">
+                      <span className="text-[10px] font-black text-cyan-400 uppercase tracking-widest block">Administração Geral</span>
+                      <span className="text-xl font-black text-cyan-300 mt-1 block">{isolationAuditResult.campeonatosAdminGeral}</span>
+                    </div>
+                  </div>
+
+                  {/* Relatório de Reparo Recente */}
+                  {isolationRepairResult && (
+                    <div className="p-4 bg-neutral-900 border border-neutral-750 rounded-2xl space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black uppercase text-white flex items-center gap-1.5">
+                          <Wrench className="w-4 h-4 text-orange-400" /> Resultado do Reparo Determinístico
+                        </span>
+                        <span className="text-[11px] text-neutral-400">
+                          {isolationRepairResult.totalCorrigidos} corrigido(s) • {isolationRepairResult.totalBloqueados} bloqueado(s) por ambiguidade
+                        </span>
+                      </div>
+                      {isolationRepairResult.correcoes.length > 0 && (
+                        <div className="space-y-1">
+                          {isolationRepairResult.correcoes.map((c: any, idx: number) => (
+                            <div key={idx} className="p-2 bg-neutral-950 rounded-xl text-[11px] text-emerald-400 flex items-center justify-between">
+                              <span>{c.descricao}</span>
+                              <span className="text-neutral-500 font-mono text-[10px]">ID: {c.champId}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {isolationRepairResult.bloqueados.length > 0 && (
+                        <div className="space-y-1">
+                          {isolationRepairResult.bloqueados.map((b: any, idx: number) => (
+                            <div key={idx} className="p-2 bg-red-950/30 border border-red-800/40 rounded-xl text-[11px] text-red-300">
+                              <span className="font-bold">Bloqueado por ambiguidade (ID: {b.champId}):</span> {b.motivo}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Lista de Inconsistências Encontradas */}
+                  {isolationAuditResult.inconsistencias.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-1.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-400" /> Inconsistências Detectadas ({isolationAuditResult.inconsistencias.length})
+                        </span>
+                        <span className="text-[10px] text-neutral-400">
+                          Regra de correção: estritamente determinística (sem suposições).
+                        </span>
+                      </div>
+                      <div className="max-h-60 overflow-y-auto space-y-1.5 border border-neutral-850 rounded-2xl bg-[#0c0c0c] p-2.5">
+                        {isolationAuditResult.inconsistencias.map((item: any, idx: number) => (
+                          <div
+                            key={idx}
+                            className="p-3 bg-neutral-900/60 border border-neutral-800 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-2">
+                                <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase bg-amber-500/10 text-amber-400 border border-amber-500/20 font-mono">
+                                  {item.tipo}
+                                </span>
+                                <span className="text-neutral-500 font-mono text-[10px]">Alvo: {item.id}</span>
+                              </div>
+                              <p className="text-neutral-300 text-[11px]">{item.descricao}</p>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[9px] font-black uppercase self-start sm:self-auto shrink-0 ${
+                                item.corrigivel
+                                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                  : 'bg-red-500/10 text-red-400 border border-red-500/20'
+                              }`}
+                            >
+                              {item.corrigivel ? '🔧 Corrigível Auto' : '⚠️ Requer Manual'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : null}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 border-t border-neutral-850 flex items-center justify-between bg-neutral-900/40">
+              <button
+                onClick={runIsolationAudit}
+                disabled={isolationAuditLoading}
+                className="px-4 py-2 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 hover:text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isolationAuditLoading ? 'animate-spin' : ''}`} />
+                <span>Re-verificar Auditoria</span>
+              </button>
+              <div className="flex items-center gap-2">
+                {isolationAuditResult && isolationAuditResult.statusGeral !== 'INTEGRO' && (
+                  <button
+                    onClick={handleRunIsolationRepair}
+                    disabled={isolationRepairLoading || isolationAuditLoading}
+                    className="px-4 py-2 bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-md disabled:opacity-50"
+                  >
+                    <Wrench className={`w-3.5 h-3.5 ${isolationRepairLoading ? 'animate-spin' : ''}`} />
+                    <span>{isolationRepairLoading ? 'Corrigindo...' : '🔧 Corrigir Inconsistências'}</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => setIsolationModalOpen(false)}
+                  className="px-5 py-2 bg-neutral-850 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  Fechar
+                </button>
+              </div>
             </div>
           </div>
         </div>
