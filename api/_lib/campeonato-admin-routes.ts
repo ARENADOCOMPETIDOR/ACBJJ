@@ -22,6 +22,8 @@ import {
   formatWhatsApp,
   calculatePasswordStrength,
   CHAMPIONSHIP_ADMIN_DOCUMENT_IDS,
+  resolveRequestAuth,
+  isChampionshipOwnedBy,
 } from './campeonato-admin-service.js';
 import { validateCPF } from './input-validation.js';
 import { registerBatchContractAcceptance, ContractAcceptanceInput } from './contract-acceptance-service.js';
@@ -1046,7 +1048,6 @@ router.get('/campeonato-admins/logs', requireAdmin, async (req: Request, res: Re
  */
 router.get('/campeonatos/cupons', async (req: Request, res: Response) => {
   try {
-    const token = extractRequestToken(req);
     const { campeonatoId, code } = req.query || {};
 
     // 1. Busca por cupom público específico (no checkout da inscrição)
@@ -1066,33 +1067,15 @@ router.get('/campeonatos/cupons', async (req: Request, res: Response) => {
       return res.json({ success: true, cupom: found });
     }
 
-    // 2. Se autenticado como Admin de Campeonato
-    let adminRecord: any = null;
-    let isGenAdmin = false;
+    // 2. Identificação robusta de permissão/escopo
+    const auth = await resolveRequestAuth(req);
 
-    if (token) {
-      if (token.startsWith('token-campadmin-')) {
-        const parts = token.replace('token-campadmin-', '').split('-');
-        const adminId = parts[0];
-        const match = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, adminId)).limit(1);
-        if (match.length > 0 && match[0].status === 'aprovado') {
-          adminRecord = match[0];
-        }
-      } else {
-        const tokenUid = token.startsWith('token-') ? token.replace('token-', '').trim() : token.trim();
-        const userMatches = await db.select().from(schema.users).where(eq(schema.users.uid, tokenUid)).limit(1);
-        if (userMatches.length > 0 && (userMatches[0].tipo === 'admin' || isStrictAdmin(userMatches[0]))) {
-          isGenAdmin = true;
-        }
-      }
-    }
-
-    if (adminRecord) {
-      const list = await db.select().from(schema.campeonatoCupons).where(eq(schema.campeonatoCupons.campeonatoAdminId, adminRecord.id));
+    if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
+      const list = await db.select().from(schema.campeonatoCupons).where(eq(schema.campeonatoCupons.campeonatoAdminId, auth.campeonatoAdminId));
       return res.json({ success: true, cupons: list });
     }
 
-    if (isGenAdmin) {
+    if (auth.isGeneralAdmin) {
       const list = await db.select().from(schema.campeonatoCupons);
       return res.json({ success: true, cupons: list });
     }
@@ -1205,42 +1188,30 @@ router.delete('/campeonatos/cupons/:id', requireCampeonatoAdminOrGeneralAdmin, a
 });
 
 /**
- * Listagem de Modalidades
+ * Listagem de Modalidades (com isolamento por organizador)
  */
 router.get('/campeonatos/modalidades', async (req: Request, res: Response) => {
   try {
-    const token = extractRequestToken(req);
-    let adminRecord: any = null;
-    let isGenAdmin = false;
+    const auth = await resolveRequestAuth(req);
 
-    if (token) {
-      if (token.startsWith('token-campadmin-')) {
-        const parts = token.replace('token-campadmin-', '').split('-');
-        const adminId = parts[0];
-        const match = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, adminId)).limit(1);
-        if (match.length > 0 && match[0].status === 'aprovado') {
-          adminRecord = match[0];
-        }
-      } else {
-        const tokenUid = token.startsWith('token-') ? token.replace('token-', '').trim() : token.trim();
-        const userMatches = await db.select().from(schema.users).where(eq(schema.users.uid, tokenUid)).limit(1);
-        if (userMatches.length > 0 && (userMatches[0].tipo === 'admin' || isStrictAdmin(userMatches[0]))) {
-          isGenAdmin = true;
-        }
-      }
-    }
-
-    if (adminRecord) {
-      const list = await db.select().from(schema.campeonatoModalidades).where(eq(schema.campeonatoModalidades.campeonatoAdminId, adminRecord.id));
+    if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
+      const list = await db.select().from(schema.campeonatoModalidades).where(eq(schema.campeonatoModalidades.campeonatoAdminId, auth.campeonatoAdminId));
       if (list.length > 0) return res.json({ success: true, modalidades: list });
+      return res.json({
+        success: true,
+        modalidades: [
+          { id: '1', nome: 'Gi', ativa: true, campeonatoAdminId: auth.campeonatoAdminId },
+          { id: '2', nome: 'No-Gi', ativa: true, campeonatoAdminId: auth.campeonatoAdminId },
+        ],
+      });
     }
 
-    if (isGenAdmin) {
+    if (auth.isGeneralAdmin) {
       const list = await db.select().from(schema.campeonatoModalidades);
       if (list.length > 0) return res.json({ success: true, modalidades: list });
     }
 
-    // Modalidades padrão
+    // Modalidades padrão públicas
     const list = await db.select().from(schema.campeonatoModalidades);
     if (list.length === 0) {
       return res.json({

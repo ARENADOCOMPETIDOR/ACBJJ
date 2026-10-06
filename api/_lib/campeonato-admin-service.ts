@@ -197,6 +197,68 @@ export const requireCampeonatoAdmin = async (
 };
 
 /**
+ * Helper unificado para resolver o perfil de quem está fazendo a requisição:
+ * - Administrador Geral (Yuri Cruz / admin)
+ * - Administrador de Campeonato (Organizador Terceiro aprovado)
+ */
+export async function resolveRequestAuth(req: Request): Promise<{
+  isGeneralAdmin: boolean;
+  campeonatoAdmin?: CampeonatoAdminRecord;
+  campeonatoAdminId?: string;
+  isThirdPartyAdmin: boolean;
+}> {
+  const token = extractRequestToken(req);
+  if (!token) {
+    return { isGeneralAdmin: false, isThirdPartyAdmin: false };
+  }
+
+  // 1. Se for token com prefixo canônico de organizador terceiro
+  if (token.startsWith('token-campadmin-')) {
+    const parts = token.replace('token-campadmin-', '').split('-');
+    const adminId = parts[0];
+    if (adminId) {
+      const match = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, adminId)).limit(1);
+      if (match.length > 0 && match[0].status === 'aprovado') {
+        return {
+          isGeneralAdmin: false,
+          isThirdPartyAdmin: true,
+          campeonatoAdmin: match[0] as CampeonatoAdminRecord,
+          campeonatoAdminId: match[0].id,
+        };
+      }
+    }
+  }
+
+  // 2. Token exato persistido na tabela campeonatoAdmins
+  const directMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.token, token)).limit(1);
+  if (directMatches.length > 0 && directMatches[0].status === 'aprovado') {
+    return {
+      isGeneralAdmin: false,
+      isThirdPartyAdmin: true,
+      campeonatoAdmin: directMatches[0] as CampeonatoAdminRecord,
+      campeonatoAdminId: directMatches[0].id,
+    };
+  }
+
+  // 3. Testa se é Administrador Geral (via tabela users)
+  const tokenUid = token.startsWith('token-') && !token.startsWith('token-campadmin-')
+    ? token.replace('token-', '').trim()
+    : token.trim();
+  if (tokenUid) {
+    const userMatches = await db.select().from(schema.users).where(eq(schema.users.uid, tokenUid)).limit(1);
+    if (userMatches.length > 0) {
+      const u = userMatches[0];
+      const isGenAdmin = u.tipo === 'admin' || isStrictAdmin(u) || (u.rawUser as any)?.tipo === 'admin';
+      if (isGenAdmin) {
+        return { isGeneralAdmin: true, isThirdPartyAdmin: false };
+      }
+    }
+  }
+
+  return { isGeneralAdmin: false, isThirdPartyAdmin: false };
+}
+
+/**
  * Middleware Dual: Permite tanto o Administrador Geral quanto o Administrador de Campeonato
  */
 export const requireCampeonatoAdminOrGeneralAdmin = async (
@@ -217,60 +279,63 @@ export const requireCampeonatoAdminOrGeneralAdmin = async (
       return res.status(503).json({ error: 'Database not available', code: 'DB_UNAVAILABLE' });
     }
 
-    // 1. Testa se é Admin Geral (via users table)
-    const tokenUid = token.startsWith('token-') && !token.startsWith('token-campadmin-') ? token.replace('token-', '').trim() : token.trim();
-    if (tokenUid) {
-      const userMatches = await db.select().from(schema.users).where(eq(schema.users.uid, tokenUid)).limit(1);
-      if (userMatches.length > 0) {
-        const u = userMatches[0];
-        const isGenAdmin = u.tipo === 'admin' || isStrictAdmin(u) || (u.rawUser as any)?.tipo === 'admin';
-        if (isGenAdmin) {
-          req.isGeneralAdmin = true;
-          req.campeonatoAdminId = undefined;
-          return next();
-        }
-      }
+    const auth = await resolveRequestAuth(req);
+
+    if (auth.isGeneralAdmin) {
+      req.isGeneralAdmin = true;
+      req.campeonatoAdminId = undefined;
+      return next();
     }
 
-    // 2. Testa se é Administrador de Campeonato aprovado
-    let adminRecord: any = null;
-    const directMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.token, token)).limit(1);
-    if (directMatches.length > 0) {
-      adminRecord = directMatches[0];
-    } else if (token.startsWith('token-campadmin-')) {
-      const parts = token.replace('token-campadmin-', '').split('-');
-      const adminId = parts[0];
-      if (adminId) {
-        const idMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, adminId)).limit(1);
-        if (idMatches.length > 0) {
-          adminRecord = idMatches[0];
-        }
-      }
+    if (auth.isThirdPartyAdmin && auth.campeonatoAdmin) {
+      req.isGeneralAdmin = false;
+      req.campeonatoAdmin = auth.campeonatoAdmin;
+      req.campeonatoAdminId = auth.campeonatoAdminId;
+      return next();
     }
 
-    if (!adminRecord) {
-      return res.status(401).json({
-        error: 'Sessão inválida ou não autorizada para gestão de campeonatos.',
-        code: 'UNAUTHORIZED',
-      });
-    }
-
-    if (adminRecord.status !== 'aprovado') {
-      return res.status(403).json({
-        error: `Acesso negado: Administrador com status '${adminRecord.status}'.`,
-        code: 'ACCOUNT_NOT_APPROVED',
-      });
-    }
-
-    req.isGeneralAdmin = false;
-    req.campeonatoAdmin = adminRecord as CampeonatoAdminRecord;
-    req.campeonatoAdminId = adminRecord.id;
-    return next();
+    return res.status(401).json({
+      error: 'Sessão inválida ou não autorizada para gestão de campeonatos.',
+      code: 'UNAUTHORIZED',
+    });
   } catch (err: any) {
     console.error('[requireCampeonatoAdminOrGeneralAdmin] Erro na validação:', err);
     return res.status(500).json({ error: 'Erro interno ao validar autorização', details: err?.message || String(err) });
   }
 };
+
+/**
+ * Regra Canônica de Ownership de Campeonatos:
+ * Um campeonato pertence ao organizador terceiro (adminId) se e somente se:
+ * 1. Não foi criado pela Administração Geral (criadoPorAdminGeral !== true)
+ * 2. O campo campeonatoAdminId corresponde estritamente ao adminId do organizador.
+ */
+export function isChampionshipOwnedBy(champ: any, adminId: string | number | undefined | null): boolean {
+  if (!champ || !adminId) return false;
+  const raw = (champ.rawCampeonato as any) || champ;
+  
+  // Campeonatos criados pela Administração Geral / Yuri Cruz pertencem exclusivamente ao Admin Geral
+  if (champ.criadoPorAdminGeral === true || raw.criadoPorAdminGeral === true) {
+    return false;
+  }
+  
+  const ownerId = champ.campeonatoAdminId || raw.campeonatoAdminId;
+  if (!ownerId) return false;
+  
+  const cleanOwnerId = String(ownerId).trim();
+  const cleanAdminId = String(adminId).trim();
+  return cleanOwnerId !== '' && cleanOwnerId === cleanAdminId;
+}
+
+export function isChampionshipOwnedByGeneralAdmin(champ: any): boolean {
+  if (!champ) return false;
+  const raw = (champ.rawCampeonato as any) || champ;
+  if (champ.criadoPorAdminGeral === true || raw.criadoPorAdminGeral === true) {
+    return true;
+  }
+  const ownerId = champ.campeonatoAdminId || raw.campeonatoAdminId;
+  return !ownerId || ownerId === 'admin_geral';
+}
 
 /**
  * Validação de propriedade e autorização sobre um campeonato específico
@@ -280,30 +345,28 @@ export async function assertChampionshipOwnership(
   adminId: string | undefined,
   isGeneralAdmin: boolean | undefined
 ): Promise<{ allowed: boolean; campeonato?: any; reason?: string }> {
-  if (isGeneralAdmin) {
-    const list = await db.select().from(schema.campeonatos).where(eq(schema.campeonatos.id, campeonatoId)).limit(1);
-    return { allowed: true, campeonato: list[0] || null };
-  }
-
-  if (!adminId) {
-    return { allowed: false, reason: 'Identificador do administrador não fornecido' };
-  }
-
   const list = await db.select().from(schema.campeonatos).where(eq(schema.campeonatos.id, campeonatoId)).limit(1);
   if (list.length === 0) {
     return { allowed: false, reason: 'Campeonato não encontrado' };
   }
 
   const champ = list[0];
-  const champAdminId = champ.campeonatoAdminId || (champ.rawCampeonato as any)?.campeonatoAdminId;
 
-  if (champAdminId && String(champAdminId) === String(adminId)) {
+  if (isGeneralAdmin) {
+    return { allowed: true, campeonato: champ };
+  }
+
+  if (!adminId) {
+    return { allowed: false, reason: 'Identificador do administrador não fornecido' };
+  }
+
+  if (isChampionshipOwnedBy(champ, adminId)) {
     return { allowed: true, campeonato: champ };
   }
 
   return {
     allowed: false,
-    reason: 'Você não tem permissão para gerenciar este campeonato pertencente a outro organizador.',
+    reason: 'Você não tem permissão para gerenciar este campeonato pertencente a outro organizador ou à Administração Geral.',
   };
 }
 
@@ -322,12 +385,9 @@ export async function checkChampionshipCreationLimit(adminId: string): Promise<{
 
   const limit = adminMatches[0].limiteCampeonatos ?? 1;
 
-  // Conta quantos campeonatos estão vinculados a este adminId
+  // Conta quantos campeonatos estão vinculados canonicamente a este adminId
   const allChamps = await db.select().from(schema.campeonatos);
-  const currentCount = allChamps.filter((c) => {
-    const ownerId = c.campeonatoAdminId || (c.rawCampeonato as any)?.campeonatoAdminId;
-    return ownerId && String(ownerId) === String(adminId);
-  }).length;
+  const currentCount = allChamps.filter((c) => isChampionshipOwnedBy(c, adminId)).length;
 
   return {
     canCreate: currentCount < limit,

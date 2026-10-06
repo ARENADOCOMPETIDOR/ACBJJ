@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Shield, Plus, Edit, Trash2, Check, Eye, EyeOff, PlusCircle, X, Upload, Image as ImageIcon, AlertTriangle, AlertCircle, Loader2, Calendar, MapPin, Lock, Share2 } from 'lucide-react';
-import { getAuthHeaders } from '../utils/authHeaders';
+import { getAuthHeaders, getCampAdminAuthHeaders } from '../utils/authHeaders';
 import ModalShareCampeonato from './ModalShareCampeonato';
 import { formatWhatsApp } from '../utils/formatters';
 
@@ -271,11 +271,24 @@ export default function ConfrontoAdminCampeonatos({
         'Absoluto'
       ],
       campeonatoAdminId: campAdminUser ? campAdminUser.id : null,
+      criadoPorAdminGeral: !campAdminUser,
     });
     setIsEditing(true);
   };
 
+  const getRequestAuthHeaders = () => {
+    return campAdminUser ? getCampAdminAuthHeaders() : getAuthHeaders();
+  };
+
   const handleStartEdit = (champ: Championship) => {
+    if (campAdminUser) {
+      const isGeral = (champ as any).criadoPorAdminGeral === true || (champ as any).rawCampeonato?.criadoPorAdminGeral === true;
+      const ownerId = (champ as any).campeonatoAdminId || (champ as any).rawCampeonato?.campeonatoAdminId;
+      if (isGeral || !ownerId || String(ownerId) !== String(campAdminUser.id)) {
+        alert('Você não tem permissão para editar campeonatos pertencentes a outro organizador ou à Administração Geral.');
+        return;
+      }
+    }
     setEditingChamp({
       ...champ,
       whatsapp: formatWhatsApp(champ.whatsapp || ''),
@@ -284,6 +297,14 @@ export default function ConfrontoAdminCampeonatos({
   };
 
   const handleOpenDeleteModal = (champ: Championship) => {
+    if (campAdminUser) {
+      const isGeral = (champ as any).criadoPorAdminGeral === true || (champ as any).rawCampeonato?.criadoPorAdminGeral === true;
+      const ownerId = (champ as any).campeonatoAdminId || (champ as any).rawCampeonato?.campeonatoAdminId;
+      if (isGeral || !ownerId || String(ownerId) !== String(campAdminUser.id)) {
+        alert('Você não tem permissão para excluir campeonatos pertencentes a outro organizador ou à Administração Geral.');
+        return;
+      }
+    }
     setDeleteError(null);
     setChampToDelete(champ);
   };
@@ -295,7 +316,7 @@ export default function ConfrontoAdminCampeonatos({
     try {
       const res = await fetch(`/api/cloudsql/campeonatos/${encodeURIComponent(champToDelete.id)}`, {
         method: 'DELETE',
-        headers: getAuthHeaders(),
+        headers: getRequestAuthHeaders(),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -321,6 +342,8 @@ export default function ConfrontoAdminCampeonatos({
 
     try {
       const formattedWhatsapp = formatWhatsApp(editingChamp.whatsapp || '');
+      const champAdminId = campAdminUser ? campAdminUser.id : (editingChamp.campeonatoAdminId || null);
+      const isCriadoPorAdminGeral = !campAdminUser;
       const payload = {
         id: editingChamp.id,
         nome: editingChamp.title,
@@ -328,13 +351,14 @@ export default function ConfrontoAdminCampeonatos({
         local: editingChamp.location,
         status: editingChamp.status || 'Em Preparação',
         bannerUrl: editingChamp.banner,
-        campeonatoAdminId: campAdminUser ? campAdminUser.id : (editingChamp.campeonatoAdminId || null),
+        campeonatoAdminId: champAdminId,
+        criadoPorAdminGeral: isCriadoPorAdminGeral,
         ...editingChamp,
         whatsapp: formattedWhatsapp,
       };
       const res = await fetch('/api/cloudsql/campeonatos/save', {
         method: 'POST',
-        headers: getAuthHeaders(),
+        headers: getRequestAuthHeaders(),
         body: JSON.stringify({ campeonato: payload })
       });
       if (!res.ok) {
@@ -345,7 +369,8 @@ export default function ConfrontoAdminCampeonatos({
       const savedChampObj: Championship = {
         ...(editingChamp as Championship),
         whatsapp: formattedWhatsapp,
-        campeonatoAdminId: campAdminUser ? campAdminUser.id : (editingChamp.campeonatoAdminId || null),
+        campeonatoAdminId: champAdminId,
+        criadoPorAdminGeral: isCriadoPorAdminGeral,
       };
 
       const exists = confrontoCampeonatos.some(c => c.id === editingChamp.id);
@@ -390,6 +415,15 @@ export default function ConfrontoAdminCampeonatos({
   };
 
   const toggleStatus = async (champ: Championship) => {
+    if (campAdminUser) {
+      const isGeral = (champ as any).criadoPorAdminGeral === true || (champ as any).rawCampeonato?.criadoPorAdminGeral === true;
+      const ownerId = (champ as any).campeonatoAdminId || (champ as any).rawCampeonato?.campeonatoAdminId;
+      if (isGeral || !ownerId || String(ownerId) !== String(campAdminUser.id)) {
+        alert('Você não tem permissão para alterar o status de campeonatos pertencentes a outro organizador ou à Administração Geral.');
+        return;
+      }
+    }
+
     const nextStatusMap: { [key: string]: 'Inscrições Abertas' | 'Oculto' | 'Em Preparação' | 'Inscrições Encerradas' } = {
       'Em Preparação': 'Inscrições Abertas',
       'Inscrições Abertas': 'Oculto',
@@ -400,6 +434,8 @@ export default function ConfrontoAdminCampeonatos({
     const updatedChamp = { ...champ, status: nextStatus };
 
     try {
+      const champAdminId = updatedChamp.campeonatoAdminId || (campAdminUser ? campAdminUser.id : null);
+      const isCriadoPorAdminGeral = (updatedChamp as any).criadoPorAdminGeral ?? !campAdminUser;
       const payload = {
         id: updatedChamp.id,
         nome: updatedChamp.title,
@@ -407,11 +443,13 @@ export default function ConfrontoAdminCampeonatos({
         local: updatedChamp.location,
         status: updatedChamp.status,
         bannerUrl: updatedChamp.banner,
+        campeonatoAdminId: champAdminId,
+        criadoPorAdminGeral: isCriadoPorAdminGeral,
         ...updatedChamp
       };
       const res = await fetch('/api/cloudsql/campeonatos/save', {
         method: 'POST',
-        headers: getAuthHeaders(),
+        headers: getRequestAuthHeaders(),
         body: JSON.stringify({ campeonato: payload })
       });
       if (!res.ok) {
@@ -429,8 +467,10 @@ export default function ConfrontoAdminCampeonatos({
 
   const displayedCampeonatos = campAdminUser
     ? confrontoCampeonatos.filter((c) => {
-        const ownerId = (c as any).campeonatoAdminId;
-        return ownerId && String(ownerId) === String(campAdminUser.id);
+        const isGeral = (c as any).criadoPorAdminGeral === true || (c as any).rawCampeonato?.criadoPorAdminGeral === true;
+        if (isGeral) return false;
+        const ownerId = (c as any).campeonatoAdminId || (c as any).rawCampeonato?.campeonatoAdminId;
+        return Boolean(ownerId && String(ownerId) === String(campAdminUser.id));
       })
     : confrontoCampeonatos;
   const currentCount = displayedCampeonatos.length;

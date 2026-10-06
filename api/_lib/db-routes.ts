@@ -100,6 +100,8 @@ import {
   logCampeonatoAdminAction,
   extractClientNetwork,
   CampeonatoAdminAuthRequest,
+  isChampionshipOwnedBy,
+  resolveRequestAuth,
 } from './campeonato-admin-service.js';
 
 const router = Router();
@@ -5597,8 +5599,12 @@ router.post('/justificativas-faltas-professor/delete', async (req: Request, res:
 });
 
 // --- 4.2 CAMPEONATOS ENDPOINTS ---
-router.get('/campeonatos', async (_req: Request, res: Response) => {
+router.get('/campeonatos', async (req: Request, res: Response) => {
   try {
+    const auth = await resolveRequestAuth(req);
+    const queryAdminId = req.query.adminId as string | undefined;
+    const scope = req.query.scope as string | undefined;
+
     const [list, admins] = await Promise.all([
       db.select().from(schema.campeonatos),
       db.select().from(schema.campeonatoAdmins).catch(() => []),
@@ -5612,16 +5618,27 @@ router.get('/campeonatos', async (_req: Request, res: Response) => {
       }
     });
 
-    const mapped = list.map((c) => {
+    let mapped = list.map((c) => {
       const raw = (c.rawCampeonato as any) || c;
       const adminId = c.campeonatoAdminId || raw.campeonatoAdminId;
       const orgPixKey = adminId ? adminPixMap.get(String(adminId)) : null;
+      const isGeral = c.criadoPorAdminGeral ?? raw.criadoPorAdminGeral ?? false;
       return {
         ...raw,
         campeonatoAdminId: adminId || null,
+        criadoPorAdminGeral: isGeral,
         pixKey: orgPixKey || raw.pixKey || null,
       };
     });
+
+    // ISOLAMENTO DE ESCOPO POR ORGANIZADOR:
+    // Se a requisição for autenticada como Organizador Terceiro (ou scope=admin com adminId):
+    if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
+      mapped = mapped.filter((c) => isChampionshipOwnedBy(c, auth.campeonatoAdminId));
+    } else if (scope === 'admin' && queryAdminId && !auth.isGeneralAdmin) {
+      mapped = mapped.filter((c) => isChampionshipOwnedBy(c, queryAdminId));
+    }
+
     res.json({ success: true, campeonatos: mapped });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch campeonatos', details: err instanceof Error ? err.message : String(err) });
@@ -5662,14 +5679,16 @@ router.post('/campeonatos/save', requireCampeonatoAdminOrGeneralAdmin, async (re
       const ownership = await assertChampionshipOwnership(id, req.campeonatoAdminId, req.isGeneralAdmin);
       if (!ownership.allowed) {
         return res.status(403).json({
-          error: ownership.reason || 'Você não tem permissão para editar este campeonato pertencente a outro organizador.',
+          error: ownership.reason || 'Você não tem permissão para editar este campeonato pertencente a outro organizador ou à Administração Geral.',
           code: 'FORBIDDEN',
         });
       }
       if (!req.isGeneralAdmin) {
         c.campeonatoAdminId = req.campeonatoAdminId;
+        c.criadoPorAdminGeral = false;
       } else if (existing[0].campeonatoAdminId && !c.campeonatoAdminId) {
         c.campeonatoAdminId = existing[0].campeonatoAdminId;
+        c.criadoPorAdminGeral = existing[0].criadoPorAdminGeral ?? false;
       }
     }
 
@@ -5690,6 +5709,8 @@ router.post('/campeonatos/save', requireCampeonatoAdminOrGeneralAdmin, async (re
     }
 
     const isCriadoPorAdminGeral = req.isGeneralAdmin ? (c.criadoPorAdminGeral ?? true) : false;
+    c.campeonatoAdminId = champAdminId;
+    c.criadoPorAdminGeral = isCriadoPorAdminGeral;
 
     const result = await db.insert(schema.campeonatos)
       .values({
