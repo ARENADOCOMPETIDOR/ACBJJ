@@ -821,11 +821,11 @@ export default function OConfrontoModule({
 
         // 2. Atualiza inscrições filtradas estritamente pelos campeonatos do organizador
         const response = await fetch('/api/data', {
-          headers: {
+          headers: getCampAdminAuthHeaders({
             'Cache-Control': 'no-cache, no-store, must-revalidate',
             'Pragma': 'no-cache',
             'Expires': '0',
-          },
+          }),
         });
         if (response.ok) {
           const data = await response.json();
@@ -1358,11 +1358,16 @@ export default function OConfrontoModule({
       };
       await fetch('/api/cloudsql/campeonatos/save', {
         method: 'POST',
-        headers: getAuthHeaders(),
+        headers: campAdminUser ? getCampAdminAuthHeaders() : getAuthHeaders(),
         body: JSON.stringify({ campeonato: payload })
       });
-      const updated = confrontoCampeonatos.map(c => c.id === updatedChamp.id ? updatedChamp : c);
-      onUpdateCampeonatos(updated);
+      if (campAdminUser) {
+        const updatedList = effectiveAdminCampeonatos.map(c => c.id === updatedChamp.id ? updatedChamp : c);
+        handleUpdateAdminCampeonatos(updatedList);
+      } else {
+        const updated = confrontoCampeonatos.map(c => c.id === updatedChamp.id ? updatedChamp : c);
+        onUpdateCampeonatos(updated);
+      }
     } catch (err) {
       console.error('Error saving championship from bracket:', err);
     }

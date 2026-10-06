@@ -6054,12 +6054,76 @@ router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, re
   }
 });
 
-// --- 4.3 INSCRIÇÕES ENDPOINTS ---
-router.get('/inscricoes', async (_req: Request, res: Response) => {
+// --- 4.3 INSCRIÇÕES ENDPOINTS (ISOLAMENTO SEVER-SIDE ACBJJ SHIELD) ---
+router.get('/inscricoes', async (req: Request, res: Response) => {
   try {
-    const list = await db.select().from(schema.campeonatoInscricoes);
-    const mapped = list.map((i) => (i.rawInscricao as any) || i);
-    res.json({ success: true, inscricoes: mapped });
+    const auth = await resolveRequestAuth(req);
+    const { campeonatoId } = req.query;
+
+    if (auth.isGeneralAdmin) {
+      let query = db.select().from(schema.campeonatoInscricoes);
+      if (campeonatoId) {
+        query = query.where(eq(schema.campeonatoInscricoes.campeonatoId, String(campeonatoId))) as any;
+      }
+      const list = await query;
+      const mapped = list.map((i) => (i.rawInscricao as any) || i);
+      return res.json({ success: true, inscricoes: mapped });
+    }
+
+    if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
+      const allChamps = await db.select().from(schema.campeonatos);
+      const ownedChamps = filterChampionshipsForOrganizer(allChamps, auth.campeonatoAdminId);
+      const ownedChampIds = new Set(ownedChamps.map((c: any) => String(c.id)));
+
+      if (campeonatoId) {
+        const cleanChampId = String(campeonatoId);
+        if (!ownedChampIds.has(cleanChampId)) {
+          return res.status(403).json({
+            error: 'Você não tem permissão para visualizar inscrições deste campeonato.',
+            code: 'FORBIDDEN',
+          });
+        }
+        const list = await db.select().from(schema.campeonatoInscricoes)
+          .where(eq(schema.campeonatoInscricoes.campeonatoId, cleanChampId));
+        const mapped = list.map((i) => (i.rawInscricao as any) || i);
+        return res.json({ success: true, inscricoes: mapped });
+      }
+
+      if (ownedChampIds.size === 0) {
+        return res.json({ success: true, inscricoes: [] });
+      }
+
+      const list = await db.select().from(schema.campeonatoInscricoes);
+      const filtered = list.filter((ins) => ins.campeonatoId && ownedChampIds.has(String(ins.campeonatoId)));
+      const mapped = filtered.map((i) => (i.rawInscricao as any) || i);
+      return res.json({ success: true, inscricoes: mapped });
+    }
+
+    // Acesso Público / Visitante
+    if (campeonatoId) {
+      const cleanChampId = String(campeonatoId);
+      const list = await db.select().from(schema.campeonatoInscricoes)
+        .where(eq(schema.campeonatoInscricoes.campeonatoId, cleanChampId));
+      const sanitized = list.map((i) => {
+        const raw = (i.rawInscricao as any) || i;
+        const { cpf, telefone, ...publicData } = raw;
+        return {
+          ...publicData,
+          id: i.id,
+          campeonatoId: i.campeonatoId,
+          atletaNome: i.atletaNome,
+          categoria: i.categoria,
+          statusPagamento: i.statusPagamento,
+        };
+      });
+      return res.json({ success: true, inscricoes: sanitized });
+    }
+
+    // FAIL-CLOSED: Público sem parâmetro de campeonatoId não pode listar base global de inscrições
+    return res.status(403).json({
+      error: 'Acesso não autorizado à lista global de inscrições.',
+      code: 'FORBIDDEN',
+    });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch inscricoes', details: err instanceof Error ? err.message : String(err) });
   }
@@ -6075,6 +6139,35 @@ router.post('/inscricoes/save', async (req: Request, res: Response) => {
     const campeonatoId = ins.campeonatoId ? String(ins.campeonatoId) : null;
     const atletaId = ins.atletaId || ins.userId ? String(ins.atletaId || ins.userId) : null;
     const rawCpf = ins.cpf ? String(ins.cpf).replace(/\D/g, '') : null;
+
+    // Validação de permissão se a chamada for de um Organizador Terceiro autenticado
+    const auth = await resolveRequestAuth(req);
+    if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
+      if (!campeonatoId) {
+        return res.status(400).json({ error: 'campeonatoId é obrigatório para organizador.' });
+      }
+      const ownership = await assertChampionshipOwnership(campeonatoId, auth.campeonatoAdminId, false);
+      if (!ownership.allowed) {
+        return res.status(403).json({
+          error: 'Você não tem permissão para gerenciar inscrições deste campeonato.',
+          code: 'FORBIDDEN',
+        });
+      }
+    }
+
+    // Se já existir inscrição com este ID, valida propriedade antes de atualizar
+    const existingIns = await db.select().from(schema.campeonatoInscricoes)
+      .where(eq(schema.campeonatoInscricoes.id, id)).limit(1);
+
+    if (existingIns.length > 0 && !auth.isGeneralAdmin && auth.isThirdPartyAdmin) {
+      const currentChampId = existingIns[0].campeonatoId ? String(existingIns[0].campeonatoId) : null;
+      if (currentChampId) {
+        const ownership = await assertChampionshipOwnership(currentChampId, auth.campeonatoAdminId, false);
+        if (!ownership.allowed) {
+          return res.status(403).json({ error: 'Permissão negada para editar inscrição de outro campeonato.', code: 'FORBIDDEN' });
+        }
+      }
+    }
 
     // Check duplicate inscription in same championship if creating or if different id exists
     if (campeonatoId) {
@@ -6133,6 +6226,38 @@ router.delete('/inscricoes/:id', async (req: Request, res: Response) => {
     if (!id) {
       return res.status(400).json({ error: 'ID is required' });
     }
+
+    const auth = await resolveRequestAuth(req);
+
+    // Busca a inscrição existente para identificar o campeonato
+    const existing = await db.select().from(schema.campeonatoInscricoes)
+      .where(eq(schema.campeonatoInscricoes.id, id)).limit(1);
+
+    if (existing.length === 0) {
+      return res.status(404).json({ error: 'Inscrição não encontrada' });
+    }
+
+    const targetInscricao = existing[0];
+    const champId = targetInscricao.campeonatoId ? String(targetInscricao.campeonatoId) : null;
+
+    if (!auth.isGeneralAdmin) {
+      if (!auth.isThirdPartyAdmin || !auth.campeonatoAdminId) {
+        return res.status(401).json({ error: 'Não autorizado para excluir inscrições', code: 'UNAUTHORIZED' });
+      }
+
+      if (!champId) {
+        return res.status(403).json({ error: 'Inscrição sem campeonato vinculado não pode ser excluída por organizador.', code: 'FORBIDDEN' });
+      }
+
+      const ownership = await assertChampionshipOwnership(champId, auth.campeonatoAdminId, false);
+      if (!ownership.allowed) {
+        return res.status(403).json({
+          error: 'Você não tem permissão para excluir inscrições de um campeonato de outro organizador ou da Administração Geral.',
+          code: 'FORBIDDEN',
+        });
+      }
+    }
+
     await db.delete(schema.campeonatoInscricoes).where(eq(schema.campeonatoInscricoes.id, id));
     res.json({ success: true, deletedId: id });
   } catch (err) {

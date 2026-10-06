@@ -263,4 +263,53 @@ const mockInscricoes = [
   console.log('✅ 10. Reparo Determinístico: Sincroniza casos comprováveis e bloqueia ambiguidades.');
 }
 
+// ============================================================================
+// 11. ISOLAMENTO DO ESTADO GLOBAL (/api/data)
+// ============================================================================
+{
+  // Simulação do payload retornado por fetchStateFromCloudSQL
+  const mockState = {
+    confrontoCampeonatos: [...mockCampeonatos],
+    confrontoInscricoes: [...mockInscricoes],
+  };
+
+  // Simulação da lógica de /api/data para Organizador Terceiro (Eduardo)
+  const eduardoChamps = filterChampionshipsForOrganizer(mockState.confrontoCampeonatos, EDUARDO_ID);
+  const eduardoInscs = filterInscricoesForOrganizer(mockState.confrontoInscricoes, eduardoChamps);
+
+  assert.equal(eduardoChamps.length, 2, 'Eduardo recebe seus 2 campeonatos');
+  assert.equal(eduardoInscs.length, 2, 'Eduardo recebe apenas inscrições de seus campeonatos');
+  const eduardoChampIds = new Set(eduardoChamps.map((c) => String(c.id)));
+  assert.ok(eduardoInscs.every((i) => eduardoChampIds.has(String(i.campeonatoId))), 'Nenhuma inscrição de outro campeonato');
+
+  // Simulação para Organizador TESTE (0 campeonatos)
+  const testeChamps = filterChampionshipsForOrganizer(mockState.confrontoCampeonatos, TESTE_ID);
+  const testeInscs = filterInscricoesForOrganizer(mockState.confrontoInscricoes, testeChamps);
+  assert.equal(testeChamps.length, 0, 'TESTE não recebe nenhum campeonato');
+  assert.equal(testeInscs.length, 0, 'TESTE não recebe nenhuma inscrição');
+
+  console.log('✅ 11. Isolamento em /api/data: Organizador Terceiro recebe apenas seus dados; TESTE com 0.');
+}
+
+// ============================================================================
+// 12. PROTEÇÃO SERVER-SIDE DE INSCRIÇÕES E EXCLUSÃO
+// ============================================================================
+{
+  const eduardoOwnedIds = new Set(filterChampionshipsForOrganizer(mockCampeonatos, EDUARDO_ID).map((c) => String(c.id)));
+  const reinaldoOwnedIds = new Set(filterChampionshipsForOrganizer(mockCampeonatos, REINALDO_ID).map((c) => String(c.id)));
+
+  // Inscrição 2 pertence ao Reinaldo (ch-1790963002058)
+  const inscricaoReinaldo = mockInscricoes.find((i) => i.id === 'ins-2');
+  assert.ok(inscricaoReinaldo);
+  
+  // Eduardo tenta acessar ou excluir inscrição do Reinaldo: deve ser BLOQUEADO
+  const eduardoCanAccess = eduardoOwnedIds.has(String(inscricaoReinaldo?.campeonatoId));
+  assert.equal(eduardoCanAccess, false, 'Eduardo é impedido de acessar/excluir inscrição do Reinaldo');
+
+  const reinaldoCanAccess = reinaldoOwnedIds.has(String(inscricaoReinaldo?.campeonatoId));
+  assert.equal(reinaldoCanAccess, true, 'Reinaldo pode acessar sua própria inscrição');
+
+  console.log('✅ 12. Proteção Server-Side de Inscrições: Acesso cruzado e exclusão indevida bloqueados.');
+}
+
 console.log('\n🎉 TODOS OS TESTES PASSARAM COM SUCESSO! Isolamento de Campeonatos 100% Protegido.');

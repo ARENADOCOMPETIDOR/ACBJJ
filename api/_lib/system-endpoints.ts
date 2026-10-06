@@ -4,6 +4,11 @@ import crypto from 'crypto';
 import { pool, isDatabaseUrlConfigured, checkSchemaExists } from './db.js';
 import { fetchStateFromCloudSQL, defaultState } from './cloudsql-state.js';
 import { migrateDataToCloudSQL } from './migration.js';
+import { resolveRequestAuth } from './campeonato-admin-service.js';
+import {
+  filterChampionshipsForOrganizer,
+  filterInscricoesForOrganizer,
+} from './campeonato-isolation-shield.js';
 
 /**
  * Handler consolidado para /api/health e /api/cloudsql/health
@@ -118,6 +123,52 @@ export async function handleDataRoute(req: Request, res: Response) {
         const { password, senha, secret, token, ...safeUser } = u;
         return safeUser;
       });
+    }
+ 
+    // [ACBJJ Oficial] Proteção de Isolamento em /api/data para Campeonatos e Inscrições
+    // FAIL-CLOSED: Organizador Terceiro recebe estritamente seus campeonatos e inscrições autorizadas.
+    const auth = await resolveRequestAuth(req);
+
+    if (auth.isGeneralAdmin) {
+      // Administrador Geral (Yuri Cruz / admin): Mantém visão global autorizada
+    } else if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
+      // Organizador Terceiro Aprovado: Retorna SOMENTE campeonatos e inscrições autorizadas do seu escopo
+      const allChamps = Array.isArray(state.confrontoCampeonatos) ? state.confrontoCampeonatos : [];
+      const ownedChamps = filterChampionshipsForOrganizer(allChamps, auth.campeonatoAdminId);
+      
+      const allInscs = Array.isArray(state.confrontoInscricoes) ? state.confrontoInscricoes : [];
+      const ownedInscs = filterInscricoesForOrganizer(allInscs, ownedChamps);
+
+      state.confrontoCampeonatos = ownedChamps;
+      state.confrontoInscricoes = ownedInscs;
+    } else {
+      // Requisição sem autenticação ou com credencial de organizador inválida/em análise
+      const rawAuthHeader = String(req.headers.authorization || (req.headers as any).Authorization || '');
+      const hasCampAdminAttempt = rawAuthHeader.includes('campadmin') || req.query?.scope === 'admin';
+
+      if (hasCampAdminAttempt) {
+        // FAIL-CLOSED: Tentativa de escopo organizador com credencial não validada/pendente
+        state.confrontoCampeonatos = [];
+        state.confrontoInscricoes = [];
+      } else {
+        // Público (Visitante/Competidor):
+        // Preserva a visualização dos campeonatos vigentes para inscrições públicas e chaves públicas,
+        // mas sanitiza dados administrativos e dados sensíveis de inscrições
+        if (Array.isArray(state.confrontoCampeonatos)) {
+          state.confrontoCampeonatos = state.confrontoCampeonatos.map((c: any) => {
+            if (!c || typeof c !== 'object') return c;
+            const { campeonatoAdminId, ...publicChamp } = c;
+            return publicChamp;
+          });
+        }
+        if (Array.isArray(state.confrontoInscricoes)) {
+          state.confrontoInscricoes = state.confrontoInscricoes.map((ins: any) => {
+            if (!ins || typeof ins !== 'object') return ins;
+            const { cpf, telefone, ...safeIns } = ins;
+            return safeIns;
+          });
+        }
+      }
     }
 
     const bodyStr = JSON.stringify(state);
