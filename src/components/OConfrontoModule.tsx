@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { updateSystemStateKey } from '../lib/systemState';
-import { getAuthHeaders } from '../utils/authHeaders';
+import { getAuthHeaders, getCampAdminAuthHeaders } from '../utils/authHeaders';
 import { 
   Trophy, ArrowLeft, Shield, Check, CreditCard, Clock, AlertTriangle, 
   Search, Filter, RefreshCw, Layers, Copy, HelpCircle, Activity, 
@@ -443,15 +443,42 @@ export default function OConfrontoModule({
     return requiredChampDocs.filter((doc) => !isDocAlreadyAccepted(doc) && !acceptedDocIds[doc.id]);
   }, [requiredChampDocs, isDocAlreadyAccepted, acceptedDocIds]);
 
-  // Modalities management state
+  // Modalities management state - Isolamento por organizador (campAdminUser.id)
   const [modalidades, setModalidades] = useState<{ id: string; nome: string; ativa: boolean }[]>(() => {
-    const saved = localStorage.getItem('arena_confronto_modalidades');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error(e);
+    try {
+      const rawUser =
+        localStorage.getItem('arena_campadmin_session') ||
+        sessionStorage.getItem('arena_campadmin_session');
+      let initialAdminId: string | number | null = null;
+      if (rawUser) {
+        const parsedUser = JSON.parse(rawUser);
+        initialAdminId = parsedUser?.id || parsedUser?.admin?.id || null;
       }
+
+      if (initialAdminId) {
+        const key = `arena_campadmin_modalidades_${initialAdminId}`;
+        const saved = localStorage.getItem(key);
+        if (saved !== null) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            return parsed;
+          }
+        }
+        return [
+          { id: '1', nome: 'Gi', ativa: true },
+          { id: '2', nome: 'No-Gi', ativa: true }
+        ];
+      }
+
+      const saved = localStorage.getItem('arena_confronto_modalidades');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+    } catch (e) {
+      console.error(e);
     }
     return [
       { id: '1', nome: 'Gi', ativa: true },
@@ -459,10 +486,69 @@ export default function OConfrontoModule({
     ];
   });
 
+  const activeModalidadesOwnerRef = useRef<string | number | null>(campAdminUser?.id || null);
+
   useEffect(() => {
-    localStorage.setItem('arena_confronto_modalidades', JSON.stringify(modalidades));
-    updateSystemStateKey('confrontoModalidades', modalidades);
-  }, [modalidades]);
+    const adminId = campAdminUser?.id || null;
+    if (activeModalidadesOwnerRef.current === adminId) {
+      return;
+    }
+    activeModalidadesOwnerRef.current = adminId;
+
+    if (adminId) {
+      const key = `arena_campadmin_modalidades_${adminId}`;
+      const saved = localStorage.getItem(key);
+      if (saved !== null) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            setModalidades(parsed);
+            return;
+          }
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      const defaultMods = [
+        { id: '1', nome: 'Gi', ativa: true },
+        { id: '2', nome: 'No-Gi', ativa: true }
+      ];
+      localStorage.setItem(key, JSON.stringify(defaultMods));
+      setModalidades(defaultMods);
+    } else {
+      const saved = localStorage.getItem('arena_confronto_modalidades');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            setModalidades(parsed);
+            return;
+          }
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      setModalidades([
+        { id: '1', nome: 'Gi', ativa: true },
+        { id: '2', nome: 'No-Gi', ativa: true }
+      ]);
+    }
+  }, [campAdminUser?.id]);
+
+  useEffect(() => {
+    const adminId = campAdminUser?.id || null;
+    if (activeModalidadesOwnerRef.current !== adminId) {
+      return;
+    }
+
+    if (adminId) {
+      const key = `arena_campadmin_modalidades_${adminId}`;
+      localStorage.setItem(key, JSON.stringify(modalidades));
+    } else {
+      localStorage.setItem('arena_confronto_modalidades', JSON.stringify(modalidades));
+      updateSystemStateKey('confrontoModalidades', modalidades);
+    }
+  }, [modalidades, campAdminUser?.id]);
 
   // Helper para identificar os cupons-semente automáticos antigos
   const isSeedCoupon = (c: any) =>
@@ -472,7 +558,7 @@ export default function OConfrontoModule({
       (c.id === '3' && c.code === 'PRO30')
     ));
 
-  // Coupons management state - Isolamento por organizador (campAdminUser.id)
+  // Coupons management state - Isolamento estrito por organizador (campAdminUser.id)
   const [cupons, setCupons] = useState<{ id: string; code: string; discount: number; active: boolean }[]>(() => {
     try {
       const rawUser =
@@ -493,17 +579,7 @@ export default function OConfrontoModule({
             return parsed.filter(c => !isSeedCoupon(c));
           }
         }
-        // Se ainda não existir chave própria, verifica se há cupons manuais criados pelo usuário
-        const oldGlobal = localStorage.getItem('arena_confronto_cupons');
-        if (oldGlobal) {
-          const parsedOld = JSON.parse(oldGlobal);
-          if (Array.isArray(parsedOld)) {
-            const userCreated = parsedOld.filter(c => !isSeedCoupon(c));
-            localStorage.setItem(key, JSON.stringify(userCreated));
-            return userCreated;
-          }
-        }
-        // Novo organizador começa sempre com lista vazia
+        // Novo organizador começa sempre com lista vazia isolada
         localStorage.setItem(key, JSON.stringify([]));
         return [];
       }
@@ -551,21 +627,9 @@ export default function OConfrontoModule({
           console.error(e);
         }
       }
-      // Se não há storage próprio ainda, migra cupons manuais (se existirem) excluindo os seeds
-      const oldGlobal = localStorage.getItem('arena_confronto_cupons');
-      let initialUserCupons: typeof cupons = [];
-      if (oldGlobal) {
-        try {
-          const parsedOld = JSON.parse(oldGlobal);
-          if (Array.isArray(parsedOld)) {
-            initialUserCupons = parsedOld.filter(c => !isSeedCoupon(c));
-          }
-        } catch (e) {
-          console.error(e);
-        }
-      }
-      localStorage.setItem(key, JSON.stringify(initialUserCupons));
-      setCupons(initialUserCupons);
+      // Novo organizador começa sempre com lista vazia isolada
+      localStorage.setItem(key, JSON.stringify([]));
+      setCupons([]);
     } else {
       // Quando não houver campAdminUser (Admin Geral ou deslogado):
       const saved = localStorage.getItem('arena_confronto_cupons');
@@ -651,12 +715,29 @@ export default function OConfrontoModule({
   const effectiveAdminCampeonatos = React.useMemo(() => {
     if (campAdminUser) {
       return (confrontoCampeonatos || []).filter((c: any) => {
-        const ownerId = c.campeonatoAdminId;
-        return ownerId && String(ownerId) === String(campAdminUser.id);
+        const isGeral = c.criadoPorAdminGeral === true || c.rawCampeonato?.criadoPorAdminGeral === true;
+        if (isGeral) return false;
+        const ownerId = c.campeonatoAdminId || c.rawCampeonato?.campeonatoAdminId;
+        return Boolean(ownerId && String(ownerId) === String(campAdminUser.id));
       });
     }
     return confrontoCampeonatos || [];
   }, [confrontoCampeonatos, campAdminUser]);
+
+  const handleUpdateAdminCampeonatos = (updatedListForThisAdmin: any[]) => {
+    if (!campAdminUser) {
+      onUpdateCampeonatos(updatedListForThisAdmin);
+      return;
+    }
+    // Preserva os outros campeonatos que NÃO pertencem a este organizador e mescla a lista atualizada dele
+    const others = (confrontoCampeonatos || []).filter((c: any) => {
+      const isGeral = c.criadoPorAdminGeral === true || c.rawCampeonato?.criadoPorAdminGeral === true;
+      if (isGeral) return true;
+      const ownerId = c.campeonatoAdminId || c.rawCampeonato?.campeonatoAdminId;
+      return !ownerId || String(ownerId) !== String(campAdminUser.id);
+    });
+    onUpdateCampeonatos([...others, ...updatedListForThisAdmin]);
+  };
 
   const effectiveAdminChampIds = React.useMemo(() => {
     return new Set(effectiveAdminCampeonatos.map((c: any) => String(c.id)));
@@ -1228,6 +1309,15 @@ export default function OConfrontoModule({
     }
   }, [confrontoCampeonatos]);
 
+  // Garante que para Organizador Terceiro autenticado, o chaveamento administrativo selecione exclusivamente seus eventos
+  useEffect(() => {
+    if (campAdminUser && effectiveAdminCampeonatos.length > 0) {
+      if (!publicBracketChampId || !effectiveAdminCampeonatos.some(c => c.id === publicBracketChampId)) {
+        setPublicBracketChampId(effectiveAdminCampeonatos[0].id);
+      }
+    }
+  }, [campAdminUser, effectiveAdminCampeonatos, publicBracketChampId]);
+
   // Confirmed athletes list
   const publicConfirmedAthletes = (confrontoInscricoes || []).filter(
     r => r && r.campeonatoId === publicSelectedChampId &&
@@ -1239,7 +1329,7 @@ export default function OConfrontoModule({
   );
 
   const bracketActiveChamp = visibleCampeonatos.find(c => c.id === publicBracketChampId);
-  const adminBracketActiveChamp = confrontoCampeonatos.find(c => c.id === publicBracketChampId);
+  const adminBracketActiveChamp = (effectiveAdminCampeonatos || []).find(c => c.id === publicBracketChampId);
 
   return (
     <div className="bg-[#0c0c0c] min-h-screen text-neutral-100 flex flex-col font-sans pb-12">
@@ -2935,7 +3025,7 @@ export default function OConfrontoModule({
                   <Menu className="w-5 h-5 text-orange-500 shrink-0" />
                   <span className="text-xs font-black uppercase tracking-wider text-center flex-1">
                     {adminSubTab === 'inscricoes' ? `👥 Homologação (${filteredRegs.length})` :
-                     adminSubTab === 'campeonatos' ? `🏆 Campeonatos (${confrontoCampeonatos.length})` :
+                     adminSubTab === 'campeonatos' ? `🏆 Campeonatos (${effectiveAdminCampeonatos.length})` :
                      adminSubTab === 'chaveamento' ? '🥋 Chaveamento de Lutas' :
                      adminSubTab === 'modalidades' ? `⚙️ Modalidades (${modalidades.length})` :
                      adminSubTab === 'cupons' ? `🎟️ Cupons (${cupons.length})` :
@@ -2979,7 +3069,7 @@ export default function OConfrontoModule({
                   <div className="grid grid-cols-2 gap-3 max-w-lg mx-auto w-full pt-2 pb-12">
                     {[
                       { id: 'inscricoes', label: 'Homologação', count: filteredRegs.length, icon: Users },
-                      { id: 'campeonatos', label: 'Campeonatos', count: confrontoCampeonatos.length, icon: Trophy },
+                      { id: 'campeonatos', label: 'Campeonatos', count: effectiveAdminCampeonatos.length, icon: Trophy },
                       { id: 'chaveamento', label: 'Chaveamento de Lutas', icon: Layers },
                       { id: 'modalidades', label: 'Modalidades', count: modalidades.length, icon: Activity },
                       { id: 'cupons', label: 'Cupons', count: cupons.length, icon: Landmark },
@@ -3016,10 +3106,10 @@ export default function OConfrontoModule({
 
               {adminSubTab === 'campeonatos' && (
                 <ConfrontoAdminCampeonatos
-                  confrontoCampeonatos={confrontoCampeonatos}
-                  onUpdateCampeonatos={onUpdateCampeonatos}
+                  confrontoCampeonatos={effectiveAdminCampeonatos}
+                  onUpdateCampeonatos={handleUpdateAdminCampeonatos}
                   addAuditLog={addAuditLog}
-                  confrontoInscricoes={confrontoInscricoes}
+                  confrontoInscricoes={effectiveAdminInscricoes}
                   campAdminUser={campAdminUser}
                   isTourOpen={isTourOpen}
                   tourStepId={tourStepId}
@@ -3067,7 +3157,7 @@ export default function OConfrontoModule({
                       onChange={(e) => setPublicBracketChampId(e.target.value)}
                       className="w-full sm:max-w-md bg-[#1c1c1c] text-white text-xs border border-neutral-850 rounded-xl py-3 px-3 outline-none cursor-pointer"
                     >
-                      {confrontoCampeonatos.map(c => (
+                      {effectiveAdminCampeonatos.map(c => (
                         <option key={c.id} value={c.id}>{c.title}</option>
                       ))}
                     </select>
@@ -3077,7 +3167,7 @@ export default function OConfrontoModule({
                       championship={adminBracketActiveChamp}
                       onUpdateChampionship={handleUpdateChampionshipFromBracket}
                       isAdmin={true}
-                      registrations={confrontoInscricoes}
+                      registrations={effectiveAdminInscricoes}
                       onUpdateInscricoes={onUpdateInscricoes}
                       onRefreshData={handleRefreshBracketsData}
                       isRefreshingData={isRefreshingBrackets}

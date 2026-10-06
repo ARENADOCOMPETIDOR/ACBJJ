@@ -1224,9 +1224,11 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
         };
         const adminId = r.campeonatoAdminId || raw.campeonatoAdminId;
         const orgPixKey = adminId ? adminPixMap.get(String(adminId)) : null;
+        const isGeral = r.criadoPorAdminGeral ?? raw.criadoPorAdminGeral ?? false;
         return {
           ...raw,
           campeonatoAdminId: adminId || null,
+          criadoPorAdminGeral: isGeral,
           pixKey: orgPixKey || raw.pixKey || null,
         };
       });

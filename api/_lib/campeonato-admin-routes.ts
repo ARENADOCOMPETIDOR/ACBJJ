@@ -494,6 +494,38 @@ router.get('/campeonato-admins/me', requireCampeonatoAdmin, async (req: Campeona
 });
 
 /**
+ * Consulta segura de Campeonatos pertencentes exclusivamente ao Organizador Autenticado
+ */
+router.get('/campeonato-admins/me/campeonatos', requireCampeonatoAdmin, async (req: CampeonatoAdminAuthRequest, res: Response) => {
+  try {
+    const admin = req.campeonatoAdmin!;
+    const adminId = admin.id;
+
+    const list = await db.select().from(schema.campeonatos);
+    const pixKey = admin.pixKey || (admin.rawAdmin as any)?.pixKey || null;
+
+    const owned = list
+      .filter((c) => isChampionshipOwnedBy(c, adminId))
+      .map((c) => {
+        const raw = (c.rawCampeonato as any) || c;
+        return {
+          ...raw,
+          campeonatoAdminId: adminId,
+          criadoPorAdminGeral: false,
+          pixKey: pixKey || raw.pixKey || null,
+        };
+      });
+
+    return res.json({
+      success: true,
+      campeonatos: owned,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Erro ao consultar campeonatos do organizador.', details: err?.message || String(err) });
+  }
+});
+
+/**
  * Consulta a chave Pix configurada do próprio organizador logado
  */
 router.get(['/campeonato-admins/me/pix-key', '/campeonato-admins/pix-key'], async (req: Request, res: Response) => {
@@ -1240,6 +1272,14 @@ router.post('/campeonatos/modalidades/save', requireCampeonatoAdminOrGeneralAdmi
     const modId = id ? String(id) : `mod_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const cleanNome = String(nome).trim();
     const targetChampId = campeonatoId ? String(campeonatoId) : null;
+
+    if (!req.isGeneralAdmin && targetChampId) {
+      const ownership = await assertChampionshipOwnership(targetChampId, req.campeonatoAdminId, false);
+      if (!ownership.allowed) {
+        return res.status(403).json({ error: 'Você não pode criar modalidades para campeonatos de outros organizadores.', code: 'FORBIDDEN' });
+      }
+    }
+
     const adminOwnerId = req.isGeneralAdmin ? (req.body?.campeonatoAdminId || null) : req.campeonatoAdminId;
 
     const values = {
