@@ -2766,7 +2766,6 @@ export default function OConfrontoModule({
                           <div className="w-36 h-36 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 flex flex-col items-center justify-center gap-2">
                             <QrCode className="w-10 h-10" />
                             <span className="text-[10px] font-black uppercase leading-tight text-center">QR Code oculto</span>
-                            <span className="text-[8px] font-semibold text-orange-600 text-center px-2">Use o botão abaixo para iniciar o pagamento.</span>
                           </div>
                         )}
 
