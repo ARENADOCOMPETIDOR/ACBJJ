@@ -106,6 +106,15 @@ import {
   filterInscricoesForOrganizer,
   normalizeChampionshipNames,
 } from './campeonato-admin-service.js';
+import {
+  PAYMENT_ANALYSIS_STATUS,
+  PAYMENT_PENDING_STATUS,
+  PAYMENT_CONFIRMED_STATUS,
+  normalizePaymentIntentMethod,
+  calculatePaymentAnalysisExpiry,
+  isPaymentAnalysisExpired,
+  type ChampionshipPaymentIntentMethod,
+} from './championship-payment-analysis-service.js';
 
 const router = Router();
 router.use(campeonatoAdminRoutes);
@@ -6055,6 +6064,106 @@ router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, re
 });
 
 // --- 4.3 INSCRIÇÕES ENDPOINTS (ISOLAMENTO SEVER-SIDE ACBJJ SHIELD) ---
+
+type ChampionshipInscricaoRow = typeof schema.campeonatoInscricoes.$inferSelect;
+
+function getPaymentAnalysisExpiryMs(row: ChampionshipInscricaoRow): number | null {
+  if (!row.paymentAnalysisExpiresAt) return null;
+  const ms = row.paymentAnalysisExpiresAt instanceof Date
+    ? row.paymentAnalysisExpiresAt.getTime()
+    : new Date(row.paymentAnalysisExpiresAt as any).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function serializeChampionshipInscricao(row: ChampionshipInscricaoRow) {
+  const raw = ((row.rawInscricao as any) && typeof row.rawInscricao === 'object')
+    ? row.rawInscricao as any
+    : {};
+
+  return {
+    ...raw,
+    id: row.id,
+    campeonatoId: row.campeonatoId,
+    atletaId: row.atletaId,
+    atletaNome: row.atletaNome,
+    nome: raw.nome || row.atletaNome,
+    cpf: row.cpf || raw.cpf,
+    categoria: row.categoria || raw.categoria,
+    statusPagamento: row.statusPagamento || raw.statusPagamento || raw.status,
+    status: raw.status || row.statusPagamento,
+    paymentIntentMethod: row.paymentIntentMethod || raw.paymentIntentMethod || null,
+    paymentAnalysisStartedAt: row.paymentAnalysisStartedAt
+      ? new Date(row.paymentAnalysisStartedAt).toISOString()
+      : (raw.paymentAnalysisStartedAt || null),
+    paymentAnalysisExpiresAt: row.paymentAnalysisExpiresAt
+      ? new Date(row.paymentAnalysisExpiresAt).toISOString()
+      : (raw.paymentAnalysisExpiresAt || null),
+    paymentAnalysisAttemptCount: Number(row.paymentAnalysisAttemptCount || raw.paymentAnalysisAttemptCount || 0),
+    paymentAnalysisLastExpiredAt: row.paymentAnalysisLastExpiredAt
+      ? new Date(row.paymentAnalysisLastExpiredAt).toISOString()
+      : (raw.paymentAnalysisLastExpiredAt || null),
+  };
+}
+
+async function reconcileExpiredChampionshipPaymentAnalyses<T extends ChampionshipInscricaoRow>(rows: T[]): Promise<T[]> {
+  if (!rows || rows.length === 0) return rows;
+
+  const now = Date.now();
+  const output = [...rows];
+
+  for (let index = 0; index < output.length; index += 1) {
+    const row = output[index];
+    const status = String(row.statusPagamento || '').trim();
+    const expiresAtMs = getPaymentAnalysisExpiryMs(row);
+
+    if (status !== PAYMENT_ANALYSIS_STATUS || !expiresAtMs || !isPaymentAnalysisExpired(expiresAtMs, now)) {
+      continue;
+    }
+
+    const raw = ((row.rawInscricao as any) && typeof row.rawInscricao === 'object')
+      ? { ...(row.rawInscricao as any) }
+      : {};
+
+    const rawUpdated = {
+      ...raw,
+      status: PAYMENT_PENDING_STATUS,
+      statusPagamento: PAYMENT_PENDING_STATUS,
+      paymentAnalysisLastExpiredAt: new Date(now).toISOString(),
+    };
+
+    const updated = await db.update(schema.campeonatoInscricoes)
+      .set({
+        statusPagamento: PAYMENT_PENDING_STATUS,
+        paymentAnalysisStartedAt: null,
+        paymentAnalysisExpiresAt: null,
+        paymentAnalysisLastExpiredAt: new Date(now),
+        rawInscricao: rawUpdated,
+      })
+      .where(eq(schema.campeonatoInscricoes.id, row.id))
+      .returning();
+
+    if (updated.length > 0) {
+      output[index] = updated[0] as T;
+      await logCampeonatoAdminAction({
+        adminId: 'system',
+        adminNome: 'ACBJJ — Sistema Automático',
+        acao: 'EXPIRACAO_ANALISE_PAGAMENTO',
+        alvoTipo: 'inscricao',
+        alvoId: String(row.id),
+        detalhe: 'Janela de 24 horas expirou sem confirmação do organizador. Status retornado para Pendente de Pagamento.',
+        rawLog: {
+          campeonatoId: row.campeonatoId,
+          previousStatus: PAYMENT_ANALYSIS_STATUS,
+          expiredAt: new Date(now).toISOString(),
+          paymentIntentMethod: row.paymentIntentMethod || raw.paymentIntentMethod || null,
+        },
+      });
+    }
+  }
+
+  return output;
+}
+
 router.get('/inscricoes', async (req: Request, res: Response) => {
   try {
     const auth = await resolveRequestAuth(req);
@@ -6084,6 +6193,8 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
       let list = await db.select().from(schema.campeonatoInscricoes)
         .where(and(...conditions as any[]));
 
+      list = await reconcileExpiredChampionshipPaymentAnalyses(list);
+
       // Organizador terceiro só pode consultar inscrições dos próprios campeonatos.
       if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
         const allChamps = await db.select().from(schema.campeonatos);
@@ -6096,24 +6207,11 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
       // acompanhamento da inscrição. O CPF informado é refletido no resultado
       // para manter a tela de consulta compatível com o fluxo atual.
       if (!auth.isGeneralAdmin && !(auth.isThirdPartyAdmin && auth.campeonatoAdminId)) {
-        const sanitized = list.map((i) => {
-          const raw = (i.rawInscricao as any) || i;
-          return {
-            ...raw,
-            id: i.id,
-            campeonatoId: i.campeonatoId,
-            atletaNome: i.atletaNome,
-            nome: raw.nome || i.atletaNome,
-            cpf: i.cpf || raw.cpf,
-            categoria: i.categoria || raw.categoria,
-            statusPagamento: i.statusPagamento || raw.statusPagamento || raw.status,
-            status: raw.status || i.statusPagamento,
-          };
-        });
+        const sanitized = list.map((i) => serializeChampionshipInscricao(i));
         return res.json({ success: true, inscricoes: sanitized });
       }
 
-      const mapped = list.map((i) => (i.rawInscricao as any) || i);
+      const mapped = list.map((i) => serializeChampionshipInscricao(i));
       return res.json({ success: true, inscricoes: mapped });
     }
 
@@ -6122,8 +6220,9 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
       if (campeonatoId) {
         query = query.where(eq(schema.campeonatoInscricoes.campeonatoId, String(campeonatoId))) as any;
       }
-      const list = await query;
-      const mapped = list.map((i) => (i.rawInscricao as any) || i);
+      let list = await query;
+      list = await reconcileExpiredChampionshipPaymentAnalyses(list);
+      const mapped = list.map((i) => serializeChampionshipInscricao(i));
       return res.json({ success: true, inscricoes: mapped });
     }
 
@@ -6140,9 +6239,10 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
             code: 'FORBIDDEN',
           });
         }
-        const list = await db.select().from(schema.campeonatoInscricoes)
+        let list = await db.select().from(schema.campeonatoInscricoes)
           .where(eq(schema.campeonatoInscricoes.campeonatoId, cleanChampId));
-        const mapped = list.map((i) => (i.rawInscricao as any) || i);
+        list = await reconcileExpiredChampionshipPaymentAnalyses(list);
+        const mapped = list.map((i) => serializeChampionshipInscricao(i));
         return res.json({ success: true, inscricoes: mapped });
       }
 
@@ -6152,18 +6252,20 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
 
       const list = await db.select().from(schema.campeonatoInscricoes);
       const filtered = list.filter((ins) => ins.campeonatoId && ownedChampIds.has(String(ins.campeonatoId)));
-      const mapped = filtered.map((i) => (i.rawInscricao as any) || i);
+      const reconciled = await reconcileExpiredChampionshipPaymentAnalyses(filtered);
+      const mapped = reconciled.map((i) => serializeChampionshipInscricao(i));
       return res.json({ success: true, inscricoes: mapped });
     }
 
     // Acesso Público / Visitante
     if (campeonatoId) {
       const cleanChampId = String(campeonatoId);
-      const list = await db.select().from(schema.campeonatoInscricoes)
+      let list = await db.select().from(schema.campeonatoInscricoes)
         .where(eq(schema.campeonatoInscricoes.campeonatoId, cleanChampId));
+      list = await reconcileExpiredChampionshipPaymentAnalyses(list);
       const sanitized = list.map((i) => {
-        const raw = (i.rawInscricao as any) || i;
-        const { cpf, telefone, ...publicData } = raw;
+        const serialized = serializeChampionshipInscricao(i);
+        const { cpf, telefone, paymentIntentMethod, paymentAnalysisStartedAt, paymentAnalysisExpiresAt, paymentAnalysisAttemptCount, paymentAnalysisLastExpiredAt, ...publicData } = serialized as any;
         return {
           ...publicData,
           id: i.id,
@@ -6183,6 +6285,258 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
     });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch inscricoes', details: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+/**
+ * Registra uma intenção de pagamento da própria inscrição.
+ * Qualquer um dos três meios de Pix ou a confirmação manual do atleta
+ * coloca a inscrição em análise por 24h. A confirmação financeira real
+ * continua sendo responsabilidade do organizador.
+ */
+router.post('/inscricoes/payment-intent', async (req: Request, res: Response) => {
+  try {
+    const { id, cpf, method } = req.body || {};
+    const regId = String(id || '').trim();
+    const cleanCpf = String(cpf || '').replace(/\D/g, '');
+    const paymentMethod = normalizePaymentIntentMethod(method);
+
+    if (!regId || cleanCpf.length !== 11 || !paymentMethod) {
+      return res.status(400).json({
+        success: false,
+        error: 'ID, CPF válido e método de pagamento são obrigatórios.',
+        code: 'INVALID_PAYMENT_INTENT',
+      });
+    }
+
+    let matches = await db.select().from(schema.campeonatoInscricoes)
+      .where(eq(schema.campeonatoInscricoes.id, regId))
+      .limit(1);
+
+    if (matches.length === 0) {
+      return res.status(404).json({ success: false, error: 'Inscrição não encontrada.', code: 'NOT_FOUND' });
+    }
+
+    const current = matches[0];
+    const storedCpf = String(current.cpf || '').replace(/\D/g, '');
+    if (storedCpf !== cleanCpf) {
+      return res.status(403).json({ success: false, error: 'CPF não corresponde à inscrição informada.', code: 'CPF_MISMATCH' });
+    }
+
+    // Reconcile a possible expiry before deciding whether a new window is needed.
+    const reconciled = await reconcileExpiredChampionshipPaymentAnalyses([current]);
+    const row = reconciled[0];
+
+    if (String(row.statusPagamento || '') === PAYMENT_CONFIRMED_STATUS) {
+      return res.json({ success: true, alreadyConfirmed: true, inscricao: serializeChampionshipInscricao(row) });
+    }
+
+    const existingExpiryMs = getPaymentAnalysisExpiryMs(row);
+    const now = Date.now();
+
+    // Do not let repeated clicks extend an already-running 24h window.
+    if (
+      String(row.statusPagamento || '') === PAYMENT_ANALYSIS_STATUS &&
+      existingExpiryMs &&
+      !isPaymentAnalysisExpired(existingExpiryMs, now)
+    ) {
+      return res.json({ success: true, alreadyInAnalysis: true, inscricao: serializeChampionshipInscricao(row) });
+    }
+
+    const startedAt = new Date(now);
+    const expiresAt = new Date(calculatePaymentAnalysisExpiry(now));
+    const attemptCount = Number(row.paymentAnalysisAttemptCount || 0) + 1;
+    const raw = ((row.rawInscricao as any) && typeof row.rawInscricao === 'object')
+      ? { ...(row.rawInscricao as any) }
+      : {};
+
+    const rawUpdated = {
+      ...raw,
+      status: PAYMENT_ANALYSIS_STATUS,
+      statusPagamento: PAYMENT_ANALYSIS_STATUS,
+      paymentIntentMethod: paymentMethod,
+      paymentAnalysisStartedAt: startedAt.toISOString(),
+      paymentAnalysisExpiresAt: expiresAt.toISOString(),
+      paymentAnalysisAttemptCount: attemptCount,
+    };
+
+    const updatedRows = await db.update(schema.campeonatoInscricoes)
+      .set({
+        statusPagamento: PAYMENT_ANALYSIS_STATUS,
+        paymentIntentMethod: paymentMethod,
+        paymentAnalysisStartedAt: startedAt,
+        paymentAnalysisExpiresAt: expiresAt,
+        paymentAnalysisAttemptCount: attemptCount,
+        rawInscricao: rawUpdated,
+      })
+      .where(eq(schema.campeonatoInscricoes.id, regId))
+      .returning();
+
+    if (updatedRows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Inscrição não encontrada.', code: 'NOT_FOUND' });
+    }
+
+    const updated = updatedRows[0];
+    const { ip, userAgent } = extractClientNetwork(req);
+    await logCampeonatoAdminAction({
+      adminId: 'athlete',
+      adminNome: rawUpdated.nome || updated.atletaNome || 'Competidor',
+      acao: 'INICIO_ANALISE_PAGAMENTO',
+      alvoTipo: 'inscricao',
+      alvoId: regId,
+      detalhe: `Competidor iniciou fluxo de pagamento por ${paymentMethod}. Janela de verificação de 24 horas iniciada.`,
+      ip,
+      userAgent,
+      rawLog: {
+        campeonatoId: updated.campeonatoId,
+        paymentIntentMethod: paymentMethod,
+        paymentAnalysisStartedAt: startedAt.toISOString(),
+        paymentAnalysisExpiresAt: expiresAt.toISOString(),
+        paymentAnalysisAttemptCount: attemptCount,
+      },
+    });
+
+    return res.json({
+      success: true,
+      alreadyInAnalysis: false,
+      inscricao: serializeChampionshipInscricao(updated),
+    });
+  } catch (err: any) {
+    console.error('[Payment Intent] Erro ao registrar intenção de pagamento:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Não foi possível registrar o início da análise de pagamento.',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+/**
+ * Reconcilia uma inscrição cujo prazo de 24h terminou.
+ * É chamado pelo contador no cliente e também pela consulta de inscrições,
+ * garantindo que não dependamos de um processo cron em execução contínua.
+ */
+router.post('/inscricoes/:id/reconcile-payment-analysis', async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const cleanCpf = String(req.body?.cpf || '').replace(/\D/g, '');
+
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'ID da inscrição é obrigatório.' });
+    }
+
+    const matches = await db.select().from(schema.campeonatoInscricoes)
+      .where(eq(schema.campeonatoInscricoes.id, id))
+      .limit(1);
+
+    if (matches.length === 0) {
+      return res.status(404).json({ success: false, error: 'Inscrição não encontrada.', code: 'NOT_FOUND' });
+    }
+
+    const row = matches[0];
+    if (cleanCpf && String(row.cpf || '').replace(/\D/g, '') !== cleanCpf) {
+      return res.status(403).json({ success: false, error: 'CPF não corresponde à inscrição informada.', code: 'CPF_MISMATCH' });
+    }
+
+    const [reconciled] = await reconcileExpiredChampionshipPaymentAnalyses([row]);
+    return res.json({ success: true, inscricao: serializeChampionshipInscricao(reconciled) });
+  } catch (err: any) {
+    console.error('[Payment Analysis Reconcile] Erro:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Não foi possível reconciliar o prazo de análise do pagamento.',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+/**
+ * Confirmação manual do pagamento pelo organizador.
+ * Somente Administrador Geral ou Administrador de Campeonato do evento pode confirmar.
+ */
+router.post('/inscricoes/:id/approve-payment', async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'ID da inscrição é obrigatório.' });
+    }
+
+    const auth = await resolveRequestAuth(req);
+    if (!auth.isGeneralAdmin && !(auth.isThirdPartyAdmin && auth.campeonatoAdminId)) {
+      return res.status(403).json({ success: false, error: 'Apenas o organizador pode confirmar o pagamento.', code: 'FORBIDDEN' });
+    }
+
+    const existing = await db.select().from(schema.campeonatoInscricoes)
+      .where(eq(schema.campeonatoInscricoes.id, id))
+      .limit(1);
+    if (existing.length === 0) {
+      return res.status(404).json({ success: false, error: 'Inscrição não encontrada.', code: 'NOT_FOUND' });
+    }
+
+    const row = existing[0];
+    if (!row.campeonatoId) {
+      return res.status(400).json({ success: false, error: 'Inscrição sem campeonato vinculado.', code: 'INVALID_CHAMPIONSHIP' });
+    }
+
+    if (auth.isThirdPartyAdmin) {
+      const ownership = await assertChampionshipOwnership(String(row.campeonatoId), auth.campeonatoAdminId, false);
+      if (!ownership.allowed) {
+        return res.status(403).json({ success: false, error: ownership.reason || 'Permissão negada.', code: 'FORBIDDEN' });
+      }
+    }
+
+    const raw = ((row.rawInscricao as any) && typeof row.rawInscricao === 'object')
+      ? { ...(row.rawInscricao as any) }
+      : {};
+    const confirmedAt = new Date();
+    const rawUpdated = {
+      ...raw,
+      status: PAYMENT_CONFIRMED_STATUS,
+      statusPagamento: PAYMENT_CONFIRMED_STATUS,
+      paymentConfirmedAt: confirmedAt.toISOString(),
+      paymentConfirmedBy: auth.campeonatoAdminId || (auth.isGeneralAdmin ? 'admin_geral' : 'unknown'),
+    };
+
+    const updatedRows = await db.update(schema.campeonatoInscricoes)
+      .set({
+        statusPagamento: PAYMENT_CONFIRMED_STATUS,
+        paymentAnalysisStartedAt: null,
+        paymentAnalysisExpiresAt: null,
+        paidAt: confirmedAt,
+        rawInscricao: rawUpdated,
+      })
+      .where(eq(schema.campeonatoInscricoes.id, id))
+      .returning();
+
+    if (updatedRows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Inscrição não encontrada.', code: 'NOT_FOUND' });
+    }
+
+    const { ip, userAgent } = extractClientNetwork(req);
+    await logCampeonatoAdminAction({
+      adminId: auth.campeonatoAdminId || (auth.isGeneralAdmin ? 'admin_geral' : 'unknown'),
+      adminNome: auth.campeonatoAdmin?.nome || (auth.isGeneralAdmin ? 'Administrador Geral' : 'Organizador'),
+      acao: 'CONFIRMACAO_PAGAMENTO',
+      alvoTipo: 'inscricao',
+      alvoId: id,
+      detalhe: `Pagamento da inscrição ${id} confirmado manualmente pelo organizador.`,
+      ip,
+      userAgent,
+      rawLog: {
+        campeonatoId: row.campeonatoId,
+        confirmedAt: confirmedAt.toISOString(),
+        previousStatus: row.statusPagamento,
+      },
+    });
+
+    return res.json({ success: true, inscricao: serializeChampionshipInscricao(updatedRows[0]) });
+  } catch (err: any) {
+    console.error('[Payment Approval] Erro ao confirmar pagamento:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Não foi possível confirmar o pagamento da inscrição.',
+      details: err?.message || String(err),
+    });
   }
 });
 
