@@ -6316,7 +6316,8 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
  * continua sendo responsabilidade do organizador.
  */
 router.post('/inscricoes/payment-intent', async (req: Request, res: Response) => {
-  try {\n    await ensureChampionshipPaymentAnalysisColumns();
+  try {
+    await ensureChampionshipPaymentAnalysisColumns();
     const { id, cpf, method } = req.body || {};
     const regId = String(id || '').trim();
     const cleanCpf = String(cpf || '').replace(/\D/g, '');
@@ -6438,7 +6439,8 @@ router.post('/inscricoes/payment-intent', async (req: Request, res: Response) =>
  * garantindo que não dependamos de um processo cron em execução contínua.
  */
 router.post('/inscricoes/:id/reconcile-payment-analysis', async (req: Request, res: Response) => {
-  try {\n    await ensureChampionshipPaymentAnalysisColumns();
+  try {
+    await ensureChampionshipPaymentAnalysisColumns();
     const id = String(req.params.id || '').trim();
     const cleanCpf = String(req.body?.cpf || '').replace(/\D/g, '');
 
@@ -6476,7 +6478,8 @@ router.post('/inscricoes/:id/reconcile-payment-analysis', async (req: Request, r
  * Somente Administrador Geral ou Administrador de Campeonato do evento pode confirmar.
  */
 router.post('/inscricoes/:id/approve-payment', async (req: Request, res: Response) => {
-  try {\n    await ensureChampionshipPaymentAnalysisColumns();
+  try {
+    await ensureChampionshipPaymentAnalysisColumns();
     const id = String(req.params.id || '').trim();
     if (!id) {
       return res.status(400).json({ success: false, error: 'ID da inscrição é obrigatório.' });
@@ -6576,7 +6579,8 @@ router.post('/inscricoes/:id/approve-payment', async (req: Request, res: Respons
 });
 
 router.post('/inscricoes/save', async (req: Request, res: Response) => {
-  try {\n    await ensureChampionshipPaymentAnalysisColumns();
+  try {
+    await ensureChampionshipPaymentAnalysisColumns();
     const ins = req.body.inscricao || req.body;
     if (!ins || !ins.id) {
       return res.status(400).json({ error: 'Inscrição id is required' });
@@ -6667,7 +6671,8 @@ router.post('/inscricoes/save', async (req: Request, res: Response) => {
 });
 
 router.delete('/inscricoes/:id', async (req: Request, res: Response) => {
-  try {\n    await ensureChampionshipPaymentAnalysisColumns();
+  try {
+    await ensureChampionshipPaymentAnalysisColumns();
     const { id } = req.params;
     if (!id) {
       return res.status(400).json({ error: 'ID is required' });
