@@ -472,6 +472,11 @@ export const campeonatoInscricoes = pgTable('campeonato_inscricoes', {
   valorTarifa: real('valor_tarifa'),
   valorTotal: real('valor_total'),
   paidAt: timestamp('paid_at'),
+  paymentIntentMethod: text('payment_intent_method'),
+  paymentAnalysisStartedAt: timestamp('payment_analysis_started_at'),
+  paymentAnalysisExpiresAt: timestamp('payment_analysis_expires_at'),
+  paymentAnalysisAttemptCount: integer('payment_analysis_attempt_count').default(0),
+  paymentAnalysisLastExpiredAt: timestamp('payment_analysis_last_expired_at'),
   rawInscricao: jsonb('raw_inscricao'),
 });
 
