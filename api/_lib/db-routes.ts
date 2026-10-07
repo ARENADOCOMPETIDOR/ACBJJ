@@ -6059,6 +6059,63 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
   try {
     const auth = await resolveRequestAuth(req);
     const { campeonatoId } = req.query;
+    const requestedCpf = String(req.query?.cpf || '').replace(/\D/g, '');
+
+    // CONSULTA INDIVIDUAL POR CPF
+    // O fluxo público de "Consultar Inscrição" não pode depender de /api/data,
+    // porque /api/data sanitiza CPF para visitantes. A busca precisa consultar
+    // diretamente a tabela de inscrições e aceitar inscrições ainda pendentes.
+    if (requestedCpf) {
+      if (requestedCpf.length !== 11) {
+        return res.status(400).json({
+          success: false,
+          error: 'CPF inválido. Informe os 11 dígitos.',
+          code: 'INVALID_CPF',
+        });
+      }
+
+      const cpfCondition = sql`regexp_replace(COALESCE(${schema.campeonatoInscricoes.cpf}, ''), '[^0-9]', '', 'g') = ${requestedCpf}`;
+      const conditions = [cpfCondition];
+
+      if (campeonatoId) {
+        conditions.push(eq(schema.campeonatoInscricoes.campeonatoId, String(campeonatoId)) as any);
+      }
+
+      let list = await db.select().from(schema.campeonatoInscricoes)
+        .where(and(...conditions as any[]));
+
+      // Organizador terceiro só pode consultar inscrições dos próprios campeonatos.
+      if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
+        const allChamps = await db.select().from(schema.campeonatos);
+        const ownedChamps = filterChampionshipsForOrganizer(allChamps, auth.campeonatoAdminId);
+        const ownedChampIds = new Set(ownedChamps.map((c: any) => String(c.id)));
+        list = list.filter((ins) => ins.campeonatoId && ownedChampIds.has(String(ins.campeonatoId)));
+      }
+
+      // Para visitante, retornar somente os dados necessários para o próprio
+      // acompanhamento da inscrição. O CPF informado é refletido no resultado
+      // para manter a tela de consulta compatível com o fluxo atual.
+      if (!auth.isGeneralAdmin && !(auth.isThirdPartyAdmin && auth.campeonatoAdminId)) {
+        const sanitized = list.map((i) => {
+          const raw = (i.rawInscricao as any) || i;
+          return {
+            ...raw,
+            id: i.id,
+            campeonatoId: i.campeonatoId,
+            atletaNome: i.atletaNome,
+            nome: raw.nome || i.atletaNome,
+            cpf: i.cpf || raw.cpf,
+            categoria: i.categoria || raw.categoria,
+            statusPagamento: i.statusPagamento || raw.statusPagamento || raw.status,
+            status: raw.status || i.statusPagamento,
+          };
+        });
+        return res.json({ success: true, inscricoes: sanitized });
+      }
+
+      const mapped = list.map((i) => (i.rawInscricao as any) || i);
+      return res.json({ success: true, inscricoes: mapped });
+    }
 
     if (auth.isGeneralAdmin) {
       let query = db.select().from(schema.campeonatoInscricoes);
