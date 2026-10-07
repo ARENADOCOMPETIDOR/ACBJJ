@@ -6090,7 +6090,7 @@ function serializeChampionshipInscricao(row: ChampionshipInscricaoRow) {
     cpf: row.cpf || raw.cpf,
     categoria: row.categoria || raw.categoria,
     statusPagamento: row.statusPagamento || raw.statusPagamento || raw.status,
-    status: raw.status || row.statusPagamento,
+    status: row.statusPagamento || raw.status || raw.statusPagamento,
     paymentIntentMethod: row.paymentIntentMethod || raw.paymentIntentMethod || null,
     paymentAnalysisStartedAt: row.paymentAnalysisStartedAt
       ? new Date(row.paymentAnalysisStartedAt).toISOString()
