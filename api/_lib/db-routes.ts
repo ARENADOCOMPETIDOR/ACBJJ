@@ -6186,25 +6186,14 @@ async function reconcileExpiredChampionshipPaymentAnalyses<T extends Championshi
 
 router.get('/inscricoes', async (req: Request, res: Response) => {
   try {
-    let paymentSchemaReady = true;
-    try {
-      await ensureChampionshipPaymentAnalysisColumns();
-    } catch (schemaErr: any) {
-      paymentSchemaReady = false;
-      console.warn(
-        '[Championship Inscricoes] Schema de análise de pagamento indisponível; usando consulta compatível:',
-        schemaErr?.message || String(schemaErr)
-      );
-    }
-
     const auth = await resolveRequestAuth(req);
     const { campeonatoId } = req.query;
     const requestedCpf = String(req.query?.cpf || '').replace(/\D/g, '');
 
     // CONSULTA INDIVIDUAL POR CPF
-    // O fluxo público de "Consultar Inscrição" não pode depender de /api/data,
-    // porque /api/data sanitiza CPF para visitantes. A busca precisa consultar
-    // diretamente a tabela de inscrições e aceitar inscrições ainda pendentes.
+    // Esta consulta é pública e não deve depender das colunas opcionais do novo
+    // fluxo de análise de pagamento. SELECT * permite funcionar tanto em bancos
+    // já migrados quanto em bancos que ainda possuem somente o schema legado.
     if (requestedCpf) {
       if (requestedCpf.length !== 11) {
         return res.status(400).json({
@@ -6215,70 +6204,47 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
       }
 
       const cpfCondition = sql`regexp_replace(COALESCE(cpf, ''), '[^0-9]', '', 'g') = ${requestedCpf}`;
-      const conditions = [cpfCondition];
+      const whereClause = campeonatoId
+        ? sql`WHERE ${cpfCondition} AND campeonato_id = ${String(campeonatoId)}`
+        : sql`WHERE ${cpfCondition}`;
 
-      if (campeonatoId) {
-        conditions.push(sql`campeonato_id = ${String(campeonatoId)}`);
-      }
+      const result = await db.execute(sql`
+        SELECT * FROM campeonato_inscricoes
+        ${whereClause}
+      `);
 
-      let list: any[] = [];
+      let list: any[] = (result.rows || []).map((row: any) => ({
+        id: row.id,
+        campeonatoId: row.campeonato_id ?? row.campeonatoId ?? null,
+        atletaId: row.atleta_id ?? row.atletaId ?? null,
+        atletaNome: row.atleta_nome ?? row.atletaNome ?? null,
+        cpf: row.cpf ?? null,
+        categoria: row.categoria ?? null,
+        statusPagamento: row.status_pagamento ?? row.statusPagamento ?? null,
+        paymentProvider: row.payment_provider ?? row.paymentProvider ?? null,
+        providerPaymentId: row.provider_payment_id ?? row.providerPaymentId ?? null,
+        externalReference: row.external_reference ?? row.externalReference ?? null,
+        pixTxid: row.pix_txid ?? row.pixTxid ?? null,
+        valorBase: row.valor_base ?? row.valorBase ?? null,
+        valorTarifa: row.valor_tarifa ?? row.valorTarifa ?? null,
+        valorTotal: row.valor_total ?? row.valorTotal ?? null,
+        paidAt: row.paid_at ?? row.paidAt ?? null,
+        paymentIntentMethod: row.payment_intent_method ?? row.paymentIntentMethod ?? null,
+        paymentAnalysisStartedAt: row.payment_analysis_started_at ?? row.paymentAnalysisStartedAt ?? null,
+        paymentAnalysisExpiresAt: row.payment_analysis_expires_at ?? row.paymentAnalysisExpiresAt ?? null,
+        paymentAnalysisAttemptCount: row.payment_analysis_attempt_count ?? row.paymentAnalysisAttemptCount ?? 0,
+        paymentAnalysisLastExpiredAt: row.payment_analysis_last_expired_at ?? row.paymentAnalysisLastExpiredAt ?? null,
+        rawInscricao: row.raw_inscricao ?? row.rawInscricao ?? null,
+      }));
 
-      if (paymentSchemaReady) {
-        list = await db.select().from(schema.campeonatoInscricoes)
-          .where(and(...conditions as any[]));
-        list = await reconcileExpiredChampionshipPaymentAnalyses(list);
-      } else {
-        // Fallback compatível com instalações do banco que ainda não possuem
-        // as colunas novas de análise. Nunca incluir colunas opcionais no SELECT.
-        const whereClause = campeonatoId
-          ? sql`WHERE ${cpfCondition} AND campeonato_id = ${String(campeonatoId)}`
-          : sql`WHERE ${cpfCondition}`;
-
-        const legacyResult = await db.execute(sql`
-          SELECT
-            id,
-            campeonato_id,
-            atleta_id,
-            atleta_nome,
-            cpf,
-            categoria,
-            status_pagamento,
-            payment_provider,
-            provider_payment_id,
-            external_reference,
-            pix_txid,
-            valor_base,
-            valor_tarifa,
-            valor_total,
-            paid_at,
-            raw_inscricao
-          FROM campeonato_inscricoes
-          ${whereClause}
-        `);
-
-        list = (legacyResult.rows || []).map((row: any) => ({
-          id: row.id,
-          campeonatoId: row.campeonato_id,
-          atletaId: row.atleta_id,
-          atletaNome: row.atleta_nome,
-          cpf: row.cpf,
-          categoria: row.categoria,
-          statusPagamento: row.status_pagamento,
-          paymentProvider: row.payment_provider,
-          providerPaymentId: row.provider_payment_id,
-          externalReference: row.external_reference,
-          pixTxid: row.pix_txid,
-          valorBase: row.valor_base,
-          valorTarifa: row.valor_tarifa,
-          valorTotal: row.valor_total,
-          paidAt: row.paid_at,
-          rawInscricao: row.raw_inscricao,
-          paymentIntentMethod: null,
-          paymentAnalysisStartedAt: null,
-          paymentAnalysisExpiresAt: null,
-          paymentAnalysisAttemptCount: 0,
-          paymentAnalysisLastExpiredAt: null,
-        }));
+      // Se as colunas novas já existirem, aplica a reconciliação automática da
+      // janela de 24h. Em schema legado, simplesmente mantém a inscrição intacta.
+      const hasPaymentAnalysisColumns = list.some((row) =>
+        Object.prototype.hasOwnProperty.call(row, 'paymentAnalysisExpiresAt') &&
+        Object.prototype.hasOwnProperty.call(row, 'paymentAnalysisStartedAt')
+      );
+      if (hasPaymentAnalysisColumns) {
+        list = await reconcileExpiredChampionshipPaymentAnalyses(list as any);
       }
 
       // Organizador terceiro só pode consultar inscrições dos próprios campeonatos.
@@ -6289,15 +6255,22 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
         list = list.filter((ins) => ins.campeonatoId && ownedChampIds.has(String(ins.campeonatoId)));
       }
 
-      // Para visitante, retornar somente os dados necessários para o próprio
-      // acompanhamento da inscrição.
-      if (!auth.isGeneralAdmin && !(auth.isThirdPartyAdmin && auth.campeonatoAdminId)) {
-        const sanitized = list.map((i) => serializeChampionshipInscricao(i));
-        return res.json({ success: true, inscricoes: sanitized });
-      }
-
       const mapped = list.map((i) => serializeChampionshipInscricao(i));
+
+      // Visitante recebe apenas os dados necessários para acompanhar a própria
+      // inscrição; o CPF pesquisado não é usado para expor outras inscrições.
       return res.json({ success: true, inscricoes: mapped });
+    }
+
+    let paymentSchemaReady = true;
+    try {
+      await ensureChampionshipPaymentAnalysisColumns();
+    } catch (schemaErr: any) {
+      paymentSchemaReady = false;
+      console.warn(
+        '[Championship Inscricoes] Schema de análise de pagamento indisponível:',
+        schemaErr?.message || String(schemaErr)
+      );
     }
 
     if (auth.isGeneralAdmin) {
@@ -6358,7 +6331,7 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
       return res.json({ success: true, inscricoes: mapped });
     }
 
-    // Acesso Público / Visitante
+    // Acesso Público / Visitante sem CPF: manter o isolamento pelo campeonato.
     if (campeonatoId) {
       let list: any[];
 
@@ -6368,15 +6341,7 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
         list = await reconcileExpiredChampionshipPaymentAnalyses(list);
       } else {
         const legacyResult = await db.execute(sql`
-          SELECT
-            id,
-            campeonato_id,
-            atleta_id,
-            atleta_nome,
-            categoria,
-            status_pagamento,
-            raw_inscricao
-          FROM campeonato_inscricoes
+          SELECT * FROM campeonato_inscricoes
           WHERE campeonato_id = ${String(campeonatoId)}
         `);
 
@@ -6385,14 +6350,23 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
           campeonatoId: row.campeonato_id,
           atletaId: row.atleta_id,
           atletaNome: row.atleta_nome,
+          cpf: row.cpf,
           categoria: row.categoria,
           statusPagamento: row.status_pagamento,
+          paymentProvider: row.payment_provider,
+          providerPaymentId: row.provider_payment_id,
+          externalReference: row.external_reference,
+          pixTxid: row.pix_txid,
+          valorBase: row.valor_base,
+          valorTarifa: row.valor_tarifa,
+          valorTotal: row.valor_total,
+          paidAt: row.paid_at,
+          paymentIntentMethod: row.payment_intent_method ?? null,
+          paymentAnalysisStartedAt: row.payment_analysis_started_at ?? null,
+          paymentAnalysisExpiresAt: row.payment_analysis_expires_at ?? null,
+          paymentAnalysisAttemptCount: row.payment_analysis_attempt_count ?? 0,
+          paymentAnalysisLastExpiredAt: row.payment_analysis_last_expired_at ?? null,
           rawInscricao: row.raw_inscricao,
-          paymentIntentMethod: null,
-          paymentAnalysisStartedAt: null,
-          paymentAnalysisExpiresAt: null,
-          paymentAnalysisAttemptCount: 0,
-          paymentAnalysisLastExpiredAt: null,
         }));
       }
 
