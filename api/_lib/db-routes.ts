@@ -6105,6 +6105,26 @@ function serializeChampionshipInscricao(row: ChampionshipInscricaoRow) {
   };
 }
 
+let championshipPaymentSchemaPromise: Promise<void> | null = null;
+
+async function ensureChampionshipPaymentAnalysisColumns(): Promise<void> {
+  if (!isDatabaseUrlConfigured) return;
+  if (championshipPaymentSchemaPromise) return championshipPaymentSchemaPromise;
+
+  championshipPaymentSchemaPromise = (async () => {
+    await db.execute(sql`ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_intent_method TEXT;`);
+    await db.execute(sql`ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_analysis_started_at TIMESTAMP;`);
+    await db.execute(sql`ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_analysis_expires_at TIMESTAMP;`);
+    await db.execute(sql`ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_analysis_attempt_count INTEGER DEFAULT 0;`);
+    await db.execute(sql`ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_analysis_last_expired_at TIMESTAMP;`);
+  })().catch((err) => {
+    championshipPaymentSchemaPromise = null;
+    throw err;
+  });
+
+  return championshipPaymentSchemaPromise;
+}
+
 async function reconcileExpiredChampionshipPaymentAnalyses<T extends ChampionshipInscricaoRow>(rows: T[]): Promise<T[]> {
   if (!rows || rows.length === 0) return rows;
 
@@ -6166,6 +6186,7 @@ async function reconcileExpiredChampionshipPaymentAnalyses<T extends Championshi
 
 router.get('/inscricoes', async (req: Request, res: Response) => {
   try {
+    await ensureChampionshipPaymentAnalysisColumns();
     const auth = await resolveRequestAuth(req);
     const { campeonatoId } = req.query;
     const requestedCpf = String(req.query?.cpf || '').replace(/\D/g, '');
