@@ -834,6 +834,11 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     `ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS valor_tarifa REAL;`,
     `ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS valor_total REAL;`,
     `ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP;`,
+    `ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_intent_method TEXT;`,
+    `ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_analysis_started_at TIMESTAMP;`,
+    `ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_analysis_expires_at TIMESTAMP;`,
+    `ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_analysis_attempt_count INTEGER DEFAULT 0;`,
+    `ALTER TABLE campeonato_inscricoes ADD COLUMN IF NOT EXISTS payment_analysis_last_expired_at TIMESTAMP;`,
 
     `CREATE TABLE IF NOT EXISTS campeonato_admins (
       id TEXT PRIMARY KEY,
