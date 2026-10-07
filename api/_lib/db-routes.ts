@@ -6186,7 +6186,17 @@ async function reconcileExpiredChampionshipPaymentAnalyses<T extends Championshi
 
 router.get('/inscricoes', async (req: Request, res: Response) => {
   try {
-    await ensureChampionshipPaymentAnalysisColumns();
+    let paymentSchemaReady = true;
+    try {
+      await ensureChampionshipPaymentAnalysisColumns();
+    } catch (schemaErr: any) {
+      paymentSchemaReady = false;
+      console.warn(
+        '[Championship Inscricoes] Schema de análise de pagamento indisponível; usando consulta compatível:',
+        schemaErr?.message || String(schemaErr)
+      );
+    }
+
     const auth = await resolveRequestAuth(req);
     const { campeonatoId } = req.query;
     const requestedCpf = String(req.query?.cpf || '').replace(/\D/g, '');
@@ -6204,17 +6214,72 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
         });
       }
 
-      const cpfCondition = sql`regexp_replace(COALESCE(${schema.campeonatoInscricoes.cpf}, ''), '[^0-9]', '', 'g') = ${requestedCpf}`;
+      const cpfCondition = sql`regexp_replace(COALESCE(cpf, ''), '[^0-9]', '', 'g') = ${requestedCpf}`;
       const conditions = [cpfCondition];
 
       if (campeonatoId) {
-        conditions.push(eq(schema.campeonatoInscricoes.campeonatoId, String(campeonatoId)) as any);
+        conditions.push(sql`campeonato_id = ${String(campeonatoId)}`);
       }
 
-      let list = await db.select().from(schema.campeonatoInscricoes)
-        .where(and(...conditions as any[]));
+      let list: any[] = [];
 
-      list = await reconcileExpiredChampionshipPaymentAnalyses(list);
+      if (paymentSchemaReady) {
+        list = await db.select().from(schema.campeonatoInscricoes)
+          .where(and(...conditions as any[]));
+        list = await reconcileExpiredChampionshipPaymentAnalyses(list);
+      } else {
+        // Fallback compatível com instalações do banco que ainda não possuem
+        // as colunas novas de análise. Nunca incluir colunas opcionais no SELECT.
+        const whereClause = campeonatoId
+          ? sql`WHERE ${cpfCondition} AND campeonato_id = ${String(campeonatoId)}`
+          : sql`WHERE ${cpfCondition}`;
+
+        const legacyResult = await db.execute(sql`
+          SELECT
+            id,
+            campeonato_id,
+            atleta_id,
+            atleta_nome,
+            cpf,
+            categoria,
+            status_pagamento,
+            payment_provider,
+            provider_payment_id,
+            external_reference,
+            pix_txid,
+            valor_base,
+            valor_tarifa,
+            valor_total,
+            paid_at,
+            raw_inscricao
+          FROM campeonato_inscricoes
+          ${whereClause}
+        `);
+
+        list = (legacyResult.rows || []).map((row: any) => ({
+          id: row.id,
+          campeonatoId: row.campeonato_id,
+          atletaId: row.atleta_id,
+          atletaNome: row.atleta_nome,
+          cpf: row.cpf,
+          categoria: row.categoria,
+          statusPagamento: row.status_pagamento,
+          paymentProvider: row.payment_provider,
+          providerPaymentId: row.provider_payment_id,
+          externalReference: row.external_reference,
+          pixTxid: row.pix_txid,
+          valorBase: row.valor_base,
+          valorTarifa: row.valor_tarifa,
+          valorTotal: row.valor_total,
+          paidAt: row.paid_at,
+          rawInscricao: row.raw_inscricao,
+          paymentIntentMethod: null,
+          paymentAnalysisStartedAt: null,
+          paymentAnalysisExpiresAt: null,
+          paymentAnalysisAttemptCount: 0,
+          paymentAnalysisLastExpiredAt: null,
+        }));
+      }
 
       // Organizador terceiro só pode consultar inscrições dos próprios campeonatos.
       if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
@@ -6225,8 +6290,7 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
       }
 
       // Para visitante, retornar somente os dados necessários para o próprio
-      // acompanhamento da inscrição. O CPF informado é refletido no resultado
-      // para manter a tela de consulta compatível com o fluxo atual.
+      // acompanhamento da inscrição.
       if (!auth.isGeneralAdmin && !(auth.isThirdPartyAdmin && auth.campeonatoAdminId)) {
         const sanitized = list.map((i) => serializeChampionshipInscricao(i));
         return res.json({ success: true, inscricoes: sanitized });
@@ -6237,6 +6301,14 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
     }
 
     if (auth.isGeneralAdmin) {
+      if (!paymentSchemaReady) {
+        return res.status(503).json({
+          success: false,
+          error: 'O banco de inscrições precisa ser atualizado para a gestão administrativa.',
+          code: 'CHAMPIONSHIP_PAYMENT_SCHEMA_UNAVAILABLE',
+        });
+      }
+
       let query = db.select().from(schema.campeonatoInscricoes);
       if (campeonatoId) {
         query = query.where(eq(schema.campeonatoInscricoes.campeonatoId, String(campeonatoId))) as any;
@@ -6248,6 +6320,14 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
     }
 
     if (auth.isThirdPartyAdmin && auth.campeonatoAdminId) {
+      if (!paymentSchemaReady) {
+        return res.status(503).json({
+          success: false,
+          error: 'O banco de inscrições precisa ser atualizado para a gestão administrativa.',
+          code: 'CHAMPIONSHIP_PAYMENT_SCHEMA_UNAVAILABLE',
+        });
+      }
+
       const allChamps = await db.select().from(schema.campeonatos);
       const ownedChamps = filterChampionshipsForOrganizer(allChamps, auth.campeonatoAdminId);
       const ownedChampIds = new Set(ownedChamps.map((c: any) => String(c.id)));
@@ -6280,10 +6360,42 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
 
     // Acesso Público / Visitante
     if (campeonatoId) {
-      const cleanChampId = String(campeonatoId);
-      let list = await db.select().from(schema.campeonatoInscricoes)
-        .where(eq(schema.campeonatoInscricoes.campeonatoId, cleanChampId));
-      list = await reconcileExpiredChampionshipPaymentAnalyses(list);
+      let list: any[];
+
+      if (paymentSchemaReady) {
+        list = await db.select().from(schema.campeonatoInscricoes)
+          .where(eq(schema.campeonatoInscricoes.campeonatoId, String(campeonatoId)));
+        list = await reconcileExpiredChampionshipPaymentAnalyses(list);
+      } else {
+        const legacyResult = await db.execute(sql`
+          SELECT
+            id,
+            campeonato_id,
+            atleta_id,
+            atleta_nome,
+            categoria,
+            status_pagamento,
+            raw_inscricao
+          FROM campeonato_inscricoes
+          WHERE campeonato_id = ${String(campeonatoId)}
+        `);
+
+        list = (legacyResult.rows || []).map((row: any) => ({
+          id: row.id,
+          campeonatoId: row.campeonato_id,
+          atletaId: row.atleta_id,
+          atletaNome: row.atleta_nome,
+          categoria: row.categoria,
+          statusPagamento: row.status_pagamento,
+          rawInscricao: row.raw_inscricao,
+          paymentIntentMethod: null,
+          paymentAnalysisStartedAt: null,
+          paymentAnalysisExpiresAt: null,
+          paymentAnalysisAttemptCount: 0,
+          paymentAnalysisLastExpiredAt: null,
+        }));
+      }
+
       const sanitized = list.map((i) => {
         const serialized = serializeChampionshipInscricao(i);
         const { cpf, telefone, paymentIntentMethod, paymentAnalysisStartedAt, paymentAnalysisExpiresAt, paymentAnalysisAttemptCount, paymentAnalysisLastExpiredAt, ...publicData } = serialized as any;
@@ -6304,10 +6416,16 @@ router.get('/inscricoes', async (req: Request, res: Response) => {
       error: 'Acesso não autorizado à lista global de inscrições.',
       code: 'FORBIDDEN',
     });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch inscricoes', details: err instanceof Error ? err.message : String(err) });
+  } catch (err: any) {
+    console.error('[Championship Inscricoes Get] Error:', err);
+    res.status(500).json({
+      error: 'Failed to fetch inscricoes',
+      details: err?.message || String(err),
+      code: err?.code || 'CHAMPIONSHIP_INSCRICOES_GET_FAILED',
+    });
   }
 });
+
 
 /**
  * Registra uma intenção de pagamento da própria inscrição.
