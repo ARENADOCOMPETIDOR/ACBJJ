@@ -197,9 +197,54 @@ export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
         EXISTS (
           SELECT 1 FROM information_schema.columns 
           WHERE table_schema = 'public' AND table_name = 'contrato_aceites' AND column_name = 'versao'
-        ) AS has_contrato_versao;`
+        ) AS has_contrato_versao,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'campeonato_inscricoes'
+        ) AS has_campeonato_inscricoes,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'campeonato_inscricoes'
+            AND column_name = 'payment_intent_method'
+        ) AS has_payment_intent_method,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'campeonato_inscricoes'
+            AND column_name = 'payment_analysis_started_at'
+        ) AS has_payment_analysis_started_at,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'campeonato_inscricoes'
+            AND column_name = 'payment_analysis_expires_at'
+        ) AS has_payment_analysis_expires_at,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'campeonato_inscricoes'
+            AND column_name = 'payment_analysis_attempt_count'
+        ) AS has_payment_analysis_attempt_count,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'campeonato_inscricoes'
+            AND column_name = 'payment_analysis_last_expired_at'
+        ) AS has_payment_analysis_last_expired_at;`
     );
-    return Boolean(res.rows?.[0]?.has_users && res.rows?.[0]?.has_contrato_versao);
+    const row = res.rows?.[0] || {};
+    return Boolean(
+      row.has_users &&
+      row.has_contrato_versao &&
+      row.has_campeonato_inscricoes &&
+      row.has_payment_intent_method &&
+      row.has_payment_analysis_started_at &&
+      row.has_payment_analysis_expires_at &&
+      row.has_payment_analysis_attempt_count &&
+      row.has_payment_analysis_last_expired_at
+    );
   } catch (err: any) {
     if (isConnectionError(err)) {
       throw err;
