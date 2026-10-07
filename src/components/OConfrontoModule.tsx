@@ -17,6 +17,8 @@ import ConfrontoAdminOrganizadores from './ConfrontoAdminOrganizadores';
 import ModalCampeonatoAdminAuth, { CampeonatoAdminSession } from './ModalCampeonatoAdminAuth';
 import ModalShareCampeonato from './ModalShareCampeonato';
 import { OrganizadorTour, TourMenuModal } from './OrganizadorTour';
+import { ExamCountdown } from './avaliacoes/ExamCountdown';
+import { useServerNow } from '../hooks/useServerClock';
 import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
 import { formatWhatsApp } from '../utils/formatters';
 import { resolveThemeLogoSrc, isColorVeryLight } from '../utils/themeColorUtils';
@@ -695,7 +697,107 @@ export default function OConfrontoModule({
 
   const [currentRegistration, setCurrentRegistration] = useState<any>(null);
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
+  const [showPixQrCode, setShowPixQrCode] = useState(false);
+  const serverNow = useServerNow();
+  const paymentExpiryAttemptRef = useRef<Map<string, number>>(new Map());
   const effectivePixKey = currentRegistration ? resolvePixKeyForRegistration(currentRegistration) : pixKey;
+  const isPaymentPending = currentRegistration?.status === 'Pendente de Pagamento';
+  const isQrCodeAnalysis = currentRegistration?.status === 'Em Análise'
+    && currentRegistration?.paymentIntentMethod === 'qr_code'
+    && Boolean(currentRegistration?.paymentAnalysisExpiresAt);
+
+  useEffect(() => {
+    if (!currentRegistration) {
+      setShowPixQrCode(false);
+      return;
+    }
+
+    if (
+      currentRegistration.status === 'Em Análise' &&
+      currentRegistration.paymentIntentMethod === 'qr_code' &&
+      currentRegistration.paymentAnalysisExpiresAt
+    ) {
+      setShowPixQrCode(true);
+    } else if (currentRegistration.status === 'Pendente de Pagamento') {
+      setShowPixQrCode(false);
+    }
+  }, [
+    currentRegistration?.id,
+    currentRegistration?.status,
+    currentRegistration?.paymentIntentMethod,
+    currentRegistration?.paymentAnalysisExpiresAt,
+  ]);
+
+  useEffect(() => {
+    const candidates = [
+      ...(Array.isArray(confrontoInscricoes) ? confrontoInscricoes : []),
+      ...(currentRegistration ? [currentRegistration] : []),
+      ...(Array.isArray(foundInscricoes) ? foundInscricoes : []),
+    ];
+
+    const uniqueCandidates = new Map<string, any>();
+    candidates.forEach((reg) => {
+      if (reg?.id) uniqueCandidates.set(String(reg.id), reg);
+    });
+
+    uniqueCandidates.forEach((reg, id) => {
+      if (reg.status !== 'Em Análise' || !reg.paymentAnalysisExpiresAt) return;
+
+      const expiresAtMs = Date.parse(String(reg.paymentAnalysisExpiresAt));
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs > serverNow) return;
+
+      const lastAttempt = paymentExpiryAttemptRef.current.get(id) || 0;
+      if (serverNow - lastAttempt < 30000) return;
+
+      paymentExpiryAttemptRef.current.set(id, serverNow);
+
+      fetch('/api/cloudsql/inscricoes/' + encodeURIComponent(id) + '/reconcile-payment-analysis', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cpf: reg.cpf }),
+      })
+        .then(async (response) => {
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload?.inscricao) return;
+
+          const updatedReg = payload.inscricao;
+          onUpdateInscricoes(
+            (confrontoInscricoes || []).map((item) => String(item.id) === id ? updatedReg : item)
+          );
+
+          if (currentRegistration && String(currentRegistration.id) === id) {
+            setCurrentRegistration(updatedReg);
+          }
+
+          if (foundInscricoes) {
+            setFoundInscricoes(
+              foundInscricoes.map((item) => String(item.id) === id ? updatedReg : item)
+            );
+          }
+        })
+        .catch(() => {
+          // A reconciliação também é feita no backend nas próximas consultas.
+        });
+    });
+  }, [serverNow, confrontoInscricoes, currentRegistration, foundInscricoes, onUpdateInscricoes]);
+
+  useEffect(() => {
+    const activeKey = currentRegistration ? resolvePixKeyForRegistration(currentRegistration) : pixKey;
+    if (activeKey && currentRegistration && showPixQrCode) {
+      const payload = generatePixPayload(
+        activeKey,
+        currentRegistration.valor || 0,
+        currentRegistration.nome || 'ACBJJ',
+        currentRegistration.id || '***',
+        currentRegistration.campeonatoTitulo || ''
+      );
+      QRCode.toDataURL(payload, { width: 300, margin: 2 })
+        .then((url) => setQrCodeUrl(url))
+        .catch((err) => console.error('Erro ao gerar QR Code local', err));
+    } else {
+      setQrCodeUrl('');
+    }
+  }, [pixKey, organizadorPixKey, currentRegistration, confrontoCampeonatos, showPixQrCode]);
 
   useEffect(() => {
     const activeKey = currentRegistration ? resolvePixKeyForRegistration(currentRegistration) : pixKey;
@@ -1124,6 +1226,7 @@ export default function OConfrontoModule({
       const updated = [...confrontoInscricoes, newReg];
       onUpdateInscricoes(updated);
       setCurrentRegistration(newReg);
+      setShowPixQrCode(false);
       addAuditLog('Nova Inscrição', `Inscrição criada para ${formData.nome} (CPF: ${formData.cpf}) no campeonato ${selectedChampionship.title}. Valor: R$ ${finalPrice.toFixed(2)}. Status: Pendente`);
       
       // Reset form & coupon states
@@ -1152,44 +1255,66 @@ export default function OConfrontoModule({
     }
   };
 
-  const handleMarkAsPaid = async (regId: string) => {
-    const reg = confrontoInscricoes.find(r => r.id === regId);
-    if (!reg) return;
-    const updatedReg = { ...reg, status: 'Em Análise' };
+  const handlePaymentIntent = async (
+    reg: any,
+    method: 'chave_pix' | 'copia_e_cola' | 'qr_code' | 'confirmacao_manual'
+  ) => {
+    if (!reg?.id || !reg?.cpf || reg.status === 'Pagamento Confirmado') {
+      return reg || null;
+    }
 
     try {
-      const res = await fetch('/api/cloudsql/inscricoes/save', {
+      const res = await fetch('/api/cloudsql/inscricoes/payment-intent', {
         method: 'POST',
-        headers: getAuthHeaders(),
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          inscricao: {
-            id: updatedReg.id,
-            campeonatoId: updatedReg.campeonatoId,
-            atletaNome: updatedReg.nome || updatedReg.atletaNome,
-            cpf: updatedReg.cpf,
-            categoria: updatedReg.categoria,
-            statusPagamento: updatedReg.status,
-            ...updatedReg
-          }
-        })
+          id: reg.id,
+          cpf: reg.cpf,
+          method,
+        }),
       });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Erro ao informar pagamento');
+
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload?.inscricao) {
+        throw new Error(payload?.error || 'Não foi possível registrar a intenção de pagamento.');
       }
 
-      const updated = confrontoInscricoes.map(r => r.id === regId ? updatedReg : r);
-      onUpdateInscricoes(updated);
-      if (currentRegistration && currentRegistration.id === regId) {
+      const updatedReg = payload.inscricao;
+
+      onUpdateInscricoes(
+        (confrontoInscricoes || []).map((item) => String(item.id) === String(reg.id) ? updatedReg : item)
+      );
+
+      if (currentRegistration && String(currentRegistration.id) === String(reg.id)) {
         setCurrentRegistration(updatedReg);
       }
+
       if (foundInscricoes) {
-        setFoundInscricoes(foundInscricoes.map(r => r.id === regId ? updatedReg : r));
+        setFoundInscricoes(
+          foundInscricoes.map((item) => String(item.id) === String(reg.id) ? updatedReg : item)
+        );
       }
-      addAuditLog('Comprovante Enviado', `Competidor informou pagamento para a inscrição ${regId} (${reg.nome || reg.atletaNome}). Status alterado para Em Análise.`);
-      alert('Informação de pagamento enviada com sucesso! Nossos operadores vão avaliar o depósito Pix.');
-    } catch (err: any) {
-      alert(`Erro ao informar pagamento: ${err?.message || err}`);
+
+      return updatedReg;
+    } catch (err) {
+      console.warn('[OConfronto] Falha ao registrar intenção de pagamento:', err);
+      return null;
+    }
+  };
+
+  const handleMarkAsPaid = async (regId: string) => {
+    const reg = confrontoInscricoes.find(r => String(r.id) === String(regId));
+    if (!reg) return;
+
+    const updatedReg = await handlePaymentIntent(reg, 'confirmacao_manual');
+    if (updatedReg) {
+      addAuditLog(
+        'Comprovante Enviado',
+        `Competidor informou pagamento para a inscrição ${regId} (${reg.nome || reg.atletaNome}). Status: Em Análise.`
+      );
+      alert('Informação de pagamento enviada com sucesso! O organizador terá até 24 horas para verificar o pagamento.');
+    } else {
+      alert('Não foi possível registrar a informação de pagamento. Tente novamente.');
     }
   };
 
@@ -1239,40 +1364,39 @@ export default function OConfrontoModule({
   };
 
   const handleAdminApprove = async (regId: string) => {
-    const reg = confrontoInscricoes.find(r => r.id === regId);
+    const reg = confrontoInscricoes.find(r => String(r.id) === String(regId));
     if (!reg) return;
-    const updatedReg = { ...reg, status: 'Pagamento Confirmado' };
 
     try {
-      const res = await fetch('/api/cloudsql/inscricoes/save', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          inscricao: {
-            id: updatedReg.id,
-            campeonatoId: updatedReg.campeonatoId,
-            atletaNome: updatedReg.nome || updatedReg.atletaNome,
-            cpf: updatedReg.cpf,
-            categoria: updatedReg.categoria,
-            statusPagamento: updatedReg.status,
-            ...updatedReg
-          }
-        })
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Erro ao aprovar pagamento');
+      const res = await fetch(
+        `/api/cloudsql/inscricoes/${encodeURIComponent(regId)}/approve-payment`,
+        {
+          method: 'POST',
+          headers: getAuthHeaders(),
+        }
+      );
+
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload?.inscricao) {
+        throw new Error(payload?.error || 'Erro ao aprovar pagamento');
       }
 
-      const updated = confrontoInscricoes.map(r => r.id === regId ? updatedReg : r);
+      const updatedReg = payload.inscricao;
+      const updated = confrontoInscricoes.map(r => String(r.id) === String(regId) ? updatedReg : r);
       onUpdateInscricoes(updated);
-      if (currentRegistration && currentRegistration.id === regId) {
+
+      if (currentRegistration && String(currentRegistration.id) === String(regId)) {
         setCurrentRegistration(updatedReg);
       }
+
       if (foundInscricoes) {
-        setFoundInscricoes(foundInscricoes.map(r => r.id === regId ? updatedReg : r));
+        setFoundInscricoes(foundInscricoes.map(r => String(r.id) === String(regId) ? updatedReg : r));
       }
-      addAuditLog('Aprovação de Pagamento', `Administrador aprovou o pagamento da inscrição ${regId} (${reg.nome || reg.atletaNome}).`);
+
+      addAuditLog(
+        'Aprovação de Pagamento',
+        `Administrador aprovou o pagamento da inscrição ${regId} (${reg.nome || reg.atletaNome}).`
+      );
       alert('Inscrição confirmada e aprovada com sucesso!');
     } catch (err: any) {
       alert(`Erro ao aprovar inscrição: ${err?.message || err}`);
@@ -1365,10 +1489,25 @@ export default function OConfrontoModule({
     }
   };
 
-  const handleCopy = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedTxId(text);
-    setTimeout(() => setCopiedTxId(null), 3000);
+  const handleCopy = async (
+    text: string,
+    method: 'chave_pix' | 'copia_e_cola'
+  ) => {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+      setCopiedTxId(text);
+      setTimeout(() => setCopiedTxId(null), 3000);
+    } catch (err) {
+      console.warn('[OConfronto] Não foi possível copiar para a área de transferência:', err);
+    }
+
+    if (currentRegistration) {
+      await handlePaymentIntent(currentRegistration, method);
+    }
+
+    return copied;
   };
 
   // Filtered registrations for admin list (scoped to organizer championships)
@@ -2602,25 +2741,41 @@ export default function OConfrontoModule({
                     <p className="text-xs text-neutral-400">{currentRegistration.campeonatoTitulo}</p>
                   </div>
 
-                  {currentRegistration.status === 'Pendente de Pagamento' && (
+                  {(isPaymentPending || isQrCodeAnalysis) && (
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
-                      {/* Pix QR Code with fallback API */}
+                      {/* Pix QR Code — oculto até o atleta escolher este método */}
                       <div className="bg-white p-4 rounded-2xl flex flex-col items-center justify-center shrink-0 w-44 mx-auto border border-neutral-200">
-                        {effectivePixKey && qrCodeUrl ? (
-                          <img 
-                            src={qrCodeUrl} 
-                            alt="QR Code Pix" 
-                            className="w-36 h-36 object-contain animate-fade-in"
-                          />
+                        {showPixQrCode ? (
+                          qrCodeUrl ? (
+                            <img
+                              src={qrCodeUrl}
+                              alt="QR Code Pix"
+                              className="w-36 h-36 object-contain animate-fade-in"
+                            />
+                          ) : (
+                            <div className="w-36 h-36 flex flex-col items-center justify-center text-center p-3 text-neutral-500 bg-neutral-100 rounded-xl">
+                              <Loader2 className="w-8 h-8 mb-2 animate-spin" />
+                              <span className="text-[9px] font-bold">Gerando QR Code Pix...</span>
+                            </div>
+                          )
                         ) : (
-                          <div className="w-36 h-36 flex flex-col items-center justify-center text-center p-3 text-red-500 bg-red-100 rounded-xl">
-                            <QrCode className="w-10 h-10 mb-1" />
-                            <span className="text-[8px] font-bold">Chave Pix não configurada pelo Organizador!</span>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setShowPixQrCode(true);
+                              await handlePaymentIntent(currentRegistration, 'qr_code');
+                            }}
+                            className="w-36 h-36 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 flex flex-col items-center justify-center gap-2 hover:bg-orange-100 transition cursor-pointer"
+                            title="Pagar com QR Code"
+                          >
+                            <QrCode className="w-10 h-10" />
+                            <span className="text-[10px] font-black uppercase leading-tight">Pagar com QR Code</span>
+                          </button>
                         )}
-                        <span className="text-[9px] font-black uppercase tracking-wider text-black mt-2 leading-none flex items-center gap-1">
-                          <Check className="w-3 h-3 text-emerald-600" />
-                          Chave Pix Gerada
+
+                        <span className="text-[9px] font-black uppercase tracking-wider text-black mt-2 leading-tight flex items-center gap-1 text-center">
+                          <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+                          {isQrCodeAnalysis ? 'QR Code em análise' : showPixQrCode ? 'QR Code para pagamento' : 'QR Code oculto'}
                         </span>
                       </div>
 
@@ -2631,7 +2786,7 @@ export default function OConfrontoModule({
                             Opção 1 — Copiar chave Pix
                           </span>
                           <p className="text-[10px] text-neutral-400">
-                            Copie a chave Pix abaixo para realizar o pagamento manualmente no aplicativo do seu banco:
+                            Copie a chave Pix abaixo para realizar o pagamento manualmente no aplicativo do seu banco.
                           </p>
                           <div className="flex gap-2">
                             <input
@@ -2641,7 +2796,7 @@ export default function OConfrontoModule({
                               className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 rounded-xl py-2.5 px-3 outline-none font-mono"
                             />
                             <button
-                              onClick={() => handleCopy(effectivePixKey)}
+                              onClick={() => handleCopy(effectivePixKey, 'chave_pix')}
                               className="px-4 bg-orange-600 hover:bg-orange-500 rounded-xl text-white text-xs font-bold transition cursor-pointer shrink-0 flex items-center gap-1.5"
                               title="Copiar chave Pix"
                             >
@@ -2649,16 +2804,35 @@ export default function OConfrontoModule({
                               Copiar chave Pix
                             </button>
                           </div>
-                          {copiedTxId === effectivePixKey && <span className="text-[10px] text-emerald-400 font-bold block">Chave Pix copiada com sucesso!</span>}
+                          {copiedTxId === effectivePixKey && (
+                            <span className="text-[10px] text-emerald-400 font-bold block">Chave Pix copiada com sucesso!</span>
+                          )}
                         </div>
 
-                        <div className="bg-[#1c1c1c]/50 p-4 rounded-xl border border-neutral-850 space-y-2">
+                        <div className="bg-[#1c1c1c]/50 p-4 rounded-xl border border-neutral-850 space-y-3">
                           <span className="text-[11px] text-orange-500 uppercase font-black tracking-widest block">
                             Opção 2 — QR Code Pix
                           </span>
-                          <p className="text-[10px] text-neutral-400 font-sans">
-                            Aponte a câmera do celular para o QR Code ao lado para pagar utilizando a chave Pix cadastrada diretamente.
+                          <p className="text-[10px] text-neutral-400">
+                            O QR Code fica oculto inicialmente. Clique abaixo para iniciar o pagamento por QR Code e exibi-lo.
                           </p>
+                          {!showPixQrCode ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setShowPixQrCode(true);
+                                await handlePaymentIntent(currentRegistration, 'qr_code');
+                              }}
+                              className="w-full bg-orange-600 hover:bg-orange-500 text-white text-xs font-black py-3 rounded-xl transition cursor-pointer flex items-center justify-center gap-2"
+                            >
+                              <QrCode className="w-4 h-4" />
+                              Pagar com QR Code
+                            </button>
+                          ) : (
+                            <div className="text-[10px] text-emerald-400 font-bold">
+                              QR Code exibido. Aponte a câmera do aplicativo do seu banco para realizar o pagamento.
+                            </div>
+                          )}
                         </div>
 
                         <div className="bg-[#1c1c1c]/50 p-4 rounded-xl border border-neutral-850 space-y-3">
@@ -2666,7 +2840,7 @@ export default function OConfrontoModule({
                             Opção 3 — Copiar Código Pix Copia e Cola
                           </span>
                           <p className="text-[10px] text-neutral-400">
-                            Copie o código Pix Copia e Cola abaixo se preferir realizar o pagamento colando o código no aplicativo do seu banco:
+                            Copie o código Pix Copia e Cola abaixo para realizar o pagamento no aplicativo do seu banco.
                           </p>
                           {(() => {
                             const activeRegPixKey = resolvePixKeyForRegistration(currentRegistration);
@@ -2687,7 +2861,7 @@ export default function OConfrontoModule({
                                     className="w-full bg-[#1c1c1c] text-white text-xs border border-neutral-800 rounded-xl py-2.5 px-3 outline-none font-mono truncate"
                                   />
                                   <button
-                                    onClick={() => handleCopy(activePayload)}
+                                    onClick={() => handleCopy(activePayload, 'copia_e_cola')}
                                     className="px-4 bg-orange-600 hover:bg-orange-500 rounded-xl text-white text-xs font-bold transition cursor-pointer shrink-0 flex items-center gap-1.5"
                                     title="Copiar Pix Copia e Cola"
                                   >
@@ -2710,9 +2884,22 @@ export default function OConfrontoModule({
                             Para concluir sua inscrição, efetue o pagamento de <strong>R$ {currentRegistration.valor.toFixed(2).replace('.', ',')}</strong> utilizando uma das opções acima.
                           </p>
                           <p>
-                            Após a conclusão, clique no botão <strong>"Já realizei o Pagamento"</strong> para enviar à análise do suporte.
+                            Qualquer uma das opções de pagamento registra automaticamente o início da análise. O organizador terá <strong>24 horas</strong> para verificar o pagamento.
                           </p>
                         </div>
+
+                        {isQrCodeAnalysis && (
+                          <div className="space-y-3">
+                            <ExamCountdown
+                              deadlineMs={Date.parse(currentRegistration.paymentAnalysisExpiresAt)}
+                              variant="banner"
+                              className="w-full"
+                            />
+                            <p className="text-[10px] text-neutral-400 leading-relaxed">
+                              O prazo acima é para a verificação do pagamento pelo organizador. Ele ainda poderá confirmar pelo botão abaixo.
+                            </p>
+                          </div>
+                        )}
 
                         <div className="pt-2">
                           <button
@@ -2727,7 +2914,7 @@ export default function OConfrontoModule({
                     </div>
                   )}
 
-                  {currentRegistration.status === 'Em Análise' && (
+                  {currentRegistration.status === 'Em Análise' && !isQrCodeAnalysis && (
                     <div className="space-y-4">
                       <div className="bg-yellow-500/10 border border-yellow-500/25 p-5 rounded-2xl flex items-center gap-4">
                         <Clock className="w-8 h-8 text-yellow-500 shrink-0" />
@@ -2742,6 +2929,7 @@ export default function OConfrontoModule({
                         <button
                           onClick={() => {
                             setCurrentRegistration({ ...currentRegistration, status: 'Pendente de Pagamento' });
+                            setShowPixQrCode(false);
                             window.scrollTo({ top: 100, behavior: 'smooth' });
                           }}
                           className="bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-black uppercase py-2.5 px-4 rounded-lg transition cursor-pointer"
@@ -2789,6 +2977,12 @@ export default function OConfrontoModule({
                           }`}>
                             {reg.status}
                           </span>
+                          {reg.status === 'Em Análise' && reg.paymentAnalysisExpiresAt && (
+                            <ExamCountdown
+                              deadlineMs={Date.parse(reg.paymentAnalysisExpiresAt)}
+                              variant="card"
+                            />
+                          )}
                         </div>
 
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-[11px] text-neutral-400">
@@ -3872,6 +4066,23 @@ export default function OConfrontoModule({
                               }`}>
                                 {reg.status}
                               </span>
+
+                              {reg.status === 'Em Análise' && reg.paymentAnalysisExpiresAt && (
+                                <div className="flex flex-col items-start gap-1 min-w-[190px]">
+                                  <span className="text-[8px] font-black uppercase tracking-wider text-yellow-400">
+                                    Método: {{
+                                      chave_pix: 'Chave Pix',
+                                      copia_e_cola: 'Pix Copia e Cola',
+                                      qr_code: 'QR Code',
+                                      confirmacao_manual: 'Confirmação manual',
+                                    }[reg.paymentIntentMethod || 'confirmacao_manual'] || 'Pagamento'}}
+                                  </span>
+                                  <ExamCountdown
+                                    deadlineMs={Date.parse(reg.paymentAnalysisExpiresAt)}
+                                    variant="card"
+                                  />
+                                </div>
+                              )}
 
                               <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 items-center w-full sm:w-auto">
                                 {reg.status === 'Em Análise' && (
