@@ -1193,23 +1193,48 @@ export default function OConfrontoModule({
     }
   };
 
-  const handleSearchCpf = (e: React.FormEvent) => {
+  const handleSearchCpf = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchCpf) return;
+
     const digitsOnly = searchCpf.replace(/\D/g, '');
     if (digitsOnly.length !== 11) {
       alert('Por favor, informe um CPF completo e válido com 11 dígitos para consultar.');
       return;
     }
-    const results = confrontoInscricoes.filter(r => {
-      const rCpfDigits = (r.cpf || '').replace(/\D/g, '');
-      return rCpfDigits === digitsOnly;
-    });
-    setFoundInscricoes(results);
-    if (results.length === 0) {
-      addAuditLog('Busca CPF (Sem Resultados)', `Tentativa de busca pelo CPF: ${digitsOnly}`);
-    } else {
-      addAuditLog('Busca CPF', `Busca pelo CPF: ${digitsOnly} retornou ${results.length} inscrição(ões).`);
+
+    try {
+      // Não usar confrontoInscricoes para esta consulta: para visitantes, /api/data
+      // sanitiza CPF por segurança e, portanto, o CPF não existe mais no estado
+      // público usado pela tela. A consulta de status deve buscar diretamente
+      // a inscrição no banco pelo CPF, inclusive quando o pagamento está pendente.
+      const response = await fetch(`/api/cloudsql/inscricoes?cpf=${encodeURIComponent(digitsOnly)}`, {
+        method: 'GET',
+        headers: {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Pragma': 'no-cache',
+          'Expires': '0',
+        },
+      });
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.error || 'Não foi possível consultar a inscrição.');
+      }
+
+      const results = Array.isArray(payload?.inscricoes) ? payload.inscricoes : [];
+      setFoundInscricoes(results);
+
+      if (results.length === 0) {
+        addAuditLog('Busca CPF (Sem Resultados)', `Tentativa de busca pelo CPF: ${digitsOnly}`);
+      } else {
+        addAuditLog('Busca CPF', `Busca pelo CPF: ${digitsOnly} retornou ${results.length} inscrição(ões).`);
+      }
+    } catch (err: any) {
+      console.error('[OConfronto] Erro ao consultar inscrição por CPF:', err);
+      setFoundInscricoes([]);
+      addAuditLog('Busca CPF (Erro)', `Erro ao consultar o CPF: ${digitsOnly}`);
+      alert(err?.message || 'Não foi possível consultar sua inscrição. Tente novamente.');
     }
   };
 
