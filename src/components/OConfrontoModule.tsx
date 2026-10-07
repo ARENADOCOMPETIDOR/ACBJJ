@@ -2763,19 +2763,12 @@ export default function OConfrontoModule({
                             </div>
                           )
                         ) : (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setShowPixQrCode(true);
-                              await handlePaymentIntent(currentRegistration, 'qr_code');
-                            }}
-                            className="w-36 h-36 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 flex flex-col items-center justify-center gap-2 hover:bg-orange-100 transition cursor-pointer"
-                            title="Pagar com QR Code"
-                          >
+                          <div className="w-36 h-36 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 flex flex-col items-center justify-center gap-2">
                             <QrCode className="w-10 h-10" />
-                            <span className="text-[10px] font-black uppercase leading-tight">Pagar com QR Code</span>
-                          </button>
-                        )}
+                            <span className="text-[10px] font-black uppercase leading-tight text-center">QR Code oculto</span>
+                            <span className="text-[8px] font-semibold text-orange-600 text-center px-2">Use o botão abaixo para iniciar o pagamento.</span>
+                          </div>
+                        )
 
                         <span className="text-[9px] font-black uppercase tracking-wider text-black mt-2 leading-tight flex items-center gap-1 text-center">
                           <Check className="w-3 h-3 text-emerald-600 shrink-0" />
