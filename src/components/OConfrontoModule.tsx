@@ -1303,7 +1303,11 @@ export default function OConfrontoModule({
   };
 
   const handleMarkAsPaid = async (regId: string) => {
-    const reg = confrontoInscricoes.find(r => String(r.id) === String(regId));
+    const reg =
+      confrontoInscricoes.find(r => String(r.id) === String(regId)) ||
+      (foundInscricoes || []).find(r => String(r.id) === String(regId)) ||
+      (currentRegistration && String(currentRegistration.id) === String(regId) ? currentRegistration : null);
+
     if (!reg) return;
 
     const updatedReg = await handlePaymentIntent(reg, 'confirmacao_manual');
@@ -2921,8 +2925,15 @@ export default function OConfrontoModule({
                         <div className="space-y-1 text-left">
                           <span className="text-white text-xs font-black uppercase block">Aguardando Confirmação de Pagamento</span>
                           <p className="text-[11px] text-neutral-400 leading-relaxed">
-                            Nossos operadores estão analisando a transferência referente à transação <strong>{currentRegistration.transactionId}</strong>. O status da sua inscrição será atualizado em breve. Obrigado!
+                            O organizador está verificando o pagamento referente à transação <strong>{currentRegistration.transactionId}</strong>. Ele terá até <strong>24 horas</strong> para confirmar a inscrição. Se não houver confirmação dentro do prazo, o status retornará para Pendente de Pagamento.
                           </p>
+                          {currentRegistration.paymentAnalysisExpiresAt && (
+                            <ExamCountdown
+                              deadlineMs={Date.parse(currentRegistration.paymentAnalysisExpiresAt)}
+                              variant="banner"
+                              className="w-full mt-3"
+                            />
+                          )}
                         </div>
                       </div>
                       <div className="pt-2 flex justify-start">
@@ -2978,10 +2989,20 @@ export default function OConfrontoModule({
                             {reg.status}
                           </span>
                           {reg.status === 'Em Análise' && reg.paymentAnalysisExpiresAt && (
-                            <ExamCountdown
-                              deadlineMs={Date.parse(reg.paymentAnalysisExpiresAt)}
-                              variant="card"
-                            />
+                            <div className="flex flex-col gap-1 items-end">
+                              <span className="text-[8px] font-black uppercase tracking-wider text-yellow-400">
+                                {({
+                                  chave_pix: 'Chave Pix',
+                                  copia_e_cola: 'Pix Copia e Cola',
+                                  qr_code: 'QR Code',
+                                  confirmacao_manual: 'Confirmação manual',
+                                } as Record<string, string>)[reg.paymentIntentMethod || 'confirmacao_manual'] || 'Pagamento'}
+                              </span>
+                              <ExamCountdown
+                                deadlineMs={Date.parse(reg.paymentAnalysisExpiresAt)}
+                                variant="card"
+                              />
+                            </div>
                           )}
                         </div>
 
@@ -3003,6 +3024,7 @@ export default function OConfrontoModule({
                             <button
                               onClick={() => {
                                 setCurrentRegistration({ ...reg, status: 'Pendente de Pagamento' });
+                                setShowPixQrCode(false);
                                 window.scrollTo({ top: 100, behavior: 'smooth' });
                               }}
                               className="bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-black uppercase py-2.5 px-4 rounded-lg transition cursor-pointer"
@@ -4075,7 +4097,7 @@ export default function OConfrontoModule({
                                       copia_e_cola: 'Pix Copia e Cola',
                                       qr_code: 'QR Code',
                                       confirmacao_manual: 'Confirmação manual',
-                                    }[reg.paymentIntentMethod || 'confirmacao_manual'] || 'Pagamento'}}
+                                    }[reg.paymentIntentMethod || 'confirmacao_manual'] || 'Pagamento'}
                                   </span>
                                   <ExamCountdown
                                     deadlineMs={Date.parse(reg.paymentAnalysisExpiresAt)}
