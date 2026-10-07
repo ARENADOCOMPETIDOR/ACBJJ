@@ -6473,7 +6473,21 @@ router.post('/inscricoes/:id/approve-payment', async (req: Request, res: Respons
       return res.status(404).json({ success: false, error: 'Inscrição não encontrada.', code: 'NOT_FOUND' });
     }
 
-    const row = existing[0];
+    const [freshRow] = await reconcileExpiredChampionshipPaymentAnalyses(existing);
+    if (!freshRow) {
+      return res.status(404).json({ success: false, error: 'Inscrição não encontrada.', code: 'NOT_FOUND' });
+    }
+
+    if (String(freshRow.statusPagamento || '') !== PAYMENT_ANALYSIS_STATUS) {
+      return res.status(409).json({
+        success: false,
+        error: 'Esta inscrição não está mais em análise. O prazo de 24 horas pode ter expirado ou o pagamento já ter sido confirmado.',
+        code: 'PAYMENT_ANALYSIS_NOT_ACTIVE',
+        inscricao: serializeChampionshipInscricao(freshRow),
+      });
+    }
+
+    const row = freshRow;
     if (!row.campeonatoId) {
       return res.status(400).json({ success: false, error: 'Inscrição sem campeonato vinculado.', code: 'INVALID_CHAMPIONSHIP' });
     }
