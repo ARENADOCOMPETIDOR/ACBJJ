@@ -310,21 +310,26 @@ export default function ModalShareCampeonato({
             reader.readAsDataURL(pngBlob);
           });
 
-          const safeTitle = campeonato.title.replace(/[&<>"']/g, (char) => ({
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            '"': '&quot;',
-            "'": '&#039;',
-          })[char] || char);
+          const escapeHtml = (value: string) =>
+            value.replace(/[&<>"']/g, (char) => {
+              switch (char) {
+                case '&':
+                  return '&amp;';
+                case '<':
+                  return '&lt;';
+                case '>':
+                  return '&gt;';
+                case '"':
+                  return '&quot;';
+                case "'":
+                  return '&#039;';
+                default:
+                  return char;
+              }
+            });
 
-          const htmlText = fullText
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/\n/g, '<br>');
-
+          const safeTitle = escapeHtml(campeonato.title);
+          const htmlText = escapeHtml(fullText).replace(/\n/g, '<br>');
           const html = `<div>${htmlText}<br><br><img src="${imageDataUrl}" alt="Capa do campeonato ${safeTitle}" /></div>`;
 
           const clipboardItem = new ClipboardItem({
@@ -614,7 +619,7 @@ export default function ModalShareCampeonato({
                       <button
                         onClick={handleCopy}
                         className="text-[10px] text-neutral-300 hover:text-white font-bold uppercase transition flex items-center gap-1 cursor-pointer bg-neutral-800 hover:bg-neutral-700 px-2 py-1 rounded-lg border border-neutral-700"
-                        title="Copiar texto completo da divulgação"
+                        title="Copiar capa + divulgação completa com texto e link"
                       >
                         {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-orange-400" />}
                         <span>{copied ? 'Copiado!' : 'Copiar'}</span>
