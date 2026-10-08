@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { db } from '../../../_lib/db.js';
 import * as schema from '../../../_lib/schema.js';
 import { eq } from 'drizzle-orm';
+import { findChampionshipByUrlKey, buildChampionshipSlugMap, slugifyChampionshipName } from '../../../_lib/championship-slug.js';
 
 function escapeHtml(value: string): string {
   return String(value)
@@ -20,16 +21,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
     const proto = (req.headers['x-forwarded-proto'] as string) || 'https';
     const baseUrl = proto + '://' + host;
-    const canonicalUrl = baseUrl + '/campeonato/' + encodeURIComponent(champId);
 
-    const records = await db
+    // Compatibilidade: aceita tanto o ID interno ch-... quanto o novo slug público (ex.: combate-sul).
+    let records: any[] = await db
       .select()
       .from(schema.campeonatos)
       .where(eq(schema.campeonatos.id, champId))
       .limit(1);
-    if (records.length === 0) return res.status(404).send('Campeonato não encontrado');
 
-    const c: any = records[0];
+    if (records.length === 0) {
+      records = await db.select().from(schema.campeonatos);
+    }
+
+    const c: any = findChampionshipByUrlKey(champId, records);
+    if (!c) return res.status(404).send('Campeonato não encontrado');
+
+    const slugMap = buildChampionshipSlugMap(records as any);
+    const publicSlug =
+      [...slugMap.entries()].find(([, row]) => String((row as any).id) === String(c.id))?.[0] ||
+      slugifyChampionshipName(String(c.nome || (c.rawCampeonato as any)?.title || c.id));
+
+    const canonicalUrl = baseUrl + '/campeonato/' + encodeURIComponent(publicSlug || champId);
     const raw = c.rawCampeonato || {};
     const accountKey = c.campeonatoAdminId || 'admin_geral';
     let includeBanner = true;
