@@ -27,6 +27,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const c: any = findChampionshipByUrlKey(champId, records);
     if (!c) return res.status(404).send('Campeonato não encontrado');
 
+    // Validação de isolamento do Shield contra vazamento entre campeonatos
+    try {
+      const { validateNoChampionshipLeakage } = await import('../_lib/championship-share-shield.js');
+      validateNoChampionshipLeakage({
+        requestedKey: champId,
+        resolvedChamp: c,
+        allChamps: records,
+      });
+    } catch (shieldErr) {
+      console.warn('[Championship OG] Shield audit notice:', shieldErr);
+    }
+
     const accountKey = c.campeonatoAdminId || 'admin_geral';
     let shareConfig: any = undefined;
 

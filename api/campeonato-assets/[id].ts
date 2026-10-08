@@ -26,6 +26,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const championship: any = findChampionshipByUrlKey(urlKey, records);
     if (!championship) return res.status(404).send('Campeonato não encontrado');
 
+    // Validação de isolamento do Shield contra vazamento entre campeonatos
+    try {
+      const { validateNoChampionshipLeakage } = await import('../_lib/championship-share-shield.js');
+      validateNoChampionshipLeakage({
+        requestedKey: urlKey,
+        resolvedChamp: championship,
+        allChamps: records,
+      });
+    } catch (shieldErr) {
+      console.warn('[Championship Assets] Shield audit notice:', shieldErr);
+    }
+
     const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
     const proto = (req.headers['x-forwarded-proto'] as string) || 'https';
     const baseUrl = `${proto}://${host}`;

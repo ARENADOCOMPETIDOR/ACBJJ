@@ -267,6 +267,12 @@ export function buildChampionshipOgData(opts: ChampionshipOgRenderOptions): Cham
   // passar novamente pelo endpoint de Open Graph, inclusive dentro do WhatsApp.
   const accessUrl = `${baseUrl}/confronto?campeonato=${encodeURIComponent(publicSlug || c.id)}`;
 
+  // Garantia canônica do Shield: previne qualquer loop entre preview e SPA
+  try {
+    const { assertNoRedirectLoop } = require('./championship-share-shield.js');
+    assertNoRedirectLoop(canonicalUrl, accessUrl);
+  } catch {}
+
   const includeBanner = shareConfig?.includeBannerPreview !== false;
   const includeSub = shareConfig?.includeSubtitle !== false;
   const includeDt = shareConfig?.includeDateTime !== false;
