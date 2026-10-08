@@ -145,6 +145,10 @@
       "destination": "/api/:path*"
     },
     {
+      "source": "/campeonato-assets/:id",
+      "destination": "/api/campeonato-assets/:id"
+    },
+    {
       "source": "/campeonato/:id",
       "has": [
         {
