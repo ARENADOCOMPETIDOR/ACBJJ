@@ -87,6 +87,8 @@ export default function ModalShareCampeonato({
   canCustomize = false,
 }: ModalShareCampeonatoProps) {
   const [copied, setCopied] = useState(false);
+  const [isSharingToWhatsApp, setIsSharingToWhatsApp] = useState(false);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [showQrCode, setShowQrCode] = useState(false);
   const [activeTab, setActiveTab] = useState<'share' | 'customize'>('share');
@@ -260,123 +262,129 @@ export default function ModalShareCampeonato({
     }
   };
 
-  // Copia uma divulgação única no clipboard com texto puro, HTML e a capa em PNG.
-  // Cada aplicativo de destino escolhe a representação que sabe interpretar.
+  // Copia a divulgação completa como TEXTO para colagem confiável em campos de mensagem.
+  // O WhatsApp Web escolhe uma única representação ao colar um ClipboardItem
+  // que contém imagem + texto; por isso a imagem não é incluída nesta ação.
   const handleCopy = async () => {
     if (!campeonato) return;
 
-    const fullText = generateWhatsAppMessage();
-
     try {
-      const bannerSrc = campeonato.banner || '/jiujitsu.png';
-      const res = await fetch(bannerSrc);
-      if (!res.ok) {
-        throw new Error(`Falha ao carregar a capa (HTTP ${res.status}).`);
-      }
-      const sourceBlob = await res.blob();
-
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      const objectUrl = URL.createObjectURL(sourceBlob);
-
-      try {
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = () => reject(new Error('Não foi possível carregar a capa para cópia.'));
-          img.src = objectUrl;
-        });
-
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || img.width;
-        canvas.height = img.naturalHeight || img.height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Não foi possível obter contexto 2D para a capa.');
-        ctx.drawImage(img, 0, 0);
-
-        const pngBlob = await new Promise<Blob | null>((resolve) => {
-          canvas.toBlob(resolve, 'image/png');
-        });
-        if (!pngBlob) throw new Error('Falha ao converter a capa para PNG.');
-
-        if (
-          navigator.clipboard &&
-          navigator.clipboard.write &&
-          typeof ClipboardItem !== 'undefined'
-        ) {
-          const imageDataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(String(reader.result || ''));
-            reader.onerror = () => reject(new Error('Falha ao preparar a representação HTML da capa.'));
-            reader.readAsDataURL(pngBlob);
-          });
-
-          const escapeHtml = (value: string) =>
-            value.replace(/[&<>"']/g, (char) => {
-              switch (char) {
-                case '&':
-                  return '&amp;';
-                case '<':
-                  return '&lt;';
-                case '>':
-                  return '&gt;';
-                case '"':
-                  return '&quot;';
-                case "'":
-                  return '&#039;';
-                default:
-                  return char;
-              }
-            });
-
-          const safeTitle = escapeHtml(campeonato.title);
-          const htmlText = escapeHtml(fullText).replace(/\n/g, '<br>');
-          const html = `<div>${htmlText}<br><br><img src="${imageDataUrl}" alt="Capa do campeonato ${safeTitle}" /></div>`;
-
-          const clipboardItem = new ClipboardItem({
-            'image/png': pngBlob,
-            'text/html': new Blob([html], { type: 'text/html' }),
-            'text/plain': new Blob([fullText], { type: 'text/plain' }),
-          });
-
-          await navigator.clipboard.write([clipboardItem]);
-        } else if (navigator.clipboard?.writeText) {
-          // Fallback: mantém o comportamento de copiar a divulgação completa sem imagem.
-          await navigator.clipboard.writeText(fullText);
-        } else {
-          const textArea = document.createElement('textarea');
-          textArea.value = fullText;
-          textArea.style.position = 'fixed';
-          textArea.style.opacity = '0';
-          document.body.appendChild(textArea);
-          textArea.focus();
-          textArea.select();
-          document.execCommand('copy');
-          document.body.removeChild(textArea);
-        }
-
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
-      } finally {
-        URL.revokeObjectURL(objectUrl);
-      }
+      const fullText = generateWhatsAppMessage();
+      await copyToClipboard(fullText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
     } catch (err) {
-      console.warn('[ModalShareCampeonato] Cópia combinada falhou; tentando texto puro:', err);
-
-      try {
-        await copyToClipboard(fullText);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
-      } catch (fallbackError) {
-        console.error('[ModalShareCampeonato] Falha também no fallback de texto:', fallbackError);
-        prompt('Copie o conteúdo abaixo:', fullText);
-      }
+      console.error('[ModalShareCampeonato] Falha ao copiar divulgação:', err);
+      prompt('Copie o conteúdo abaixo:', generateWhatsAppMessage());
     }
   };
 
-  const handleShareWhatsApp = () => {
+  const handleShareWhatsApp = async () => {
+    if (!campeonato) return;
+
     const text = generateWhatsAppMessage();
-    const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+    setShareNotice(null);
+    setIsSharingToWhatsApp(true);
+
+    try {
+      const bannerSrc = campeonato.banner || '/jiujitsu.png';
+
+      // Primeiro tenta o Web Share com o arquivo + texto.
+      // Quando o dispositivo/navegador disponibiliza compartilhamento de arquivos,
+      // o WhatsApp pode receber a capa como mídia e a mensagem como legenda.
+      try {
+        const res = await fetch(bannerSrc);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const blob = await res.blob();
+        const extension =
+          blob.type === 'image/png' || bannerSrc.toLowerCase().includes('.png')
+            ? 'png'
+            : 'jpg';
+        const safeTitle = campeonato.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '');
+        const imageFile = new File(
+          [blob],
+          `capa-${safeTitle || 'campeonato'}.${extension}`,
+          { type: blob.type || (extension === 'png' ? 'image/png' : 'image/jpeg') }
+        );
+
+        if (
+          navigator.share &&
+          navigator.canShare &&
+          navigator.canShare({ files: [imageFile] })
+        ) {
+          await navigator.share({
+            title: campeonato.title,
+            text,
+            files: [imageFile],
+          });
+          return;
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+        console.warn(
+          '[ModalShareCampeonato] Compartilhamento nativo com capa indisponível:',
+          err
+        );
+      }
+
+      // Fallback para WhatsApp Web: mantém a mensagem completa aberta no WhatsApp
+      // e deixa a capa no clipboard para Ctrl+V como anexo quando necessário.
+      try {
+        const res = await fetch(bannerSrc);
+        if (res.ok && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+          const blob = await res.blob();
+
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          const objectUrl = URL.createObjectURL(blob);
+
+          try {
+            await new Promise<void>((resolve, reject) => {
+              img.onload = () => resolve();
+              img.onerror = () => reject(new Error('Não foi possível carregar a capa.'));
+              img.src = objectUrl;
+            });
+
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth || img.width;
+            canvas.height = img.naturalHeight || img.height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('Não foi possível preparar a capa.');
+
+            ctx.drawImage(img, 0, 0);
+
+            const pngBlob = await new Promise<Blob | null>((resolve) =>
+              canvas.toBlob(resolve, 'image/png')
+            );
+            if (pngBlob) {
+              await navigator.clipboard.write([
+                new ClipboardItem({ 'image/png': pngBlob }),
+              ]);
+            }
+          } finally {
+            URL.revokeObjectURL(objectUrl);
+          }
+        }
+      } catch (err) {
+        console.warn(
+          '[ModalShareCampeonato] Não foi possível preparar a capa para o fallback:',
+          err
+        );
+      }
+
+      const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+      window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+      setShareNotice(
+        'WhatsApp Web aberto com a mensagem. A capa foi colocada na área de transferência; use Ctrl+V para anexá-la.'
+      );
+      setTimeout(() => setShareNotice(null), 7000);
+    } finally {
+      setIsSharingToWhatsApp(false);
+    }
   };
 
   const handleDownloadQrCode = () => {
@@ -581,7 +589,7 @@ export default function ModalShareCampeonato({
                         ? 'bg-emerald-600 text-white'
                         : 'bg-neutral-800 hover:bg-neutral-700 text-white border border-neutral-700'
                     }`}
-                    title="Copiar capa + divulgação completa com texto e link"
+                    title="Copiar divulgação completa com texto e link"
                   >
                     {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copied ? 'Copiado!' : 'Copiar'}</span>
@@ -593,8 +601,9 @@ export default function ModalShareCampeonato({
               <div className="pt-1">
                 <button
                   onClick={handleShareWhatsApp}
-                  className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 cursor-pointer active:scale-95"
-                  title="Abre diretamente no WhatsApp com a mensagem estruturada e link de inscrição"
+                  disabled={isSharingToWhatsApp}
+                  className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 disabled:cursor-wait text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 cursor-pointer active:scale-95"
+                  title="Envia a capa e a mensagem estruturada para o compartilhamento do dispositivo/WhatsApp"
                 >
                   <svg
                     className="w-4 h-4 fill-current shrink-0"
@@ -603,9 +612,15 @@ export default function ModalShareCampeonato({
                   >
                     <path d="M12.031 0C5.395 0 0 5.395 0 12.031c0 2.12.553 4.19 1.603 6.012L0 24l6.155-1.614a11.968 11.968 0 005.876 1.52h.005c6.636 0 12.031-5.395 12.031-12.031 0-3.216-1.252-6.239-3.526-8.513A11.954 11.954 0 0012.031 0zm0 22.046h-.004a10.01 10.01 0 01-5.1-1.397l-.365-.217-3.791.994 1.012-3.696-.237-.378a10.007 10.007 0 01-1.536-5.32c0-5.526 4.494-10.02 10.025-10.02 2.678 0 5.195 1.043 7.088 2.937a9.98 9.98 0 012.935 7.088c0 5.526-4.494 10.021-10.027 10.021zm5.495-7.502c-.301-.151-1.782-.88-2.059-.98-.276-.1-.477-.15-.678.151-.2.301-.779.98-.955 1.18-.176.2-.352.226-.653.076-.301-.15-1.272-.469-2.423-1.497-.896-.799-1.501-1.787-1.677-2.088-.176-.301-.019-.464.132-.614.136-.135.301-.352.452-.527.151-.176.201-.301.301-.503.101-.2.05-.377-.025-.527-.075-.151-.678-1.633-.929-2.236-.245-.588-.493-.508-.678-.517l-.578-.01c-.2 0-.527.075-.804.377-.276.301-1.054 1.03-1.054 2.511s1.079 2.913 1.23 3.114c.151.2 2.124 3.243 5.145 4.549.719.311 1.28.497 1.718.636.722.23 1.379.197 1.898.12.579-.087 1.782-.728 2.033-1.431.251-.703.251-1.306.176-1.431-.076-.126-.276-.201-.577-.352z" />
                   </svg>
-                  <span>Enviar no WhatsApp</span>
+                  <span>{isSharingToWhatsApp ? 'Preparando compartilhamento...' : 'Enviar no WhatsApp'}</span>
                 </button>
               </div>
+
+              {shareNotice && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-[10px] leading-relaxed text-amber-200">
+                  {shareNotice}
+                </div>
+              )}
 
               {/* Pré-visualização ao vivo da mensagem do WhatsApp (Somente no contexto administrativo) */}
               {isCustomizationAllowed && (
