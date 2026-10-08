@@ -5957,6 +5957,7 @@ router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, re
     let champTitle = 'Campeonato ACBJJ Pro - Inscrições Abertas';
     let champDesc = 'Acesse a arena oficial ACBJJ Pro, consulte detalhes e garanta sua vaga online.';
     let champImage: string | null = null;
+    let bannerSource = '';
 
     const records = await db
       .select()
@@ -6008,6 +6009,7 @@ router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, re
       if (includeBanner) {
         const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
         if (realBanner && typeof realBanner === 'string' && realBanner.trim()) {
+          bannerSource = realBanner.trim();
           // Aponta sempre para a rota pública dedicada que decodifica Base64 e serve os bytes reais
           champImage = `${baseUrl}/api/public/campeonato/${encodeURIComponent(champId)}/banner`;
         } else {
@@ -6018,7 +6020,35 @@ router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, re
       }
     }
 
-    const absoluteImageUrl = champImage || '';
+    // O link /campeonato/ch-... permanece intacto. Apenas o og:image recebe
+    // uma versão derivada do banner para evitar cache persistente de capa antiga.
+    let imageVersion = '1';
+    try {
+      imageVersion = crypto
+        .createHash('sha1')
+        .update(bannerSource || champId)
+        .digest('hex')
+        .slice(0, 12);
+    } catch {}
+
+    const absoluteImageUrl = champImage
+      ? `${champImage}?v=${encodeURIComponent(imageVersion)}`
+      : '';
+
+    let imageType = '';
+    if (bannerSource.startsWith('data:')) {
+      imageType = bannerSource.match(/^data:([^;,]+)/)?.[1] || '';
+    } else if (/\.png(?:[?#]|$)/i.test(bannerSource)) {
+      imageType = 'image/png';
+    } else if (/\.webp(?:[?#]|$)/i.test(bannerSource)) {
+      imageType = 'image/webp';
+    } else if (/\.gif(?:[?#]|$)/i.test(bannerSource)) {
+      imageType = 'image/gif';
+    } else if (/\.avif(?:[?#]|$)/i.test(bannerSource)) {
+      imageType = 'image/avif';
+    } else if (/\.(?:jpe?g)(?:[?#]|$)/i.test(bannerSource)) {
+      imageType = 'image/jpeg';
+    }
 
     const html = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -6037,9 +6067,7 @@ router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, re
   <meta property="og:image" content="${absoluteImageUrl}">
   <meta property="og:image:secure_url" content="${absoluteImageUrl}">
   <meta property="og:image:alt" content="${champTitle}">
-  <meta property="og:image:type" content="image/jpeg">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
+  ${imageType ? `<meta property="og:image:type" content="${imageType}">` : ''}
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="${absoluteImageUrl}">
   <link rel="image_src" href="${absoluteImageUrl}">` : `
