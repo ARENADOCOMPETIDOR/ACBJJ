@@ -16,6 +16,7 @@ import ConfrontoAdminCampeonatos from './ConfrontoAdminCampeonatos';
 import ConfrontoAdminOrganizadores from './ConfrontoAdminOrganizadores';
 import ModalCampeonatoAdminAuth, { CampeonatoAdminSession } from './ModalCampeonatoAdminAuth';
 import ModalShareCampeonato from './ModalShareCampeonato';
+import { findChampionshipByUrlKey } from '../utils/championshipSlug';
 import { OrganizadorTour, TourMenuModal } from './OrganizadorTour';
 import { ExamCountdown } from './avaliacoes/ExamCountdown';
 import { useServerNow } from '../hooks/useServerClock';
@@ -1940,9 +1941,7 @@ export default function OConfrontoModule({
               {/* CAMPEONATO COMPARTILHADO / LINK EXCLUSIVO */}
               {sharedTargetId ? (
                 (() => {
-                  const sharedChamp = confrontoCampeonatos.find(
-                    (c) => String(c.id) === String(sharedTargetId)
-                  );
+                  const sharedChamp = findChampionshipByUrlKey(sharedTargetId, confrontoCampeonatos);
 
                   if (sharedChamp) {
                     const limitStatus = isChampClosed(sharedChamp);
