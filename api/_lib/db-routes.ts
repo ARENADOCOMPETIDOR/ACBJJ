@@ -115,6 +115,11 @@ import {
   isPaymentAnalysisExpired,
   type ChampionshipPaymentIntentMethod,
 } from './championship-payment-analysis-service.js';
+import {
+  findChampionshipByUrlKey,
+  resolveChampionshipBanner,
+  renderChampionshipOgHtml,
+} from './championship-slug.js';
 
 const router = Router();
 router.use(campeonatoAdminRoutes);
@@ -5883,57 +5888,86 @@ router.post('/campeonato/share-config/:accountKey', requireCampeonatoAdminOrGene
 });
 
 // --- 4.2.2 ROTA PÚBLICA DO BANNER DO CAMPEONATO (SERVE BYTES REAIS / CONVERTE BASE64) ---
-router.get(['/public/campeonato/:id/banner', '/campeonato/:id/banner'], async (req: Request, res: Response) => {
+// --- 4.2.2 ROTA PÚBLICA DO BANNER DO CAMPEONATO (SERVE BYTES REAIS / CONVERTE BASE64) ---
+router.get(['/public/campeonato/:id/banner', '/campeonato/:id/banner', '/campeonato-assets/:id'], async (req: Request, res: Response) => {
   try {
     const champId = String(req.params.id || '').trim();
     if (!champId) {
       return res.status(400).send('ID do campeonato não fornecido');
     }
 
-    const records = await db
+    let records = await db
       .select()
       .from(schema.campeonatos)
       .where(eq(schema.campeonatos.id, champId))
       .limit(1);
 
     if (records.length === 0) {
+      records = await db.select().from(schema.campeonatos);
+    }
+
+    const c: any = findChampionshipByUrlKey(champId, records);
+    if (!c) {
       return res.status(404).send('Campeonato não encontrado');
     }
 
-    const c = records[0];
-    const raw = (c.rawCampeonato as any) || {};
-    const rawBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
+    const trimmed = resolveChampionshipBanner(c);
+    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
+    const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
 
-    if (!rawBanner || typeof rawBanner !== 'string' || !rawBanner.trim()) {
-      return res.status(404).send('Banner não cadastrado para este campeonato');
+    if (!trimmed) {
+      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
+      return res.redirect(302, `${proto}://${host}/jiujitsu.png`);
     }
-
-    const trimmed = rawBanner.trim();
 
     // 1. Caso Base64 data URL: data:image/jpeg;base64,...
     if (trimmed.startsWith('data:')) {
       const match = trimmed.match(/^data:([^;]+);base64,(.+)$/);
       if (match) {
         const mimeType = match[1] || 'image/jpeg';
-        const base64Data = match[2];
-        const buffer = Buffer.from(base64Data, 'base64');
+        const buffer = Buffer.from(match[2], 'base64');
         res.setHeader('Content-Type', mimeType);
         res.setHeader('Content-Length', buffer.length);
+        res.setHeader('Content-Disposition', 'inline');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
+
+        if (req.method === 'HEAD') {
+          return res.status(200).end();
+        }
+
         return res.end(buffer);
       }
     }
 
-    // 2. Caso seja URL externa HTTP / HTTPS
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    // 2. Caso seja URL externa HTTP / HTTPS: faz proxy para evitar que crawlers falhem ao seguir redirects
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const upstream = await fetch(trimmed, { redirect: 'follow' });
+        if (upstream.ok && upstream.body) {
+          const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+          const buffer = Buffer.from(await upstream.arrayBuffer());
+          res.setHeader('Content-Type', contentType.split(';')[0]);
+          res.setHeader('Content-Length', buffer.length);
+          res.setHeader('Content-Disposition', 'inline');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
+
+          if (req.method === 'HEAD') {
+            return res.status(200).end();
+          }
+
+          return res.end(buffer);
+        }
+      } catch (upstreamErr) {
+        console.warn('[Banner Proxy Warning]:', upstreamErr);
+      }
       res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
       return res.redirect(302, trimmed);
     }
 
     // 3. Caso seja caminho relativo local público
     if (trimmed.startsWith('/')) {
-      const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'arena.acbjj.com.br';
-      const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
       res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
       return res.redirect(302, `${proto}://${host}${trimmed}`);
     }
@@ -5949,145 +5983,59 @@ router.get(['/public/campeonato/:id/banner', '/campeonato/:id/banner'], async (r
 router.get(['/campeonato/og/:id', '/campeonato/:id/og'], async (req: Request, res: Response) => {
   try {
     const champId = String(req.params.id || '').trim();
-    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'arena.acbjj.com.br';
+    if (!champId) return res.status(400).send('ID do campeonato não fornecido');
+
+    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
     const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
     const baseUrl = `${proto}://${host}`;
-    const canonicalUrl = `${baseUrl}/campeonato/${encodeURIComponent(champId)}`;
 
-    let champTitle = 'Campeonato ACBJJ Pro - Inscrições Abertas';
-    let champDesc = 'Acesse a arena oficial ACBJJ Pro, consulte detalhes e garanta sua vaga online.';
-    let champImage: string | null = null;
-    let bannerSource = '';
-
-    const records = await db
+    let records = await db
       .select()
       .from(schema.campeonatos)
       .where(eq(schema.campeonatos.id, champId))
       .limit(1);
 
-    if (records.length > 0) {
-      const c: any = records[0];
-      const raw = c.rawCampeonato || {};
-      const accountKey = c.campeonatoAdminId || 'admin_geral';
-
-      let includeBanner = true;
-      let includeSub = true;
-      let includeDt = true;
-      let includeLoc = true;
-
-      try {
-        const cfgRows = await db
-          .select()
-          .from(schema.systemConfigs)
-          .where(eq(schema.systemConfigs.key, `share_config_${accountKey}`))
-          .limit(1);
-        if (cfgRows.length > 0 && cfgRows[0].value) {
-          const cfg: any = cfgRows[0].value;
-          if (cfg.includeBannerPreview === false) includeBanner = false;
-          if (cfg.includeSubtitle === false) includeSub = false;
-          if (cfg.includeDateTime === false) includeDt = false;
-          if (cfg.includeLocation === false) includeLoc = false;
-        }
-      } catch {}
-
-      const titleName = c.nome || raw.title || 'Campeonato ACBJJ';
-      champTitle = `${titleName} | ACBJJ Pro`;
-
-      const descParts: string[] = [];
-      if (includeSub && (raw.subtitle || c.subtitulo)) {
-        descParts.push(raw.subtitle || c.subtitulo);
-      }
-      if (includeDt && (c.data || raw.date)) {
-        descParts.push(`📅 ${c.data || raw.date}${raw.horario ? ` às ${raw.horario}` : ''}`);
-      }
-      if (includeLoc && (c.local || raw.location || raw.city)) {
-        descParts.push(`📍 ${[c.local || raw.location, raw.city].filter(Boolean).join(' - ')}`);
-      }
-      descParts.push('Garanta sua vaga na arena oficial ACBJJ Pro.');
-      champDesc = descParts.join(' • ');
-
-      if (includeBanner) {
-        const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
-        if (realBanner && typeof realBanner === 'string' && realBanner.trim()) {
-          bannerSource = realBanner.trim();
-          // Aponta sempre para a rota pública dedicada que decodifica Base64 e serve os bytes reais
-          champImage = `${baseUrl}/api/public/campeonato/${encodeURIComponent(champId)}/banner`;
-        } else {
-          champImage = null;
-        }
-      } else {
-        champImage = null;
-      }
+    if (records.length === 0) {
+      records = await db.select().from(schema.campeonatos);
     }
 
-    // O link /campeonato/ch-... permanece intacto. Apenas o og:image recebe
-    // uma versão derivada do banner para evitar cache persistente de capa antiga.
-    let imageVersion = '1';
+    const c: any = findChampionshipByUrlKey(champId, records);
+    if (!c) {
+      return res.status(404).send('<!DOCTYPE html><html><body><h1>Campeonato não encontrado</h1></body></html>');
+    }
+
+    const accountKey = c.campeonatoAdminId || 'admin_geral';
+    let shareConfig: any = undefined;
+
     try {
-      imageVersion = crypto
-        .createHash('sha1')
-        .update(bannerSource || champId)
-        .digest('hex')
-        .slice(0, 12);
+      const cfgRows = await db
+        .select()
+        .from(schema.systemConfigs)
+        .where(eq(schema.systemConfigs.key, `share_config_${accountKey}`))
+        .limit(1);
+      if (cfgRows.length > 0 && cfgRows[0].value) {
+        shareConfig = cfgRows[0].value;
+      }
     } catch {}
 
-    const absoluteImageUrl = champImage
-      ? `${champImage}?v=${encodeURIComponent(imageVersion)}`
-      : '';
-
-    let imageType = '';
-    if (bannerSource.startsWith('data:')) {
-      imageType = bannerSource.match(/^data:([^;,]+)/)?.[1] || '';
-    } else if (/\.png(?:[?#]|$)/i.test(bannerSource)) {
-      imageType = 'image/png';
-    } else if (/\.webp(?:[?#]|$)/i.test(bannerSource)) {
-      imageType = 'image/webp';
-    } else if (/\.gif(?:[?#]|$)/i.test(bannerSource)) {
-      imageType = 'image/gif';
-    } else if (/\.avif(?:[?#]|$)/i.test(bannerSource)) {
-      imageType = 'image/avif';
-    } else if (/\.(?:jpe?g)(?:[?#]|$)/i.test(bannerSource)) {
-      imageType = 'image/jpeg';
-    }
-
-    const html = `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${champTitle}</title>
-  <meta name="description" content="${champDesc}">
-  <!-- Open Graph / WhatsApp Preview Tags -->
-  <meta property="og:title" content="${champTitle}">
-  <meta property="og:description" content="${champDesc}">
-  <meta property="og:url" content="${canonicalUrl}">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Arena do Competidor ACBJJ">
-  ${absoluteImageUrl ? `
-  <meta property="og:image" content="${absoluteImageUrl}">
-  <meta property="og:image:secure_url" content="${absoluteImageUrl}">
-  <meta property="og:image:alt" content="${champTitle}">
-  ${imageType ? `<meta property="og:image:type" content="${imageType}">` : ''}
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="${absoluteImageUrl}">
-  <link rel="image_src" href="${absoluteImageUrl}">` : `
-  <meta name="twitter:card" content="summary">`}
-  <meta name="twitter:title" content="${champTitle}">
-  <meta name="twitter:description" content="${champDesc}">
-  <meta http-equiv="refresh" content="0;url=/campeonato/${encodeURIComponent(champId)}">
-</head>
-<body style="background:#0a0a0a;color:#fff;font-family:sans-serif;padding:24px;text-align:center;">
-  <h2>${champTitle}</h2>
-  <p>${champDesc}</p>
-  <p>Redirecionando para a arena oficial... <a href="/campeonato/${encodeURIComponent(champId)}" style="color:#f97316;">Clique aqui</a></p>
-</body>
-</html>`;
+    const html = renderChampionshipOgHtml({
+      champ: c,
+      allChamps: records,
+      baseUrl,
+      shareConfig,
+    });
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+    res.setHeader('Cache-Control', 'no-cache, no-store, max-age=0, must-revalidate');
+
+    if (req.method === 'HEAD') {
+      return res.status(200).end();
+    }
+
     return res.send(html);
   } catch (err: any) {
-    res.status(500).send(`<!DOCTYPE html><html><body><h1>ACBJJ Pro</h1><p>Redirecionando...</p></body></html>`);
+    console.error('[DB Routes Championship OG Error]:', err);
+    return res.status(500).send('<!DOCTYPE html><html><body><h1>ACBJJ Pro</h1><p>Redirecionando...</p></body></html>');
   }
 });
 

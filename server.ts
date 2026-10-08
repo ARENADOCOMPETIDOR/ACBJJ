@@ -9,6 +9,13 @@ import { migrateDataToCloudSQL } from './src/server/migration';
 import { db, ensureSchema, isDatabaseUrlConfigured, checkSchemaExists, pool } from './src/db/index';
 import * as schema from './src/db/schema';
 import { eq } from 'drizzle-orm';
+import championshipOgHandler from './api/championship-og/[id].js';
+import campeonatoAssetsHandler from './api/campeonato-assets/[id].js';
+import {
+  findChampionshipByUrlKey,
+  resolveChampionshipBanner,
+  renderChampionshipOgHtml,
+} from './api/_lib/championship-slug.js';
 
 const app = express();
 const PORT = 3000;
@@ -339,70 +346,22 @@ app.use('/api', (err: any, req: express.Request, res: express.Response, next: ex
 
 // Rota pública para links compartilhados de campeonatos com suporte a OpenGraph para WhatsApp e redes sociais
 // Rota pública para servir bytes reais do banner do campeonato (decodifica Base64)
-app.get(['/api/public/campeonato/:id/banner', '/api/campeonato/:id/banner', '/api/cloudsql/campeonato/:id/banner', '/api/cloudsql/public/campeonato/:id/banner'], async (req, res) => {
-  try {
-    const champId = String(req.params.id || '').trim();
-    if (!champId) {
-      return res.status(400).send('ID do campeonato não fornecido');
-    }
+// Rotas dedicadas para Open Graph e assets de campeonato
+app.all(['/api/championship-og/:id', '/championship-og/:id'], (req: any, res: any) => {
+  req.query = { ...req.query, id: req.params.id };
+  return championshipOgHandler(req, res);
+});
 
-    if (!isDatabaseUrlConfigured) {
-      return res.status(503).send('Database not configured');
-    }
-
-    const records = await db
-      .select()
-      .from(schema.campeonatos)
-      .where(eq(schema.campeonatos.id, champId))
-      .limit(1);
-
-    if (records.length === 0) {
-      return res.status(404).send('Campeonato não encontrado');
-    }
-
-    const c = records[0];
-    const raw = (c.rawCampeonato as any) || {};
-    const rawBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
-
-    if (!rawBanner || typeof rawBanner !== 'string' || !rawBanner.trim()) {
-      return res.status(404).send('Banner não cadastrado para este campeonato');
-    }
-
-    const trimmed = rawBanner.trim();
-
-    // 1. Caso Base64 data URL: data:image/jpeg;base64,...
-    if (trimmed.startsWith('data:')) {
-      const match = trimmed.match(/^data:([^;]+);base64,(.+)$/);
-      if (match) {
-        const mimeType = match[1] || 'image/jpeg';
-        const base64Data = match[2];
-        const buffer = Buffer.from(base64Data, 'base64');
-        res.setHeader('Content-Type', mimeType);
-        res.setHeader('Content-Length', buffer.length);
-        res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
-        return res.end(buffer);
-      }
-    }
-
-    // 2. Caso seja URL externa HTTP / HTTPS
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
-      return res.redirect(302, trimmed);
-    }
-
-    // 3. Caso seja caminho relativo local público
-    if (trimmed.startsWith('/')) {
-      const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'arena.acbjj.com.br';
-      const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
-      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
-      return res.redirect(302, `${proto}://${host}${trimmed}`);
-    }
-
-    return res.status(404).send('Formato de banner inválido');
-  } catch (err: any) {
-    console.error('[Public Banner Route Error]:', err);
-    return res.status(500).send('Erro ao processar banner');
-  }
+app.all([
+  '/campeonato-assets/:id',
+  '/api/campeonato-assets/:id',
+  '/api/public/campeonato/:id/banner',
+  '/api/campeonato/:id/banner',
+  '/api/cloudsql/campeonato/:id/banner',
+  '/api/cloudsql/public/campeonato/:id/banner'
+], (req: any, res: any) => {
+  req.query = { ...req.query, id: req.params.id };
+  return campeonatoAssetsHandler(req, res);
 });
 
 app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
@@ -413,169 +372,69 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
       userAgent
     );
 
+    // Se for bot de rede social (WhatsApp, Facebook, etc.), devolve HTML Open Graph imediato
+    if (isBot) {
+      let records: any[] = [];
+      if (isDatabaseUrlConfigured) {
+        records = await db.select().from(schema.campeonatos);
+      }
+      const c = findChampionshipByUrlKey(champId, records);
+      if (c) {
+        const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
+        const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
+        const baseUrl = `${proto}://${host}`;
+        const accountKey = c.campeonatoAdminId || 'admin_geral';
+        let shareConfig: any = undefined;
+        try {
+          const cfgRows = await db
+            .select()
+            .from(schema.systemConfigs)
+            .where(eq(schema.systemConfigs.key, `share_config_${accountKey}`))
+            .limit(1);
+          if (cfgRows.length > 0 && cfgRows[0].value) shareConfig = cfgRows[0].value;
+        } catch {}
+
+        const html = renderChampionshipOgHtml({
+          champ: c,
+          allChamps: records,
+          baseUrl,
+          shareConfig,
+        });
+
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-store, max-age=0, must-revalidate');
+
+        if (req.method === 'HEAD') {
+          return res.status(200).end();
+        }
+
+        return res.send(html);
+      }
+    }
+
     // Para usuários comuns no dev, delega ao middleware SPA do Vite
-    if (!isBot && process.env.NODE_ENV !== 'production') {
+    if (process.env.NODE_ENV !== 'production') {
       return next();
     }
 
-    // Para bots de redes sociais (WhatsApp/Facebook/Twitter/etc.) e no servidor de produção,
-    // enriquece o HTML com OpenGraph tags reais e dados do campeonato
-    let champTitle = 'Campeonato ACBJJ Pro - Inscrições Abertas';
-    let champDesc = 'Acesse a arena oficial ACBJJ Pro, consulte detalhes e garanta sua vaga online.';
-    let champImage: string | null = null;
-    let bannerVersionSource = '';
-
-    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'arena.acbjj.com.br';
-    const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
-    const baseUrl = `${proto}://${host}`;
-    const canonicalUrl = `${baseUrl}/campeonato/${encodeURIComponent(champId)}`;
-
-    if (isDatabaseUrlConfigured) {
-      try {
-        const records = await db
-          .select()
-          .from(schema.campeonatos)
-          .where(eq(schema.campeonatos.id, champId))
-          .limit(1);
-
-        if (records.length > 0) {
-          const c: any = records[0];
-          const raw = c.rawCampeonato || {};
-          const accountKey = c.campeonatoAdminId || 'admin_geral';
-
-          // Consultar configuração personalizada do organizador na conta
-          let includeBanner = true;
-          let includeSub = true;
-          let includeDt = true;
-          let includeLoc = true;
-          try {
-            const cfgRows = await db
-              .select()
-              .from(schema.systemConfigs)
-              .where(eq(schema.systemConfigs.key, `share_config_${accountKey}`))
-              .limit(1);
-            if (cfgRows.length > 0 && cfgRows[0].value) {
-              const cfg: any = cfgRows[0].value;
-              if (cfg.includeBannerPreview === false) includeBanner = false;
-              if (cfg.includeSubtitle === false) includeSub = false;
-              if (cfg.includeDateTime === false) includeDt = false;
-              if (cfg.includeLocation === false) includeLoc = false;
-            }
-          } catch {}
-
-          const titleName = c.nome || raw.title || 'Campeonato ACBJJ';
-          champTitle = `${titleName} | ACBJJ Pro`;
-
-          const descParts: string[] = [];
-          if (includeSub && (raw.subtitle || c.subtitulo)) {
-            descParts.push(raw.subtitle || c.subtitulo);
-          }
-          if (includeDt && (c.data || raw.date)) {
-            descParts.push(`📅 ${c.data || raw.date}${raw.horario ? ` às ${raw.horario}` : ''}`);
-          }
-          if (includeLoc && (c.local || raw.location || raw.city)) {
-            descParts.push(`📍 ${[c.local || raw.location, raw.city].filter(Boolean).join(' - ')}`);
-          }
-          descParts.push('Garanta sua vaga na arena oficial ACBJJ Pro.');
-          champDesc = descParts.join(' • ');
-
-          if (includeBanner) {
-            const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
-            if (realBanner && typeof realBanner === 'string' && realBanner.trim()) {
-              bannerVersionSource = realBanner.trim();
-              champImage = `${baseUrl}/api/public/campeonato/${encodeURIComponent(champId)}/banner`;
-            } else {
-              champImage = null;
-            }
-          } else {
-            champImage = null;
-          }
-        }
-      } catch (dbErr) {
-        console.warn('[Social Crawler Meta] Notice querying championship for OG meta:', dbErr);
-      }
-    }
-
-    // Mantém o link público /campeonato/ch-... intacto e versiona apenas o og:image.
-    // Assim, uma troca de banner gera uma URL de imagem nova e reduz cache antigo do WhatsApp.
-    let imageVersion = '';
-    if (champImage) {
-      try {
-        imageVersion = createHash('sha1')
-          .update(bannerVersionSource || champImage)
-          .digest('hex')
-          .slice(0, 12);
-      } catch {}
-    }
-
-    const absoluteImageUrl = champImage
-      ? `${champImage}?v=${encodeURIComponent(imageVersion || '1')}`
-      : '';
-
-    const htmlPath = process.env.NODE_ENV === 'production'
-      ? path.join(process.cwd(), 'dist', 'index.html')
-      : path.join(process.cwd(), 'index.html');
-
+    // Em produção, se existir dist/index.html, serve com título dinâmico
+    const htmlPath = path.join(process.cwd(), 'dist', 'index.html');
     if (fs.existsSync(htmlPath)) {
-      let html = fs.readFileSync(htmlPath, 'utf-8');
-
-      // Atualiza tags fundamentais no <head> para que crawlers que leem apenas a primeira tag não vejam o padrão estático
-      html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${champTitle}</title>`);
-      html = html.replace(/<meta\s+name=["']description["'][^>]*>/i, `<meta name="description" content="${champDesc}" />`);
-
-      const escapeHtmlAttribute = (value: string) =>
-        String(value)
-          .replace(/&/g, '&amp;')
-          .replace(/"/g, '&quot;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;');
-
-      const safeChampTitle = escapeHtmlAttribute(champTitle);
-      const safeChampDesc = escapeHtmlAttribute(champDesc);
-      const safeCanonicalUrl = escapeHtmlAttribute(canonicalUrl);
-      const safeImageUrl = escapeHtmlAttribute(absoluteImageUrl);
-
-      let imageType = '';
-      const bannerForType = bannerVersionSource.trim();
-      if (bannerForType.startsWith('data:')) {
-        imageType = bannerForType.match(/^data:([^;,]+)/)?.[1] || '';
-      } else if (/\.png(?:[?#]|$)/i.test(bannerForType)) {
-        imageType = 'image/png';
-      } else if (/\.webp(?:[?#]|$)/i.test(bannerForType)) {
-        imageType = 'image/webp';
-      } else if (/\.gif(?:[?#]|$)/i.test(bannerForType)) {
-        imageType = 'image/gif';
-      } else if (/\.avif(?:[?#]|$)/i.test(bannerForType)) {
-        imageType = 'image/avif';
-      } else if (/\.(?:jpe?g)(?:[?#]|$)/i.test(bannerForType)) {
-        imageType = 'image/jpeg';
+      let records: any[] = [];
+      if (isDatabaseUrlConfigured) {
+        records = await db.select().from(schema.campeonatos);
       }
+      const c = findChampionshipByUrlKey(champId, records);
+      if (c) {
+        const raw = (c.rawCampeonato && typeof c.rawCampeonato === 'object') ? c.rawCampeonato : {};
+        const titleName = c.nome || raw.title || 'Campeonato ACBJJ';
+        const champTitle = `${titleName} | ACBJJ Pro`;
 
-      const safeImageType = escapeHtmlAttribute(imageType);
-
-      const ogMeta = `
-    <!-- Open Graph / WhatsApp Preview Tags -->
-    <meta property="og:title" content="${safeChampTitle}" />
-    <meta property="og:description" content="${safeChampDesc}" />
-    <meta property="og:url" content="${safeCanonicalUrl}" />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Arena do Competidor ACBJJ" />
-    ${safeImageUrl ? `
-    <meta property="og:image" content="${safeImageUrl}" />
-    <meta property="og:image:secure_url" content="${safeImageUrl}" />
-    <meta property="og:image:alt" content="${safeChampTitle}" />
-    ${safeImageType ? `<meta property="og:image:type" content="${safeImageType}" />` : ''}
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="${safeImageUrl}" />
-    <link rel="image_src" href="${safeImageUrl}" />` : `
-    <meta name="twitter:card" content="summary" />`}
-    <meta name="twitter:title" content="${safeChampTitle}" />
-    <meta name="twitter:description" content="${safeChampDesc}" />`;
-
-      html = html.replace('</head>', `${ogMeta}\n  </head>`);
-      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      return res.send(html);
+        let html = fs.readFileSync(htmlPath, 'utf-8');
+        html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${champTitle}</title>`);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(html);
+      }
     }
 
     return next();

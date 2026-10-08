@@ -16,7 +16,7 @@ import ConfrontoAdminCampeonatos from './ConfrontoAdminCampeonatos';
 import ConfrontoAdminOrganizadores from './ConfrontoAdminOrganizadores';
 import ModalCampeonatoAdminAuth, { CampeonatoAdminSession } from './ModalCampeonatoAdminAuth';
 import ModalShareCampeonato from './ModalShareCampeonato';
-import { findChampionshipByUrlKey } from '../utils/championshipSlug';
+import { findChampionshipByUrlKey, slugifyChampionshipName } from '../utils/championshipSlug';
 import { OrganizadorTour, TourMenuModal } from './OrganizadorTour';
 import { ExamCountdown } from './avaliacoes/ExamCountdown';
 import { useServerNow } from '../hooks/useServerClock';
@@ -143,6 +143,67 @@ export default function OConfrontoModule({
       setSharedTargetId(initialCampeonatoId);
     }
   }, [initialCampeonatoId]);
+
+  // Sincronização do DOM (Title e Open Graph meta tags) para visualização no navegador e testes de console
+  useEffect(() => {
+    if (!sharedTargetId || !confrontoCampeonatos.length) return;
+    const targetChamp = findChampionshipByUrlKey(sharedTargetId, confrontoCampeonatos);
+    if (!targetChamp) return;
+
+    const originalTitle = document.title;
+    const titleName = targetChamp.nome || targetChamp.title || 'Campeonato ACBJJ';
+    const champTitle = `${titleName} | ACBJJ Pro`;
+    document.title = champTitle;
+
+    const slug = slugifyChampionshipName(titleName);
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.arenadocompetidor.com.br';
+    const canonicalUrl = `${origin}/campeonato/${encodeURIComponent(slug || targetChamp.id)}`;
+    const bannerPath = `/campeonato-assets/${encodeURIComponent(slug || targetChamp.id)}`;
+    const imageUrl = `${origin}${bannerPath}`;
+
+    const descParts: string[] = [];
+    if (targetChamp.subtitle || targetChamp.subtitulo) descParts.push(targetChamp.subtitle || targetChamp.subtitulo);
+    if (targetChamp.data || targetChamp.date) descParts.push(`📅 ${targetChamp.data || targetChamp.date}${targetChamp.horario ? ` às ${targetChamp.horario}` : ''}`);
+    if (targetChamp.local || targetChamp.location) descParts.push(`📍 ${[targetChamp.local || targetChamp.location, targetChamp.city].filter(Boolean).join(' - ')}`);
+    descParts.push('Garanta sua vaga na arena oficial ACBJJ Pro.');
+    const champDesc = descParts.join(' • ');
+
+    const metaTags: Array<{ property?: string; name?: string; content: string }> = [
+      { property: 'og:title', content: champTitle },
+      { property: 'og:description', content: champDesc },
+      { property: 'og:url', content: canonicalUrl },
+      { property: 'og:type', content: 'website' },
+      { property: 'og:site_name', content: 'Arena do Competidor ACBJJ' },
+      { property: 'og:locale', content: 'pt_BR' },
+      { property: 'og:image', content: imageUrl },
+      { property: 'og:image:url', content: imageUrl },
+      { property: 'og:image:secure_url', content: imageUrl },
+      { property: 'og:image:alt', content: champTitle },
+      { name: 'twitter:card', content: 'summary_large_image' },
+      { name: 'twitter:title', content: champTitle },
+      { name: 'twitter:description', content: champDesc },
+      { name: 'twitter:image', content: imageUrl },
+    ];
+
+    const createdElements: HTMLMetaElement[] = [];
+    metaTags.forEach(({ property, name, content }) => {
+      const selector = property ? `meta[property="${property}"]` : `meta[name="${name}"]`;
+      let el = document.querySelector<HTMLMetaElement>(selector);
+      if (!el) {
+        el = document.createElement('meta');
+        if (property) el.setAttribute('property', property);
+        if (name) el.setAttribute('name', name);
+        document.head.appendChild(el);
+        createdElements.push(el);
+      }
+      el.setAttribute('content', content);
+    });
+
+    return () => {
+      document.title = originalTitle;
+      createdElements.forEach((el) => el.remove());
+    };
+  }, [sharedTargetId, confrontoCampeonatos]);
   const [mobileConfrontoMenuOpen, setMobileConfrontoMenuOpen] = useState(false);
   const [mobileAdminSubMenuOpen, setMobileAdminSubMenuOpen] = useState(false);
   const [moduleLogoError, setModuleLogoError] = useState(false);

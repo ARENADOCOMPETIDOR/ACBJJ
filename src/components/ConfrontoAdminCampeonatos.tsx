@@ -182,29 +182,41 @@ export default function ConfrontoAdminCampeonatos({
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 1000;
-        const MAX_HEIGHT = 562;
-        let width = img.width;
-        let height = img.height;
-
-        if (width > height) {
-          if (width > MAX_WIDTH) {
-            height = Math.round((height * MAX_WIDTH) / width);
-            width = MAX_WIDTH;
-          }
-        } else {
-          if (height > MAX_HEIGHT) {
-            width = Math.round((width * MAX_HEIGHT) / height);
-            height = MAX_HEIGHT;
-          }
-        }
-
-        canvas.width = width;
-        canvas.height = height;
+        const TARGET_WIDTH = 1200;
+        const TARGET_HEIGHT = 630;
+        canvas.width = TARGET_WIDTH;
+        canvas.height = TARGET_HEIGHT;
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.drawImage(img, 0, 0, width, height);
-          const optimizedBase64 = canvas.toDataURL('image/jpeg', 0.82);
+          // 1. Fundo neutro de alta fidelidade
+          ctx.fillStyle = '#0a0a0a';
+          ctx.fillRect(0, 0, TARGET_WIDTH, TARGET_HEIGHT);
+
+          const imgAspect = img.width / img.height;
+          const targetAspect = TARGET_WIDTH / TARGET_HEIGHT;
+
+          // 2. Se a imagem não for 1.91:1 nativa (ex.: flyer quadrado 1:1 ou retrato), cria ambiência de fundo elegante
+          if (Math.abs(imgAspect - targetAspect) > 0.08) {
+            ctx.save();
+            ctx.filter = 'blur(16px) brightness(0.35)';
+            const scaleCover = Math.max(TARGET_WIDTH / img.width, TARGET_HEIGHT / img.height);
+            const coverW = img.width * scaleCover;
+            const coverH = img.height * scaleCover;
+            const coverX = (TARGET_WIDTH - coverW) / 2;
+            const coverY = (TARGET_HEIGHT - coverH) / 2;
+            ctx.drawImage(img, coverX, coverY, coverW, coverH);
+            ctx.restore();
+          }
+
+          // 3. Desenha a arte oficial centralizada em escala perfeita
+          const scaleFit = Math.min(TARGET_WIDTH / img.width, TARGET_HEIGHT / img.height);
+          const drawW = Math.round(img.width * scaleFit);
+          const drawH = Math.round(img.height * scaleFit);
+          const drawX = Math.round((TARGET_WIDTH - drawW) / 2);
+          const drawY = Math.round((TARGET_HEIGHT - drawH) / 2);
+          ctx.drawImage(img, drawX, drawY, drawW, drawH);
+
+          const optimizedBase64 = canvas.toDataURL('image/jpeg', 0.85);
           if (editingChamp) {
             setEditingChamp({
               ...editingChamp,

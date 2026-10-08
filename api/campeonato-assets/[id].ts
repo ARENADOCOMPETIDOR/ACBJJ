@@ -2,7 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { db } from '../_lib/db.js';
 import * as schema from '../_lib/schema.js';
 import { eq } from 'drizzle-orm';
-import { findChampionshipByUrlKey } from '../_lib/championship-slug.js';
+import { findChampionshipByUrlKey, resolveChampionshipBanner } from '../_lib/championship-slug.js';
 
 function getMimeFromDataUrl(value: string): string {
   return value.match(/^data:([^;,]+)/)?.[1] || 'image/jpeg';
@@ -10,7 +10,7 @@ function getMimeFromDataUrl(value: string): string {
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
-    const urlKey = String(req.query.id || '').trim();
+    const urlKey = String(req.query?.id || (req as any).params?.id || '').trim();
     if (!urlKey) return res.status(400).send('Identificador do campeonato não fornecido');
 
     let records: any[] = await db
@@ -26,15 +26,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const championship: any = findChampionshipByUrlKey(urlKey, records);
     if (!championship) return res.status(404).send('Campeonato não encontrado');
 
-    const raw = championship.rawCampeonato || {};
-    const rawBanner = championship.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
-    // Sempre devolvemos uma imagem pública. Se o campeonato ainda não tiver
-    // banner, usamos o fallback oficial da Arena em vez de deixar o og:image quebrado.
-    const banner = typeof rawBanner === 'string' ? rawBanner.trim() : '';
+    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
+    const proto = (req.headers['x-forwarded-proto'] as string) || 'https';
+    const baseUrl = `${proto}://${host}`;
+
+    // Resolução canônica de alta fidelidade
+    const banner = resolveChampionshipBanner(championship);
     if (!banner) {
-      const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
-      const proto = (req.headers['x-forwarded-proto'] as string) || 'https';
-      return res.redirect(302, proto + '://' + host + '/jiujitsu.png');
+      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
+      return res.redirect(302, `${baseUrl}/jiujitsu.png`);
     }
 
     if (banner.startsWith('data:')) {
@@ -50,38 +50,45 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       res.setHeader('Content-Disposition', 'inline');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
+
+      if (req.method === 'HEAD') {
+        return res.status(200).end();
+      }
+
       return res.status(200).end(buffer);
     }
 
     if (/^https?:\/\//i.test(banner)) {
       // Fazemos proxy da imagem externa para que WhatsApp/Meta receba uma
-      // resposta de imagem direta, sem depender de seguir um 302 externo.
-      const upstream = await fetch(banner, { redirect: 'follow' });
-      if (!upstream.ok || !upstream.body) {
-        console.warn('[Championship OG Image] Banner externo indisponível:', upstream.status, banner);
-        const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
-        const proto = (req.headers['x-forwarded-proto'] as string) || 'https';
-        return res.redirect(302, proto + '://' + host + '/jiujitsu.png');
+      // resposta de imagem direta e rápida (HTTP 200), sem depender de redirecionamento
+      try {
+        const upstream = await fetch(banner, { redirect: 'follow' });
+        if (upstream.ok && upstream.body) {
+          const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+          const buffer = Buffer.from(await upstream.arrayBuffer());
+          res.setHeader('Content-Type', contentType.split(';')[0]);
+          res.setHeader('Content-Length', String(buffer.length));
+          res.setHeader('Content-Disposition', 'inline');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
+
+          if (req.method === 'HEAD') {
+            return res.status(200).end();
+          }
+
+          return res.status(200).end(buffer);
+        }
+      } catch (upstreamErr) {
+        console.warn('[Championship OG Image] Erro no proxy de banner externo:', upstreamErr);
       }
-      const contentType = upstream.headers.get('content-type') || 'image/jpeg';
-      if (!contentType.toLowerCase().startsWith('image/')) {
-        return res.status(415).send('A origem do banner não retornou uma imagem');
-      }
-      const buffer = Buffer.from(await upstream.arrayBuffer());
-      if (!buffer.length) return res.status(415).send('Banner externo vazio');
-      res.setHeader('Content-Type', contentType.split(';')[0]);
-      res.setHeader('Content-Length', String(buffer.length));
-      res.setHeader('Content-Disposition', 'inline');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
+
       res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
-      return res.status(200).end(buffer);
+      return res.redirect(302, banner);
     }
 
     if (banner.startsWith('/')) {
-      const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
-      const proto = (req.headers['x-forwarded-proto'] as string) || 'https';
       res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
-      return res.redirect(302, proto + '://' + host + banner);
+      return res.redirect(302, `${baseUrl}${banner}`);
     }
 
     return res.status(404).send('Formato de banner inválido');
