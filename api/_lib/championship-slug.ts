@@ -245,6 +245,7 @@ export interface ChampionshipOgResolvedData {
   safeImageUrl: string;
   safeImageType: string;
   metaTagsHtml: string;
+  accessUrl: string;
 }
 
 /**
@@ -261,6 +262,10 @@ export function buildChampionshipOgData(opts: ChampionshipOgRenderOptions): Cham
     slugifyChampionshipName(String(c.nome || c.title || raw.title || raw.nome || c.id));
 
   const canonicalUrl = `${baseUrl}/campeonato/${encodeURIComponent(publicSlug || c.id)}`;
+  // A prévia compartilhada usa /campeonato/:slug para manter o og:url estável.
+  // O botão do card usa /confronto?campeonato=:slug para entrar na SPA sem
+  // passar novamente pelo endpoint de Open Graph, inclusive dentro do WhatsApp.
+  const accessUrl = `${baseUrl}/confronto?campeonato=${encodeURIComponent(publicSlug || c.id)}`;
 
   const includeBanner = shareConfig?.includeBannerPreview !== false;
   const includeSub = shareConfig?.includeSubtitle !== false;
@@ -392,6 +397,7 @@ export function buildChampionshipOgData(opts: ChampionshipOgRenderOptions): Cham
     canonicalUrl,
     publicSlug,
     imageUrl,
+    accessUrl,
     imageType,
     imageWidth,
     imageHeight,
@@ -425,7 +431,7 @@ export function renderChampionshipOgHtml(opts: ChampionshipOgRenderOptions): str
     <div style="padding:24px;">
       <h1 style="font-size:22px;font-weight:900;margin:0 0 12px;text-transform:uppercase;color:#fff;">${data.safeTitle}</h1>
       <p style="font-size:14px;color:#a3a3a3;line-height:1.6;margin:0 0 24px;">${data.safeDesc}</p>
-      <a href="${data.safeCanonicalUrl}" style="display:inline-block;background:#f97316;color:#000;font-weight:900;text-decoration:none;padding:12px 28px;border-radius:12px;text-transform:uppercase;font-size:13px;letter-spacing:0.5px;">Acessar Inscrições Oficiais</a>
+      <a href="${escapeHtml(data.accessUrl)}" style="display:inline-block;background:#f97316;color:#000;font-weight:900;text-decoration:none;padding:12px 28px;border-radius:12px;text-transform:uppercase;font-size:13px;letter-spacing:0.5px;">Acessar Inscrições Oficiais</a>
     </div>
   </div>
 </body>
