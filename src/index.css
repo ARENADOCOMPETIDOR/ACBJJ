@@ -85,3 +85,31 @@
   scrollbar-width: thin;
   scrollbar-color: #f97316 #141414;
 }
+
+/* Animação de varredura criptográfica (Cipher Sweep) */
+@keyframes cipherSweep {
+  0% {
+    transform: translateX(-120%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(300%);
+    opacity: 0;
+  }
+}
+
+.animate-cipher-sweep {
+  animation: cipherSweep 3.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-cipher-sweep {
+    animation: none !important;
+  }
+}

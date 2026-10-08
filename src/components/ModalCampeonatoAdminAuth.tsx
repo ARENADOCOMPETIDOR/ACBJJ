@@ -30,6 +30,7 @@ import {
 import { resolveThemeLogoSrc } from '../utils/themeColorUtils';
 import { ContractLogoHeader } from './ContractLogoHeader';
 import ModalPortal from './common/ModalPortal';
+import { SecureEncryptedTokenDisplay } from './SecureEncryptedTokenDisplay';
 
 export interface CampeonatoAdminSession {
   id: string;
@@ -1027,18 +1028,27 @@ export default function ModalCampeonatoAdminAuth({
                   </>
                 ) : (
                   <>
-                    {/* ETAPA 2: CÓDIGO E DEFINIÇÃO DA NOVA SENHA */}
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-neutral-300 block uppercase tracking-wider">
-                        Código de Recuperação (Token) *
-                      </label>
+                    {/* ETAPA 2: CÓDIGO E DEFINIÇÃO DA NOVA SENHA (TOKEN CRIPTOGRÁFICO PROTEGIDO) */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between select-none">
+                        <label className="text-xs font-semibold text-neutral-300 block uppercase tracking-wider flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 text-amber-500/90" />
+                          <span>Código de Recuperação (Token)</span>
+                        </label>
+                        <span className="text-[10px] font-mono text-emerald-400 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          SEGURO
+                        </span>
+                      </div>
+
+                      {/* Display protegido com animação de criptografia em tempo real e não interatividade estrita */}
+                      <SecureEncryptedTokenDisplay token={resetTokenInput} />
+
+                      {/* Preservação funcional do token para envio da solicitação sem interação manual */}
                       <input
-                        type="text"
-                        required
-                        placeholder="Código de verificação"
+                        type="hidden"
+                        name="resetToken"
                         value={resetTokenInput}
-                        onChange={(e) => setResetTokenInput(e.target.value)}
-                        className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none font-mono"
                       />
                     </div>
 
