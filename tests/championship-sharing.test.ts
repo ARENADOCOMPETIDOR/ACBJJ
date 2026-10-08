@@ -1,9 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { buildChampionshipSlug, findChampionshipByUrlKey } from '../src/utils/championshipSlug.js';
 
 // Helper de formatação de link e texto de compartilhamento (mesma lógica usada no ModalShareCampeonato)
-function buildShareUrl(origin: string, champId: string): string {
-  return `${origin}/campeonato/${encodeURIComponent(champId)}`;
+function buildShareUrl(
+  origin: string,
+  champ: { id: string; title: string },
+  allChampionships: { id: string; title: string }[] = [champ],
+): string {
+  const slug = buildChampionshipSlug(champ, allChampionships);
+  return `${origin}/campeonato/${encodeURIComponent(slug)}`;
 }
 
 function buildWhatsAppMessage(champ: {
@@ -64,15 +70,32 @@ console.log('--- TESTES: SISTEMA DE COMPARTILHAMENTO DE CAMPEONATOS (ACBJJ) ---'
 console.log('======================================================================');
 
 describe('Sistema de Compartilhamento de Campeonatos', () => {
-  it('1. Deve gerar URL canônica exclusiva baseada no ID do campeonato', () => {
+  it('1. Deve gerar URL pública legível a partir do nome do campeonato', () => {
     const origin = 'https://arenadocompetidor.com.br';
-    const champId = 'ch-1741234567';
-    const url = buildShareUrl(origin, champId);
-    assert.equal(url, 'https://arenadocompetidor.com.br/campeonato/ch-1741234567');
-    console.log('✅ [PASS] 1. URL canônica gerada corretamente.');
+    const champ = { id: 'ch-1741234567', title: 'Combate Sul' };
+    const url = buildShareUrl(origin, champ);
+    assert.equal(url, 'https://arenadocompetidor.com.br/campeonato/combate-sul');
+    assert.equal(champ.id, 'ch-1741234567');
+    console.log('✅ [PASS] 1. URL pública legível gerada sem expor o ID interno.');
   });
 
-  it('2. Deve formatar a mensagem de WhatsApp com todos os detalhes e o link oficial', () => {
+  it('2. Deve normalizar acentos e múltiplos espaços/pontuação no slug', () => {
+    const champ = { id: 'ch-2', title: 'Copa   São Luís — Etapa #1' };
+    assert.equal(buildChampionshipSlug(champ), 'copa-sao-luis-etapa-1');
+    console.log('✅ [PASS] 2. Slug normalizado corretamente.');
+  });
+
+  it('3. Deve manter unicidade quando dois campeonatos possuem o mesmo nome', () => {
+    const champs = [
+      { id: 'ch-2', title: 'Combate Sul' },
+      { id: 'ch-1', title: 'Combate Sul' },
+    ];
+    assert.equal(buildChampionshipSlug(champs[1], champs), 'combate-sul');
+    assert.equal(buildChampionshipSlug(champs[0], champs), 'combate-sul-2');
+    console.log('✅ [PASS] 3. Colisão de nomes resolvida sem expor o ID.');
+  });
+
+  it('4. Deve formatar a mensagem de WhatsApp com todos os detalhes e o link oficial', () => {
     const champ = {
       id: 'ch-1',
       title: 'Copa ACBJJ Pro 2026',
@@ -84,7 +107,7 @@ describe('Sistema de Compartilhamento de Campeonatos', () => {
       price: 150.0,
       modalidades: ['Gi', 'No-Gi'],
     };
-    const shareUrl = 'https://arenadocompetidor.com.br/campeonato/ch-1';
+    const shareUrl = 'https://arenadocompetidor.com.br/campeonato/copa-acbjj-pro-2026';
     const msg = buildWhatsAppMessage(champ, shareUrl);
 
     assert.ok(msg.includes('COPA ACBJJ PRO 2026'));
@@ -95,7 +118,17 @@ describe('Sistema de Compartilhamento de Campeonatos', () => {
     console.log('✅ [PASS] 2. Mensagem para WhatsApp formatada com dados oficiais.');
   });
 
-  it('3. Deve extrair ID do campeonato corretamente via pathname /campeonato/:id', () => {
+  it('5. Deve resolver tanto slug público quanto ID interno para o mesmo campeonato', () => {
+    const champs = [
+      { id: 'ch-1791030256427', title: 'COMBATE SUL' },
+      { id: 'ch-1791225105031', title: 'COPA REGIONAL JJ' },
+    ];
+    assert.equal(findChampionshipByUrlKey('combate-sul', champs)?.id, 'ch-1791030256427');
+    assert.equal(findChampionshipByUrlKey('ch-1791030256427', champs)?.title, 'COMBATE SUL');
+    console.log('✅ [PASS] 5. Slug público e ID interno resolvem o mesmo campeonato.');
+  });
+
+  it('6. Deve extrair o identificador compartilhado corretamente via pathname /campeonato/:id', () => {
     const id = extractChampionshipIdFromUrl('/campeonato/copa-sul-2026', '');
     assert.equal(id, 'copa-sul-2026');
 
@@ -104,7 +137,7 @@ describe('Sistema de Compartilhamento de Campeonatos', () => {
     console.log('✅ [PASS] 3. Rota /campeonato/:id extraída com precisão.');
   });
 
-  it('4. Deve extrair ID do campeonato via query string (?campeonato= ou ?c=)', () => {
+  it('7. Deve extrair ID/slug via query string (?campeonato= ou ?c=)', () => {
     const idQuery = extractChampionshipIdFromUrl('/', '?campeonato=ch-456');
     assert.equal(idQuery, 'ch-456');
 
@@ -113,7 +146,7 @@ describe('Sistema de Compartilhamento de Campeonatos', () => {
     console.log('✅ [PASS] 4. Query params ?campeonato e ?c extraídos com sucesso.');
   });
 
-  it('5. Deve retornar null quando a URL não contém campeonato compartilhado', () => {
+  it('8. Deve retornar null quando a URL não contém campeonato compartilhado', () => {
     const noId = extractChampionshipIdFromUrl('/', '');
     assert.equal(noId, null);
 
@@ -122,7 +155,7 @@ describe('Sistema de Compartilhamento de Campeonatos', () => {
     console.log('✅ [PASS] 5. URLs sem campeonato retornam null sem interferir na navegação.');
   });
 
-  it('6. Deve formatar o Contato WhatsApp rigorosamente no padrão (99) 9 9999-9999', async () => {
+  it('9. Deve formatar o Contato WhatsApp rigorosamente no padrão (99) 9 9999-9999', async () => {
     const { formatWhatsApp } = await import('../src/utils/formatters.js');
 
     // Teste com o número exato da imagem enviada pelo usuário: "98987888702"
