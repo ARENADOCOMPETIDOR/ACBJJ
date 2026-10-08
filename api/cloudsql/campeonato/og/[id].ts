@@ -75,8 +75,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     descParts.push('Garanta sua vaga na arena oficial ACBJJ Pro.');
     const champDesc = descParts.join(' • ');
 
+    // O banner deve ser sempre exposto por uma URL HTTP(S) pública e estável.
+    // Nunca usamos data: diretamente no og:image: a URL do preview aponta para
+    // /campeonato-assets/:slug, que devolve os bytes reais da imagem.
     const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
     const bannerSource = typeof realBanner === 'string' ? realBanner.trim() : '';
+    const hasBanner = Boolean(bannerSource);
 
     // O preview aponta para um endpoint dedicado que entrega os bytes reais
     // do banner, evitando depender de rotas de API/rewrite usadas pelo SPA.
@@ -86,10 +90,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       imageVersion = crypto.createHash('sha1').update(bannerSource || String(c.id)).digest('hex').slice(0, 12);
     } catch {}
 
-    if (includeBanner && bannerSource) {
+    if (includeBanner) {
       const publicImagePath = '/campeonato-assets/' + encodeURIComponent(publicSlug || champId);
       imageUrl = baseUrl + publicImagePath + '?v=' + encodeURIComponent(imageVersion);
     }
+
+    // Mesmo sem banner cadastrado, mantemos um og:image válido para que o
+    // WhatsApp/Meta nunca receba um preview sem imagem.
+    const fallbackImageUrl = baseUrl + '/jiujitsu.png';
+    if (!hasBanner) imageUrl = fallbackImageUrl;
 
     let imageType = '';
     if (bannerSource.startsWith('data:')) imageType = bannerSource.match(/^data:([^;,]+)/)?.[1] || '';
@@ -153,7 +162,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const safeDesc = escapeHtml(champDesc);
     const safeCanonicalUrl = escapeHtml(canonicalUrl);
     const safeImageUrl = escapeHtml(imageUrl);
-    const safeImageType = escapeHtml(imageType);
+    const safeImageType = escapeHtml(imageType || (!hasBanner ? 'image/png' : ''));
 
     const imageTags = safeImageUrl ? [
       '<meta property="og:image" content="' + safeImageUrl + '">',
