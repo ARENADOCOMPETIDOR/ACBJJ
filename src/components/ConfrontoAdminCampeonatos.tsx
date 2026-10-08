@@ -1365,6 +1365,7 @@ export default function ConfrontoAdminCampeonatos({
         isOpen={!!champToShare}
         onClose={() => setChampToShare(null)}
         campeonato={champToShare}
+        allChampionships={confrontoCampeonatos}
         accountKey={campAdminUser ? String(campAdminUser.id) : 'admin_geral'}
         organizerName={campAdminUser?.nome || 'Administrador Geral'}
         shareContext="admin"

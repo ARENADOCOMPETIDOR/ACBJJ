@@ -66,6 +66,18 @@ export function buildChampionshipSlugMap<T extends ChampionshipSlugRow>(rows: T[
   return map;
 }
 
+export function buildChampionshipSlug<T extends ChampionshipSlugRow>(
+  champ: T,
+  allChampionships: T[] = []
+): string {
+  const rows = Array.isArray(allChampionships) && allChampionships.length > 0 ? allChampionships : [champ];
+  const map = buildChampionshipSlugMap(rows);
+  const found = [...map.entries()].find(([, row]) => String(row.id) === String(champ.id));
+  if (found) return found[0];
+  const fallback = slugifyChampionshipName(getChampionshipDisplayName(champ));
+  return fallback || String(champ.id || '').trim();
+}
+
 export function findChampionshipByUrlKey<T extends ChampionshipSlugRow>(
   key: string | null | undefined,
   rows: T[]
@@ -212,21 +224,41 @@ export interface ChampionshipOgRenderOptions {
     includeSubtitle?: boolean;
     includeDateTime?: boolean;
     includeLocation?: boolean;
+    includeModalidades?: boolean;
+    includePrice?: boolean;
   };
 }
 
+export interface ChampionshipOgResolvedData {
+  titleName: string;
+  champTitle: string;
+  champDesc: string;
+  canonicalUrl: string;
+  publicSlug: string;
+  imageUrl: string;
+  imageType: string;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  safeTitle: string;
+  safeDesc: string;
+  safeCanonicalUrl: string;
+  safeImageUrl: string;
+  safeImageType: string;
+  metaTagsHtml: string;
+}
+
 /**
- * Renderiza o HTML Open Graph oficial da Arena ACBJJ.
- * Garante metadados completos compatíveis com WhatsApp, Facebook, Twitter, Telegram, LinkedIn e crawlers.
+ * Monta todos os dados e metadados Open Graph de forma 100% dinâmica
+ * para o campeonato fornecido, sem qualquer valor fixo ou hardcode.
  */
-export function renderChampionshipOgHtml(opts: ChampionshipOgRenderOptions): string {
+export function buildChampionshipOgData(opts: ChampionshipOgRenderOptions): ChampionshipOgResolvedData {
   const { champ: c, allChamps = [c], baseUrl, shareConfig } = opts;
   const raw = (c.rawCampeonato && typeof c.rawCampeonato === 'object') ? c.rawCampeonato : {};
 
   const slugMap = buildChampionshipSlugMap(allChamps);
   const publicSlug =
     [...slugMap.entries()].find(([, row]) => String((row as any).id) === String(c.id))?.[0] ||
-    slugifyChampionshipName(String(c.nome || raw.title || c.id));
+    slugifyChampionshipName(String(c.nome || c.title || raw.title || raw.nome || c.id));
 
   const canonicalUrl = `${baseUrl}/campeonato/${encodeURIComponent(publicSlug || c.id)}`;
 
@@ -234,19 +266,39 @@ export function renderChampionshipOgHtml(opts: ChampionshipOgRenderOptions): str
   const includeSub = shareConfig?.includeSubtitle !== false;
   const includeDt = shareConfig?.includeDateTime !== false;
   const includeLoc = shareConfig?.includeLocation !== false;
+  const includeMod = shareConfig?.includeModalidades !== false;
+  const includePrice = shareConfig?.includePrice !== false;
 
-  const titleName = c.nome || raw.title || 'Campeonato ACBJJ';
+  const titleName = String(c.nome || c.title || raw.title || raw.nome || 'Campeonato ACBJJ').trim();
   const champTitle = `${titleName} | ACBJJ Pro`;
 
+  const subtitle = String(c.subtitle || c.subtitulo || raw.subtitle || raw.subtitulo || '').trim();
+  const dateVal = String(c.data || c.date || raw.data || raw.date || '').trim();
+  const horarioVal = String(c.horario || raw.horario || '').trim();
+  const locVal = String(c.local || c.location || raw.local || raw.location || '').trim();
+  const cityVal = String(c.city || c.cidade || raw.city || raw.cidade || '').trim();
+  const modalidades = Array.isArray(c.modalidades)
+    ? c.modalidades
+    : Array.isArray(raw.modalidades)
+    ? raw.modalidades
+    : [];
+  const priceVal = c.price ?? c.valorInscricao ?? raw.price ?? raw.valorInscricao;
+
   const descParts: string[] = [];
-  if (includeSub && (raw.subtitle || c.subtitulo)) {
-    descParts.push(raw.subtitle || c.subtitulo);
+  if (includeSub && subtitle) {
+    descParts.push(subtitle);
   }
-  if (includeDt && (c.data || raw.date)) {
-    descParts.push(`📅 ${c.data || raw.date}${raw.horario ? ` às ${raw.horario}` : ''}`);
+  if (includeDt && (dateVal || horarioVal)) {
+    descParts.push(`📅 ${dateVal}${horarioVal ? ` às ${horarioVal}` : ''}`);
   }
-  if (includeLoc && (c.local || raw.location || raw.city)) {
-    descParts.push(`📍 ${[c.local || raw.location, raw.city].filter(Boolean).join(' - ')}`);
+  if (includeLoc && (locVal || cityVal)) {
+    descParts.push(`📍 ${[locVal, cityVal].filter(Boolean).join(' - ')}`);
+  }
+  if (includeMod && modalidades.length > 0) {
+    descParts.push(`🥋 ${modalidades.join(', ')}`);
+  }
+  if (includePrice && priceVal !== undefined && priceVal !== null && !isNaN(Number(priceVal))) {
+    descParts.push(`💰 Inscrição R$ ${Number(priceVal).toFixed(2).replace('.', ',')}`);
   }
   descParts.push('Garanta sua vaga na arena oficial ACBJJ Pro.');
   const champDesc = descParts.join(' • ');
@@ -318,33 +370,62 @@ export function renderChampionshipOgHtml(opts: ChampionshipOgRenderOptions): str
         .join('\n  ')
     : '<meta name="twitter:card" content="summary">';
 
+  const metaTagsHtml = [
+    `<meta name="description" content="${safeDesc}">`,
+    `<link rel="canonical" href="${safeCanonicalUrl}">`,
+    `<!-- Open Graph / WhatsApp Preview Tags -->`,
+    `<meta property="og:title" content="${safeTitle}">`,
+    `<meta property="og:description" content="${safeDesc}">`,
+    `<meta property="og:url" content="${safeCanonicalUrl}">`,
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:site_name" content="Arena do Competidor ACBJJ">`,
+    `<meta property="og:locale" content="pt_BR">`,
+    imageTags,
+    `<meta name="twitter:title" content="${safeTitle}">`,
+    `<meta name="twitter:description" content="${safeDesc}">`,
+  ].join('\n  ');
+
+  return {
+    titleName,
+    champTitle,
+    champDesc,
+    canonicalUrl,
+    publicSlug,
+    imageUrl,
+    imageType,
+    imageWidth,
+    imageHeight,
+    safeTitle,
+    safeDesc,
+    safeCanonicalUrl,
+    safeImageUrl,
+    safeImageType,
+    metaTagsHtml,
+  };
+}
+
+/**
+ * Renderiza o HTML Open Graph oficial da Arena ACBJJ.
+ * Garante metadados completos compatíveis com WhatsApp, Facebook, Twitter, Telegram, LinkedIn e crawlers.
+ */
+export function renderChampionshipOgHtml(opts: ChampionshipOgRenderOptions): string {
+  const data = buildChampionshipOgData(opts);
+
   return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${safeTitle}</title>
-  <meta name="description" content="${safeDesc}">
-  <link rel="canonical" href="${safeCanonicalUrl}">
-
-  <!-- Open Graph / WhatsApp Preview Tags -->
-  <meta property="og:title" content="${safeTitle}">
-  <meta property="og:description" content="${safeDesc}">
-  <meta property="og:url" content="${safeCanonicalUrl}">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Arena do Competidor ACBJJ">
-  <meta property="og:locale" content="pt_BR">
-  ${imageTags}
-  <meta name="twitter:title" content="${safeTitle}">
-  <meta name="twitter:description" content="${safeDesc}">
+  <title>${data.safeTitle}</title>
+  ${data.metaTagsHtml}
 </head>
 <body style="background:#0a0a0a;color:#fff;font-family:system-ui,-apple-system,sans-serif;padding:32px 16px;text-align:center;">
   <div style="max-width:680px;margin:0 auto;background:#141414;border:1px solid #262626;border-radius:24px;overflow:hidden;box-shadow:0 20px 40px rgba(0,0,0,0.5);">
-    ${safeImageUrl ? `<img src="${safeImageUrl}" alt="${safeTitle}" style="width:100%;height:auto;max-height:400px;object-fit:cover;display:block;" />` : ''}
+    ${data.safeImageUrl ? `<img src="${data.safeImageUrl}" alt="${data.safeTitle}" style="width:100%;height:auto;max-height:400px;object-fit:cover;display:block;" />` : ''}
     <div style="padding:24px;">
-      <h1 style="font-size:22px;font-weight:900;margin:0 0 12px;text-transform:uppercase;color:#fff;">${safeTitle}</h1>
-      <p style="font-size:14px;color:#a3a3a3;line-height:1.6;margin:0 0 24px;">${safeDesc}</p>
-      <a href="${safeCanonicalUrl}" style="display:inline-block;background:#f97316;color:#000;font-weight:900;text-decoration:none;padding:12px 28px;border-radius:12px;text-transform:uppercase;font-size:13px;letter-spacing:0.5px;">Acessar Inscrições Oficiais</a>
+      <h1 style="font-size:22px;font-weight:900;margin:0 0 12px;text-transform:uppercase;color:#fff;">${data.safeTitle}</h1>
+      <p style="font-size:14px;color:#a3a3a3;line-height:1.6;margin:0 0 24px;">${data.safeDesc}</p>
+      <a href="${data.safeCanonicalUrl}" style="display:inline-block;background:#f97316;color:#000;font-weight:900;text-decoration:none;padding:12px 28px;border-radius:12px;text-transform:uppercase;font-size:13px;letter-spacing:0.5px;">Acessar Inscrições Oficiais</a>
     </div>
   </div>
 </body>

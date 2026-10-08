@@ -4575,6 +4575,7 @@ export default function OConfrontoModule({
         isOpen={!!publicChampToShare}
         onClose={() => setPublicChampToShare(null)}
         campeonato={publicChampToShare}
+        allChampionships={confrontoCampeonatos}
         accountKey={publicChampToShare?.campeonatoAdminId ? String(publicChampToShare.campeonatoAdminId) : 'admin_geral'}
         shareContext="public"
         canCustomize={false}

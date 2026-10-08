@@ -15,7 +15,10 @@ import {
   findChampionshipByUrlKey,
   resolveChampionshipBanner,
   renderChampionshipOgHtml,
+  buildChampionshipOgData,
 } from './api/_lib/championship-slug.js';
+
+let viteInstance: any = null;
 
 const app = express();
 const PORT = 3000;
@@ -372,28 +375,36 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
       userAgent
     );
 
-    // Se for bot de rede social (WhatsApp, Facebook, etc.), devolve HTML Open Graph imediato
-    if (isBot) {
-      let records: any[] = [];
-      if (isDatabaseUrlConfigured) {
-        records = await db.select().from(schema.campeonatos);
-      }
-      const c = findChampionshipByUrlKey(champId, records);
-      if (c) {
-        const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
-        const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
-        const baseUrl = `${proto}://${host}`;
-        const accountKey = c.campeonatoAdminId || 'admin_geral';
-        let shareConfig: any = undefined;
-        try {
-          const cfgRows = await db
-            .select()
-            .from(schema.systemConfigs)
-            .where(eq(schema.systemConfigs.key, `share_config_${accountKey}`))
-            .limit(1);
-          if (cfgRows.length > 0 && cfgRows[0].value) shareConfig = cfgRows[0].value;
-        } catch {}
+    let records: any[] = [];
+    if (isDatabaseUrlConfigured) {
+      records = await db.select().from(schema.campeonatos);
+    }
+    const c = findChampionshipByUrlKey(champId, records);
 
+    if (c) {
+      const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
+      const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
+      const baseUrl = `${proto}://${host}`;
+      const accountKey = c.campeonatoAdminId || 'admin_geral';
+      let shareConfig: any = undefined;
+      try {
+        const cfgRows = await db
+          .select()
+          .from(schema.systemConfigs)
+          .where(eq(schema.systemConfigs.key, `share_config_${accountKey}`))
+          .limit(1);
+        if (cfgRows.length > 0 && cfgRows[0].value) shareConfig = cfgRows[0].value;
+      } catch {}
+
+      const ogData = buildChampionshipOgData({
+        champ: c,
+        allChamps: records,
+        baseUrl,
+        shareConfig,
+      });
+
+      // Se for crawler/bot de rede social (WhatsApp, Facebook, etc.), devolve HTML Open Graph imediato
+      if (isBot) {
         const html = renderChampionshipOgHtml({
           champ: c,
           allChamps: records,
@@ -410,30 +421,33 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
 
         return res.send(html);
       }
-    }
 
-    // Para usuários comuns no dev, delega ao middleware SPA do Vite
-    if (process.env.NODE_ENV !== 'production') {
-      return next();
-    }
-
-    // Em produção, se existir dist/index.html, serve com título dinâmico
-    const htmlPath = path.join(process.cwd(), 'dist', 'index.html');
-    if (fs.existsSync(htmlPath)) {
-      let records: any[] = [];
-      if (isDatabaseUrlConfigured) {
-        records = await db.select().from(schema.campeonatos);
+      // Para usuários comuns em navegadores normais:
+      // Injeta os metadados OG diretamente no HTML inicial da SPA (estilo AliExpress)
+      // garantindo que document.querySelectorAll('meta[property^=\"og:\"]') funcione instantaneamente
+      let templateHtml = '';
+      if (process.env.NODE_ENV !== 'production') {
+        const indexHtmlPath = path.join(process.cwd(), 'index.html');
+        if (fs.existsSync(indexHtmlPath)) {
+          templateHtml = fs.readFileSync(indexHtmlPath, 'utf-8');
+          if (viteInstance) {
+            templateHtml = await viteInstance.transformIndexHtml(req.originalUrl, templateHtml);
+          }
+        }
+      } else {
+        const distHtmlPath = path.join(process.cwd(), 'dist', 'index.html');
+        if (fs.existsSync(distHtmlPath)) {
+          templateHtml = fs.readFileSync(distHtmlPath, 'utf-8');
+        }
       }
-      const c = findChampionshipByUrlKey(champId, records);
-      if (c) {
-        const raw = (c.rawCampeonato && typeof c.rawCampeonato === 'object') ? c.rawCampeonato : {};
-        const titleName = c.nome || raw.title || 'Campeonato ACBJJ';
-        const champTitle = `${titleName} | ACBJJ Pro`;
 
-        let html = fs.readFileSync(htmlPath, 'utf-8');
-        html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${champTitle}</title>`);
+      if (templateHtml) {
+        let injectedHtml = templateHtml;
+        injectedHtml = injectedHtml.replace(/<title>[\s\S]*?<\/title>/i, `<title>${ogData.safeTitle}</title>`);
+        injectedHtml = injectedHtml.replace('</head>', `  ${ogData.metaTagsHtml}\n</head>`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        return res.send(html);
+        res.setHeader('Cache-Control', 'no-cache, no-store, max-age=0, must-revalidate');
+        return res.send(injectedHtml);
       }
     }
 
@@ -449,6 +463,7 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    viteInstance = vite;
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');

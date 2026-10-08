@@ -154,7 +154,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([bB]ot|[gG]ooglebot|[bB]ingbot|[aA]pplebot|[fF]acebookexternalhit|[fF]acebot|[tT]witterbot|[lL]inkedinbot|[pP]interestbot|[tT]elegrambot|[dD]iscordbot|[sS]lackbot|[sS]kakaotalk|[sS]kakaotalkbot|[sS]kypeuripreview|[cC]rawl|[sS]pider).*"
+          "value": ".*([bB]ot|[wW]hats[aA]pp|[fF]acebook|[gG]oogle|[bB]ing|[aA]pple|[tT]witter|[lL]inked[iI]n|[pP]interest|[tT]elegram|[dD]iscord|[sS]lack|[kK]akao|[sS]kype|[cC]rawl|[sS]pider).*"
         }
       ],
       "destination": "/api/championship-og/:id"
@@ -165,7 +165,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([bB]ot|[gG]ooglebot|[bB]ingbot|[aA]pplebot|[fF]acebookexternalhit|[fF]acebot|[tT]witterbot|[lL]inkedinbot|[pP]interestbot|[tT]elegrambot|[dD]iscordbot|[sS]lackbot|[sS]kakaotalk|[sS]kakaotalkbot|[sS]kypeuripreview|[cC]rawl|[sS]pider).*"
+          "value": ".*([bB]ot|[wW]hats[aA]pp|[fF]acebook|[gG]oogle|[bB]ing|[aA]pple|[tT]witter|[lL]inked[iI]n|[pP]interest|[tT]elegram|[dD]iscord|[sS]lack|[kK]akao|[sS]kype|[cC]rawl|[sS]pider).*"
         }
       ],
       "destination": "/api/championship-og/:id"

@@ -8,7 +8,8 @@ export interface ChampionshipSlugItem {
 
 export function getChampionshipDisplayName(champ: ChampionshipSlugItem | null | undefined): string {
   if (!champ) return '';
-  return String(champ.title || champ.nome || champ.name || '').trim();
+  const raw = (champ as any).rawCampeonato && typeof (champ as any).rawCampeonato === 'object' ? (champ as any).rawCampeonato : {};
+  return String(champ.title || champ.nome || champ.name || raw.title || raw.nome || raw.name || '').trim();
 }
 
 export function slugifyChampionshipName(value: string): string {

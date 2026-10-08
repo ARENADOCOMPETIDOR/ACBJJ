@@ -161,7 +161,7 @@ export default function ModalShareCampeonato({
       return `${origin}/campeonato/${encodeURIComponent(publicSlug)}`;
     }
     return `/campeonato/${encodeURIComponent(publicSlug)}`;
-  }, [campeonato?.id, campeonato?.title, allChampionships]);
+  }, [campeonato?.id, (campeonato as any)?.nome, (campeonato as any)?.title, allChampionships]);
 
   // Gera o QR Code
   useEffect(() => {
@@ -203,39 +203,54 @@ export default function ModalShareCampeonato({
 
   if (!isOpen || !campeonato) return null;
 
+  const resolvedTitle = String(campeonato.title || (campeonato as any).nome || 'Campeonato').trim();
+  const resolvedSubtitle = String(campeonato.subtitle || (campeonato as any).subtitulo || '').trim();
+  const resolvedDate = String(campeonato.date || (campeonato as any).data || '').trim();
+  const resolvedHorario = String(campeonato.horario || (campeonato as any).horario || '').trim();
+  const resolvedLocation = String(campeonato.location || (campeonato as any).local || '').trim();
+  const resolvedCity = String(campeonato.city || (campeonato as any).cidade || '').trim();
+  const resolvedModalidades = Array.isArray(campeonato.modalidades)
+    ? campeonato.modalidades
+    : Array.isArray((campeonato as any).modalidades)
+    ? (campeonato as any).modalidades
+    : [];
+  const resolvedPrice = campeonato.price !== undefined ? campeonato.price : (campeonato as any).valorInscricao;
+  const resolvedLimitDate = String(campeonato.limitDate || (campeonato as any).prazoInscricao || '').trim();
+  const resolvedBannerSrc = campeonato.banner || (campeonato as any).bannerUrl || (campeonato as any).imagem || '/jiujitsu.png';
+
   // Monta a mensagem personalizada do WhatsApp respeitando rigorosamente as configurações da conta
   const generateWhatsAppMessage = () => {
     const lines: string[] = [];
-    lines.push(`🏆 *${campeonato.title.toUpperCase()}*`);
+    lines.push(`🏆 *${resolvedTitle.toUpperCase()}*`);
 
-    if (config.includeSubtitle && campeonato.subtitle) {
-      lines.push(`_${campeonato.subtitle}_\n`);
+    if (config.includeSubtitle && resolvedSubtitle) {
+      lines.push(`_${resolvedSubtitle}_\n`);
     }
 
-    if (config.includeDateTime && (campeonato.date || campeonato.horario)) {
+    if (config.includeDateTime && (resolvedDate || resolvedHorario)) {
       const dtParts: string[] = [];
-      if (campeonato.date) dtParts.push(campeonato.date);
-      if (campeonato.horario) dtParts.push(`às ${campeonato.horario}`);
+      if (resolvedDate) dtParts.push(resolvedDate);
+      if (resolvedHorario) dtParts.push(`às ${resolvedHorario}`);
       lines.push(`📅 *Data:* ${dtParts.join(' ')}`);
     }
 
-    if (config.includeLocation && (campeonato.location || campeonato.city)) {
+    if (config.includeLocation && (resolvedLocation || resolvedCity)) {
       const locParts: string[] = [];
-      if (campeonato.location) locParts.push(campeonato.location);
-      if (campeonato.city) locParts.push(campeonato.city);
+      if (resolvedLocation) locParts.push(resolvedLocation);
+      if (resolvedCity) locParts.push(resolvedCity);
       lines.push(`📍 *Local:* ${locParts.join(' - ')}`);
     }
 
-    if (config.includeModalidades && campeonato.modalidades && campeonato.modalidades.length > 0) {
-      lines.push(`🥋 *Modalidades:* ${campeonato.modalidades.join(', ')}`);
+    if (config.includeModalidades && resolvedModalidades.length > 0) {
+      lines.push(`🥋 *Modalidades:* ${resolvedModalidades.join(', ')}`);
     }
 
-    if (config.includePrice && campeonato.price !== undefined) {
-      lines.push(`💰 *Inscrição:* R$ ${Number(campeonato.price).toFixed(2).replace('.', ',')}`);
+    if (config.includePrice && resolvedPrice !== undefined && resolvedPrice !== null && !isNaN(Number(resolvedPrice))) {
+      lines.push(`💰 *Inscrição:* R$ ${Number(resolvedPrice).toFixed(2).replace('.', ',')}`);
     }
 
-    if (config.includeLimitDate && campeonato.limitDate) {
-      lines.push(`📝 *Prazo de Inscrição:* ${campeonato.limitDate}`);
+    if (config.includeLimitDate && resolvedLimitDate) {
+      lines.push(`📝 *Prazo de Inscrição:* ${resolvedLimitDate}`);
     }
 
     lines.push('');
@@ -288,7 +303,7 @@ export default function ModalShareCampeonato({
     if (!campeonato) return;
 
     const text = generateWhatsAppMessage();
-    const bannerSrc = campeonato.banner || '/jiujitsu.png';
+    const bannerSrc = resolvedBannerSrc;
 
     setShareNotice(null);
     setIsSharingToWhatsApp(true);
@@ -371,7 +386,7 @@ export default function ModalShareCampeonato({
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
         try {
           await navigator.share({
-            title: campeonato.title,
+            title: resolvedTitle,
             text,
           });
           return;
@@ -533,8 +548,8 @@ export default function ModalShareCampeonato({
               {/* Resumo visual do campeonato */}
               <div className="bg-[#181818] border border-neutral-800/80 rounded-2xl p-3.5 flex gap-3.5 items-start">
                 <img
-                  src={campeonato.banner || '/jiujitsu.png'}
-                  alt={campeonato.title}
+                  src={resolvedBannerSrc}
+                  alt={resolvedTitle}
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).src = '/jiujitsu.png';
                   }}
@@ -545,32 +560,32 @@ export default function ModalShareCampeonato({
                     <span className="text-[9px] font-black uppercase py-0.5 px-2 rounded bg-orange-500/20 text-orange-400 border border-orange-500/30">
                       {campeonato.status || 'Ativo'}
                     </span>
-                    {config.includePrice && campeonato.price !== undefined && (
+                    {config.includePrice && resolvedPrice !== undefined && resolvedPrice !== null && (
                       <span className="text-[10px] font-bold text-emerald-400">
-                        R$ {Number(campeonato.price).toFixed(2).replace('.', ',')}
+                        R$ {Number(resolvedPrice).toFixed(2).replace('.', ',')}
                       </span>
                     )}
                   </div>
                   <h4 className="text-xs font-black text-white uppercase tracking-wide truncate">
-                    {campeonato.title}
+                    {resolvedTitle}
                   </h4>
-                  {config.includeSubtitle && campeonato.subtitle && (
+                  {config.includeSubtitle && resolvedSubtitle && (
                     <p className="text-[10px] text-neutral-400 truncate">
-                      {campeonato.subtitle}
+                      {resolvedSubtitle}
                     </p>
                   )}
-                  {(campeonato.date || campeonato.city) && (
+                  {(resolvedDate || resolvedCity || resolvedLocation) && (
                     <div className="text-[10px] text-neutral-500 flex items-center gap-2 pt-0.5 truncate">
-                      {config.includeDateTime && campeonato.date && (
+                      {config.includeDateTime && resolvedDate && (
                         <span className="flex items-center gap-1">
                           <Calendar className="w-3 h-3 text-neutral-400" />
-                          {campeonato.date}
+                          {resolvedDate}
                         </span>
                       )}
-                      {config.includeLocation && campeonato.city && (
+                      {config.includeLocation && (resolvedCity || resolvedLocation) && (
                         <span className="flex items-center gap-1 truncate">
                           <MapPin className="w-3 h-3 text-neutral-400 shrink-0" />
-                          {campeonato.city}
+                          {[resolvedLocation, resolvedCity].filter(Boolean).join(' - ')}
                         </span>
                       )}
                     </div>
