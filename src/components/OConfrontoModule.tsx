@@ -2051,7 +2051,6 @@ export default function OConfrontoModule({
                                 }}
                                 className="w-full h-full object-cover"
                               />
-                              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
                               <span className={`absolute top-3 right-3 text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
                                 limitStatus.type === 'prep'
                                   ? 'bg-orange-500'
@@ -2208,7 +2207,7 @@ export default function OConfrontoModule({
 
                         return (
                           <div key={ch.id} className="bg-[#141414] rounded-3xl border border-neutral-850 overflow-hidden hover:border-neutral-700 transition duration-300 flex flex-col justify-between shadow-lg">
-                            <div className="h-40 bg-cover bg-center relative bg-neutral-950" style={{ backgroundImage: `url('${ch.banner || 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'}') }}>
+                            <div className="h-40 bg-cover bg-center relative bg-neutral-950" style={{ backgroundImage: `url('${ch.banner || 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'}')` }}>
                               <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
                               <span className={`absolute top-4 right-4 text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
                                 limitStatus.type === 'prep'
