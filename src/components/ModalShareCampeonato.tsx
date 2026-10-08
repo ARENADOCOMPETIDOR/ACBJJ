@@ -91,6 +91,7 @@ export default function ModalShareCampeonato({
 }: ModalShareCampeonatoProps) {
   const [copied, setCopied] = useState(false);
   const [isSharingToWhatsApp, setIsSharingToWhatsApp] = useState(false);
+  const [isSharingNative, setIsSharingNative] = useState(false);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [showQrCode, setShowQrCode] = useState(false);
@@ -355,54 +356,48 @@ export default function ModalShareCampeonato({
     }
   };
 
-  // Compartilha somente a capa/banner pelo compartilhamento nativo do dispositivo.
-  const handleShareImage = async () => {
-    if (!campeonato) return;
+  // Compartilhamento nativo para outros aplicativos e redes sociais via navigator.share()
+  const handleShareNative = async () => {
+    if (!campeonato || isSharingNative) return;
+
+    setIsSharingNative(true);
+    setShareNotice(null);
+
+    // Reaproveita integralmente a estrutura de texto e links do campeonato já configurada
+    const text = generateWhatsAppMessage();
 
     try {
-      const bannerSrc = campeonato.banner || '/jiujitsu.png';
-      const res = await fetch(bannerSrc);
-      if (!res.ok) throw new Error(`Falha ao carregar a capa (HTTP ${res.status}).`);
-
-      const blob = await res.blob();
-      const safeTitle = campeonato.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '');
-      const extension =
-        blob.type === 'image/png' || bannerSrc.toLowerCase().includes('.png')
-          ? 'png'
-          : 'jpg';
-
-      const imageFile = new File(
-        [blob],
-        `capa-${safeTitle || 'campeonato'}.${extension}`,
-        { type: blob.type || (extension === 'png' ? 'image/png' : 'image/jpeg') }
-      );
-
-      if (
-        navigator.share &&
-        navigator.canShare &&
-        navigator.canShare({ files: [imageFile] })
-      ) {
-        await navigator.share({
-          title: campeonato.title,
-          files: [imageFile],
-        });
-        return;
+      // Abre a tela/menu nativo de compartilhamento do dispositivo móvel ou navegador
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title: campeonato.title,
+            text,
+          });
+          return;
+        } catch (err: any) {
+          // Quando o usuário cancela/fecha o menu nativo, não apresenta erro
+          if (err?.name === 'AbortError') {
+            return;
+          }
+          console.warn('[ModalShareCampeonato] navigator.share não completou, utilizando fallback de cópia:', err);
+        }
       }
 
-      // Fallback: abre a própria capa em uma nova aba para o navegador/dispositivo
-      // disponibilizar as opções nativas de compartilhamento/salvamento.
-      const objectUrl = URL.createObjectURL(blob);
-      window.open(objectUrl, '_blank', 'noopener,noreferrer');
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-    } catch (err: any) {
-      if (err?.name !== 'AbortError') {
-        console.warn('[ModalShareCampeonato] Falha ao compartilhar a capa:', err);
-        setShareNotice('Não foi possível abrir o compartilhamento da capa neste dispositivo.');
-        setTimeout(() => setShareNotice(null), 5000);
-      }
+      // Fallback seguro: se navigator.share não estiver disponível ou falhar,
+      // copia o conteúdo estruturado com link para a área de transferência
+      await copyToClipboard(text);
+      setCopied(true);
+      setShareNotice('Conteúdo copiado com sucesso! Você pode colar no aplicativo desejado.');
+      setTimeout(() => {
+        setCopied(false);
+        setShareNotice(null);
+      }, 5000);
+    } catch (err) {
+      console.error('[ModalShareCampeonato] Falha no compartilhamento / cópia:', err);
+      prompt('Copie o conteúdo abaixo para compartilhar:', text);
+    } finally {
+      setIsSharingNative(false);
     }
   };
 
@@ -635,15 +630,16 @@ export default function ModalShareCampeonato({
                 </button>
               </div>
 
-              {/* Compartilhamento nativo somente da capa */}
+              {/* Compartilhamento nativo para outros aplicativos e redes sociais */}
               <div className="pt-1">
                 <button
-                  onClick={handleShareImage}
-                  className="w-full py-3 px-4 bg-orange-600 hover:bg-orange-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-orange-950/40 cursor-pointer active:scale-95"
-                  title="Compartilha somente a capa do campeonato pelo recurso nativo do dispositivo"
+                  onClick={handleShareNative}
+                  disabled={isSharingNative}
+                  className="w-full py-3 px-4 bg-orange-600 hover:bg-orange-500 disabled:bg-orange-800 disabled:cursor-wait text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-orange-950/40 cursor-pointer active:scale-95"
+                  title="Compartilhar para outros aplicativos e redes sociais"
                 >
-                  <ImageIcon className="w-4 h-4" />
-                  <span>Compartilhar Imagem</span>
+                  <Share2 className="w-4 h-4" />
+                  <span>Compartilhar para outros apps</span>
                 </button>
               </div>
 
