@@ -2042,32 +2042,36 @@ export default function OConfrontoModule({
                         <div className="p-5 sm:p-8 space-y-6">
                           {/* Banner e Título */}
                           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-                            <div className="lg:col-span-5 relative rounded-2xl overflow-hidden border border-neutral-800 shadow-xl bg-neutral-950 aspect-video sm:aspect-[16/10]">
-                              <img
-                                src={sharedChamp.banner || '/jiujitsu.png'}
-                                alt={sharedChamp.title}
-                                onError={(e) => {
-                                  (e.currentTarget as HTMLImageElement).src = '/jiujitsu.png';
-                                }}
-                                className="w-full h-full object-cover"
-                              />
-                              <span className={`absolute top-3 right-3 text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
-                                limitStatus.type === 'prep'
-                                  ? 'bg-orange-500'
-                                  : limitStatus.type !== 'open'
-                                  ? 'bg-red-600'
-                                  : 'bg-emerald-600'
-                              }`}>
-                                {limitStatus.type === 'prep'
-                                  ? 'Em Preparação'
-                                  : limitStatus.type === 'soldout'
-                                  ? 'Vagas Esgotadas'
-                                  : limitStatus.type === 'expired'
-                                  ? 'Prazo Encerrado'
-                                  : limitStatus.type === 'closed'
-                                  ? 'Inscrições Encerradas'
-                                  : 'Inscrições Abertas'}
-                              </span>
+                            <div className="lg:col-span-5 space-y-2">
+                              <div className="relative rounded-2xl overflow-hidden border border-neutral-800 shadow-xl bg-neutral-950 aspect-video sm:aspect-[16/10]">
+                                <img
+                                  src={sharedChamp.banner || '/jiujitsu.png'}
+                                  alt={sharedChamp.title}
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src = '/jiujitsu.png';
+                                  }}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                              <div className="flex justify-end">
+                                <span className={`text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
+                                  limitStatus.type === 'prep'
+                                    ? 'bg-orange-500'
+                                    : limitStatus.type !== 'open'
+                                    ? 'bg-red-600'
+                                    : 'bg-emerald-600'
+                                }`}>
+                                  {limitStatus.type === 'prep'
+                                    ? 'Em Preparação'
+                                    : limitStatus.type === 'soldout'
+                                    ? 'Vagas Esgotadas'
+                                    : limitStatus.type === 'expired'
+                                    ? 'Prazo Encerrado'
+                                    : limitStatus.type === 'closed'
+                                    ? 'Inscrições Encerradas'
+                                    : 'Inscrições Abertas'}
+                                </span>
+                              </div>
                             </div>
 
                             <div className="lg:col-span-7 space-y-4">
@@ -2209,7 +2213,10 @@ export default function OConfrontoModule({
                           <div key={ch.id} className="bg-[#141414] rounded-3xl border border-neutral-850 overflow-hidden hover:border-neutral-700 transition duration-300 flex flex-col justify-between shadow-lg">
                             <div className="h-40 bg-cover bg-center relative bg-neutral-950" style={{ backgroundImage: `url('${ch.banner || 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'}')` }}>
                               <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
-                              <span className={`absolute top-4 right-4 text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
+                            </div>
+
+                            <div className="px-6 pt-3 flex justify-end">
+                              <span className={`text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
                                 limitStatus.type === 'prep'
                                   ? 'bg-orange-500'
                                   : limitStatus.type === 'soldout' || limitStatus.type === 'expired' || limitStatus.type === 'closed'
@@ -2228,7 +2235,7 @@ export default function OConfrontoModule({
                               </span>
                             </div>
 
-                            <div className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                            <div className="p-6 pt-2 space-y-4 flex-1 flex flex-col justify-between">
                               <div className="space-y-2">
                                 <h3 className="text-lg font-extrabold text-white leading-snug">{ch.title}</h3>
                                 {ch.subtitle && <p className="text-xs text-orange-500 font-bold">{ch.subtitle}</p>}
