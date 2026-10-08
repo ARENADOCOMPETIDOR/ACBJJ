@@ -2051,7 +2051,11 @@ export default function OConfrontoModule({
                                 }}
                                 className="w-full h-full object-cover"
                               />
-                              <span className={`absolute top-3 right-3 text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
+                              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
+                            </div>
+
+                            <div className="px-4 pt-3 flex justify-end">
+                              <span className={`text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
                                 limitStatus.type === 'prep'
                                   ? 'bg-orange-500'
                                   : limitStatus.type !== 'open'
@@ -2209,7 +2213,10 @@ export default function OConfrontoModule({
                           <div key={ch.id} className="bg-[#141414] rounded-3xl border border-neutral-850 overflow-hidden hover:border-neutral-700 transition duration-300 flex flex-col justify-between shadow-lg">
                             <div className="h-40 bg-cover bg-center relative bg-neutral-950" style={{ backgroundImage: `url('${ch.banner || 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'}')` }}>
                               <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
-                              <span className={`absolute top-4 right-4 text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
+                            </div>
+
+                            <div className="px-6 pt-3 flex justify-end">
+                              <span className={`text-[10px] uppercase font-black tracking-wider py-1.5 px-3 rounded-lg text-white shadow-md ${
                                 limitStatus.type === 'prep'
                                   ? 'bg-orange-500'
                                   : limitStatus.type === 'soldout' || limitStatus.type === 'expired' || limitStatus.type === 'closed'
@@ -2228,7 +2235,7 @@ export default function OConfrontoModule({
                               </span>
                             </div>
 
-                            <div className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                            <div className="p-6 pt-3 space-y-4 flex-1 flex flex-col justify-between">
                               <div className="space-y-2">
                                 <h3 className="text-lg font-extrabold text-white leading-snug">{ch.title}</h3>
                                 {ch.subtitle && <p className="text-xs text-orange-500 font-bold">{ch.subtitle}</p>}
