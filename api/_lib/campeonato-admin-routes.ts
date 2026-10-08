@@ -693,7 +693,7 @@ router.get('/campeonato-admins/list', requireAdmin, async (_req: Request, res: R
         motivoBloqueio: adm.motivoBloqueio,
         resetStatus: adm.resetStatus,
         resetSolicitadoEm: adm.resetSolicitadoEm,
-        temNovaSenhaPendente: !!adm.senhaHashPendente,
+        temNovaSenhaPendente: !!adm.senhaHashPendente || adm.resetStatus === 'aguardando_aprovacao',
         aprovadoPor: adm.aprovadoPor,
         aprovadoEm: adm.aprovadoEm,
         createdAt: adm.createdAt,
@@ -974,7 +974,7 @@ router.post('/campeonato-admins/:id/approve-password-reset', requireAdmin, async
     }
 
     const current = matches[0];
-    if (current.resetStatus !== 'aguardando_aprovacao' || !current.senhaHashPendente) {
+    if (!current.senhaHashPendente && current.resetStatus !== 'aguardando_aprovacao') {
       return res.status(400).json({
         error: 'Este organizador não possui solicitação de redefinição de senha aguardando aprovação.',
         code: 'NO_PENDING_RESET',
@@ -1030,7 +1030,7 @@ router.post('/campeonato-admins/:id/reject-password-reset', requireAdmin, async 
     }
 
     const current = matches[0];
-    if (current.resetStatus !== 'aguardando_aprovacao') {
+    if (current.resetStatus !== 'aguardando_aprovacao' && !current.senhaHashPendente) {
       return res.status(400).json({
         error: 'Este organizador não possui solicitação de redefinição aguardando aprovação.',
         code: 'NO_PENDING_RESET',

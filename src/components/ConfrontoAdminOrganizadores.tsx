@@ -89,6 +89,18 @@ export default function ConfrontoAdminOrganizadores({
   const [displayMode, setDisplayMode] = useState<'cards' | 'tabela'>('cards');
   const [logs, setLogs] = useState<AdminLogItem[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [notification, setNotification] = useState<{
+    msg: string;
+    type: 'success' | 'error' | 'info';
+  } | null>(null);
+
+  // Auto-dismiss notification banner
+  useEffect(() => {
+    if (!notification) return;
+    const t = setTimeout(() => setNotification(null), 5000);
+    return () => clearTimeout(t);
+  }, [notification]);
 
   // Modais de Gestão
   const [selectedAdmin, setSelectedAdmin] = useState<CampeonatoAdminItem | null>(null);
@@ -285,11 +297,13 @@ export default function ConfrontoAdminOrganizadores({
     setMotivoForm('');
     setNovaSenhaForm('');
     setDetailsData(null);
+    setActionLoading(false);
   };
 
   // Executar Ação
   const handleExecuteAction = async () => {
     if (!selectedAdmin || !modalType) return;
+    setActionLoading(true);
 
     try {
       let endpoint = '';
@@ -303,7 +317,8 @@ export default function ConfrontoAdminOrganizadores({
           break;
         case 'rejeitar':
           if (!motivoForm.trim()) {
-            alert('Por favor, informe a justificativa da rejeição.');
+            setNotification({ msg: 'Por favor, informe a justificativa da rejeição.', type: 'error' });
+            setActionLoading(false);
             return;
           }
           endpoint = `/api/cloudsql/campeonato-admins/${selectedAdmin.id}/reject`;
@@ -311,7 +326,8 @@ export default function ConfrontoAdminOrganizadores({
           break;
         case 'bloquear':
           if (!motivoForm.trim()) {
-            alert('Por favor, informe o motivo do bloqueio da conta.');
+            setNotification({ msg: 'Por favor, informe o motivo do bloqueio da conta.', type: 'error' });
+            setActionLoading(false);
             return;
           }
           endpoint = `/api/cloudsql/campeonato-admins/${selectedAdmin.id}/block`;
@@ -326,7 +342,8 @@ export default function ConfrontoAdminOrganizadores({
           break;
         case 'senha':
           if (!novaSenhaForm || novaSenhaForm.length < 6) {
-            alert('A nova senha deve possuir no mínimo 6 caracteres.');
+            setNotification({ msg: 'A nova senha deve possuir no mínimo 6 caracteres.', type: 'error' });
+            setActionLoading(false);
             return;
           }
           endpoint = `/api/cloudsql/campeonato-admins/${selectedAdmin.id}/admin-reset-password`;
@@ -361,8 +378,8 @@ export default function ConfrontoAdminOrganizadores({
       }
 
       const msg = data.message || 'Operação realizada com sucesso!';
+      setNotification({ msg, type: 'success' });
       if (onNotify) onNotify(msg, 'success');
-      else alert(msg);
 
       if (addAuditLog) {
         addAuditLog(
@@ -374,7 +391,11 @@ export default function ConfrontoAdminOrganizadores({
       closeModal();
       fetchAdmins();
     } catch (err: any) {
-      alert(`Erro: ${err?.message || err}`);
+      const errMsg = err?.message || String(err);
+      setNotification({ msg: `Erro: ${errMsg}`, type: 'error' });
+      if (onNotify) onNotify(errMsg, 'error');
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -441,6 +462,34 @@ export default function ConfrontoAdminOrganizadores({
 
   return (
     <div className="space-y-6 text-left animate-fade-in">
+      {/* NOTIFICAÇÃO FEEDBACK EM TELA */}
+      {notification && (
+        <div
+          className={`p-4 rounded-2xl border text-xs font-bold flex items-center justify-between gap-3 animate-fade-in shadow-lg ${
+            notification.type === 'success'
+              ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+              : notification.type === 'error'
+              ? 'bg-red-950/80 border-red-500/50 text-red-300'
+              : 'bg-neutral-900 border-neutral-700 text-neutral-200'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {notification.type === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+            )}
+            <span>{notification.msg}</span>
+          </div>
+          <button
+            onClick={() => setNotification(null)}
+            className="text-neutral-400 hover:text-white p-1 rounded-lg transition cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* HEADER & VIEW TOGGLES */}
       <div className="bg-[#141414] border border-neutral-850 p-6 rounded-3xl space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -973,13 +1022,22 @@ export default function ConfrontoAdminOrganizadores({
 
                           {/* SE SENHA PENDENTE */}
                           {admin.temNovaSenhaPendente && (
-                            <button
-                              onClick={() => openModal('aprovar_reset', admin)}
-                              className="px-2 py-1 bg-amber-500 hover:bg-amber-400 text-black rounded-lg text-[10px] font-black uppercase flex items-center gap-1 transition cursor-pointer shadow-sm"
-                              title="Aprovar Nova Senha"
-                            >
-                              <Key className="w-3 h-3" /> Aprovar Senha
-                            </button>
+                            <>
+                              <button
+                                onClick={() => openModal('aprovar_reset', admin)}
+                                className="px-2 py-1 bg-amber-500 hover:bg-amber-400 text-black rounded-lg text-[10px] font-black uppercase flex items-center gap-1 transition cursor-pointer shadow-sm active:scale-95"
+                                title="Aprovar Nova Senha"
+                              >
+                                <Key className="w-3 h-3" /> Aprovar Senha
+                              </button>
+                              <button
+                                onClick={() => openModal('recusar_reset', admin)}
+                                className="px-2 py-1 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800 rounded-lg text-[10px] font-bold transition cursor-pointer active:scale-95"
+                                title="Recusar Solicitação de Troca de Senha"
+                              >
+                                Recusar
+                              </button>
+                            </>
                           )}
 
                           {/* SE APROVADO: BLOQUEAR */}
@@ -1205,114 +1263,6 @@ export default function ConfrontoAdminOrganizadores({
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL DE APROVAÇÃO DE REDEFINIÇÃO DE SENHA */}
-      {/* ========================================================================= */}
-      {modalType === 'aprovar_reset' && selectedAdmin && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-[#141414] border border-neutral-800 rounded-3xl max-w-md w-full p-6 space-y-5 text-left shadow-2xl animate-scale-in">
-            <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
-              <div className="flex items-center gap-2 text-emerald-400">
-                <Key className="w-5 h-5" />
-                <h4 className="text-base font-black text-white uppercase tracking-wider">Aprovar Nova Senha</h4>
-              </div>
-              <button onClick={closeModal} className="text-neutral-400 hover:text-white p-1 rounded-lg">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-neutral-300 leading-relaxed">
-              O organizador <strong className="text-white">{selectedAdmin.nome}</strong> solicitou redefinição da senha de acesso ao painel de campeonatos.
-            </p>
-
-            <div className="bg-emerald-950/30 border border-emerald-500/20 rounded-2xl p-4 space-y-2">
-              <div className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
-                <p className="text-[11px] text-emerald-200 leading-relaxed">
-                  Ao aprovar, a nova senha pendente será ativada, a senha anterior deixará de ser válida e as sessões atuais do organizador serão invalidadas.
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-[#0c0c0c] border border-neutral-850 rounded-2xl p-4 space-y-1.5">
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <span className="text-neutral-500 uppercase font-black tracking-wider">Solicitante</span>
-                <span className="text-white font-bold text-right">{selectedAdmin.nome}</span>
-              </div>
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <span className="text-neutral-500 uppercase font-black tracking-wider">E-mail</span>
-                <span className="text-neutral-300 text-right break-all">{selectedAdmin.email}</span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-850">
-              <button
-                onClick={closeModal}
-                className="px-4 py-2 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 rounded-xl text-xs font-bold transition cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleExecuteAction}
-                className="px-5 py-2 bg-emerald-500 hover:bg-emerald-400 text-black font-black uppercase text-xs rounded-xl shadow-lg transition cursor-pointer"
-              >
-                Aprovar Senha
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* MODAL DE RECUSA DE REDEFINIÇÃO DE SENHA */}
-      {/* ========================================================================= */}
-      {modalType === 'recusar_reset' && selectedAdmin && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-[#141414] border border-neutral-800 rounded-3xl max-w-md w-full p-6 space-y-5 text-left shadow-2xl animate-scale-in">
-            <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
-              <div className="flex items-center gap-2 text-red-400">
-                <XCircle className="w-5 h-5" />
-                <h4 className="text-base font-black text-white uppercase tracking-wider">Recusar Nova Senha</h4>
-              </div>
-              <button onClick={closeModal} className="text-neutral-400 hover:text-white p-1 rounded-lg">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-neutral-300 leading-relaxed">
-              Recusar a solicitação de <strong className="text-white">{selectedAdmin.nome}</strong> manterá a senha atual da conta. A nova senha pendente será descartada.
-            </p>
-
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-black text-neutral-300 uppercase tracking-wider block">
-                Motivo da Recusa <span className="text-neutral-500 font-normal normal-case">(opcional)</span>
-              </label>
-              <textarea
-                rows={3}
-                value={motivoForm}
-                onChange={(e) => setMotivoForm(e.target.value)}
-                placeholder="Ex: Solicitação não reconhecida pelo organizador, dados inconsistentes..."
-                className="w-full bg-[#0c0c0c] border border-neutral-800 rounded-xl p-3 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-red-500"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-850">
-              <button
-                onClick={closeModal}
-                className="px-4 py-2 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 rounded-xl text-xs font-bold transition cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleExecuteAction}
-                className="px-5 py-2 bg-red-500 hover:bg-red-400 text-white font-black uppercase text-xs rounded-xl shadow-lg transition cursor-pointer"
-              >
-                Recusar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ========================================================================= */}
       {/* MODAL DE REJEIÇÃO */}
@@ -1565,6 +1515,148 @@ export default function ConfrontoAdminOrganizadores({
       )}
 
       {/* ========================================================================= */}
+      {/* MODAL DE APROVAÇÃO DE NOVA SENHA */}
+      {/* ========================================================================= */}
+      {modalType === 'aprovar_reset' && selectedAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#141414] border border-amber-500/40 rounded-3xl max-w-md w-full p-6 space-y-5 text-left shadow-2xl animate-scale-in">
+            <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
+              <div className="flex items-center gap-2 text-amber-400">
+                <Key className="w-5 h-5 animate-pulse" />
+                <h4 className="text-base font-black text-white uppercase tracking-wider">Aprovar Nova Senha</h4>
+              </div>
+              <button onClick={closeModal} className="text-neutral-400 hover:text-white p-1 rounded-lg transition cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-1.5 text-xs">
+              <span className="font-black text-amber-300 uppercase tracking-wider block text-[11px]">
+                Solicitação de Redefinição de Senha
+              </span>
+              <p className="text-neutral-300 leading-relaxed">
+                O organizador <strong className="text-white">{selectedAdmin.nome}</strong> (CPF:{' '}
+                {formatCPF(selectedAdmin.cpf)}) cadastrou uma nova proposta de senha.
+              </p>
+              {selectedAdmin.resetSolicitadoEm && (
+                <p className="text-[10px] text-neutral-400 font-mono">
+                  Solicitado em: {new Date(selectedAdmin.resetSolicitadoEm).toLocaleString('pt-BR')}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1 text-xs text-neutral-300 leading-relaxed">
+              <p className="font-bold text-neutral-200">Ao confirmar a aprovação:</p>
+              <ul className="space-y-1 list-disc list-inside text-[11px] text-neutral-300">
+                <li>A nova senha cadastrada pelo organizador se tornará a senha oficial.</li>
+                <li>Todas as sessões anteriores ativas serão invalidadas por segurança.</li>
+                <li>O organizador poderá efetuar login imediatamente com sua nova credencial.</li>
+              </ul>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-850">
+              <button
+                type="button"
+                onClick={closeModal}
+                disabled={actionLoading}
+                className="px-4 py-2 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleExecuteAction}
+                disabled={actionLoading}
+                className="px-5 py-2 bg-amber-500 hover:bg-amber-400 text-black font-black uppercase text-xs rounded-xl shadow-lg transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
+              >
+                {actionLoading ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Aprovando...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Aprovar Solicitação</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL DE RECUSA DE NOVA SENHA */}
+      {/* ========================================================================= */}
+      {modalType === 'recusar_reset' && selectedAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#141414] border border-red-500/40 rounded-3xl max-w-md w-full p-6 space-y-5 text-left shadow-2xl animate-scale-in">
+            <div className="flex items-center justify-between border-b border-neutral-850 pb-3">
+              <div className="flex items-center gap-2 text-red-400">
+                <XCircle className="w-5 h-5" />
+                <h4 className="text-base font-black text-white uppercase tracking-wider">Recusar Solicitação de Senha</h4>
+              </div>
+              <button onClick={closeModal} className="text-neutral-400 hover:text-white p-1 rounded-lg transition cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-neutral-300 leading-relaxed">
+              Você está prestes a recusar o pedido de redefinição de senha de <strong className="text-white">{selectedAdmin.nome}</strong>.
+            </p>
+
+            <ul className="text-xs text-neutral-300 space-y-1 list-disc list-inside">
+              <li>A senha pendente será <strong className="text-red-300">descartada</strong>.</li>
+              <li>A senha anterior continuará <strong className="text-emerald-300">ativa e inalterada</strong>.</li>
+            </ul>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-black text-neutral-300 uppercase tracking-wider block">
+                Motivo da Recusa (opcional):
+              </label>
+              <textarea
+                rows={2}
+                value={motivoForm}
+                onChange={(e) => setMotivoForm(e.target.value)}
+                placeholder="Ex: Solicitação não confirmada pelo titular, divergência de contato..."
+                className="w-full bg-[#0c0c0c] border border-neutral-800 rounded-xl p-3 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-red-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-850">
+              <button
+                type="button"
+                onClick={closeModal}
+                disabled={actionLoading}
+                className="px-4 py-2 bg-neutral-850 hover:bg-neutral-800 text-neutral-300 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleExecuteAction}
+                disabled={actionLoading}
+                className="px-5 py-2 bg-red-600 hover:bg-red-500 text-white font-black uppercase text-xs rounded-xl shadow-lg transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
+              >
+                {actionLoading ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Recusando...</span>
+                  </>
+                ) : (
+                  <>
+                    <XCircle className="w-3.5 h-3.5" />
+                    <span>Recusar Solicitação</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
       {/* MODAL DE EDIÇÃO CADASTRAL */}
       {/* ========================================================================= */}
       {modalType === 'editar' && selectedAdmin && (
@@ -1707,6 +1799,48 @@ export default function ConfrontoAdminOrganizadores({
             </div>
 
             <div className="overflow-y-auto space-y-4 pr-1">
+              {/* SOLICITAÇÃO DE SENHA PENDENTE DE APROVAÇÃO */}
+              {selectedAdmin.temNovaSenhaPendente && (
+                <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-3">
+                  <div className="flex items-start justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2.5">
+                      <Key className="w-5 h-5 text-amber-400 animate-pulse shrink-0" />
+                      <div>
+                        <h5 className="text-xs font-black text-amber-300 uppercase tracking-wider">
+                          Solicitação de Redefinição de Senha Aguardando Aprovação
+                        </h5>
+                        <p className="text-[11px] text-neutral-300 mt-0.5 leading-relaxed">
+                          O organizador já cadastrou uma nova senha. Sua ação é apenas autorizar ou recusar a alteração.
+                        </p>
+                        {selectedAdmin.resetSolicitadoEm && (
+                          <p className="text-[10px] text-neutral-400 font-mono mt-1">
+                            Solicitado em: {new Date(selectedAdmin.resetSolicitadoEm).toLocaleString('pt-BR')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openModal('aprovar_reset', selectedAdmin)}
+                        className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-black font-black uppercase text-xs rounded-xl shadow-md transition cursor-pointer flex items-center gap-1.5 active:scale-95"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Aprovar Solicitação
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openModal('recusar_reset', selectedAdmin)}
+                        className="px-3.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-red-400 border border-neutral-800 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 active:scale-95"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        Recusar Solicitação
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* STATUS & IDENTIFICAÇÃO */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-[#0c0c0c] border border-neutral-850 p-4 rounded-2xl">
                 <div>
