@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { getAuthHeaders } from '../utils/authHeaders';
+import { buildChampionshipSlug } from '../utils/championshipSlug';
 
 export interface ChampionshipShareData {
   id: string;
@@ -71,6 +72,7 @@ interface ModalShareCampeonatoProps {
   isOpen: boolean;
   onClose: () => void;
   campeonato: ChampionshipShareData | null;
+  allChampionships?: ChampionshipShareData[];
   accountKey?: string;
   organizerName?: string;
   shareContext?: ShareContext;
@@ -81,6 +83,7 @@ export default function ModalShareCampeonato({
   isOpen,
   onClose,
   campeonato,
+  allChampionships = [],
   accountKey = 'admin_geral',
   organizerName,
   shareContext = 'public',
@@ -148,15 +151,16 @@ export default function ModalShareCampeonato({
     };
   }, [isOpen, effectiveAccountKey]);
 
-  // URL pública canônica do campeonato
+  // URL pública legível do campeonato. O ID ch-... continua sendo o identificador interno.
   const shareUrl = useMemo(() => {
     if (!campeonato?.id) return '';
+    const publicSlug = buildChampionshipSlug(campeonato, allChampionships);
     if (typeof window !== 'undefined') {
       const origin = window.location.origin;
-      return `${origin}/campeonato/${encodeURIComponent(campeonato.id)}`;
+      return `${origin}/campeonato/${encodeURIComponent(publicSlug)}`;
     }
-    return `/campeonato/${encodeURIComponent(campeonato?.id || '')}`;
-  }, [campeonato?.id]);
+    return `/campeonato/${encodeURIComponent(publicSlug)}`;
+  }, [campeonato?.id, campeonato?.title, allChampionships]);
 
   // Gera o QR Code
   useEffect(() => {
