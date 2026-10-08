@@ -87,8 +87,6 @@ export default function ModalShareCampeonato({
   canCustomize = false,
 }: ModalShareCampeonatoProps) {
   const [copied, setCopied] = useState(false);
-  const [copiedImage, setCopiedImage] = useState(false);
-  const [isSharingWithImage, setIsSharingWithImage] = useState(false);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [showQrCode, setShowQrCode] = useState(false);
   const [activeTab, setActiveTab] = useState<'share' | 'customize'>('share');
@@ -262,135 +260,111 @@ export default function ModalShareCampeonato({
     }
   };
 
-  // Copia o conteúdo completo estruturado da divulgação (título, dados, chamada e link)
+  // Copia uma divulgação única no clipboard com texto puro, HTML e a capa em PNG.
+  // Cada aplicativo de destino escolhe a representação que sabe interpretar.
   const handleCopy = async () => {
-    try {
-      const fullText = generateWhatsAppMessage();
-      await copyToClipboard(fullText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    } catch (err) {
-      console.error('Falha ao copiar divulgação:', err);
-      prompt('Copie o conteúdo abaixo:', generateWhatsAppMessage());
-    }
-  };
-
-  // Copia a imagem real da capa/banner do campeonato diretamente para a área de transferência
-  const handleCopyImage = async () => {
     if (!campeonato) return;
+
+    const fullText = generateWhatsAppMessage();
+
     try {
       const bannerSrc = campeonato.banner || '/jiujitsu.png';
       const res = await fetch(bannerSrc);
-      const blob = await res.blob();
+      if (!res.ok) {
+        throw new Error(`Falha ao carregar a capa (HTTP ${res.status}).`);
+      }
+      const sourceBlob = await res.blob();
 
-      // Converte para PNG via canvas garantindo total compatibilidade com a Clipboard API
       const img = new Image();
       img.crossOrigin = 'anonymous';
-      const objectUrl = URL.createObjectURL(blob);
+      const objectUrl = URL.createObjectURL(sourceBlob);
 
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = reject;
-        img.src = objectUrl;
-      });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth || img.width;
-      canvas.height = img.naturalHeight || img.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Não foi possível obter contexto 2D');
-      ctx.drawImage(img, 0, 0);
-      URL.revokeObjectURL(objectUrl);
-
-      const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-      if (!pngBlob) throw new Error('Falha ao criar blob PNG');
-
-      if (navigator.clipboard && navigator.clipboard.write) {
-        await navigator.clipboard.write([
-          new ClipboardItem({ 'image/png': pngBlob }),
-        ]);
-        setCopiedImage(true);
-        setTimeout(() => setCopiedImage(false), 2500);
-      } else {
-        throw new Error('Clipboard de imagem não suportado.');
-      }
-    } catch (err) {
-      console.warn('[ModalShareCampeonato] Não foi possível copiar imagem para área de transferência:', err);
-      handleDownloadBanner();
-    }
-  };
-
-  // Baixa o arquivo de capa/banner do campeonato diretamente no dispositivo
-  const handleDownloadBanner = async () => {
-    if (!campeonato) return;
-    try {
-      const bannerSrc = campeonato.banner || '/jiujitsu.png';
-      const res = await fetch(bannerSrc);
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = objectUrl;
-      const safeTitle = campeonato.title.toLowerCase().replace(/[^a-z0-9]/g, '-');
-      const isPng = blob.type === 'image/png' || bannerSrc.includes('.png');
-      a.download = `capa-${safeTitle}.${isPng ? 'png' : 'jpg'}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(objectUrl);
-    } catch (err) {
-      console.warn('Erro ao baixar banner:', err);
-      const a = document.createElement('a');
-      a.href = campeonato.banner || '/jiujitsu.png';
-      a.target = '_blank';
-      a.download = `capa-${campeonato.title.toLowerCase().replace(/[^a-z0-9]/g, '-')}.jpg`;
-      a.click();
-    }
-  };
-
-  // Compartilha nativamente no celular/computador com o arquivo de imagem em anexo
-  const handleShareWithImage = async () => {
-    if (!campeonato) return;
-    setIsSharingWithImage(true);
-    try {
-      const text = generateWhatsAppMessage();
-      const bannerSrc = campeonato.banner || '/jiujitsu.png';
-
-      let imageFile: File | null = null;
       try {
-        const res = await fetch(bannerSrc);
-        const blob = await res.blob();
-        const safeTitle = campeonato.title.toLowerCase().replace(/[^a-z0-9]/g, '-');
-        const ext = blob.type === 'image/png' || bannerSrc.includes('.png') ? 'png' : 'jpg';
-        imageFile = new File([blob], `capa-${safeTitle}.${ext}`, { type: blob.type || 'image/jpeg' });
-      } catch (err) {
-        console.warn('Não foi possível carregar arquivo de imagem para Web Share:', err);
-      }
-
-      if (imageFile && navigator.canShare && navigator.canShare({ files: [imageFile] })) {
-        await navigator.share({
-          title: campeonato.title,
-          text: text,
-          files: [imageFile],
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error('Não foi possível carregar a capa para cópia.'));
+          img.src = objectUrl;
         });
-        return;
-      }
 
-      if (navigator.share) {
-        await navigator.share({
-          title: campeonato.title,
-          text: text,
-          url: shareUrl,
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Não foi possível obter contexto 2D para a capa.');
+        ctx.drawImage(img, 0, 0);
+
+        const pngBlob = await new Promise<Blob | null>((resolve) => {
+          canvas.toBlob(resolve, 'image/png');
         });
-        return;
-      }
+        if (!pngBlob) throw new Error('Falha ao converter a capa para PNG.');
 
-      handleShareWhatsApp();
-    } catch (err: any) {
-      if (err?.name !== 'AbortError') {
-        handleShareWhatsApp();
+        if (
+          navigator.clipboard &&
+          navigator.clipboard.write &&
+          typeof ClipboardItem !== 'undefined'
+        ) {
+          const imageDataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('Falha ao preparar a representação HTML da capa.'));
+            reader.readAsDataURL(pngBlob);
+          });
+
+          const safeTitle = campeonato.title.replace(/[&<>"']/g, (char) => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#039;',
+          })[char] || char);
+
+          const htmlText = fullText
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/\n/g, '<br>');
+
+          const html = `<div>${htmlText}<br><br><img src="${imageDataUrl}" alt="Capa do campeonato ${safeTitle}" /></div>`;
+
+          const clipboardItem = new ClipboardItem({
+            'image/png': pngBlob,
+            'text/html': new Blob([html], { type: 'text/html' }),
+            'text/plain': new Blob([fullText], { type: 'text/plain' }),
+          });
+
+          await navigator.clipboard.write([clipboardItem]);
+        } else if (navigator.clipboard?.writeText) {
+          // Fallback: mantém o comportamento de copiar a divulgação completa sem imagem.
+          await navigator.clipboard.writeText(fullText);
+        } else {
+          const textArea = document.createElement('textarea');
+          textArea.value = fullText;
+          textArea.style.position = 'fixed';
+          textArea.style.opacity = '0';
+          document.body.appendChild(textArea);
+          textArea.focus();
+          textArea.select();
+          document.execCommand('copy');
+          document.body.removeChild(textArea);
+        }
+
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
       }
-    } finally {
-      setIsSharingWithImage(false);
+    } catch (err) {
+      console.warn('[ModalShareCampeonato] Cópia combinada falhou; tentando texto puro:', err);
+
+      try {
+        await copyToClipboard(fullText);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      } catch (fallbackError) {
+        console.error('[ModalShareCampeonato] Falha também no fallback de texto:', fallbackError);
+        prompt('Copie o conteúdo abaixo:', fullText);
+      }
     }
   };
 
@@ -602,7 +576,7 @@ export default function ModalShareCampeonato({
                         ? 'bg-emerald-600 text-white'
                         : 'bg-neutral-800 hover:bg-neutral-700 text-white border border-neutral-700'
                     }`}
-                    title="Copiar divulgação completa com link"
+                    title="Copiar capa + divulgação completa com texto e link"
                   >
                     {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copied ? 'Copiado!' : 'Copiar'}</span>
@@ -610,21 +584,11 @@ export default function ModalShareCampeonato({
                 </div>
               </div>
 
-              {/* Botões Principais de Compartilhamento: Com Imagem e WhatsApp */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                <button
-                  onClick={handleShareWithImage}
-                  disabled={isSharingWithImage}
-                  className="py-3 px-4 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-orange-950/40 cursor-pointer active:scale-95 disabled:opacity-50"
-                  title="Compartilha a imagem de capa/banner oficial junto com o texto descritivo no WhatsApp, Telegram e redes"
-                >
-                  <Share2 className="w-4 h-4 shrink-0" />
-                  <span>{isSharingWithImage ? 'Preparando...' : 'Compartilhar com Capa'}</span>
-                </button>
-
+              {/* Botão principal de envio para o WhatsApp */}
+              <div className="pt-1">
                 <button
                   onClick={handleShareWhatsApp}
-                  className="py-3 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 cursor-pointer active:scale-95"
+                  className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 cursor-pointer active:scale-95"
                   title="Abre diretamente no WhatsApp com a mensagem estruturada e link de inscrição"
                 >
                   <svg
@@ -635,31 +599,6 @@ export default function ModalShareCampeonato({
                     <path d="M12.031 0C5.395 0 0 5.395 0 12.031c0 2.12.553 4.19 1.603 6.012L0 24l6.155-1.614a11.968 11.968 0 005.876 1.52h.005c6.636 0 12.031-5.395 12.031-12.031 0-3.216-1.252-6.239-3.526-8.513A11.954 11.954 0 0012.031 0zm0 22.046h-.004a10.01 10.01 0 01-5.1-1.397l-.365-.217-3.791.994 1.012-3.696-.237-.378a10.007 10.007 0 01-1.536-5.32c0-5.526 4.494-10.02 10.025-10.02 2.678 0 5.195 1.043 7.088 2.937a9.98 9.98 0 012.935 7.088c0 5.526-4.494 10.021-10.027 10.021zm5.495-7.502c-.301-.151-1.782-.88-2.059-.98-.276-.1-.477-.15-.678.151-.2.301-.779.98-.955 1.18-.176.2-.352.226-.653.076-.301-.15-1.272-.469-2.423-1.497-.896-.799-1.501-1.787-1.677-2.088-.176-.301-.019-.464.132-.614.136-.135.301-.352.452-.527.151-.176.201-.301.301-.503.101-.2.05-.377-.025-.527-.075-.151-.678-1.633-.929-2.236-.245-.588-.493-.508-.678-.517l-.578-.01c-.2 0-.527.075-.804.377-.276.301-1.054 1.03-1.054 2.511s1.079 2.913 1.23 3.114c.151.2 2.124 3.243 5.145 4.549.719.311 1.28.497 1.718.636.722.23 1.379.197 1.898.12.579-.087 1.782-.728 2.033-1.431.251-.703.251-1.306.176-1.431-.076-.126-.276-.201-.577-.352z" />
                   </svg>
                   <span>Enviar no WhatsApp</span>
-                </button>
-              </div>
-
-              {/* Ações Rápidas de Imagem: Copiar Imagem e Baixar Capa */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={handleCopyImage}
-                  className={`p-2.5 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                    copiedImage
-                      ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
-                      : 'bg-neutral-900/80 hover:bg-neutral-800 border-neutral-800 text-neutral-300 hover:text-white'
-                  }`}
-                  title="Copia a imagem da capa do campeonato para colar no WhatsApp Web ou redes sociais"
-                >
-                  {copiedImage ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <ImageIcon className="w-3.5 h-3.5 text-orange-400" />}
-                  <span>{copiedImage ? 'Capa Copiada!' : 'Copiar Imagem'}</span>
-                </button>
-
-                <button
-                  onClick={handleDownloadBanner}
-                  className="p-2.5 rounded-xl border bg-neutral-900/80 hover:bg-neutral-800 border-neutral-800 text-neutral-300 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                  title="Baixa o arquivo da capa oficial do campeonato no seu dispositivo"
-                >
-                  <Download className="w-3.5 h-3.5 text-orange-400" />
-                  <span>Baixar Capa</span>
                 </button>
               </div>
 
