@@ -2,21 +2,26 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { db } from '../../../_lib/db.js';
 import * as schema from '../../../_lib/schema.js';
 import { eq } from 'drizzle-orm';
+import { findChampionshipByUrlKey } from '../../../_lib/championship-slug.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const champId = String(req.query.id || '').trim();
     if (!champId) return res.status(400).send('ID do campeonato não fornecido');
 
-    const records = await db
+    // Aceita o ID interno legado ou o slug público legível.
+    let records: any[] = await db
       .select()
       .from(schema.campeonatos)
       .where(eq(schema.campeonatos.id, champId))
       .limit(1);
 
-    if (records.length === 0) return res.status(404).send('Campeonato não encontrado');
+    if (records.length === 0) {
+      records = await db.select().from(schema.campeonatos);
+    }
 
-    const c: any = records[0];
+    const c: any = findChampionshipByUrlKey(champId, records);
+    if (!c) return res.status(404).send('Campeonato não encontrado');
     const raw = c.rawCampeonato || {};
     const rawBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
     if (!rawBanner || typeof rawBanner !== 'string' || !rawBanner.trim()) {
