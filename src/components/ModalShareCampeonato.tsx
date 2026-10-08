@@ -283,56 +283,16 @@ export default function ModalShareCampeonato({
     if (!campeonato) return;
 
     const text = generateWhatsAppMessage();
+    const bannerSrc = campeonato.banner || '/jiujitsu.png';
+
     setShareNotice(null);
     setIsSharingToWhatsApp(true);
 
+    // No WhatsApp Web, o compartilhamento nativo com arquivo pode resultar
+    // em apenas a imagem, ignorando a legenda/texto. Por isso, neste fluxo,
+    // garantimos primeiro a mensagem no WhatsApp e deixamos a capa pronta
+    // no clipboard para ser colada como mídia com Ctrl+V.
     try {
-      const bannerSrc = campeonato.banner || '/jiujitsu.png';
-
-      // Primeiro tenta o Web Share com o arquivo + texto.
-      // Quando o dispositivo/navegador disponibiliza compartilhamento de arquivos,
-      // o WhatsApp pode receber a capa como mídia e a mensagem como legenda.
-      try {
-        const res = await fetch(bannerSrc);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        const blob = await res.blob();
-        const extension =
-          blob.type === 'image/png' || bannerSrc.toLowerCase().includes('.png')
-            ? 'png'
-            : 'jpg';
-        const safeTitle = campeonato.title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '');
-        const imageFile = new File(
-          [blob],
-          `capa-${safeTitle || 'campeonato'}.${extension}`,
-          { type: blob.type || (extension === 'png' ? 'image/png' : 'image/jpeg') }
-        );
-
-        if (
-          navigator.share &&
-          navigator.canShare &&
-          navigator.canShare({ files: [imageFile] })
-        ) {
-          await navigator.share({
-            title: campeonato.title,
-            text,
-            files: [imageFile],
-          });
-          return;
-        }
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return;
-        console.warn(
-          '[ModalShareCampeonato] Compartilhamento nativo com capa indisponível:',
-          err
-        );
-      }
-
-      // Fallback para WhatsApp Web: mantém a mensagem completa aberta no WhatsApp
-      // e deixa a capa no clipboard para Ctrl+V como anexo quando necessário.
       try {
         const res = await fetch(bannerSrc);
         if (res.ok && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
@@ -360,6 +320,7 @@ export default function ModalShareCampeonato({
             const pngBlob = await new Promise<Blob | null>((resolve) =>
               canvas.toBlob(resolve, 'image/png')
             );
+
             if (pngBlob) {
               await navigator.clipboard.write([
                 new ClipboardItem({ 'image/png': pngBlob }),
@@ -371,17 +332,20 @@ export default function ModalShareCampeonato({
         }
       } catch (err) {
         console.warn(
-          '[ModalShareCampeonato] Não foi possível preparar a capa para o fallback:',
+          '[ModalShareCampeonato] Não foi possível colocar a capa no clipboard:',
           err
         );
       }
 
+      // Abre o WhatsApp com a mensagem completa e o link.
+      // O usuário pode então colar a capa com Ctrl+V sem perder o texto.
       const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
       window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+
       setShareNotice(
-        'WhatsApp Web aberto com a mensagem. A capa foi colocada na área de transferência; use Ctrl+V para anexá-la.'
+        'WhatsApp aberto com a mensagem completa. A capa está copiada: use Ctrl+V para anexá-la à conversa.'
       );
-      setTimeout(() => setShareNotice(null), 7000);
+      setTimeout(() => setShareNotice(null), 8000);
     } finally {
       setIsSharingToWhatsApp(false);
     }
