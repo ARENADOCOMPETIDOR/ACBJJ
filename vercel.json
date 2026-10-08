@@ -168,7 +168,7 @@
           "value": ".*(bot|facebookexternalhit|WhatsApp|Twitterbot|Pinterest|Googlebot|TelegramBot|Discordbot|Slackbot|LinkedInBot|Applebot|Facebot).*"
         }
       ],
-      "destination": "/api/cloudsql/campeonato/og/:id"
+      "destination": "/api/championship-og/:id"
     },
     {
       "source": "/((?!api/|assets/|.*\\..*).*)",
