@@ -351,6 +351,57 @@ export default function ModalShareCampeonato({
     }
   };
 
+  // Compartilha somente a capa/banner pelo compartilhamento nativo do dispositivo.
+  const handleShareImage = async () => {
+    if (!campeonato) return;
+
+    try {
+      const bannerSrc = campeonato.banner || '/jiujitsu.png';
+      const res = await fetch(bannerSrc);
+      if (!res.ok) throw new Error(`Falha ao carregar a capa (HTTP ${res.status}).`);
+
+      const blob = await res.blob();
+      const safeTitle = campeonato.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      const extension =
+        blob.type === 'image/png' || bannerSrc.toLowerCase().includes('.png')
+          ? 'png'
+          : 'jpg';
+
+      const imageFile = new File(
+        [blob],
+        `capa-${safeTitle || 'campeonato'}.${extension}`,
+        { type: blob.type || (extension === 'png' ? 'image/png' : 'image/jpeg') }
+      );
+
+      if (
+        navigator.share &&
+        navigator.canShare &&
+        navigator.canShare({ files: [imageFile] })
+      ) {
+        await navigator.share({
+          title: campeonato.title,
+          files: [imageFile],
+        });
+        return;
+      }
+
+      // Fallback: abre a própria capa em uma nova aba para o navegador/dispositivo
+      // disponibilizar as opções nativas de compartilhamento/salvamento.
+      const objectUrl = URL.createObjectURL(blob);
+      window.open(objectUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[ModalShareCampeonato] Falha ao compartilhar a capa:', err);
+        setShareNotice('Não foi possível abrir o compartilhamento da capa neste dispositivo.');
+        setTimeout(() => setShareNotice(null), 5000);
+      }
+    }
+  };
+
   const handleDownloadQrCode = () => {
     if (!qrCodeDataUrl) return;
     const a = document.createElement('a');
@@ -577,6 +628,18 @@ export default function ModalShareCampeonato({
                     <path d="M12.031 0C5.395 0 0 5.395 0 12.031c0 2.12.553 4.19 1.603 6.012L0 24l6.155-1.614a11.968 11.968 0 005.876 1.52h.005c6.636 0 12.031-5.395 12.031-12.031 0-3.216-1.252-6.239-3.526-8.513A11.954 11.954 0 0012.031 0zm0 22.046h-.004a10.01 10.01 0 01-5.1-1.397l-.365-.217-3.791.994 1.012-3.696-.237-.378a10.007 10.007 0 01-1.536-5.32c0-5.526 4.494-10.02 10.025-10.02 2.678 0 5.195 1.043 7.088 2.937a9.98 9.98 0 012.935 7.088c0 5.526-4.494 10.021-10.027 10.021zm5.495-7.502c-.301-.151-1.782-.88-2.059-.98-.276-.1-.477-.15-.678.151-.2.301-.779.98-.955 1.18-.176.2-.352.226-.653.076-.301-.15-1.272-.469-2.423-1.497-.896-.799-1.501-1.787-1.677-2.088-.176-.301-.019-.464.132-.614.136-.135.301-.352.452-.527.151-.176.201-.301.301-.503.101-.2.05-.377-.025-.527-.075-.151-.678-1.633-.929-2.236-.245-.588-.493-.508-.678-.517l-.578-.01c-.2 0-.527.075-.804.377-.276.301-1.054 1.03-1.054 2.511s1.079 2.913 1.23 3.114c.151.2 2.124 3.243 5.145 4.549.719.311 1.28.497 1.718.636.722.23 1.379.197 1.898.12.579-.087 1.782-.728 2.033-1.431.251-.703.251-1.306.176-1.431-.076-.126-.276-.201-.577-.352z" />
                   </svg>
                   <span>{isSharingToWhatsApp ? 'Preparando compartilhamento...' : 'Enviar no WhatsApp'}</span>
+                </button>
+              </div>
+
+              {/* Compartilhamento nativo somente da capa */}
+              <div className="pt-1">
+                <button
+                  onClick={handleShareImage}
+                  className="w-full py-3 px-4 bg-orange-600 hover:bg-orange-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-orange-950/40 cursor-pointer active:scale-95"
+                  title="Compartilha somente a capa do campeonato pelo recurso nativo do dispositivo"
+                >
+                  <ImageIcon className="w-4 h-4" />
+                  <span>Compartilhar Imagem</span>
                 </button>
               </div>
 
