@@ -1,8 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { db } from '../../_lib/db.js';
-import * as schema from '../../_lib/schema.js';
+import { db } from '../_lib/db.js';
+import * as schema from '../_lib/schema.js';
 import { eq } from 'drizzle-orm';
-import { findChampionshipByUrlKey } from '../../_lib/championship-slug.js';
+import { findChampionshipByUrlKey } from '../_lib/championship-slug.js';
 
 function getMimeFromDataUrl(value: string): string {
   return value.match(/^data:([^;,]+)/)?.[1] || 'image/jpeg';
