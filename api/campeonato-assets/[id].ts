@@ -28,11 +28,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const raw = championship.rawCampeonato || {};
     const rawBanner = championship.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
-    if (typeof rawBanner !== 'string' || !rawBanner.trim()) {
-      return res.status(404).send('Banner não cadastrado para este campeonato');
+    // Sempre devolvemos uma imagem pública. Se o campeonato ainda não tiver
+    // banner, usamos o fallback oficial da Arena em vez de deixar o og:image quebrado.
+    const banner = typeof rawBanner === 'string' ? rawBanner.trim() : '';
+    if (!banner) {
+      const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
+      const proto = (req.headers['x-forwarded-proto'] as string) || 'https';
+      return res.redirect(302, proto + '://' + host + '/jiujitsu.png');
     }
-
-    const banner = rawBanner.trim();
 
     if (banner.startsWith('data:')) {
       const match = banner.match(/^data:([^;]+);base64,(.+)$/);
@@ -51,9 +54,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (/^https?:\/\//i.test(banner)) {
-      // Mantém URLs externas como origem do banner, sem armazenar outra cópia.
-      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
-      return res.redirect(302, banner);
+      // Fazemos proxy da imagem externa para que WhatsApp/Meta receba uma
+      // resposta de imagem direta, sem depender de seguir um 302 externo.
+      const upstream = await fetch(banner, { redirect: 'follow' });
+      if (!upstream.ok || !upstream.body) {
+        console.warn('[Championship OG Image] Banner externo indisponível:', upstream.status, banner);
+        const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'www.arenadocompetidor.com.br';
+        const proto = (req.headers['x-forwarded-proto'] as string) || 'https';
+        return res.redirect(302, proto + '://' + host + '/jiujitsu.png');
+      }
+      const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+      if (!contentType.toLowerCase().startsWith('image/')) {
+        return res.status(415).send('A origem do banner não retornou uma imagem');
+      }
+      const buffer = Buffer.from(await upstream.arrayBuffer());
+      if (!buffer.length) return res.status(415).send('Banner externo vazio');
+      res.setHeader('Content-Type', contentType.split(';')[0]);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
+      return res.status(200).end(buffer);
     }
 
     if (banner.startsWith('/')) {
