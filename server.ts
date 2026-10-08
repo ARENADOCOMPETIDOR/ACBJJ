@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import { createHash } from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import dbRouter, { handleAvatarRequest } from './src/server/db-routes';
 import { migrateDataToCloudSQL } from './src/server/migration';
@@ -422,6 +423,7 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
     let champTitle = 'Campeonato ACBJJ Pro - Inscrições Abertas';
     let champDesc = 'Acesse a arena oficial ACBJJ Pro, consulte detalhes e garanta sua vaga online.';
     let champImage: string | null = null;
+    let bannerVersionSource = '';
 
     const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'arena.acbjj.com.br';
     const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
@@ -480,6 +482,7 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
           if (includeBanner) {
             const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
             if (realBanner && typeof realBanner === 'string' && realBanner.trim()) {
+              bannerVersionSource = realBanner.trim();
               champImage = `${baseUrl}/api/public/campeonato/${encodeURIComponent(champId)}/banner`;
             } else {
               champImage = null;
@@ -493,7 +496,21 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
       }
     }
 
-    const absoluteImageUrl = champImage || '';
+    // Mantém o link público /campeonato/ch-... intacto e versiona apenas o og:image.
+    // Assim, uma troca de banner gera uma URL de imagem nova e reduz cache antigo do WhatsApp.
+    let imageVersion = '';
+    if (champImage) {
+      try {
+        imageVersion = createHash('sha1')
+          .update(bannerVersionSource || champImage)
+          .digest('hex')
+          .slice(0, 12);
+      } catch {}
+    }
+
+    const absoluteImageUrl = champImage
+      ? `${champImage}?v=${encodeURIComponent(imageVersion || '1')}`
+      : '';
 
     const htmlPath = process.env.NODE_ENV === 'production'
       ? path.join(process.cwd(), 'dist', 'index.html')
@@ -506,28 +523,57 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
       html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${champTitle}</title>`);
       html = html.replace(/<meta\s+name=["']description["'][^>]*>/i, `<meta name="description" content="${champDesc}" />`);
 
+      const escapeHtmlAttribute = (value: string) =>
+        String(value)
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+
+      const safeChampTitle = escapeHtmlAttribute(champTitle);
+      const safeChampDesc = escapeHtmlAttribute(champDesc);
+      const safeCanonicalUrl = escapeHtmlAttribute(canonicalUrl);
+      const safeImageUrl = escapeHtmlAttribute(absoluteImageUrl);
+
+      let imageType = '';
+      const bannerForType = bannerVersionSource.trim();
+      if (bannerForType.startsWith('data:')) {
+        imageType = bannerForType.match(/^data:([^;,]+)/)?.[1] || '';
+      } else if (/\.png(?:[?#]|$)/i.test(bannerForType)) {
+        imageType = 'image/png';
+      } else if (/\.webp(?:[?#]|$)/i.test(bannerForType)) {
+        imageType = 'image/webp';
+      } else if (/\.gif(?:[?#]|$)/i.test(bannerForType)) {
+        imageType = 'image/gif';
+      } else if (/\.avif(?:[?#]|$)/i.test(bannerForType)) {
+        imageType = 'image/avif';
+      } else if (/\.(?:jpe?g)(?:[?#]|$)/i.test(bannerForType)) {
+        imageType = 'image/jpeg';
+      }
+
+      const safeImageType = escapeHtmlAttribute(imageType);
+
       const ogMeta = `
     <!-- Open Graph / WhatsApp Preview Tags -->
-    <meta property="og:title" content="${champTitle}" />
-    <meta property="og:description" content="${champDesc}" />
-    <meta property="og:url" content="${canonicalUrl}" />
+    <meta property="og:title" content="${safeChampTitle}" />
+    <meta property="og:description" content="${safeChampDesc}" />
+    <meta property="og:url" content="${safeCanonicalUrl}" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Arena do Competidor ACBJJ" />
-    ${absoluteImageUrl ? `
-    <meta property="og:image" content="${absoluteImageUrl}" />
-    <meta property="og:image:secure_url" content="${absoluteImageUrl}" />
-    <meta property="og:image:alt" content="${champTitle}" />
-    <meta property="og:image:type" content="image/jpeg" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
+    ${safeImageUrl ? `
+    <meta property="og:image" content="${safeImageUrl}" />
+    <meta property="og:image:secure_url" content="${safeImageUrl}" />
+    <meta property="og:image:alt" content="${safeChampTitle}" />
+    ${safeImageType ? `<meta property="og:image:type" content="${safeImageType}" />` : ''}
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="${absoluteImageUrl}" />
-    <link rel="image_src" href="${absoluteImageUrl}" />` : `
+    <meta name="twitter:image" content="${safeImageUrl}" />
+    <link rel="image_src" href="${safeImageUrl}" />` : `
     <meta name="twitter:card" content="summary" />`}
-    <meta name="twitter:title" content="${champTitle}" />
-    <meta name="twitter:description" content="${champDesc}" />`;
+    <meta name="twitter:title" content="${safeChampTitle}" />
+    <meta name="twitter:description" content="${safeChampDesc}" />`;
 
       html = html.replace('</head>', `${ogMeta}\n  </head>`);
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       return res.send(html);
     }
