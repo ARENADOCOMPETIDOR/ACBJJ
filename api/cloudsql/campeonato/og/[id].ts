@@ -77,13 +77,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const realBanner = c.bannerUrl || raw.banner || raw.bannerUrl || raw.imagem;
     const bannerSource = typeof realBanner === 'string' ? realBanner.trim() : '';
+
+    // O preview aponta para um endpoint dedicado que entrega os bytes reais
+    // do banner, evitando depender de rotas de API/rewrite usadas pelo SPA.
     let imageUrl = '';
+    let imageVersion = '1';
+    try {
+      imageVersion = crypto.createHash('sha1').update(bannerSource || String(c.id)).digest('hex').slice(0, 12);
+    } catch {}
+
     if (includeBanner && bannerSource) {
-      let imageVersion = '1';
-      try {
-        imageVersion = crypto.createHash('sha1').update(bannerSource).digest('hex').slice(0, 12);
-      } catch {}
-      imageUrl = baseUrl + '/api/public/campeonato/' + encodeURIComponent(champId) + '/banner?v=' + encodeURIComponent(imageVersion);
+      const publicImagePath = '/campeonato-assets/' + encodeURIComponent(publicSlug || champId);
+      imageUrl = baseUrl + publicImagePath + '?v=' + encodeURIComponent(imageVersion);
     }
 
     let imageType = '';
@@ -94,6 +99,56 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     else if (/\.avif(?:[?#]|$)/i.test(bannerSource)) imageType = 'image/avif';
     else if (/\.(?:jpe?g)(?:[?#]|$)/i.test(bannerSource)) imageType = 'image/jpeg';
 
+    let imageWidth: number | null = null;
+    let imageHeight: number | null = null;
+    if (bannerSource.startsWith('data:')) {
+      try {
+        const base64 = bannerSource.match(/^data:[^;]+;base64,(.+)$/)?.[1];
+        if (base64) {
+          const buffer = Buffer.from(base64, 'base64');
+          // PNG
+          if (buffer.length >= 24 &&
+              buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+            imageWidth = buffer.readUInt32BE(16);
+            imageHeight = buffer.readUInt32BE(20);
+          // GIF
+          } else if (buffer.length >= 10 &&
+                     buffer.toString('ascii', 0, 6).match(/^GIF8[79]a$/)) {
+            imageWidth = buffer.readUInt16LE(6);
+            imageHeight = buffer.readUInt16LE(8);
+          // JPEG
+          } else if (buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8) {
+            let offset = 2;
+            while (offset + 9 < buffer.length) {
+              if (buffer[offset] !== 0xff) {
+                offset += 1;
+                continue;
+              }
+              let marker = buffer[offset + 1];
+              offset += 2;
+              if (marker === 0xd8 || marker === 0xd9) continue;
+              if (offset + 2 > buffer.length) break;
+              const segmentLength = buffer.readUInt16BE(offset);
+              if (segmentLength < 2 || offset + segmentLength > buffer.length) break;
+              if ((marker >= 0xc0 && marker <= 0xc3) ||
+                  (marker >= 0xc5 && marker <= 0xc7) ||
+                  (marker >= 0xc9 && marker <= 0xcb) ||
+                  (marker >= 0xcd && marker <= 0xcf)) {
+                if (offset + 7 <= buffer.length) {
+                  imageHeight = buffer.readUInt16BE(offset + 3);
+                  imageWidth = buffer.readUInt16BE(offset + 5);
+                }
+                break;
+              }
+              offset += segmentLength;
+            }
+          }
+        }
+      } catch (dimensionError) {
+        console.warn('[Championship OG] Não foi possível detectar dimensões da capa:', dimensionError);
+      }
+    }
+
     const safeTitle = escapeHtml(champTitle);
     const safeDesc = escapeHtml(champDesc);
     const safeCanonicalUrl = escapeHtml(canonicalUrl);
@@ -102,11 +157,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const imageTags = safeImageUrl ? [
       '<meta property="og:image" content="' + safeImageUrl + '">',
+      '<meta property="og:image:url" content="' + safeImageUrl + '">',
       '<meta property="og:image:secure_url" content="' + safeImageUrl + '">',
       '<meta property="og:image:alt" content="' + safeTitle + '">',
       safeImageType ? '<meta property="og:image:type" content="' + safeImageType + '">' : '',
+      imageWidth ? '<meta property="og:image:width" content="' + imageWidth + '">' : '',
+      imageHeight ? '<meta property="og:image:height" content="' + imageHeight + '">' : '',
       '<meta name="twitter:card" content="summary_large_image">',
       '<meta name="twitter:image" content="' + safeImageUrl + '">',
+      '<meta name="twitter:image:alt" content="' + safeTitle + '">',
       '<link rel="image_src" href="' + safeImageUrl + '">'
     ].filter(Boolean).join('\n  ') : '<meta name="twitter:card" content="summary">';
 
