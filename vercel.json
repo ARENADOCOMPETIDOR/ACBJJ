@@ -150,13 +150,6 @@
     },
     {
       "source": "/campeonato/:id",
-      "has": [
-        {
-          "type": "header",
-          "key": "user-agent",
-          "value": ".*([bB]ot|[gG]ooglebot|[bB]ingbot|[aA]pplebot|[fF]acebookexternalhit|[fF]acebot|[tT]witterbot|[lL]inkedinbot|[pP]interestbot|[tT]elegrambot|[dD]iscordbot|[sS]lackbot|[sS]kakaotalk|[sS]kakaotalkbot|[sS]kypeuripreview|[cC]rawl|[sS]pider).*"
-        }
-      ],
       "destination": "/api/championship-og/:id"
     },
     {
