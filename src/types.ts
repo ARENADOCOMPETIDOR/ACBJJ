@@ -455,16 +455,25 @@ export interface ExamQuestion {
 export interface SentExam {
   id: number;
   cicloId?: string; // Optional reference to EvaluationCycle (e.g. "ciclo-2026-2")
-  alunoId: number | 'todos';
+  alunoId: number | 'todos' | string;
+  turmaId?: string;
+  turmaNome?: string;
   tipo: 'objetiva' | 'discursiva';
   tituloProva: string;
   questoes: ExamQuestion[];
+  questoesCount?: number;
   pontuacaoTotal: number;
   data: string;
   dataEnvioISO?: string;
+  dataCriacaoISO?: string;
   prazoDias?: number;
   dataLimiteISO?: string;
+  agendamentoAtivo?: boolean;
+  statusLiberacao?: 'PROGRAMADA' | 'LIBERADA' | 'ENCERRADA';
+  dataLiberacaoProgramadaISO?: string | null;
+  dataLiberacaoEfetivaISO?: string | null;
   enviadoPor: string;
+  professorId?: string | number;
   respostas: {
     [studentId: number]: {
       [questionIndex: number]: string; // A-E or discursive text

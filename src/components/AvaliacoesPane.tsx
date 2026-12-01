@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, CheckinRequest, TrainingSchedule, SentExam, ClassUnit } from '../types';
 import { getSaoPauloDateInfo } from '../utils/scheduleUtils';
+import { getExamReleaseStatus, isExamAssignedToStudent } from '../utils/examUtils';
 import {
   Star,
   Award,
@@ -173,9 +174,9 @@ export default function AvaliacoesPane({
       };
     }
 
-    // Find exams assigned to this student or 'todos'
+    // Find released exams assigned to this student ('todos', turma, or specific ID)
     const studentExams = provasEnviadas.filter(
-      (p) => p.alunoId === 'todos' || p.alunoId === currentStudent.id
+      (p) => getExamReleaseStatus(p) !== 'PROGRAMADA' && isExamAssignedToStudent(p, currentStudent, turmas)
     );
 
     // Find exams answered by this student

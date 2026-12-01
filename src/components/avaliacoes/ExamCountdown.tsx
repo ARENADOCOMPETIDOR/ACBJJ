@@ -1,6 +1,7 @@
-import React from 'react';
-import { Clock, Flame, AlertTriangle, Lock } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { Clock, Flame, AlertTriangle, Lock, CalendarClock } from 'lucide-react';
 import { useServerNow } from '../../hooks/useServerClock';
+import { formatCountdownBreakdown } from '../../utils/examUtils';
 
 interface ExamCountdownProps {
   deadlineMs: number | null;
@@ -161,6 +162,79 @@ export const ExamCountdown: React.FC<ExamCountdownProps> = ({
         >
           {hasDays && <span className="mr-1 text-xs sm:text-sm text-neutral-300">{days}d</span>}
           <span>{timeFormatted}</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface ScheduledReleaseCountdownProps {
+  releaseMs: number | null;
+  variant?: 'dashboard' | 'compact';
+  onReleaseReached?: () => void;
+  className?: string;
+}
+
+export const ScheduledReleaseCountdown: React.FC<ScheduledReleaseCountdownProps> = ({
+  releaseMs,
+  variant = 'dashboard',
+  onReleaseReached,
+  className = '',
+}) => {
+  const now = useServerNow();
+  const triggeredRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (releaseMs !== null && now >= releaseMs && triggeredRef.current !== releaseMs) {
+      triggeredRef.current = releaseMs;
+      onReleaseReached?.();
+    }
+  }, [now, releaseMs, onReleaseReached]);
+
+  if (releaseMs === null) return null;
+
+  const diff = releaseMs - now;
+  const breakdown = formatCountdownBreakdown(diff);
+
+  if (variant === 'compact') {
+    return (
+      <div
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-amber-500/10 border-amber-500/30 text-amber-300 font-mono text-[11px] ${className}`}
+      >
+        <CalendarClock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+        <span className="font-bold">
+          {diff <= 0
+            ? 'Liberando...'
+            : `${breakdown.padDays}d : ${breakdown.padHours}h : ${breakdown.padMinutes}m : ${breakdown.padSeconds}s`}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`p-3 rounded-xl border bg-amber-950/25 border-amber-500/35 space-y-2 ${className}`}
+    >
+      <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-amber-300">
+        <CalendarClock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+        <span>Liberação em</span>
+      </div>
+      <div className="grid grid-cols-4 gap-1.5 text-center font-mono">
+        <div className="bg-neutral-950/80 border border-neutral-800 rounded-lg px-2 py-1.5">
+          <div className="text-sm sm:text-base font-black text-amber-300 leading-none">{breakdown.padDays}</div>
+          <div className="text-[9px] font-sans uppercase tracking-wider text-neutral-400 mt-1">dias</div>
+        </div>
+        <div className="bg-neutral-950/80 border border-neutral-800 rounded-lg px-2 py-1.5">
+          <div className="text-sm sm:text-base font-black text-amber-300 leading-none">{breakdown.padHours}</div>
+          <div className="text-[9px] font-sans uppercase tracking-wider text-neutral-400 mt-1">horas</div>
+        </div>
+        <div className="bg-neutral-950/80 border border-neutral-800 rounded-lg px-2 py-1.5">
+          <div className="text-sm sm:text-base font-black text-amber-300 leading-none">{breakdown.padMinutes}</div>
+          <div className="text-[9px] font-sans uppercase tracking-wider text-neutral-400 mt-1">minutos</div>
+        </div>
+        <div className="bg-neutral-950/80 border border-neutral-800 rounded-lg px-2 py-1.5">
+          <div className="text-sm sm:text-base font-black text-amber-300 leading-none">{breakdown.padSeconds}</div>
+          <div className="text-[9px] font-sans uppercase tracking-wider text-neutral-400 mt-1">segundos</div>
         </div>
       </div>
     </div>

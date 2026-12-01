@@ -9,6 +9,7 @@ import {
 } from '../../types';
 import { getSaoPauloDateInfo } from '../../utils/scheduleUtils';
 import { getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE } from '../../utils/operationalEligibility';
+import { getExamReleaseStatus, isExamAssignedToStudent } from '../../utils/examUtils';
 import {
   CRITERIOS_OFICIAIS,
   sanitizarEProtegerCriterios,
@@ -125,7 +126,9 @@ export const isExamInCycle = (
 export const calculateTeoriaConceitosGrade = (
   studentId: number,
   provasEnviadas: SentExam[] = [],
-  activeCycle?: EvaluationCycle | { id: string; dataInicio?: string; dataFim?: string; nome?: string }
+  activeCycle?: EvaluationCycle | { id: string; dataInicio?: string; dataFim?: string; nome?: string },
+  studentObj?: Partial<Student> | null,
+  turmasList?: ClassUnit[]
 ): {
   notaMedia: number | null;
   totalProvasFeitas: number;
@@ -134,9 +137,12 @@ export const calculateTeoriaConceitosGrade = (
   mensagemEstado: string;
   detalheProvas: DetalheProvaTeorica[];
 } => {
-  // 1. Filter exams for this student (direct or 'todos') AND within the active evaluation cycle
+  // 1. Filter released exams for this student AND within the active evaluation cycle
   const studentExams = (provasEnviadas || []).filter((p) => {
-    const isTargetStudent = p.alunoId === 'todos' || p.alunoId === studentId;
+    if (!p || getExamReleaseStatus(p) === 'PROGRAMADA') return false;
+    const isTargetStudent = studentObj
+      ? isExamAssignedToStudent(p, studentObj, turmasList)
+      : (p.alunoId === 'todos' || p.alunoId === studentId || String(p.alunoId) === String(studentId));
     if (!isTargetStudent) return false;
     return isExamInCycle(p, activeCycle);
   });

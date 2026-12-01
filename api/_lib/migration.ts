@@ -5,6 +5,7 @@ import { eq, not, inArray, like } from 'drizzle-orm';
 import { getTurmaBusinessSignature } from './turma-dedup.js';
 import { saveOrDeduplicateDocumentFile } from './document-storage-service.js';
 import { resolveCanonicalChampionshipOwner, normalizeChampionshipNames } from './campeonato-isolation-shield.js';
+import { normalizeExamLifecycle } from './exam-schedule-service.js';
 
 function normalizeList(val: any): any[] {
   if (Array.isArray(val)) return val;
@@ -856,6 +857,7 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
       if (!p) continue;
       try {
         const id = String(p.id || `exam-${examCount + 1}`);
+        const norm = normalizeExamLifecycle(typeof p === 'object' ? p : { val: p }, null, Date.now());
         await db.insert(schema.provasEnviadas)
           .values({
             id,
@@ -864,7 +866,12 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
             modulo: p.tituloProva || p.modulo || 'Prova',
             nota: p.notas ? JSON.stringify(p.notas) : null,
             status: p.tipo || 'objetiva',
-            rawProva: typeof p === 'object' ? p : { val: p },
+            dataLiberacaoProgramada: norm.dataLiberacaoProgramadaISO ? new Date(norm.dataLiberacaoProgramadaISO) : null,
+            dataLiberacaoEfetiva: norm.dataLiberacaoEfetivaISO ? new Date(norm.dataLiberacaoEfetivaISO) : null,
+            statusLiberacao: norm.statusLiberacao,
+            prazoDias: norm.prazoDias,
+            dataEncerramento: norm.dataLimiteISO ? new Date(norm.dataLimiteISO) : null,
+            rawProva: norm.exam,
           })
           .onConflictDoUpdate({
             target: schema.provasEnviadas.id,
@@ -874,7 +881,12 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
               modulo: p.tituloProva || p.modulo || 'Prova',
               nota: p.notas ? JSON.stringify(p.notas) : null,
               status: p.tipo || 'objetiva',
-              rawProva: typeof p === 'object' ? p : { val: p },
+              dataLiberacaoProgramada: norm.dataLiberacaoProgramadaISO ? new Date(norm.dataLiberacaoProgramadaISO) : null,
+              dataLiberacaoEfetiva: norm.dataLiberacaoEfetivaISO ? new Date(norm.dataLiberacaoEfetivaISO) : null,
+              statusLiberacao: norm.statusLiberacao,
+              prazoDias: norm.prazoDias,
+              dataEncerramento: norm.dataLimiteISO ? new Date(norm.dataLimiteISO) : null,
+              rawProva: norm.exam,
             },
           });
         examCount++;

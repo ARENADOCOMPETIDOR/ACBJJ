@@ -17,6 +17,7 @@ import {
 } from './initial-data.js';
 import { CONTRATOS_INICIAIS } from '../../src/data/contratosOficiais.js';
 import { runServerAbsenceReconciliation } from './absence-reconciliation-service.js';
+import { syncAndNormalizeExamRows } from './exam-schedule-service.js';
 
 export const defaultState: Record<string, any> = {
   usuarios: INITIAL_USERS,
@@ -1292,13 +1293,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (provasRows && provasRows.length > 0) {
-      state.provasEnviadas = provasRows.map((r: any) => r.rawProva || {
-        id: r.id,
-        alunoId: r.alunoId,
-        userNome: r.userNome,
-        modulo: r.modulo,
-        status: r.status,
-      });
+      state.provasEnviadas = await syncAndNormalizeExamRows(provasRows, Date.now(), true);
     }
 
     if (cyclesRows && cyclesRows.length > 0) {

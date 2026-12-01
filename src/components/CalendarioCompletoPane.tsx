@@ -52,7 +52,7 @@ import {
   isProfessorOfTurma,
 } from '../utils/professorUtils';
 import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authorizationUtils';
-import { isExamExpired, getExamDateRange } from '../utils/examUtils';
+import { isExamExpired, getExamDateRange, getExamReleaseStatus, isExamAssignedToStudent } from '../utils/examUtils';
 import {
   isAulaCancelada,
   getAulasCanceladasStorage,
@@ -574,11 +574,8 @@ export default function CalendarioCompletoPane({
       if (!p) return;
 
       if (isAluno) {
-        const isForStudent =
-          p.alunoId === 'todos' ||
-          (matchingStudent && (String(p.alunoId) === String(matchingStudent.id) || Number(p.alunoId) === Number(matchingStudent.id))) ||
-          (currentUser.id != null && (String(p.alunoId) === String(currentUser.id) || Number(p.alunoId) === Number(currentUser.id)));
-        if (!isForStudent) return;
+        const studentCandidate = matchingStudent || (currentUser.id != null ? { id: currentUser.id, turmaIds: (currentUser as any).turmaIds, turmas: (currentUser as any).turmas } : null);
+        if (!studentCandidate || !isExamAssignedToStudent(p, studentCandidate, turmas)) return;
       } else if (!isAdmin && isProfessor) {
         // For non-admin professor/instructor: show if sent by this professor OR if student belongs to professor's turmas
         const isAuthor = p.enviadoPor && p.enviadoPor.toLowerCase().includes(currentUser.nome.toLowerCase());
@@ -586,11 +583,27 @@ export default function CalendarioCompletoPane({
         if (!isAuthor && !isForMyStudent) return;
       }
 
-      const { startIso, endIso, limitFormatted } = getExamDateRange(p);
+      const { startIso, endIso, limitFormatted, releaseFormatted } = getExamDateRange(p);
       if (!startIso || !endIso) return;
 
       const profNome = p.enviadoPor || (p as any).professorNome || 'Professor';
-      const isExpired = isExamExpired(p);
+      const releaseStatus = getExamReleaseStatus(p);
+      const isProgramada = releaseStatus === 'PROGRAMADA';
+      const isExpired = !isProgramada && isExamExpired(p);
+
+      if (isProgramada) {
+        events.push({
+          id: `prova-${p.id}-programada-${startIso}`,
+          titulo: `⏳ Prova Programada: ${p.tituloProva || 'Avaliação Teórica'} (Liberação em ${releaseFormatted || startIso})`,
+          descricao: `Prova agendada (${p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}) • Liberação prevista: ${releaseFormatted || startIso} • Prazo após liberação: ${p.prazoDias || 7} dia(s) • Prof. ${profNome}`,
+          tipo: 'prova_avaliacao',
+          dataInicio: startIso,
+          professorNome: profNome,
+          status: 'programada',
+          cor: 'amber',
+        });
+        return;
+      }
 
       // Check if student has answered
       let studentSolved = false;

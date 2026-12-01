@@ -1,15 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Student, SentExam, ExamQuestion, User } from '../types';
+import { Student, SentExam, ExamQuestion, User, ClassUnit } from '../types';
 import { canAccessProvasTeoricas } from '../utils/authorizationUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
-import { isExamExpired, getExamDateRange, applyExpiredExamZeroGrades } from '../utils/examUtils';
-import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert, RotateCcw, Lock, AlertCircle, Info, Clock, Calendar } from 'lucide-react';
+import {
+  isExamExpired,
+  getExamDateRange,
+  applyExpiredExamZeroGrades,
+  parseOfficialDateTimeToIso,
+  formatOfficialDateTime,
+  getExamReleaseStatus,
+  getExamReleaseMs,
+  isExamAssignedToStudent,
+} from '../utils/examUtils';
+import { useServerNow, getServerNow } from '../hooks/useServerClock';
+import { ScheduledReleaseCountdown } from './avaliacoes/ExamCountdown';
+import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert, RotateCcw, Lock, AlertCircle, Info, Clock, Calendar, CalendarClock, Edit3, X } from 'lucide-react';
 
 interface ProvasPaneProps {
   alunos: Student[];
+  turmas?: ClassUnit[];
   provasEnviadas: SentExam[];
-  onEnviarProva: (novaProva: SentExam) => void;
+  onEnviarProva: (novaProva: SentExam) => Promise<boolean> | boolean | void;
   onRemoverProva: (id: number) => void;
   onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => Promise<boolean> | boolean | void;
   onLiberarRefazerProva?: (provaId: number, alunoId: number) => void;
@@ -19,6 +31,7 @@ interface ProvasPaneProps {
 
 export default function ProvasPane({
   alunos,
+  turmas = [],
   provasEnviadas,
   onEnviarProva,
   onRemoverProva,
@@ -43,18 +56,24 @@ export default function ProvasPane({
     );
   }
 
-  const [targetAlunoId, setTargetAlunoId] = useState<number | 'todos'>('todos');
+  const serverNow = useServerNow();
+  const [targetAlunoId, setTargetAlunoId] = useState<number | 'todos' | string>('todos');
   const [tipo, setTipo] = useState<'objetiva' | 'discursiva'>('objetiva');
+  const [tituloProvaInput, setTituloProvaInput] = useState<string>('');
   const [prazoDias, setPrazoDias] = useState<number>(7);
+  const [releaseDateInput, setReleaseDateInput] = useState<string>('');
+  const [releaseTimeInput, setReleaseTimeInput] = useState<string>('');
+  const [editingScheduledExam, setEditingScheduledExam] = useState<SentExam | null>(null);
+  const [isSavingExam, setIsSavingExam] = useState<boolean>(false);
   const [questoes, setQuestoes] = useState<Omit<ExamQuestion, 'numero'>[]>([]);
   const [expandedProvaId, setExpandedProvaId] = useState<number | null>(null);
 
-  // Auto-apply 0 to unanswered expired exams
+  // Auto-apply 0 to unanswered expired exams (scheduled/unreleased exams are skipped inside helper)
   useEffect(() => {
     if (provasEnviadas && provasEnviadas.length > 0 && alunos && alunos.length > 0) {
-      applyExpiredExamZeroGrades(provasEnviadas, alunos, onLancarNotaProva);
+      applyExpiredExamZeroGrades(provasEnviadas, alunos, onLancarNotaProva, turmas, getServerNow());
     }
-  }, [provasEnviadas, alunos, onLancarNotaProva]);
+  }, [provasEnviadas, alunos, turmas, onLancarNotaProva]);
 
   // Checklist of answered exams states
   const [selectedStudentIdForChecklist, setSelectedStudentIdForChecklist] = useState<number | null>(null);
@@ -144,10 +163,78 @@ export default function ProvasPane({
     setQuestoes(updated);
   };
 
-  const handleEnviarProva = (e: React.FormEvent) => {
+  const resetElaborationForm = () => {
+    setQuestoes([]);
+    setTargetAlunoId('todos');
+    setTituloProvaInput('');
+    setReleaseDateInput('');
+    setReleaseTimeInput('');
+    setEditingScheduledExam(null);
+  };
+
+  const handleStartEditScheduledExam = (exam: SentExam) => {
+    setEditingScheduledExam(exam);
+    if (exam.turmaId) {
+      setTargetAlunoId(`turma:${exam.turmaId}`);
+    } else {
+      setTargetAlunoId(exam.alunoId);
+    }
+    setTipo(exam.tipo);
+    setTituloProvaInput(exam.tituloProva || '');
+    setPrazoDias(exam.prazoDias || 7);
+    const fmt = formatOfficialDateTime(exam.dataLiberacaoProgramadaISO);
+    setReleaseDateInput(fmt?.dateInput || '');
+    setReleaseTimeInput(fmt?.timeInput || '');
+    setQuestoes(
+      (exam.questoes || []).map((q) => ({
+        tipo: q.tipo,
+        pergunta: q.pergunta,
+        pontuacao: q.pontuacao,
+        opcaoA: q.opcaoA,
+        opcaoB: q.opcaoB,
+        opcaoC: q.opcaoC,
+        opcaoD: q.opcaoD,
+        opcaoE: q.opcaoE,
+        respostaCorreta: q.respostaCorreta,
+      }))
+    );
+  };
+
+  const hasPartialSchedule =
+    (Boolean(releaseDateInput.trim()) && !releaseTimeInput.trim()) ||
+    (!releaseDateInput.trim() && Boolean(releaseTimeInput.trim()));
+  const hasFullSchedule = Boolean(releaseDateInput.trim() && releaseTimeInput.trim());
+  const parsedScheduledIso = hasFullSchedule
+    ? parseOfficialDateTimeToIso(releaseDateInput, releaseTimeInput)
+    : null;
+  const scheduledMs = parsedScheduledIso ? Date.parse(parsedScheduledIso) : null;
+  const isScheduleInPast = scheduledMs !== null && scheduledMs <= serverNow;
+  const projectedScheduledDeadlineFmt =
+    scheduledMs !== null ? formatOfficialDateTime(scheduledMs + prazoDias * 24 * 60 * 60 * 1000) : null;
+  const scheduledReleaseFmt = parsedScheduledIso ? formatOfficialDateTime(parsedScheduledIso) : null;
+
+  const handleEnviarProva = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingExam) return;
+
     if (questoes.length === 0) {
       alert('Adicione ao menos uma questão para enviar a prova!');
+      return;
+    }
+
+    if (hasPartialSchedule) {
+      alert('Para agendar a liberação da prova, preencha tanto a data quanto o horário.');
+      return;
+    }
+
+    if (hasFullSchedule && (!parsedScheduledIso || scheduledMs === null)) {
+      alert('Data ou horário de liberação inválido. Verifique os valores informados.');
+      return;
+    }
+
+    const currentServerNow = getServerNow();
+    if (scheduledMs !== null && scheduledMs <= currentServerNow) {
+      alert('A data e o horário de liberação devem estar no futuro (horário oficial UTC-3).');
       return;
     }
 
@@ -190,35 +277,74 @@ export default function ProvasPane({
 
     const pontuacaoTotal = compiledQuestoes.reduce((s, q) => s + q.pontuacao, 0);
 
-    const now = new Date();
-    const dataEnvioISO = now.toISOString();
-    const dataLimite = new Date(now.getTime() + prazoDias * 24 * 60 * 60 * 1000);
-    const dataLimiteISO = dataLimite.toISOString();
+    const now = new Date(currentServerNow);
+    const dataEnvioISO = editingScheduledExam?.dataEnvioISO || now.toISOString();
+    const isScheduled = Boolean(parsedScheduledIso && scheduledMs !== null);
+    const deadlineBaseMs = isScheduled && scheduledMs !== null ? scheduledMs : now.getTime();
+    const dataLimiteISO = new Date(deadlineBaseMs + prazoDias * 24 * 60 * 60 * 1000).toISOString();
     const profNome = currentUser ? formatProfessorDisplayName(currentUser) : 'PROFESSOR YURI CRUZ';
 
+    const selectedTurmaId =
+      typeof targetAlunoId === 'string' && targetAlunoId.startsWith('turma:')
+        ? targetAlunoId.slice(6)
+        : undefined;
+    const selectedTurmaObj = selectedTurmaId
+      ? turmas.find((t) => String(t.id) === String(selectedTurmaId))
+      : undefined;
+
+    const finalTitle =
+      tituloProvaInput.trim() ||
+      `Desafio Teórico - ${tipo === 'objetiva' ? 'Objetivo' : 'Discursivo'}`;
+
     const novaProva: SentExam = {
-      id: Date.now(),
-      cicloId: activeCycle?.id || 'ciclo-2026-2',
+      id: editingScheduledExam ? editingScheduledExam.id : Date.now(),
+      cicloId: editingScheduledExam?.cicloId || activeCycle?.id || 'ciclo-2026-2',
       alunoId: targetAlunoId,
+      ...(selectedTurmaId ? { turmaId: selectedTurmaId, turmaNome: selectedTurmaObj?.nome || selectedTurmaId } : {}),
       tipo,
-      tituloProva: `Desafio Teórico - ${tipo === 'objetiva' ? 'Objetivo' : 'Discursivo'}`,
+      tituloProva: finalTitle,
       questoes: compiledQuestoes,
+      questoesCount: compiledQuestoes.length,
       pontuacaoTotal,
-      data: now.toLocaleString('pt-BR'),
+      data: editingScheduledExam?.data || now.toLocaleString('pt-BR'),
       dataEnvioISO,
+      dataCriacaoISO: editingScheduledExam?.dataCriacaoISO || now.toISOString(),
       prazoDias,
       dataLimiteISO,
-      enviadoPor: profNome,
-      respostas: {},
-      notas: {},
+      agendamentoAtivo: isScheduled,
+      statusLiberacao: isScheduled ? 'PROGRAMADA' : 'LIBERADA',
+      dataLiberacaoProgramadaISO: isScheduled ? parsedScheduledIso : null,
+      dataLiberacaoEfetivaISO: isScheduled ? null : now.toISOString(),
+      enviadoPor: editingScheduledExam?.enviadoPor || profNome,
+      respostas: editingScheduledExam?.respostas || {},
+      notas: editingScheduledExam?.notas || {},
     };
 
-    onEnviarProva(novaProva);
-    alert(`Prova enviada com sucesso! Pontuação total: ${pontuacaoTotal} pts. Prazo: ${prazoDias} dia(s).`);
+    setIsSavingExam(true);
+    try {
+      const savedOk = await onEnviarProva(novaProva);
+      if (savedOk === false) {
+        return;
+      }
 
-    // Clear Form
-    setQuestoes([]);
-    setTargetAlunoId('todos');
+      if (editingScheduledExam) {
+        alert(
+          isScheduled && scheduledReleaseFmt
+            ? `Agendamento atualizado com sucesso! Liberação prevista: ${scheduledReleaseFmt.formatted}.`
+            : `Prova atualizada e liberada imediatamente! Prazo: ${prazoDias} dia(s).`
+        );
+      } else {
+        alert(
+          isScheduled && scheduledReleaseFmt
+            ? `Prova programada com sucesso! Será liberada automaticamente em ${scheduledReleaseFmt.formatted}. Prazo após liberação: ${prazoDias} dia(s).`
+            : `Prova enviada com sucesso! Pontuação total: ${pontuacaoTotal} pts. Prazo: ${prazoDias} dia(s).`
+        );
+      }
+
+      resetElaborationForm();
+    } finally {
+      setIsSavingExam(false);
+    }
   };
 
   return (
@@ -226,12 +352,26 @@ export default function ProvasPane({
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         {/* ELABORAR PROVA CARD */}
         <div className="xl:col-span-2 bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
-          <div className="flex items-center gap-2 mb-6 pb-3 border-b border-neutral-900 text-left">
-            <ClipboardList className="w-5.5 h-5.5 text-orange-500" />
-            <div>
-              <h3 className="text-base font-bold text-white uppercase tracking-wider">Elaborar Prova / Desafio</h3>
-              <p className="text-xs text-neutral-400 mt-0.5">Crie testes teóricos de regras, filosofia do jiu-jitsu e golpes</p>
+          <div className="flex items-center justify-between gap-2 mb-6 pb-3 border-b border-neutral-900 text-left flex-wrap">
+            <div className="flex items-center gap-2">
+              <ClipboardList className="w-5.5 h-5.5 text-orange-500" />
+              <div>
+                <h3 className="text-base font-bold text-white uppercase tracking-wider">
+                  {editingScheduledExam ? 'Editar Prova Programada' : 'Elaborar Prova / Desafio'}
+                </h3>
+                <p className="text-xs text-neutral-400 mt-0.5">Crie testes teóricos de regras, filosofia do jiu-jitsu e golpes</p>
+              </div>
             </div>
+            {editingScheduledExam && (
+              <button
+                type="button"
+                onClick={resetElaborationForm}
+                className="flex items-center gap-1 text-xs font-bold text-neutral-300 hover:text-white bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 px-3 py-1.5 rounded-xl cursor-pointer transition"
+              >
+                <X className="w-3.5 h-3.5" />
+                Cancelar Edição
+              </button>
+            )}
           </div>
 
           <form onSubmit={handleEnviarProva} className="space-y-5">
@@ -240,15 +380,33 @@ export default function ProvasPane({
                 <label className="text-xs font-semibold text-neutral-400 uppercase block">Atleta Alvo *</label>
                 <select
                   value={targetAlunoId}
-                  onChange={(e) => setTargetAlunoId(e.target.value === 'todos' ? 'todos' : parseInt(e.target.value))}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'todos' || val.startsWith('turma:')) {
+                      setTargetAlunoId(val);
+                    } else {
+                      setTargetAlunoId(parseInt(val, 10));
+                    }
+                  }}
                   className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-3 px-4 text-sm focus:border-orange-500 outline-none cursor-pointer"
                 >
                   <option value="todos">Enviar para todos</option>
-                  {alunos.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      🥋 {a.nome} ({a.faixa})
-                    </option>
-                  ))}
+                  {turmas.length > 0 && (
+                    <optgroup label="Turmas / Grupos">
+                      {turmas.map((t) => (
+                        <option key={`turma-${t.id}`} value={`turma:${t.id}`}>
+                          🥋 Turma: {t.nome}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Atletas Individuais">
+                    {alunos.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        🥋 {a.nome} ({a.faixa})
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
 
@@ -283,6 +441,86 @@ export default function ProvasPane({
                   <option value={15}>15 Dias</option>
                   <option value={30}>30 Dias (1 Mês)</option>
                 </select>
+              </div>
+            </div>
+
+            {/* TÍTULO OPCIONAL + AGENDAMENTO DE LIBERAÇÃO (OPCIONAL) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+              <div className="space-y-1 text-left">
+                <label className="text-xs font-semibold text-neutral-400 uppercase block">
+                  Título da Prova / Desafio (Opcional)
+                </label>
+                <input
+                  type="text"
+                  value={tituloProvaInput}
+                  onChange={(e) => setTituloProvaInput(e.target.value)}
+                  placeholder={`Ex: Desafio Teórico - ${tipo === 'objetiva' ? 'Objetivo' : 'Discursivo'}`}
+                  className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-4 text-sm focus:border-orange-500 outline-none transition"
+                />
+              </div>
+
+              <div className="space-y-1.5 text-left">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-neutral-400 uppercase flex items-center gap-1.5">
+                    <CalendarClock className="w-3.5 h-3.5 text-orange-400" />
+                    <span>Data e Horário de Liberação (Opcional)</span>
+                  </label>
+                  {(releaseDateInput || releaseTimeInput) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReleaseDateInput('');
+                        setReleaseTimeInput('');
+                      }}
+                      className="text-[10px] font-bold text-orange-400 hover:text-orange-300 cursor-pointer"
+                    >
+                      Limpar (envio imediato)
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="date"
+                    aria-label="Data de publicação da prova"
+                    value={releaseDateInput}
+                    onChange={(e) => setReleaseDateInput(e.target.value)}
+                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-sm focus:border-orange-500 outline-none transition"
+                  />
+                  <input
+                    type="time"
+                    aria-label="Horário de publicação da prova"
+                    value={releaseTimeInput}
+                    onChange={(e) => setReleaseTimeInput(e.target.value)}
+                    className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-sm focus:border-orange-500 outline-none transition"
+                  />
+                </div>
+
+                {hasPartialSchedule ? (
+                  <p className="text-[11px] text-amber-400 flex items-center gap-1 font-medium">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Preencha tanto a data quanto o horário para agendar a liberação.</span>
+                  </p>
+                ) : hasFullSchedule && isScheduleInPast ? (
+                  <p className="text-[11px] text-red-400 flex items-center gap-1 font-medium">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>A data e o horário de liberação não podem estar no passado (horário oficial UTC-3).</span>
+                  </p>
+                ) : hasFullSchedule && scheduledReleaseFmt && projectedScheduledDeadlineFmt ? (
+                  <p className="text-[11px] text-emerald-400 flex items-start gap-1.5 font-medium">
+                    <CalendarClock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Liberação programada para <strong>{scheduledReleaseFmt.formatted}</strong> (UTC-3). O prazo de{' '}
+                      <strong>{prazoDias} dia(s)</strong> iniciará na liberação (encerra em{' '}
+                      <strong>{projectedScheduledDeadlineFmt.formatted}</strong>).
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-neutral-500 flex items-center gap-1">
+                    <Info className="w-3 h-3 shrink-0" />
+                    <span>Deixe em branco para liberar imediatamente ao enviar.</span>
+                  </p>
+                )}
               </div>
             </div>
 
@@ -400,10 +638,19 @@ export default function ProvasPane({
               </button>
               <button
                 type="submit"
-                className="flex items-center justify-center gap-1.5 bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-5 rounded-xl shadow-md cursor-pointer transition ml-auto"
+                disabled={isSavingExam}
+                className="flex items-center justify-center gap-1.5 bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 disabled:opacity-60 text-white font-extrabold text-xs py-2.5 px-5 rounded-xl shadow-md cursor-pointer transition ml-auto"
               >
-                <Send className="w-4 h-4" />
-                Enviar Prova Elaborada
+                {hasFullSchedule ? <CalendarClock className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                <span>
+                  {isSavingExam
+                    ? 'Salvando...'
+                    : editingScheduledExam
+                    ? 'Salvar Alterações da Prova'
+                    : hasFullSchedule
+                    ? 'Programar Liberação da Prova'
+                    : 'Enviar Prova Elaborada'}
+                </span>
               </button>
             </div>
           </form>
@@ -419,53 +666,99 @@ export default function ProvasPane({
           <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
             {provasEnviadas.length > 0 ? (
               provasEnviadas.slice().reverse().map((p) => {
-                const targetAluno = p.alunoId === 'todos' ? 'Todos os Alunos' : alunos.find((a) => a.id === p.alunoId)?.nome || 'Aluno';
+                const targetAluno =
+                  p.alunoId === 'todos'
+                    ? 'Todos os Alunos'
+                    : p.turmaNome
+                    ? `Turma: ${p.turmaNome}`
+                    : typeof p.alunoId === 'string' && p.alunoId.startsWith('turma:')
+                    ? `Turma: ${turmas.find((t) => String(t.id) === String(p.alunoId).slice(6))?.nome || String(p.alunoId).slice(6)}`
+                    : alunos.find((a) => String(a.id) === String(p.alunoId))?.nome || 'Aluno';
                 const respondidosCount = p.respostas ? Object.keys(p.respostas).length : 0;
+                const releaseStatus = getExamReleaseStatus(p, serverNow);
+                const releaseMs = getExamReleaseMs(p);
+                const dateRange = getExamDateRange(p);
+                const qLen = p.questoes?.length ?? p.questoesCount ?? 0;
 
                 return (
                   <div
                     key={p.id}
-                    className="bg-[#1a1a1a] p-4 rounded-xl border border-neutral-800 text-left hover:border-neutral-700 transition space-y-2 relative"
+                    className={`bg-[#1a1a1a] p-4 rounded-xl border text-left hover:border-neutral-700 transition space-y-2 relative ${
+                      releaseStatus === 'PROGRAMADA' ? 'border-amber-500/35' : 'border-neutral-800'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[9px] font-extrabold text-orange-500 uppercase tracking-widest bg-orange-500/10 py-0.5 px-2 rounded-md">
                           {p.tipo === 'objetiva' ? 'Objetiva' : 'Discursiva'}
                         </span>
-                        {isExamExpired(p) ? (
+                        {releaseStatus === 'PROGRAMADA' ? (
+                          <span className="text-[9px] font-black text-amber-300 uppercase tracking-wider bg-amber-500/15 border border-amber-500/30 py-0.5 px-2 rounded-md flex items-center gap-1">
+                            <CalendarClock className="w-3 h-3" />
+                            Programada
+                          </span>
+                        ) : releaseStatus === 'ENCERRADA' || isExamExpired(p, serverNow) ? (
                           <span className="text-[9px] font-black text-red-400 uppercase tracking-wider bg-red-500/10 border border-red-500/20 py-0.5 px-2 rounded-md">
-                            Prazo Encerrado
+                            Encerrada
                           </span>
                         ) : (
                           <span className="text-[9px] font-semibold text-emerald-400 uppercase tracking-wider bg-emerald-500/10 border border-emerald-500/20 py-0.5 px-2 rounded-md">
-                            Ativa ({getExamDateRange(p).limitFormatted})
+                            Liberada ({dateRange.limitFormatted})
                           </span>
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setExamToDelete(p);
-                          setDeleteConfirmText('');
-                        }}
-                        className="p-1 text-neutral-500 hover:text-red-500 hover:bg-red-500/10 rounded-md transition cursor-pointer shrink-0"
-                        title="Remover Prova"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {releaseStatus === 'PROGRAMADA' && (
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditScheduledExam(p)}
+                            className="p-1 text-neutral-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-md transition cursor-pointer"
+                            title="Editar Agendamento"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExamToDelete(p);
+                            setDeleteConfirmText('');
+                          }}
+                          className="p-1 text-neutral-500 hover:text-red-500 hover:bg-red-500/10 rounded-md transition cursor-pointer"
+                          title={releaseStatus === 'PROGRAMADA' ? 'Cancelar / Remover Prova Programada' : 'Remover Prova'}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
 
                     <h4 className="font-bold text-white text-sm pt-0.5">{p.tituloProva}</h4>
 
                     <div className="text-xs text-neutral-400 space-y-0.5">
-                      <p>Para: <strong className="text-neutral-300">{targetAluno}</strong></p>
-                      <p>Enviado por: <strong className="text-neutral-300">{p.enviadoPor || 'Professor'}</strong></p>
-                      <p>Questões: <strong className="text-neutral-300">{p.questoes.length}</strong> | Pontos: <strong className="text-neutral-300">{p.pontuacaoTotal} pts</strong></p>
-                      <p>Respondidas: <strong className="text-neutral-300">{respondidosCount} atleta(s)</strong></p>
+                      <p>Público-alvo: <strong className="text-neutral-300">{targetAluno}</strong></p>
+                      <p>Responsável: <strong className="text-neutral-300">{p.enviadoPor || 'Professor'}</strong></p>
+                      <p>Questões: <strong className="text-neutral-300">{qLen}</strong> | Pontos: <strong className="text-neutral-300">{p.pontuacaoTotal} pts</strong></p>
+                      {releaseStatus !== 'PROGRAMADA' && (
+                        <p>Respondidas: <strong className="text-neutral-300">{respondidosCount} atleta(s)</strong></p>
+                      )}
+                      {releaseStatus === 'PROGRAMADA' && dateRange.releaseFormatted && (
+                        <div className="pt-1 space-y-1.5">
+                          <p className="text-amber-300 text-[11px] flex items-center gap-1 font-semibold">
+                            <Calendar className="w-3.5 h-3.5 shrink-0" />
+                            <span>Liberação prevista: {dateRange.releaseFormatted}</span>
+                          </p>
+                          <ScheduledReleaseCountdown releaseMs={releaseMs} variant="compact" />
+                        </div>
+                      )}
                       {p.prazoDias && (
                         <p className="text-orange-400/90 text-[11px] flex items-center gap-1 font-medium">
-                          <Clock className="w-3.5 h-3.5" /> Prazo: {p.prazoDias} dia(s) (até {getExamDateRange(p).limitFormatted})
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {releaseStatus === 'PROGRAMADA'
+                              ? `Prazo: ${p.prazoDias} dia(s) após liberação (até ${dateRange.limitDateTimeFormatted})`
+                              : `Prazo: ${p.prazoDias} dia(s) (até ${dateRange.limitFormatted})`}
+                          </span>
                         </p>
                       )}
                     </div>
@@ -539,7 +832,7 @@ export default function ProvasPane({
             <div className="space-y-2 max-h-[400px] overflow-y-auto pr-1">
               {alunos.map((a) => {
                 // Find exams assigned to this student
-                const assignedExams = provasEnviadas.filter((p) => p.alunoId === 'todos' || p.alunoId === a.id);
+                const assignedExams = provasEnviadas.filter((p) => isExamAssignedToStudent(p, a, turmas));
                 const answeredCount = assignedExams.filter((p) => p.respostas && p.respostas[a.id]).length;
                 const hasFraudExam = assignedExams.some((p) => p.antifraudeFlags && p.antifraudeFlags[a.id]);
                 
@@ -592,7 +885,7 @@ export default function ProvasPane({
                 const student = alunos.find((a) => a.id === selectedStudentIdForChecklist);
                 if (!student) return null;
 
-                const assignedExams = provasEnviadas.filter((p) => p.alunoId === 'todos' || p.alunoId === student.id);
+                const assignedExams = provasEnviadas.filter((p) => isExamAssignedToStudent(p, student, turmas));
 
                 return (
                   <div className="space-y-4 text-left">
@@ -611,6 +904,7 @@ export default function ProvasPane({
                           const hasAnswered = p.respostas && p.respostas[student.id];
                           const score = p.notas && p.notas[student.id] !== undefined ? p.notas[student.id] : null;
                           const isAntifraude = !!(p.antifraudeFlags && p.antifraudeFlags[student.id]);
+                          const releaseStatus = getExamReleaseStatus(p, serverNow);
 
                           return (
                             <div
@@ -625,7 +919,11 @@ export default function ProvasPane({
                                 <span className="text-[9px] font-black uppercase tracking-wider bg-neutral-900 px-2 py-0.5 rounded text-neutral-400 border border-neutral-800">
                                   {p.tipo === 'objetiva' ? 'Objetiva' : 'Discursiva'}
                                 </span>
-                                {hasAnswered ? (
+                                {releaseStatus === 'PROGRAMADA' ? (
+                                  <span className="text-[9px] font-black uppercase tracking-wider bg-amber-500/15 text-amber-300 px-2.5 py-0.5 rounded border border-amber-500/30">
+                                    Programada
+                                  </span>
+                                ) : hasAnswered ? (
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     {isAntifraude && (
                                       <span className="text-[9px] font-black uppercase tracking-wider bg-red-500/20 text-red-400 px-2 py-0.5 rounded border border-red-500/30 flex items-center gap-1">
@@ -647,7 +945,7 @@ export default function ProvasPane({
                               <div>
                                 <h5 className="text-xs font-bold text-white truncate">{p.tituloProva}</h5>
                                 <p className="text-[10px] text-neutral-400 mt-1">
-                                  Questões: <strong>{p.questoes.length}</strong> | Máximo: <strong>{p.pontuacaoTotal} pts</strong>
+                                  Questões: <strong>{p.questoes?.length ?? p.questoesCount ?? 0}</strong> | Máximo: <strong>{p.pontuacaoTotal} pts</strong>
                                 </p>
                               </div>
 

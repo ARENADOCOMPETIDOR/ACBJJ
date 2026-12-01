@@ -289,6 +289,11 @@ export const provasEnviadas = pgTable('provas_enviadas', {
   modulo: text('modulo'),
   nota: text('nota'),
   status: text('status'),
+  dataLiberacaoProgramada: timestamp('data_liberacao_programada', { withTimezone: true }),
+  dataLiberacaoEfetiva: timestamp('data_liberacao_efetiva', { withTimezone: true }),
+  statusLiberacao: text('status_liberacao'),
+  prazoDias: integer('prazo_dias'),
+  dataEncerramento: timestamp('data_encerramento', { withTimezone: true }),
   rawProva: jsonb('raw_prova'),
 });
 

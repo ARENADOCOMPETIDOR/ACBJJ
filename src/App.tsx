@@ -53,6 +53,8 @@ import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
 import { mergeOfficialContracts } from './utils/officialDocumentRequirements';
 import { stableStringify, getStableNumericId } from './utils/stableStringify';
 import { getAuthHeaders, getFreshAuthHeaders } from './utils/authHeaders';
+import { formatOfficialDateTime, getExamReleaseStatus } from './utils/examUtils';
+import { syncServerClock } from './hooks/useServerClock';
 import { canDeleteJustification } from './utils/justificativasPermissions';
 import { resolveThemeLogoSrc, resolveThemeColors, isColorVeryLight } from './utils/themeColorUtils';
 import {
@@ -786,7 +788,7 @@ export default function App() {
     const PROTECTED_KEYS = [
       'usuarios', 'alunos', 'professores', 'contratosOficiais', 'contratoAceites',
       'auditLogs', 'healthRecords', 'backupRecords', 'mensalidadesAlunos',
-      'mensalidadesPlanos', 'graduacoes', 'notificacoes'
+      'mensalidadesPlanos', 'graduacoes', 'notificacoes', 'provasEnviadas'
     ];
 
     // Do not attempt to save protected keys to Cloud SQL when unauthenticated
@@ -1001,17 +1003,17 @@ export default function App() {
       const url = attempt === 1 && !isManual ? '/api/data' : `/api/data?_t=${Date.now()}`;
       const response = await fetch(url, {
         signal: controller.signal,
-        headers: {
+        headers: getAuthHeaders({
           'Cache-Control': 'no-cache, no-store, must-revalidate',
           Pragma: 'no-cache',
-        },
+        }),
       });
       clearTimeout(timeoutId);
 
       if (response.status === 304) {
         // Immediate unconditional refetch if 304 arrives to ensure complete JSON body is retrieved
         const fallbackRes = await fetch(`/api/data?_nocache=${Date.now()}`, {
-          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
+          headers: getAuthHeaders({ 'Cache-Control': 'no-cache, no-store, must-revalidate' }),
         });
         if (fallbackRes.ok) {
           const fullData = await fallbackRes.json();
@@ -2394,7 +2396,9 @@ export default function App() {
   }, [carouselFotos]);
 
   useEffect(() => {
-    syncState('provasEnviadas', provasEnviadas);
+    try {
+      localStorage.setItem('arena_provas', JSON.stringify(provasEnviadas));
+    } catch {}
   }, [provasEnviadas]);
 
   useEffect(() => {
@@ -3257,11 +3261,26 @@ export default function App() {
     const u = ensureUserSchema(user, alunos, turmas);
     setUsuarioLogado(u);
     persistSessionUser(u);
+    // Re-fetch authoritative state with authenticated headers so role-scoped data (e.g. scheduled exams) syncs immediately
+    setTimeout(() => {
+      fetchLatestData(1, true);
+    }, 0);
   };
 
   const handleLogout = () => {
     setUsuarioLogado(null);
     persistSessionUser(null);
+    // Sanitize any unreleased scheduled exam questions from client memory on logout
+    setProvasEnviadas((prev) =>
+      prev.map((p) =>
+        getExamReleaseStatus(p) === 'PROGRAMADA'
+          ? { ...p, questoes: [], questoesCount: p.questoesCount ?? p.questoes?.length ?? 0 }
+          : p
+      )
+    );
+    setTimeout(() => {
+      fetchLatestData(1, true);
+    }, 0);
   };
 
   const handleRegister = (newUser: User, newStudent?: Student) => {
@@ -4399,59 +4418,69 @@ export default function App() {
   };
 
   // Provas / exams answers submissions
-  const handleSubmitProvaRespostas = (provaId: number, respostas: { [qIdx: number]: string }, isAntifraude: boolean = false) => {
-    if (!usuarioLogado) return;
+  const handleSubmitProvaRespostas = async (provaId: number, respostas: { [qIdx: number]: string }, isAntifraude: boolean = false): Promise<boolean> => {
+    if (!usuarioLogado) return false;
     const currentStudent = alunos.find((a) => a.usuarioId === usuarioLogado.id);
-    if (!currentStudent) return;
+    if (!currentStudent) return false;
 
-    setProvasEnviadas((prev) =>
-      prev.map((p) => {
-        if (p.id === provaId) {
+    try {
+      const res = await fetch('/api/cloudsql/exams/submit', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ examId: provaId, alunoId: currentStudent.id, respostas, isAntifraude }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || data.success === false) {
+        const msg = data.error || `Erro ao enviar respostas (HTTP ${res.status})`;
+        if (!isAntifraude) {
+          alert(`⚠️ ${msg}`);
+        }
+        fetchLatestData(1, true);
+        return false;
+      }
+
+      const serverExam: SentExam | undefined = data.exam;
+      setProvasEnviadas((prev) =>
+        prev.map((p) => {
+          if (p.id !== provaId) return p;
+          if (serverExam) return serverExam;
           const updatedRespostas = { ...p.respostas, [currentStudent.id]: respostas };
           const updatedNotas = { ...p.notas };
           const updatedAntifraudeFlags = {
             ...(p.antifraudeFlags || {}),
             ...(isAntifraude ? { [currentStudent.id]: true } : {}),
           };
-
-          // Automatically grade objective tests
-          if (p.tipo === 'objetiva') {
-            let acertos = 0;
-            p.questoes.forEach((q, idx) => {
-              if (respostas[idx] === q.respostaCorreta) {
-                acertos += q.pontuacao;
-              }
-            });
-            updatedNotas[currentStudent.id] = acertos;
-
-            // Also let's update student's general average grade
-            setAlunos((currentAlunos) =>
-              currentAlunos.map((a) => {
-                if (a.id === currentStudent.id) {
-                  const updatedStu = { ...a, notaAvaliacao: acertos, mediaGeral: acertos };
-                  fetch('/api/cloudsql/students/save', {
-                    method: 'POST',
-                    headers: getAuthHeaders(),
-                    body: JSON.stringify(stripTurmaFields(updatedStu)),
-                  }).catch((err) => console.error('Error saving student grade in Cloud SQL:', err));
-                  return updatedStu;
-                }
-                return a;
-              })
-            );
-          }
-
-          fetch('/api/cloudsql/exams/submit', {
-            method: 'POST',
-            headers: getAuthHeaders(),
-            body: JSON.stringify({ examId: provaId, alunoId: currentStudent.id, respostas, isAntifraude }),
-          }).catch((err) => console.error('Error submitting exam to Cloud SQL:', err));
-
           return { ...p, respostas: updatedRespostas, notas: updatedNotas, antifraudeFlags: updatedAntifraudeFlags };
-        }
-        return p;
-      })
-    );
+        })
+      );
+
+      const finalScore = serverExam?.notas?.[currentStudent.id];
+      if (finalScore !== undefined && finalScore !== null) {
+        setAlunos((currentAlunos) =>
+          currentAlunos.map((a) => {
+            if (a.id === currentStudent.id) {
+              const updatedStu = { ...a, notaAvaliacao: finalScore, mediaGeral: finalScore };
+              fetch('/api/cloudsql/students/save', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify(stripTurmaFields(updatedStu)),
+              }).catch((err) => console.error('Error saving student grade in Cloud SQL:', err));
+              return updatedStu;
+            }
+            return a;
+          })
+        );
+      }
+
+      return true;
+    } catch (err) {
+      console.error('Error submitting exam to Cloud SQL:', err);
+      if (!isAntifraude) {
+        alert('Erro de conexão ao enviar suas respostas. Verifique sua internet e tente novamente.');
+      }
+      return false;
+    }
   };
 
   // Admin: Student CRUD helpers
@@ -6144,28 +6173,112 @@ export default function App() {
     }).catch((err) => console.error('Error deleting professor checkin in Cloud SQL:', err));
   };
 
-  // Admin: Provas/exams sender
-  const handleEnviarProva = (novaProva: SentExam) => {
-    setProvasEnviadas((prev) => [...prev, novaProva]);
+  // Admin: Provas/exams sender & scheduler (confirmed by backend before updating local state)
+  const handleEnviarProva = async (novaProva: SentExam): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/cloudsql/exams/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(novaProva),
+      });
+      const data = await res.json().catch(() => ({}));
 
-    fetch('/api/cloudsql/exams/save', {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(novaProva),
-    }).catch((err) => console.error('Error saving exam to Cloud SQL:', err));
+      if (!res.ok || data.success === false) {
+        const errorMsg = data.error || `Erro HTTP ${res.status}`;
+        console.error('Error saving exam to Cloud SQL:', errorMsg);
+        alert(`⚠️ Não foi possível salvar a prova: ${errorMsg}`);
+        return false;
+      }
 
-    const targetLabel = novaProva.alunoId === 'todos' ? 'Enviar para todos' : alunos.find((a) => a.id === novaProva.alunoId)?.nome || 'Atleta';
-    setNotificacoes((prev) => [
-      {
-        id: Date.now().toString(),
-        texto: `📋 NOVO DESAFIO TEÓRICO LANÇADO: "${novaProva.tituloProva}" (${novaProva.questoes.length} questões). Acesse a aba "Provas" para responder e obter sua outorga de faixa!`,
-        data: new Date().toLocaleString('pt-BR'),
-        para: targetLabel,
-        de: novaProva.enviadoPor,
-      },
-      ...prev,
-    ]);
+      const savedExam: SentExam = data.exam || novaProva;
+      const isEdit = provasEnviadas.some((p) => String(p.id) === String(savedExam.id));
+
+      setProvasEnviadas((prev) => {
+        const exists = prev.some((p) => String(p.id) === String(savedExam.id));
+        if (exists) {
+          return prev.map((p) => (String(p.id) === String(savedExam.id) ? savedExam : p));
+        }
+        return [...prev, savedExam];
+      });
+
+      const targetLabel =
+        savedExam.alunoId === 'todos'
+          ? 'Enviar para todos'
+          : savedExam.turmaNome
+          ? `Turma: ${savedExam.turmaNome}`
+          : alunos.find((a) => String(a.id) === String(savedExam.alunoId))?.nome || 'Atleta';
+
+      if (!isEdit) {
+        const isScheduled = savedExam.statusLiberacao === 'PROGRAMADA' || Boolean(savedExam.dataLiberacaoProgramadaISO && getExamReleaseStatus(savedExam) === 'PROGRAMADA');
+        const releaseInfo = isScheduled ? formatOfficialDateTime(savedExam.dataLiberacaoProgramadaISO) : null;
+        const qCount = savedExam.questoesCount ?? savedExam.questoes?.length ?? 0;
+
+        setNotificacoes((prev) => [
+          {
+            id: Date.now().toString(),
+            texto: isScheduled && releaseInfo
+              ? `📅 DESAFIO TEÓRICO PROGRAMADO: "${savedExam.tituloProva}" será liberado em ${releaseInfo.formatted} (Horário oficial UTC-3). Acompanhe a contagem regressiva no seu painel!`
+              : `📋 NOVO DESAFIO TEÓRICO LANÇADO: "${savedExam.tituloProva}" (${qCount} questões). Acesse a aba "Provas" para responder e obter sua outorga de faixa!`,
+            data: new Date().toLocaleString('pt-BR'),
+            para: targetLabel,
+            de: savedExam.enviadoPor,
+          },
+          ...prev,
+        ]);
+      }
+
+      return true;
+    } catch (err) {
+      console.error('Network error saving exam to Cloud SQL:', err);
+      alert('Erro de conexão ao salvar a prova no servidor. Verifique sua internet e tente novamente.');
+      return false;
+    }
   };
+
+  const handleRefreshExamById = useCallback(async (examId: number) => {
+    try {
+      const res = await fetch(`/api/cloudsql/exams/${encodeURIComponent(String(examId))}?_t=${Date.now()}`, {
+        headers: getAuthHeaders({ 'Cache-Control': 'no-cache, no-store, must-revalidate' }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok && data?.success && data.exam) {
+        const unlockedExam: SentExam = data.exam;
+        setProvasEnviadas((prev) => {
+          const exists = prev.some((p) => String(p.id) === String(unlockedExam.id));
+          if (!exists) return [...prev, unlockedExam];
+          return prev.map((p) => (String(p.id) === String(unlockedExam.id) ? unlockedExam : p));
+        });
+        return unlockedExam;
+      }
+
+      // If client reached 0 slightly before server clock, calibrate server clock and retry once
+      if (res.status === 403 && data?.code === 'EXAM_NOT_RELEASED_YET') {
+        await syncServerClock(true);
+        const releaseMs = data.dataLiberacaoProgramadaISO ? Date.parse(data.dataLiberacaoProgramadaISO) : 0;
+        const serverNow = data.serverTimeMs || Date.now();
+        const remainingMs = releaseMs > serverNow ? Math.min(releaseMs - serverNow + 250, 10000) : 1000;
+        setTimeout(() => {
+          fetch(`/api/cloudsql/exams/${encodeURIComponent(String(examId))}?_t=${Date.now()}`, {
+            headers: getAuthHeaders({ 'Cache-Control': 'no-cache, no-store, must-revalidate' }),
+          })
+            .then((r) => r.json())
+            .then((retryData) => {
+              if (retryData?.success && retryData.exam) {
+                const unlocked: SentExam = retryData.exam;
+                setProvasEnviadas((prev) =>
+                  prev.map((p) => (String(p.id) === String(unlocked.id) ? unlocked : p))
+                );
+              }
+            })
+            .catch(() => {});
+        }, remainingMs);
+      }
+    } catch (err) {
+      console.warn('Error refreshing released exam:', err);
+    }
+    return null;
+  }, []);
 
   const handleRemoverProva = (id: number) => {
     setProvasEnviadas((prev) => prev.filter((p) => p.id !== id));
@@ -9289,9 +9402,10 @@ export default function App() {
                  notificacoes={notificacoes}
                  carouselFotos={carouselFotos}
                  carouselPaginas={carouselPaginas}
-                 onSolicitarCheckin={handleSolicitarCheckin}
-                 onSubmitProvaRespostas={handleSubmitProvaRespostas}
-                 onOpenParabensModal={handleOpenParabensModal}
+                  onSolicitarCheckin={handleSolicitarCheckin}
+                  onSubmitProvaRespostas={handleSubmitProvaRespostas}
+                  onRefreshExamOnRelease={handleRefreshExamById}
+                  onOpenParabensModal={handleOpenParabensModal}
                  trainingSchedules={trainingSchedules}
                  checkinsPendentes={checkinsPendentes}
                  checkinsConfirmados={checkinsConfirmados}

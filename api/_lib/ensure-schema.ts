@@ -263,6 +263,11 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       modulo TEXT,
       nota TEXT,
       status TEXT,
+      data_liberacao_programada TIMESTAMP WITH TIME ZONE,
+      data_liberacao_efetiva TIMESTAMP WITH TIME ZONE,
+      status_liberacao TEXT,
+      prazo_dias INTEGER,
+      data_encerramento TIMESTAMP WITH TIME ZONE,
       raw_prova JSONB
     );`,
 
@@ -1213,6 +1218,12 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       EXCEPTION WHEN OTHERS THEN NULL;
       END;
     END $$;`,
+
+    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_liberacao_programada TIMESTAMP WITH TIME ZONE;`,
+    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_liberacao_efetiva TIMESTAMP WITH TIME ZONE;`,
+    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS status_liberacao TEXT;`,
+    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS prazo_dias INTEGER;`,
+    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_encerramento TIMESTAMP WITH TIME ZONE;`,
 
     `CREATE OR REPLACE FUNCTION protect_master_admin_users_trigger()
     RETURNS TRIGGER AS $$

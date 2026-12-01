@@ -56,7 +56,7 @@ interface AbaAvaliacoesProps {
     record: StudentEvaluationRecord,
     andNext?: boolean
   ) => void;
-  onEnviarProva?: (novaProva: SentExam) => void;
+  onEnviarProva?: (novaProva: SentExam) => Promise<boolean> | boolean | void;
   onRemoverProva?: (id: number) => void;
   onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => Promise<boolean> | boolean | void;
 }

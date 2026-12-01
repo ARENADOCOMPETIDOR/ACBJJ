@@ -164,10 +164,10 @@ export const updateSystemStateKey = async (
 export const fetchSystemState = async () => {
   try {
     const res = await fetch(`/api/data?_t=${Date.now()}`, {
-      headers: {
+      headers: getAuthHeaders({
         'Cache-Control': 'no-cache, no-store, must-revalidate',
         Pragma: 'no-cache',
-      },
+      }),
     });
     if (res.ok) {
       const serverData = await res.json();

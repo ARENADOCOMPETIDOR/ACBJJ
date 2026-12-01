@@ -33,6 +33,13 @@ import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq, or, and, like, sql, ne, inArray, desc, gte, lte, gt, lt, isNull, isNotNull } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
+import {
+  normalizeExamLifecycle,
+  prepareExamForSave,
+  resolveExamCaller,
+  sanitizeExamsForCaller,
+  syncAndNormalizeExamRows,
+} from './exam-schedule-service.js';
 import { INITIAL_USERS, INITIAL_STUDENTS, INITIAL_REWARDS } from './initial-data.js';
 import { validatePersonName, validateCPF } from './input-validation.js';
 import { runContaminatedStudentsScan } from './contaminated-students-service.js';
@@ -11541,11 +11548,45 @@ function isStudentBelongingToInstructor(studentRaw: any, user: any): boolean {
 // --- PROVAS TEÓRICAS (EXAMS) ENDPOINTS ---
 router.get('/exams', async (req: Request, res: Response) => {
   try {
+    const nowMs = Date.now();
     const records = await db.select().from(schema.provasEnviadas);
-    const exams = records.map((r) => (r.rawProva as any) || r);
-    res.json({ success: true, exams });
+    const normalized = await syncAndNormalizeExamRows(records, nowMs, true);
+    const caller = await resolveExamCaller(req);
+    const exams = sanitizeExamsForCaller(normalized, caller);
+    res.json({ success: true, exams, serverTimeMs: nowMs });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch exams', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/exams/:id', async (req: Request, res: Response) => {
+  try {
+    const idStr = String(req.params.id || '').trim();
+    if (!idStr) {
+      return res.status(400).json({ success: false, error: 'Exam ID is required' });
+    }
+    const nowMs = Date.now();
+    const records = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
+    if (!records || records.length === 0) {
+      return res.status(404).json({ success: false, code: 'EXAM_NOT_FOUND', error: 'Prova não encontrada.' });
+    }
+    const [exam] = await syncAndNormalizeExamRows(records, nowMs, true);
+    const caller = await resolveExamCaller(req);
+
+    if (exam.statusLiberacao === 'PROGRAMADA' && !caller.isProfessorOrAdmin) {
+      return res.status(403).json({
+        success: false,
+        code: 'EXAM_NOT_RELEASED_YET',
+        error: 'Esta prova está programada e ainda não foi liberada.',
+        statusLiberacao: 'PROGRAMADA',
+        dataLiberacaoProgramadaISO: exam.dataLiberacaoProgramadaISO,
+        serverTimeMs: nowMs,
+      });
+    }
+
+    return res.json({ success: true, exam, serverTimeMs: nowMs });
+  } catch (error) {
+    return res.status(500).json({ error: 'Failed to fetch exam', details: error instanceof Error ? error.message : String(error) });
   }
 });
 
@@ -11565,14 +11606,26 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
       ? String(examData.id)
       : generateSecureId('exam');
 
-    const fullExam = {
-      ...examData,
-      id,
-      respostas: examData.respostas || {},
-      notas: examData.notas || {},
-      enviadoPor: req.user?.name || examData.enviadoPor || 'Professor',
-      professorId: req.user?.uid || examData.professorId,
-    };
+    const existingRows = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, id)).limit(1);
+    const existingRaw = existingRows.length > 0 ? ((existingRows[0].rawProva as any) || existingRows[0]) : null;
+
+    const nowMs = Date.now();
+    const prepared = prepareExamForSave(
+      { ...examData, id: examData.id ?? id },
+      existingRaw,
+      { name: req.user?.name, uid: req.user?.uid },
+      nowMs
+    );
+
+    if (!('exam' in prepared)) {
+      return res.status(prepared.status).json({
+        success: false,
+        code: prepared.code,
+        error: prepared.error,
+      });
+    }
+
+    const fullExam = prepared.exam;
 
     await db.insert(schema.provasEnviadas)
       .values({
@@ -11582,6 +11635,11 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
         modulo: fullExam.tituloProva || 'Prova',
         nota: JSON.stringify(fullExam.notas || {}),
         status: fullExam.tipo || 'objetiva',
+        dataLiberacaoProgramada: prepared.dbFields.dataLiberacaoProgramada,
+        dataLiberacaoEfetiva: prepared.dbFields.dataLiberacaoEfetiva,
+        statusLiberacao: prepared.dbFields.statusLiberacao,
+        prazoDias: prepared.dbFields.prazoDias,
+        dataEncerramento: prepared.dbFields.dataEncerramento,
         rawProva: fullExam,
       })
       .onConflictDoUpdate({
@@ -11592,11 +11650,16 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
           modulo: fullExam.tituloProva || 'Prova',
           nota: JSON.stringify(fullExam.notas || {}),
           status: fullExam.tipo || 'objetiva',
+          dataLiberacaoProgramada: prepared.dbFields.dataLiberacaoProgramada,
+          dataLiberacaoEfetiva: prepared.dbFields.dataLiberacaoEfetiva,
+          statusLiberacao: prepared.dbFields.statusLiberacao,
+          prazoDias: prepared.dbFields.prazoDias,
+          dataEncerramento: prepared.dbFields.dataEncerramento,
           rawProva: fullExam,
         },
       });
 
-    res.json({ success: true, exam: fullExam });
+    res.json({ success: true, exam: fullExam, serverTimeMs: nowMs });
   } catch (error) {
     res.status(500).json({ error: 'Failed to save exam', details: error instanceof Error ? error.message : String(error) });
   }
@@ -11609,6 +11672,7 @@ router.post('/exams/submit', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'examId, alunoId, and respostas are required' });
     }
 
+    const nowMs = Date.now();
     const idStr = String(examId);
     const existing = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
     if (!existing || existing.length === 0) {
@@ -11616,7 +11680,43 @@ router.post('/exams/submit', async (req: Request, res: Response) => {
     }
 
     const record = existing[0];
-    const rawExam: any = (record.rawProva as any) || {};
+    const norm = normalizeExamLifecycle((record.rawProva as any) || record, record, nowMs);
+    const rawExam: any = norm.exam;
+
+    // SECURITY ENFORCEMENT: Never allow submission before scheduled release timestamp
+    if (norm.statusLiberacao === 'PROGRAMADA') {
+      return res.status(403).json({
+        success: false,
+        code: 'EXAM_NOT_RELEASED_YET',
+        error: 'Esta prova está programada e ainda não foi liberada para respostas.',
+        dataLiberacaoProgramadaISO: norm.dataLiberacaoProgramadaISO,
+        serverTimeMs: nowMs,
+      });
+    }
+
+    // Target check for direct individual exam assignments
+    const targetAlunoStr = String(rawExam.alunoId || 'todos');
+    if (targetAlunoStr !== 'todos' && !targetAlunoStr.startsWith('turma:') && targetAlunoStr !== String(alunoId)) {
+      return res.status(403).json({
+        success: false,
+        code: 'EXAM_NOT_ASSIGNED_TO_STUDENT',
+        error: 'Você não faz parte do público-alvo desta avaliação.',
+      });
+    }
+
+    // Reject late non-antifraud submissions once deadline has passed (small 15s network grace)
+    if (!isAntifraude && norm.dataLimiteISO) {
+      const limitMs = Date.parse(norm.dataLimiteISO);
+      if (Number.isFinite(limitMs) && nowMs > limitMs + 15000) {
+        return res.status(403).json({
+          success: false,
+          code: 'EXAM_DEADLINE_EXPIRED',
+          error: 'O prazo de resposta desta avaliação já foi encerrado.',
+          serverTimeMs: nowMs,
+        });
+      }
+    }
+
     const updatedRespostas = {
       ...(rawExam.respostas || {}),
       [alunoId]: respostas,
@@ -11644,6 +11744,9 @@ router.post('/exams/submit', async (req: Request, res: Response) => {
 
     const updatedExam = {
       ...rawExam,
+      statusLiberacao: norm.statusLiberacao,
+      dataLiberacaoEfetivaISO: norm.dataLiberacaoEfetivaISO,
+      dataLimiteISO: norm.dataLimiteISO,
       respostas: updatedRespostas,
       notas: updatedNotas,
       antifraudeFlags: updatedAntifraudeFlags,
@@ -11652,11 +11755,16 @@ router.post('/exams/submit', async (req: Request, res: Response) => {
     await db.update(schema.provasEnviadas)
       .set({
         nota: JSON.stringify(updatedNotas),
+        dataLiberacaoProgramada: norm.dataLiberacaoProgramadaISO ? new Date(norm.dataLiberacaoProgramadaISO) : null,
+        dataLiberacaoEfetiva: norm.dataLiberacaoEfetivaISO ? new Date(norm.dataLiberacaoEfetivaISO) : null,
+        statusLiberacao: norm.statusLiberacao,
+        prazoDias: norm.prazoDias,
+        dataEncerramento: norm.dataLimiteISO ? new Date(norm.dataLimiteISO) : null,
         rawProva: updatedExam,
       })
       .where(eq(schema.provasEnviadas.id, idStr));
 
-    res.json({ success: true, exam: updatedExam });
+    res.json({ success: true, exam: updatedExam, serverTimeMs: nowMs });
   } catch (error) {
     res.status(500).json({ error: 'Failed to submit exam answers', details: error instanceof Error ? error.message : String(error) });
   }
@@ -11681,7 +11789,16 @@ router.post('/exams/grade', requireProfessorOrAdmin, async (req: AuthRequest, re
     }
 
     const record = existing[0];
-    const rawExam: any = (record.rawProva as any) || {};
+    const norm = normalizeExamLifecycle((record.rawProva as any) || record, record, Date.now());
+    if (norm.statusLiberacao === 'PROGRAMADA') {
+      return res.status(400).json({
+        success: false,
+        code: 'EXAM_NOT_RELEASED_YET',
+        error: 'Não é possível lançar nota para uma prova que ainda está programada e não foi liberada.',
+      });
+    }
+
+    const rawExam: any = norm.exam;
     const updatedNotas = {
       ...(rawExam.notas || {}),
       [alunoId]: Number(nota),
@@ -11702,6 +11819,57 @@ router.post('/exams/grade', requireProfessorOrAdmin, async (req: AuthRequest, re
     res.json({ success: true, exam: updatedExam });
   } catch (error) {
     res.status(500).json({ error: 'Failed to grade exam', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/exams/reset-attempt', requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    if (req.user?.tipo === 'instrutor') {
+      return res.status(403).json({ error: 'Forbidden: Instrutores não podem liberar nova tentativa', code: 'FORBIDDEN' });
+    }
+    const { examId, alunoId, liberadoPor } = req.body;
+    if (!examId || !alunoId) {
+      return res.status(400).json({ error: 'examId and alunoId are required' });
+    }
+    const idStr = String(examId);
+    const existing = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
+    if (!existing || existing.length === 0) {
+      return res.status(404).json({ error: 'Exam not found' });
+    }
+    const record = existing[0];
+    const rawExam: any = (record.rawProva as any) || {};
+    const updatedRespostas = { ...(rawExam.respostas || {}) };
+    delete updatedRespostas[alunoId];
+    const updatedNotas = { ...(rawExam.notas || {}) };
+    delete updatedNotas[alunoId];
+    const updatedAntifraude = { ...(rawExam.antifraudeFlags || {}) };
+    delete updatedAntifraude[alunoId];
+    const existingFlag = rawExam.refazerLiberadoFlags?.[alunoId];
+    const updatedRefazer = {
+      ...(rawExam.refazerLiberadoFlags || {}),
+      [alunoId]: {
+        liberadoEm: new Date().toLocaleString('pt-BR'),
+        liberadoPor: liberadoPor || req.user?.name || 'Professor',
+        vezesLiberadas: (existingFlag?.vezesLiberadas || 0) + 1,
+      },
+    };
+    const updatedExam = {
+      ...rawExam,
+      respostas: updatedRespostas,
+      notas: updatedNotas,
+      antifraudeFlags: updatedAntifraude,
+      refazerLiberadoFlags: updatedRefazer,
+    };
+    await db.update(schema.provasEnviadas)
+      .set({
+        nota: JSON.stringify(updatedNotas),
+        rawProva: updatedExam,
+      })
+      .where(eq(schema.provasEnviadas.id, idStr));
+
+    res.json({ success: true, exam: updatedExam });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to reset exam attempt', details: error instanceof Error ? error.message : String(error) });
   }
 });
 

@@ -9,6 +9,7 @@ import {
   filterChampionshipsForOrganizer,
   filterInscricoesForOrganizer,
 } from './campeonato-isolation-shield.js';
+import { resolveExamCaller, sanitizeExamsForCaller } from './exam-schedule-service.js';
 
 /**
  * Handler consolidado para /api/health e /api/cloudsql/health
@@ -171,11 +172,19 @@ export async function handleDataRoute(req: Request, res: Response) {
       }
     }
 
+    // [ACBJJ Oficial] Proteção de Provas Programadas em /api/data
+    // Antes do horário de liberação, questões e gabaritos são ocultados para alunos/visitantes/instrutores
+    const examCaller = await resolveExamCaller(req);
+    if (state && Array.isArray(state.provasEnviadas)) {
+      state.provasEnviadas = sanitizeExamsForCaller(state.provasEnviadas, examCaller);
+    }
+
     const bodyStr = JSON.stringify(state);
-    const etag = `"${crypto.createHash('md5').update(bodyStr).digest('hex')}"`;
+    const etag = `"${crypto.createHash('md5').update(`${examCaller.isProfessorOrAdmin ? 'prof' : 'pub'}:${bodyStr}`).digest('hex')}"`;
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.setHeader('Vary', 'Authorization');
     res.setHeader('ETag', etag);
 
     const clientEtag = req.headers['if-none-match'];
@@ -246,6 +255,7 @@ const PROTECTED_KEYS = new Set([
   'auditLogs',
   'contratosOficiais',
   'contratoAceites',
+  'provasEnviadas',
 ]);
 
 const CRITICAL_COLLECTIONS = new Set([
@@ -309,6 +319,15 @@ export async function handleUpdateStateRoute(req: Request, res: Response) {
         success: false,
         error: 'Sincronização genérica de campeonatos rejeitada. A criação, edição e exclusão de campeonatos devem utilizar exclusivamente o endpoint canônico protegido /api/cloudsql/campeonatos/save.',
         code: 'CANONICAL_CHAMPIONSHIP_ENDPOINT_REQUIRED',
+      });
+    }
+
+    // Rejeição de gravação genérica de provas teóricas: operações devem usar /api/cloudsql/exams/*
+    if (key === 'provasEnviadas' || key === 'arena_provas' || key === 'provas') {
+      return res.status(403).json({
+        success: false,
+        error: 'Sincronização genérica de provas rejeitada. Utilize exclusivamente os endpoints oficiais /api/cloudsql/exams/*.',
+        code: 'CANONICAL_EXAM_ENDPOINT_REQUIRED',
       });
     }
 

@@ -17,6 +17,7 @@ import {
   renderChampionshipOgHtml,
   buildChampionshipOgData,
 } from './api/_lib/championship-slug.js';
+import { resolveExamCaller, sanitizeExamsForCaller } from './api/_lib/exam-schedule-service.js';
 
 let viteInstance: any = null;
 
@@ -239,10 +240,16 @@ app.get('/api/data', async (req, res) => {
       });
     }
 
+    const examCaller = await resolveExamCaller(req);
+    if (state && Array.isArray(state.provasEnviadas)) {
+      state.provasEnviadas = sanitizeExamsForCaller(state.provasEnviadas, examCaller);
+    }
+
     const bodyStr = JSON.stringify(state);
-    const etag = `"${crypto.createHash('md5').update(bodyStr).digest('hex')}"`;
+    const etag = `"${crypto.createHash('md5').update(`${examCaller.isProfessorOrAdmin ? 'prof' : 'pub'}:${bodyStr}`).digest('hex')}"`;
 
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.setHeader('Vary', 'Authorization');
     res.setHeader('ETag', etag);
 
     const clientEtag = req.headers['if-none-match'];
@@ -274,6 +281,14 @@ app.post('/api/update-state', async (req, res) => {
   const { key, data } = req.body || {};
   if (!key || data === undefined) {
     return res.status(400).json({ error: 'Key and data are required' });
+  }
+
+  if (key === 'provasEnviadas' || key === 'arena_provas' || key === 'provas') {
+    return res.status(403).json({
+      success: false,
+      error: 'Sincronização genérica de provas rejeitada. Utilize exclusivamente os endpoints oficiais /api/cloudsql/exams/*.',
+      code: 'CANONICAL_EXAM_ENDPOINT_REQUIRED',
+    });
   }
 
   // Safeguard against wiping critical collections with empty arrays

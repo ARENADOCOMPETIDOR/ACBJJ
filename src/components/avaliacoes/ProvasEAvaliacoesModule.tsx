@@ -43,7 +43,7 @@ interface ProvasEAvaliacoesModuleProps {
   checkinsConfirmados?: CheckinRequest[];
   provasEnviadas?: SentExam[];
   onSaveAvaliacaoLegacy?: (alunoId: number, media: number, detalheAvaliacao?: any) => void;
-  onEnviarProva?: (novaProva: SentExam) => void;
+  onEnviarProva?: (novaProva: SentExam) => Promise<boolean> | boolean | void;
   onRemoverProva?: (id: number) => void;
   onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => Promise<boolean> | boolean | void;
   onLiberarRefazerProva?: (provaId: number, alunoId: number) => void;
@@ -426,6 +426,7 @@ export default function ProvasEAvaliacoesModule({
       {activeTab === 'provas' && canAccessProvas && (
         <ProvasPane
           alunos={approvedAlunos}
+          turmas={turmas}
           provasEnviadas={provasEnviadas}
           onEnviarProva={onEnviarProva!}
           onRemoverProva={onRemoverProva!}
