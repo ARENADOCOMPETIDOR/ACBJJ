@@ -3,6 +3,86 @@ import pkg from 'pg';
 const { Pool } = pkg;
 
 let isSchemaVerified = false;
+let provasSchemaVerified = false;
+let provasSchemaPromise: Promise<void> | null = null;
+
+export const PROVAS_ENVIADAS_REQUIRED_COLUMNS = [
+  'data_liberacao_programada',
+  'data_liberacao_efetiva',
+  'status_liberacao',
+  'prazo_dias',
+  'data_encerramento',
+] as const;
+
+export const PROVAS_ENVIADAS_DDL_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS provas_enviadas (
+      id TEXT PRIMARY KEY,
+      aluno_id TEXT,
+      user_nome TEXT,
+      modulo TEXT,
+      nota TEXT,
+      status TEXT,
+      data_liberacao_programada TIMESTAMP WITH TIME ZONE,
+      data_liberacao_efetiva TIMESTAMP WITH TIME ZONE,
+      status_liberacao TEXT,
+      prazo_dias INTEGER,
+      data_encerramento TIMESTAMP WITH TIME ZONE,
+      raw_prova JSONB
+    );`,
+  `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_liberacao_programada TIMESTAMP WITH TIME ZONE;`,
+  `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_liberacao_efetiva TIMESTAMP WITH TIME ZONE;`,
+  `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS status_liberacao TEXT;`,
+  `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS prazo_dias INTEGER;`,
+  `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_encerramento TIMESTAMP WITH TIME ZONE;`,
+];
+
+export async function ensureProvasEnviadasSchema(pool: InstanceType<typeof Pool>, force = false): Promise<void> {
+  if (force) {
+    provasSchemaVerified = false;
+    provasSchemaPromise = null;
+  } else if (provasSchemaVerified) {
+    return;
+  }
+
+  if (!provasSchemaPromise) {
+    provasSchemaPromise = (async () => {
+      try {
+        if (!force) {
+          const checkRes = await pool.query(
+            `SELECT column_name
+             FROM information_schema.columns
+             WHERE table_schema = 'public'
+               AND table_name = 'provas_enviadas'
+               AND column_name = ANY($1::text[]);`,
+            [Array.from(PROVAS_ENVIADAS_REQUIRED_COLUMNS)]
+          );
+          const existingCols = new Set((checkRes.rows || []).map((r: any) => String(r.column_name)));
+          const allPresent = PROVAS_ENVIADAS_REQUIRED_COLUMNS.every((col) => existingCols.has(col));
+          if (allPresent) {
+            provasSchemaVerified = true;
+            return;
+          }
+        }
+
+        for (const stmt of PROVAS_ENVIADAS_DDL_STATEMENTS) {
+          await pool.query(stmt);
+        }
+        provasSchemaVerified = true;
+      } catch (err: any) {
+        provasSchemaPromise = null;
+        provasSchemaVerified = false;
+        console.error('[Schema Bootstrap] Failed ensuring provas_enviadas schema:', {
+          code: err?.code,
+          message: err?.message || String(err),
+          detail: err?.detail,
+        });
+        throw err;
+      }
+    })();
+  }
+
+  return provasSchemaPromise;
+}
 
 function isConnectionError(err: any): boolean {
   if (!err) return false;
@@ -36,8 +116,14 @@ function isConnectionError(err: any): boolean {
   );
 }
 
-export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
-  if (isSchemaVerified) return;
+export async function ensureTablesCreated(pool: InstanceType<typeof Pool>, force = false) {
+  if (force) {
+    isSchemaVerified = false;
+    provasSchemaVerified = false;
+    provasSchemaPromise = null;
+  } else if (isSchemaVerified) {
+    return;
+  }
 
   // Lightweight connection verification before running any DDL
   try {
@@ -256,20 +342,7 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       raw_certificado JSONB
     );`,
 
-    `CREATE TABLE IF NOT EXISTS provas_enviadas (
-      id TEXT PRIMARY KEY,
-      aluno_id TEXT,
-      user_nome TEXT,
-      modulo TEXT,
-      nota TEXT,
-      status TEXT,
-      data_liberacao_programada TIMESTAMP WITH TIME ZONE,
-      data_liberacao_efetiva TIMESTAMP WITH TIME ZONE,
-      status_liberacao TEXT,
-      prazo_dias INTEGER,
-      data_encerramento TIMESTAMP WITH TIME ZONE,
-      raw_prova JSONB
-    );`,
+    PROVAS_ENVIADAS_DDL_STATEMENTS[0],
 
     `CREATE TABLE IF NOT EXISTS contratos_oficiais (
       id TEXT PRIMARY KEY,
@@ -1219,11 +1292,7 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
       END;
     END $$;`,
 
-    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_liberacao_programada TIMESTAMP WITH TIME ZONE;`,
-    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_liberacao_efetiva TIMESTAMP WITH TIME ZONE;`,
-    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS status_liberacao TEXT;`,
-    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS prazo_dias INTEGER;`,
-    `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_encerramento TIMESTAMP WITH TIME ZONE;`,
+    ...PROVAS_ENVIADAS_DDL_STATEMENTS.slice(1),
 
     `CREATE OR REPLACE FUNCTION protect_master_admin_users_trigger()
     RETURNS TRIGGER AS $$
@@ -1299,6 +1368,7 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
   try {
     await pool.query(ddlStatements.join('\n\n'));
     isSchemaVerified = true;
+    provasSchemaVerified = true;
   } catch (err: any) {
     if (isConnectionError(err)) {
       console.error('[Schema Bootstrap] Connection failure during batch DDL, aborting:', err?.message || err);
@@ -1306,6 +1376,7 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
     }
     // If batch execution fails with SQL/DDL error, fallback to sequential execution only if connection is still healthy
     console.warn('[Schema Bootstrap] Batch DDL notice, falling back to sequential statements:', err?.message || String(err));
+    let provasStatementFailed = false;
     for (const statement of ddlStatements) {
       try {
         await pool.query(statement);
@@ -1314,9 +1385,20 @@ export async function ensureTablesCreated(pool: InstanceType<typeof Pool>) {
           console.error('[Schema Bootstrap] Connection failure during sequential DDL, aborting:', innerErr?.message || innerErr);
           throw innerErr;
         }
-        console.warn('[Schema Bootstrap] DDL statement notice:', innerErr?.message || String(innerErr));
+        if (statement.includes('provas_enviadas')) {
+          provasStatementFailed = true;
+          console.error('[Schema Bootstrap] Critical provas_enviadas DDL statement failed:', {
+            code: innerErr?.code,
+            message: innerErr?.message || String(innerErr),
+          });
+        } else {
+          console.warn('[Schema Bootstrap] DDL statement notice:', innerErr?.message || String(innerErr));
+        }
       }
     }
-    isSchemaVerified = true;
+    if (!provasStatementFailed) {
+      provasSchemaVerified = true;
+    }
+    isSchemaVerified = !provasStatementFailed;
   }
 }

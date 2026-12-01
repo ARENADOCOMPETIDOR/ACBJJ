@@ -252,13 +252,23 @@ export function prepareExamForSave(
   nowMs: number = Date.now()
 ): { ok: true; exam: any; dbFields: Record<string, any> } | { ok: false; status: number; code: string; error: string } {
   const merged = existingRaw ? { ...existingRaw, ...examData } : { ...examData };
+  if (
+    examData &&
+    typeof examData.alunoId === 'string' &&
+    !examData.alunoId.startsWith('turma:') &&
+    examData.turmaId === undefined
+  ) {
+    delete merged.turmaId;
+    delete merged.turmaNome;
+  }
+
   const prazoDiasRaw = Number(merged.prazoDias ?? 7);
-  if (!Number.isFinite(prazoDiasRaw) || prazoDiasRaw <= 0) {
+  if (!Number.isFinite(prazoDiasRaw) || prazoDiasRaw <= 0 || prazoDiasRaw > 36500) {
     return {
       ok: false,
       status: 400,
       code: 'INVALID_DEADLINE_DAYS',
-      error: 'O prazo de resposta deve ser um número válido de dias maior que zero.',
+      error: 'O prazo de resposta deve ser um número válido de dias entre 1 e 36500.',
     };
   }
   const prazoDias = Math.round(prazoDiasRaw);
@@ -373,22 +383,24 @@ export function prepareExamForSave(
   // Strip transient UI helper fields from saved JSON
   const { dataAgendamento: _dAg, horaAgendamento: _hAg, ...cleanMerged } = merged;
 
-  const finalExam = {
-    ...cleanMerged,
-    prazoDias,
-    dataEnvioISO: cleanMerged.dataEnvioISO || new Date(nowMs).toISOString(),
-    dataCriacaoISO: cleanMerged.dataCriacaoISO || cleanMerged.dataEnvioISO || new Date(nowMs).toISOString(),
-    dataLimiteISO,
-    dataLiberacaoProgramadaISO,
-    dataLiberacaoEfetivaISO,
-    statusLiberacao,
-    agendamentoAtivo: statusLiberacao === 'PROGRAMADA',
-    questoesCount: Array.isArray(cleanMerged.questoes) ? cleanMerged.questoes.length : 0,
-    respostas: cleanMerged.respostas || {},
-    notas: cleanMerged.notas || {},
-    enviadoPor: callerInfo.name || cleanMerged.enviadoPor || 'Professor',
-    professorId: callerInfo.uid || cleanMerged.professorId,
-  };
+  const finalExam = JSON.parse(
+    JSON.stringify({
+      ...cleanMerged,
+      prazoDias,
+      dataEnvioISO: cleanMerged.dataEnvioISO || new Date(nowMs).toISOString(),
+      dataCriacaoISO: cleanMerged.dataCriacaoISO || cleanMerged.dataEnvioISO || new Date(nowMs).toISOString(),
+      dataLimiteISO,
+      dataLiberacaoProgramadaISO,
+      dataLiberacaoEfetivaISO,
+      statusLiberacao,
+      agendamentoAtivo: statusLiberacao === 'PROGRAMADA',
+      questoesCount: Array.isArray(cleanMerged.questoes) ? cleanMerged.questoes.length : 0,
+      respostas: cleanMerged.respostas || {},
+      notas: cleanMerged.notas || {},
+      enviadoPor: callerInfo.name || cleanMerged.enviadoPor || 'Professor',
+      ...(callerInfo.uid || cleanMerged.professorId ? { professorId: callerInfo.uid || cleanMerged.professorId } : {}),
+    })
+  );
 
   return {
     ok: true,

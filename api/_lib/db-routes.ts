@@ -29,7 +29,7 @@ import {
   getCanonicalMasterAdmin,
   assertNotCorruptingMasterAdmin,
 } from './master-admin-guard.js';
-import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
+import { db, pool, ensureSchema, ensureProvasEnviadasSchema, isDatabaseUrlConfigured, isConnectionError } from './db.js';
 import * as schema from './schema.js';
 import { eq, or, and, like, sql, ne, inArray, desc, gte, lte, gt, lt, isNull, isNotNull } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
@@ -11546,16 +11546,105 @@ function isStudentBelongingToInstructor(studentRaw: any, user: any): boolean {
 }
 
 // --- PROVAS TEÓRICAS (EXAMS) ENDPOINTS ---
+function isMissingExamSchemaError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  if (code === '42703' || code === '42P01') return true;
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    (msg.includes('does not exist') && (msg.includes('column') || msg.includes('provas_enviadas'))) ||
+    msg.includes('undefined_column') ||
+    msg.includes('undefined_table')
+  );
+}
+
+async function runWithExamSchemaHeal<T>(operation: () => Promise<T>): Promise<T> {
+  if (isDatabaseUrlConfigured) {
+    await ensureProvasEnviadasSchema(pool);
+  }
+  try {
+    return await operation();
+  } catch (err: any) {
+    if (isDatabaseUrlConfigured && isMissingExamSchemaError(err)) {
+      console.warn('[db-routes][exams] Detected missing provas_enviadas schema/columns; running self-heal DDL and retrying:', {
+        code: err?.code,
+        message: err?.message || String(err),
+      });
+      await ensureProvasEnviadasSchema(pool, true);
+      return await operation();
+    }
+    throw err;
+  }
+}
+
+function sendExamDbError(res: Response, action: string, fallbackError: string, error: any) {
+  const pgCode = error?.code ? String(error.code) : undefined;
+  const detail = error?.detail ? String(error.detail) : undefined;
+  const constraint = error?.constraint ? String(error.constraint) : undefined;
+  const column = error?.column ? String(error.column) : undefined;
+  const table = error?.table ? String(error.table) : undefined;
+  const rawMessage = error instanceof Error ? error.message : String(error || fallbackError);
+  // Avoid leaking connection strings in error messages
+  const safeMessage = rawMessage.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[REDACTED_DB_URL]');
+
+  console.error(`[db-routes][${action}]`, {
+    pgCode,
+    message: safeMessage,
+    detail,
+    constraint,
+    column,
+    table,
+  });
+
+  if (isConnectionError(error) || pgCode === 'MISSING_DATABASE_URL') {
+    return res.status(503).json({
+      success: false,
+      code: pgCode || 'DB_UNAVAILABLE',
+      pgCode,
+      error: 'Banco de dados temporariamente indisponível para salvar ou carregar provas.',
+      details: safeMessage,
+    });
+  }
+
+  if (pgCode === '23505') {
+    return res.status(409).json({
+      success: false,
+      code: 'EXAM_CONFLICT',
+      pgCode,
+      error: 'Conflito de registro duplicado ao salvar prova.',
+      details: detail || safeMessage,
+    });
+  }
+
+  if (pgCode === '22P02' || pgCode === '23502' || pgCode === '23503') {
+    return res.status(400).json({
+      success: false,
+      code: 'EXAM_INVALID_DATA',
+      pgCode,
+      error: 'Dados inválidos para persistência da prova.',
+      details: detail || safeMessage,
+    });
+  }
+
+  return res.status(500).json({
+    success: false,
+    code: pgCode || 'EXAM_DB_ERROR',
+    pgCode,
+    error: fallbackError,
+    details: detail ? `${safeMessage} (${detail})` : safeMessage,
+  });
+}
+
 router.get('/exams', async (req: Request, res: Response) => {
   try {
     const nowMs = Date.now();
-    const records = await db.select().from(schema.provasEnviadas);
+    const records = await runWithExamSchemaHeal(() => db.select().from(schema.provasEnviadas));
     const normalized = await syncAndNormalizeExamRows(records, nowMs, true);
     const caller = await resolveExamCaller(req);
     const exams = sanitizeExamsForCaller(normalized, caller);
     res.json({ success: true, exams, serverTimeMs: nowMs });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to fetch exams', details: error instanceof Error ? error.message : String(error) });
+    sendExamDbError(res, 'GET /exams', 'Failed to fetch exams', error);
   }
 });
 
@@ -11566,7 +11655,9 @@ router.get('/exams/:id', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Exam ID is required' });
     }
     const nowMs = Date.now();
-    const records = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
+    const records = await runWithExamSchemaHeal(() =>
+      db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr))
+    );
     if (!records || records.length === 0) {
       return res.status(404).json({ success: false, code: 'EXAM_NOT_FOUND', error: 'Prova não encontrada.' });
     }
@@ -11586,7 +11677,7 @@ router.get('/exams/:id', async (req: Request, res: Response) => {
 
     return res.json({ success: true, exam, serverTimeMs: nowMs });
   } catch (error) {
-    return res.status(500).json({ error: 'Failed to fetch exam', details: error instanceof Error ? error.message : String(error) });
+    return sendExamDbError(res, 'GET /exams/:id', 'Failed to fetch exam', error);
   }
 });
 
@@ -11598,20 +11689,24 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
     }
 
     const examData = req.body;
-    if (!examData || !examData.tituloProva) {
-      return res.status(400).json({ error: 'Exam title (tituloProva) is required' });
+    if (!examData || !String(examData.tituloProva || '').trim()) {
+      return res.status(400).json({ success: false, code: 'MISSING_EXAM_TITLE', error: 'Exam title (tituloProva) is required' });
     }
 
-    const id = examData.id && String(examData.id).length > 3
-      ? String(examData.id)
-      : generateSecureId('exam');
-
-    const existingRows = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, id)).limit(1);
-    const existingRaw = existingRows.length > 0 ? ((existingRows[0].rawProva as any) || existingRows[0]) : null;
+    const rawIncomingId = examData.id !== undefined && examData.id !== null ? String(examData.id).trim() : '';
+    const id = rawIncomingId !== '' ? rawIncomingId : generateSecureId('exam');
 
     const nowMs = Date.now();
+    const existingRows = await runWithExamSchemaHeal(() =>
+      db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, id)).limit(1)
+    );
+    const existingRow = existingRows.length > 0 ? existingRows[0] : null;
+    const existingRaw = existingRow
+      ? ((existingRow.rawProva as any) || normalizeExamLifecycle(existingRow, existingRow, nowMs).exam)
+      : null;
+
     const prepared = prepareExamForSave(
-      { ...examData, id: examData.id ?? id },
+      { ...examData, id: rawIncomingId !== '' ? examData.id : id },
       existingRaw,
       { name: req.user?.name, uid: req.user?.uid },
       nowMs
@@ -11627,24 +11722,10 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
 
     const fullExam = prepared.exam;
 
-    await db.insert(schema.provasEnviadas)
-      .values({
-        id,
-        alunoId: fullExam.alunoId ? String(fullExam.alunoId) : 'todos',
-        userNome: fullExam.enviadoPor || 'Professor',
-        modulo: fullExam.tituloProva || 'Prova',
-        nota: JSON.stringify(fullExam.notas || {}),
-        status: fullExam.tipo || 'objetiva',
-        dataLiberacaoProgramada: prepared.dbFields.dataLiberacaoProgramada,
-        dataLiberacaoEfetiva: prepared.dbFields.dataLiberacaoEfetiva,
-        statusLiberacao: prepared.dbFields.statusLiberacao,
-        prazoDias: prepared.dbFields.prazoDias,
-        dataEncerramento: prepared.dbFields.dataEncerramento,
-        rawProva: fullExam,
-      })
-      .onConflictDoUpdate({
-        target: schema.provasEnviadas.id,
-        set: {
+    await runWithExamSchemaHeal(() =>
+      db.insert(schema.provasEnviadas)
+        .values({
+          id,
           alunoId: fullExam.alunoId ? String(fullExam.alunoId) : 'todos',
           userNome: fullExam.enviadoPor || 'Professor',
           modulo: fullExam.tituloProva || 'Prova',
@@ -11656,12 +11737,28 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
           prazoDias: prepared.dbFields.prazoDias,
           dataEncerramento: prepared.dbFields.dataEncerramento,
           rawProva: fullExam,
-        },
-      });
+        })
+        .onConflictDoUpdate({
+          target: schema.provasEnviadas.id,
+          set: {
+            alunoId: fullExam.alunoId ? String(fullExam.alunoId) : 'todos',
+            userNome: fullExam.enviadoPor || 'Professor',
+            modulo: fullExam.tituloProva || 'Prova',
+            nota: JSON.stringify(fullExam.notas || {}),
+            status: fullExam.tipo || 'objetiva',
+            dataLiberacaoProgramada: prepared.dbFields.dataLiberacaoProgramada,
+            dataLiberacaoEfetiva: prepared.dbFields.dataLiberacaoEfetiva,
+            statusLiberacao: prepared.dbFields.statusLiberacao,
+            prazoDias: prepared.dbFields.prazoDias,
+            dataEncerramento: prepared.dbFields.dataEncerramento,
+            rawProva: fullExam,
+          },
+        })
+    );
 
     res.json({ success: true, exam: fullExam, serverTimeMs: nowMs });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to save exam', details: error instanceof Error ? error.message : String(error) });
+    sendExamDbError(res, 'POST /exams/save', 'Failed to save exam', error);
   }
 });
 
@@ -11674,7 +11771,9 @@ router.post('/exams/submit', async (req: Request, res: Response) => {
 
     const nowMs = Date.now();
     const idStr = String(examId);
-    const existing = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
+    const existing = await runWithExamSchemaHeal(() =>
+      db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr))
+    );
     if (!existing || existing.length === 0) {
       return res.status(404).json({ error: 'Exam not found' });
     }
@@ -11752,21 +11851,23 @@ router.post('/exams/submit', async (req: Request, res: Response) => {
       antifraudeFlags: updatedAntifraudeFlags,
     };
 
-    await db.update(schema.provasEnviadas)
-      .set({
-        nota: JSON.stringify(updatedNotas),
-        dataLiberacaoProgramada: norm.dataLiberacaoProgramadaISO ? new Date(norm.dataLiberacaoProgramadaISO) : null,
-        dataLiberacaoEfetiva: norm.dataLiberacaoEfetivaISO ? new Date(norm.dataLiberacaoEfetivaISO) : null,
-        statusLiberacao: norm.statusLiberacao,
-        prazoDias: norm.prazoDias,
-        dataEncerramento: norm.dataLimiteISO ? new Date(norm.dataLimiteISO) : null,
-        rawProva: updatedExam,
-      })
-      .where(eq(schema.provasEnviadas.id, idStr));
+    await runWithExamSchemaHeal(() =>
+      db.update(schema.provasEnviadas)
+        .set({
+          nota: JSON.stringify(updatedNotas),
+          dataLiberacaoProgramada: norm.dataLiberacaoProgramadaISO ? new Date(norm.dataLiberacaoProgramadaISO) : null,
+          dataLiberacaoEfetiva: norm.dataLiberacaoEfetivaISO ? new Date(norm.dataLiberacaoEfetivaISO) : null,
+          statusLiberacao: norm.statusLiberacao,
+          prazoDias: norm.prazoDias,
+          dataEncerramento: norm.dataLimiteISO ? new Date(norm.dataLimiteISO) : null,
+          rawProva: updatedExam,
+        })
+        .where(eq(schema.provasEnviadas.id, idStr))
+    );
 
     res.json({ success: true, exam: updatedExam, serverTimeMs: nowMs });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to submit exam answers', details: error instanceof Error ? error.message : String(error) });
+    sendExamDbError(res, 'POST /exams/submit', 'Failed to submit exam answers', error);
   }
 });
 
@@ -11783,7 +11884,9 @@ router.post('/exams/grade', requireProfessorOrAdmin, async (req: AuthRequest, re
     }
 
     const idStr = String(examId);
-    const existing = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
+    const existing = await runWithExamSchemaHeal(() =>
+      db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr))
+    );
     if (!existing || existing.length === 0) {
       return res.status(404).json({ error: 'Exam not found' });
     }
@@ -11809,16 +11912,18 @@ router.post('/exams/grade', requireProfessorOrAdmin, async (req: AuthRequest, re
       notas: updatedNotas,
     };
 
-    await db.update(schema.provasEnviadas)
-      .set({
-        nota: JSON.stringify(updatedNotas),
-        rawProva: updatedExam,
-      })
-      .where(eq(schema.provasEnviadas.id, idStr));
+    await runWithExamSchemaHeal(() =>
+      db.update(schema.provasEnviadas)
+        .set({
+          nota: JSON.stringify(updatedNotas),
+          rawProva: updatedExam,
+        })
+        .where(eq(schema.provasEnviadas.id, idStr))
+    );
 
     res.json({ success: true, exam: updatedExam });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to grade exam', details: error instanceof Error ? error.message : String(error) });
+    sendExamDbError(res, 'POST /exams/grade', 'Failed to grade exam', error);
   }
 });
 
@@ -11832,7 +11937,9 @@ router.post('/exams/reset-attempt', requireProfessorOrAdmin, async (req: AuthReq
       return res.status(400).json({ error: 'examId and alunoId are required' });
     }
     const idStr = String(examId);
-    const existing = await db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
+    const existing = await runWithExamSchemaHeal(() =>
+      db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr))
+    );
     if (!existing || existing.length === 0) {
       return res.status(404).json({ error: 'Exam not found' });
     }
@@ -11860,16 +11967,18 @@ router.post('/exams/reset-attempt', requireProfessorOrAdmin, async (req: AuthReq
       antifraudeFlags: updatedAntifraude,
       refazerLiberadoFlags: updatedRefazer,
     };
-    await db.update(schema.provasEnviadas)
-      .set({
-        nota: JSON.stringify(updatedNotas),
-        rawProva: updatedExam,
-      })
-      .where(eq(schema.provasEnviadas.id, idStr));
+    await runWithExamSchemaHeal(() =>
+      db.update(schema.provasEnviadas)
+        .set({
+          nota: JSON.stringify(updatedNotas),
+          rawProva: updatedExam,
+        })
+        .where(eq(schema.provasEnviadas.id, idStr))
+    );
 
     res.json({ success: true, exam: updatedExam });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to reset exam attempt', details: error instanceof Error ? error.message : String(error) });
+    sendExamDbError(res, 'POST /exams/reset-attempt', 'Failed to reset exam attempt', error);
   }
 });
 
@@ -11881,10 +11990,12 @@ router.delete('/exams/:id', requireProfessorOrAdmin, async (req: AuthRequest, re
     }
 
     const { id } = req.params;
-    await db.delete(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, String(id)));
+    await runWithExamSchemaHeal(() =>
+      db.delete(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, String(id)))
+    );
     res.json({ success: true, id });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to delete exam', details: error instanceof Error ? error.message : String(error) });
+    sendExamDbError(res, 'DELETE /exams/:id', 'Failed to delete exam', error);
   }
 });
 

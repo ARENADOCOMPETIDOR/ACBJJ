@@ -6185,8 +6185,16 @@ export default function App() {
 
       if (!res.ok || data.success === false) {
         const errorMsg = data.error || `Erro HTTP ${res.status}`;
-        console.error('Error saving exam to Cloud SQL:', errorMsg);
-        alert(`⚠️ Não foi possível salvar a prova: ${errorMsg}`);
+        const codeTag = data.pgCode || data.code ? `[${data.pgCode || data.code}] ` : '';
+        const detailMsg = data.details && data.details !== errorMsg ? ` — ${data.details}` : '';
+        console.error('Error saving exam to Cloud SQL:', {
+          status: res.status,
+          code: data.code,
+          pgCode: data.pgCode,
+          error: errorMsg,
+          details: data.details,
+        });
+        alert(`⚠️ Não foi possível salvar a prova: ${codeTag}${errorMsg}${detailMsg}`);
         return false;
       }
 
@@ -6280,12 +6288,24 @@ export default function App() {
     return null;
   }, []);
 
-  const handleRemoverProva = (id: number) => {
-    setProvasEnviadas((prev) => prev.filter((p) => p.id !== id));
-    fetch(`/api/cloudsql/exams/${id}`, {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-    }).catch((err) => console.error('Error deleting exam in Cloud SQL:', err));
+  const handleRemoverProva = async (id: number) => {
+    try {
+      const res = await fetch(`/api/cloudsql/exams/${encodeURIComponent(String(id))}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        const errorMsg = data.error || `Erro HTTP ${res.status}`;
+        console.error('Error deleting exam in Cloud SQL:', { status: res.status, ...data });
+        alert(`⚠️ Não foi possível excluir a prova: ${errorMsg}`);
+        return;
+      }
+      setProvasEnviadas((prev) => prev.filter((p) => String(p.id) !== String(id)));
+    } catch (err) {
+      console.error('Error deleting exam in Cloud SQL:', err);
+      alert('Erro de conexão ao excluir a prova no servidor. Tente novamente.');
+    }
   };
 
   const handleLancarNotaProva = async (provaId: number, alunoId: number, nota: number): Promise<boolean> => {

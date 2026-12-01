@@ -4,7 +4,7 @@ import pkg from 'pg';
 const { Pool } = pkg;
 import tls from 'tls';
 import * as schema from './schema.js';
-import { ensureTablesCreated } from './ensure-schema.js';
+import { ensureTablesCreated, ensureProvasEnviadasSchema } from './ensure-schema.js';
 
 // Clean up PGHOST if default env contains localhost or 127.0.0.1
 if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || process.env.PGHOST === '::1') {
@@ -186,10 +186,7 @@ export function resetSchemaVerification() {
   lastSchemaErrorTime = 0;
 }
 
-export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
-  try {
-    const res = await clientOrPool.query(
-      `SELECT 
+export const CHECK_SCHEMA_EXISTS_SQL = `SELECT 
         EXISTS (
           SELECT 1 FROM information_schema.tables 
           WHERE table_schema = 'public' AND table_name = 'users'
@@ -232,8 +229,46 @@ export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
           FROM information_schema.columns
           WHERE table_schema = 'public' AND table_name = 'campeonato_inscricoes'
             AND column_name = 'payment_analysis_last_expired_at'
-        ) AS has_payment_analysis_last_expired_at;`
-    );
+        ) AS has_payment_analysis_last_expired_at,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'provas_enviadas'
+        ) AS has_provas_enviadas,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'provas_enviadas'
+            AND column_name = 'data_liberacao_programada'
+        ) AS has_provas_data_liberacao_programada,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'provas_enviadas'
+            AND column_name = 'data_liberacao_efetiva'
+        ) AS has_provas_data_liberacao_efetiva,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'provas_enviadas'
+            AND column_name = 'status_liberacao'
+        ) AS has_provas_status_liberacao,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'provas_enviadas'
+            AND column_name = 'prazo_dias'
+        ) AS has_provas_prazo_dias,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'provas_enviadas'
+            AND column_name = 'data_encerramento'
+        ) AS has_provas_data_encerramento;`;
+
+export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
+  try {
+    const res = await clientOrPool.query(CHECK_SCHEMA_EXISTS_SQL);
     const row = res.rows?.[0] || {};
     return Boolean(
       row.has_users &&
@@ -243,7 +278,13 @@ export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
       row.has_payment_analysis_started_at &&
       row.has_payment_analysis_expires_at &&
       row.has_payment_analysis_attempt_count &&
-      row.has_payment_analysis_last_expired_at
+      row.has_payment_analysis_last_expired_at &&
+      row.has_provas_enviadas &&
+      row.has_provas_data_liberacao_programada &&
+      row.has_provas_data_liberacao_efetiva &&
+      row.has_provas_status_liberacao &&
+      row.has_provas_prazo_dias &&
+      row.has_provas_data_encerramento
     );
   } catch (err: any) {
     if (isConnectionError(err)) {
@@ -284,7 +325,8 @@ export async function ensureSchema(force = false) {
           }
         }
 
-        await ensureTablesCreated(pool);
+        await ensureTablesCreated(pool, forceBootstrap);
+        await ensureProvasEnviadasSchema(pool, forceBootstrap);
         isSchemaVerified = true;
         lastSchemaErrorTime = 0;
       } catch (err: any) {
@@ -299,5 +341,5 @@ export async function ensureSchema(force = false) {
 }
 
 export const db = drizzle(pool, { schema });
-export { schema };
+export { schema, ensureProvasEnviadasSchema };
 

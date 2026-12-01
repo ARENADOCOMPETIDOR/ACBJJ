@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { getTurmaBusinessSignature } from './turma-dedup.js';
-import { db, ensureSchema, isDatabaseUrlConfigured, isConnectionError } from './db.js';
+import { db, pool, ensureSchema, ensureProvasEnviadasSchema, isDatabaseUrlConfigured, isConnectionError } from './db.js';
 import * as schema from './schema.js';
 import {
   INITIAL_USERS,
@@ -76,7 +76,18 @@ async function safeQuery<T>(
       console.error(`[CloudSQL Query Error] Connection failure querying table "${tableName}":`, err?.message || err);
       throw err;
     }
-    const isTableMissing = err?.code === '42P01' || String(err?.message || '').includes('does not exist');
+    const errCode = String(err?.code || '').toUpperCase();
+    const errMsg = String(err?.message || '');
+    const isColumnMissing = errCode === '42703' || /column\s+.*\s+does not exist/i.test(errMsg);
+    if (isColumnMissing) {
+      console.error(`[CloudSQL Schema Drift] Missing column when querying "${tableName}":`, {
+        code: errCode,
+        message: errMsg,
+      });
+      if (isCritical) throw err;
+      return [];
+    }
+    const isTableMissing = errCode === '42P01' || (/relation\s+.*\s+does not exist/i.test(errMsg));
     if (isTableMissing) {
       console.warn(`[CloudSQL Query Notice] Table "${tableName}" does not exist yet.`);
       return [];
@@ -86,6 +97,38 @@ async function safeQuery<T>(
       throw err;
     }
     console.warn(`[CloudSQL Query Warning] Query on table "${tableName}" notice:`, err?.message || err);
+    return [];
+  }
+}
+
+async function safeQueryProvasEnviadas(): Promise<any[]> {
+  try {
+    await ensureProvasEnviadasSchema(pool);
+    return await db.select().from(schema.provasEnviadas);
+  } catch (err: any) {
+    if (isConnectionError(err)) {
+      console.error('[CloudSQL Query Error] Connection failure querying "provas_enviadas":', err?.message || err);
+      throw err;
+    }
+    const errCode = String(err?.code || '').toUpperCase();
+    const errMsg = String(err?.message || '');
+    if (errCode === '42703' || errCode === '42P01' || errMsg.includes('does not exist')) {
+      try {
+        console.warn('[CloudSQL Self-Heal] Recreating/updating provas_enviadas columns and retrying fetch...');
+        await ensureProvasEnviadasSchema(pool, true);
+        return await db.select().from(schema.provasEnviadas);
+      } catch (retryErr: any) {
+        console.error('[CloudSQL Query Error] provas_enviadas retry failed after DDL self-heal:', {
+          code: retryErr?.code,
+          message: retryErr?.message || String(retryErr),
+        });
+        return [];
+      }
+    }
+    console.error('[CloudSQL Query Error] Query on "provas_enviadas" failed:', {
+      code: errCode,
+      message: errMsg,
+    });
     return [];
   }
 }
@@ -206,7 +249,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       safeQuery(db.select().from(schema.campeonatos), 'campeonatos', false),
       safeQuery(db.select().from(schema.campeonatoInscricoes), 'campeonato_inscricoes', false),
       safeQuery(db.select().from(schema.certificados), 'certificados', false),
-      safeQuery(db.select().from(schema.provasEnviadas), 'provas_enviadas', false),
+      safeQueryProvasEnviadas(),
       safeQuery(db.select().from(schema.gratificacoesRecompensas), 'gratificacoes_recompensas', false),
       safeQuery(db.select().from(schema.resgatesRecompensas), 'resgates_recompensas', false),
       safeQuery(db.select().from(schema.metasAlunos), 'metas_alunos', false),

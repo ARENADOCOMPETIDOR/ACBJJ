@@ -5,8 +5,17 @@ import {
   prepareExamForSave,
   sanitizeExamForCaller,
   sanitizeExamsForCaller,
+  syncAndNormalizeExamRows,
   type ExamCallerContext,
 } from '../api/_lib/exam-schedule-service.js';
+import {
+  CHECK_SCHEMA_EXISTS_SQL,
+  checkSchemaExists,
+} from '../api/_lib/db.js';
+import {
+  PROVAS_ENVIADAS_REQUIRED_COLUMNS,
+  ensureProvasEnviadasSchema,
+} from '../api/_lib/ensure-schema.js';
 import {
   parseOfficialDateTimeToIso,
   formatOfficialDateTime,
@@ -470,10 +479,139 @@ const sampleQuestions = [
   );
 }
 
-console.log('\n======================================================================');
-console.log(`RESULTADO FINAL: ${passed} passaram | ${failed} falharam`);
-console.log('======================================================================\n');
+// 11. Schema bootstrap detection & self-heal for existing Neon databases + round-trip DB persistence
+async function runAsyncRegressionChecks() {
+  for (const col of PROVAS_ENVIADAS_REQUIRED_COLUMNS) {
+    check(
+      CHECK_SCHEMA_EXISTS_SQL.includes(col),
+      `11.1 CHECK_SCHEMA_EXISTS_SQL verifica a coluna "${col}" em provas_enviadas`
+    );
+  }
 
-if (failed > 0) {
-  process.exit(1);
+  // Simulate legacy Neon DB that has old tables/columns, but is MISSING provas_enviadas scheduling columns
+  const legacyPoolMissingCols: any = {
+    query: async () => ({
+      rows: [
+        {
+          has_users: true,
+          has_contrato_versao: true,
+          has_campeonato_inscricoes: true,
+          has_payment_intent_method: true,
+          has_payment_analysis_started_at: true,
+          has_payment_analysis_expires_at: true,
+          has_payment_analysis_attempt_count: true,
+          has_payment_analysis_last_expired_at: true,
+          has_provas_enviadas: true,
+          has_provas_data_liberacao_programada: false,
+          has_provas_data_liberacao_efetiva: false,
+          has_provas_status_liberacao: false,
+          has_provas_prazo_dias: false,
+          has_provas_data_encerramento: false,
+        },
+      ],
+    }),
+  };
+  const legacySchemaOk = await checkSchemaExists(legacyPoolMissingCols);
+  check(
+    legacySchemaOk === false,
+    '11.2 checkSchemaExists retorna false quando colunas de agendamento de provas_enviadas ainda não existem no Neon'
+  );
+
+  // Simulate self-heal execution via ensureProvasEnviadasSchema
+  const executedSql: string[] = [];
+  const selfHealPool: any = {
+    query: async (sql: string) => {
+      executedSql.push(sql);
+      if (sql.includes('information_schema.columns')) {
+        return { rows: [{ column_name: 'status_liberacao' }] }; // missing the other 4 columns
+      }
+      return { rows: [] };
+    },
+  };
+  await ensureProvasEnviadasSchema(selfHealPool, true);
+  check(
+    executedSql.some((s) => s.includes('CREATE TABLE IF NOT EXISTS provas_enviadas')) &&
+      PROVAS_ENVIADAS_REQUIRED_COLUMNS.every((col) =>
+        executedSql.some((s) => s.includes(`ADD COLUMN IF NOT EXISTS ${col}`))
+      ),
+    '11.3 ensureProvasEnviadasSchema executa CREATE TABLE + ADD COLUMN IF NOT EXISTS para todas as 5 colunas'
+  );
+
+  // Round-trip persistence simulation: short numeric ID, turma switchback, and DB row reload
+  const withTurma = prepareExamForSave(
+    {
+      id: 42,
+      alunoId: 'turma:t1',
+      turmaId: 't1',
+      turmaNome: 'Adulto Noite',
+      tituloProva: 'Prova Curta ID 42',
+      tipo: 'objetiva',
+      prazoDias: 5,
+      questoes: sampleQuestions,
+      pontuacaoTotal: 10,
+    },
+    null,
+    { name: 'Prof. Yuri Cruz', uid: 'prof-1' },
+    NOW_FIXED
+  );
+  assert(withTurma.ok);
+  const switchedToTodos = prepareExamForSave(
+    {
+      id: 42,
+      alunoId: 'todos',
+      tituloProva: 'Prova Curta ID 42 Atualizada',
+      tipo: 'objetiva',
+      prazoDias: 5,
+      questoes: sampleQuestions,
+      pontuacaoTotal: 10,
+    },
+    withTurma.exam,
+    { name: 'Prof. Yuri Cruz', uid: 'prof-1' },
+    NOW_FIXED + 1000
+  );
+  assert(switchedToTodos.ok);
+  check(
+    switchedToTodos.exam.id === 42 && !switchedToTodos.exam.turmaId && !switchedToTodos.exam.turmaNome,
+    '11.4 Preserva ID curto (42) na edição e limpa turmaId/turmaNome ao voltar para "todos"'
+  );
+
+  // Simulate DB row reload (with Date instances in dedicated columns + rawProva JSONB)
+  const simulatedDbRow = {
+    id: '42',
+    alunoId: 'todos',
+    userNome: switchedToTodos.exam.enviadoPor,
+    modulo: switchedToTodos.exam.tituloProva,
+    nota: JSON.stringify(switchedToTodos.exam.notas),
+    status: switchedToTodos.exam.tipo,
+    dataLiberacaoProgramada: switchedToTodos.dbFields.dataLiberacaoProgramada,
+    dataLiberacaoEfetiva: switchedToTodos.dbFields.dataLiberacaoEfetiva,
+    statusLiberacao: switchedToTodos.dbFields.statusLiberacao,
+    prazoDias: switchedToTodos.dbFields.prazoDias,
+    dataEncerramento: switchedToTodos.dbFields.dataEncerramento,
+    rawProva: switchedToTodos.exam,
+  };
+  const reloaded = await syncAndNormalizeExamRows([simulatedDbRow], NOW_FIXED + 2000, false);
+  check(
+    reloaded.length === 1 &&
+      reloaded[0].tituloProva === 'Prova Curta ID 42 Atualizada' &&
+      Array.isArray(reloaded[0].questoes) &&
+      reloaded[0].questoes.length === 2 &&
+      reloaded[0].statusLiberacao === 'LIBERADA',
+    '11.5 Reload completo a partir de linha simulada do PostgreSQL preserva questões, título e status'
+  );
 }
+
+runAsyncRegressionChecks()
+  .then(() => {
+    console.log('\n======================================================================');
+    console.log(`RESULTADO FINAL: ${passed} passaram | ${failed} falharam`);
+    console.log('======================================================================\n');
+
+    if (failed > 0) {
+      process.exit(1);
+    }
+  })
+  .catch((err) => {
+    console.error('Erro inesperado na suíte assíncrona:', err);
+    process.exit(1);
+  });
