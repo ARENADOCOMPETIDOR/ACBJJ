@@ -53,7 +53,7 @@ import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
 import { mergeOfficialContracts } from './utils/officialDocumentRequirements';
 import { stableStringify, getStableNumericId } from './utils/stableStringify';
 import { getAuthHeaders, getFreshAuthHeaders } from './utils/authHeaders';
-import { formatOfficialDateTime, getExamReleaseStatus } from './utils/examUtils';
+import { formatOfficialDateTime, getExamReleaseStatus, getExamTargetAudienceLabel, isStaffOnlyExam } from './utils/examUtils';
 import { syncServerClock } from './hooks/useServerClock';
 import { canDeleteJustification } from './utils/justificativasPermissions';
 import { resolveThemeLogoSrc, resolveThemeColors, isColorVeryLight } from './utils/themeColorUtils';
@@ -700,6 +700,7 @@ import {
   EyeOff,
   Loader2,
   Camera,
+  ClipboardList,
 } from 'lucide-react';
 
 export const maskPhone = (val: string) => {
@@ -6209,14 +6210,10 @@ export default function App() {
         return [...prev, savedExam];
       });
 
-      const targetLabel =
-        savedExam.alunoId === 'todos'
-          ? 'Enviar para todos'
-          : savedExam.turmaNome
-          ? `Turma: ${savedExam.turmaNome}`
-          : alunos.find((a) => String(a.id) === String(savedExam.alunoId))?.nome || 'Atleta';
+      const targetLabel = getExamTargetAudienceLabel(savedExam, alunos, turmas, usuarios);
+      const staffExamFlag = isStaffOnlyExam(savedExam);
 
-      if (!isEdit) {
+      if (!isEdit && !staffExamFlag) {
         const isScheduled = savedExam.statusLiberacao === 'PROGRAMADA' || Boolean(savedExam.dataLiberacaoProgramadaISO && getExamReleaseStatus(savedExam) === 'PROGRAMADA');
         const releaseInfo = isScheduled ? formatOfficialDateTime(savedExam.dataLiberacaoProgramadaISO) : null;
         const qCount = savedExam.questoesCount ?? savedExam.questoes?.length ?? 0;
@@ -6228,7 +6225,7 @@ export default function App() {
               ? `📅 DESAFIO TEÓRICO PROGRAMADO: "${savedExam.tituloProva}" será liberado em ${releaseInfo.formatted} (Horário oficial UTC-3). Acompanhe a contagem regressiva no seu painel!`
               : `📋 NOVO DESAFIO TEÓRICO LANÇADO: "${savedExam.tituloProva}" (${qCount} questões). Acesse a aba "Provas" para responder e obter sua outorga de faixa!`,
             data: new Date().toLocaleString('pt-BR'),
-            para: targetLabel,
+            para: savedExam.alunoId === 'todos' ? 'Enviar para todos' : targetLabel,
             de: savedExam.enviadoPor,
           },
           ...prev,
@@ -7861,6 +7858,7 @@ export default function App() {
         return <GamificacaoPane currentUser={usuarioLogado!} alunos={visibleAlunos} turmas={turmas} justificativasFaltas={justificativasFaltas} checkinsConfirmados={checkinsConfirmados} onAdicionarMedalha={handleAdicionarMedalha} onRemoverMedalha={handleRemoverMedalha} onAjustarMedalhas={handleAjustarContadorMedalhas} initialTab="frequencia" />;
       case 'avaliacoes':
       case 'provas':
+      case 'minhasProvas':
         return (
           <ProvasEAvaliacoesModule
             currentUser={usuarioLogado!}
@@ -7874,6 +7872,8 @@ export default function App() {
             onRemoverProva={handleRemoverProva}
             onLancarNotaProva={handleLancarNotaProva}
             onLiberarRefazerProva={handleLiberarRefazerProva}
+            onRefreshExamOnRelease={handleRefreshExamById}
+            initialTab={activeAdminTab === 'minhasProvas' ? 'minhasProvas' : undefined}
           />
         );
       case 'aniversariantes':
@@ -9425,6 +9425,13 @@ export default function App() {
                   onSolicitarCheckin={handleSolicitarCheckin}
                   onSubmitProvaRespostas={handleSubmitProvaRespostas}
                   onRefreshExamOnRelease={handleRefreshExamById}
+                  onExamStateSynced={(updatedExam) => {
+                    setProvasEnviadas((prev) => {
+                      const exists = prev.some((p) => String(p.id) === String(updatedExam.id));
+                      if (!exists) return [...prev, updatedExam];
+                      return prev.map((p) => (String(p.id) === String(updatedExam.id) ? updatedExam : p));
+                    });
+                  }}
                   onOpenParabensModal={handleOpenParabensModal}
                  trainingSchedules={trainingSchedules}
                  checkinsPendentes={checkinsPendentes}
@@ -9484,6 +9491,9 @@ export default function App() {
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'checkinLocations', label: 'Locais de Check-in (GPS)' }] : []),
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'gamificacao', label: 'Gamificação, Metas & Conquistas' }] : []),
                         { id: 'provas', label: 'Provas & Avaliações' },
+                        ...((usuarioLogado?.tipo === 'professor' || usuarioLogado?.tipo === 'instrutor')
+                          ? [{ id: 'minhasProvas', label: 'Minhas Provas Teóricas' }]
+                          : []),
                         { id: 'videos', label: 'VÍDEO AULAS / AO VIVO' },
                         { id: 'certificados', label: 'Certificados e Contratos' },
                         ...(usuarioLogado?.tipo === 'admin'
@@ -9795,6 +9805,9 @@ export default function App() {
                         { id: 'checkin', label: 'Check-in', icon: Clock },
                         ...(usuarioLogado?.tipo === 'admin' ? [{ id: 'checkinLocations', label: 'Locais de Check-in (GPS)', icon: MapPin }] : []),
                         { id: 'provas', label: 'Provas & Avaliações', icon: BookOpen },
+                        ...((usuarioLogado?.tipo === 'professor' || usuarioLogado?.tipo === 'instrutor')
+                          ? [{ id: 'minhasProvas', label: 'Minhas Provas Teóricas', icon: ClipboardList }]
+                          : []),
                         { id: 'videos', label: 'VÍDEO AULAS / AO VIVO', icon: PlayCircle },
                         { id: 'certificados', label: 'Certificados e Contratos', icon: FileText },
                         ...(usuarioLogado?.tipo === 'admin'

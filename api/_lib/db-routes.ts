@@ -29,17 +29,31 @@ import {
   getCanonicalMasterAdmin,
   assertNotCorruptingMasterAdmin,
 } from './master-admin-guard.js';
-import { db, pool, ensureSchema, ensureProvasEnviadasSchema, isDatabaseUrlConfigured, isConnectionError } from './db.js';
+import { db, pool, ensureSchema, ensureProvasEnviadasSchema, ensureProvaTentativasSchema, isDatabaseUrlConfigured, isConnectionError } from './db.js';
 import * as schema from './schema.js';
 import { eq, or, and, like, sql, ne, inArray, desc, gte, lte, gt, lt, isNull, isNotNull } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
 import {
+  isStaffOnlyExamServer,
   normalizeExamLifecycle,
   prepareExamForSave,
   resolveExamCaller,
+  sanitizeExamForCaller,
   sanitizeExamsForCaller,
   syncAndNormalizeExamRows,
 } from './exam-schedule-service.js';
+import {
+  enterQuestionOnServer,
+  expireQuestionActionOnServer,
+  finishAttemptActionOnServer,
+  getMyExamAttempts,
+  getStaffAttemptDetailFromDb,
+  gradeStaffDiscursiveAttemptFromDb,
+  listStaffExamResultsFromDb,
+  resolveAttemptParticipant,
+  startOrResumeExamAttempt,
+  submitAnswerOnServer,
+} from './exam-attempt-service.js';
 import { INITIAL_USERS, INITIAL_STUDENTS, INITIAL_REWARDS } from './initial-data.js';
 import { validatePersonName, validateCPF } from './input-validation.js';
 import { runContaminatedStudentsScan } from './contaminated-students-service.js';
@@ -11552,7 +11566,8 @@ function isMissingExamSchemaError(err: any): boolean {
   if (code === '42703' || code === '42P01') return true;
   const msg = String(err.message || '').toLowerCase();
   return (
-    (msg.includes('does not exist') && (msg.includes('column') || msg.includes('provas_enviadas'))) ||
+    (msg.includes('does not exist') &&
+      (msg.includes('column') || msg.includes('provas_enviadas') || msg.includes('prova_tentativas'))) ||
     msg.includes('undefined_column') ||
     msg.includes('undefined_table')
   );
@@ -11561,16 +11576,18 @@ function isMissingExamSchemaError(err: any): boolean {
 async function runWithExamSchemaHeal<T>(operation: () => Promise<T>): Promise<T> {
   if (isDatabaseUrlConfigured) {
     await ensureProvasEnviadasSchema(pool);
+    await ensureProvaTentativasSchema(pool);
   }
   try {
     return await operation();
   } catch (err: any) {
     if (isDatabaseUrlConfigured && isMissingExamSchemaError(err)) {
-      console.warn('[db-routes][exams] Detected missing provas_enviadas schema/columns; running self-heal DDL and retrying:', {
+      console.warn('[db-routes][exams] Detected missing provas_enviadas/prova_tentativas schema/columns; running self-heal DDL and retrying:', {
         code: err?.code,
         message: err?.message || String(err),
       });
       await ensureProvasEnviadasSchema(pool, true);
+      await ensureProvaTentativasSchema(pool, true);
       return await operation();
     }
     throw err;
@@ -11641,10 +11658,279 @@ router.get('/exams', async (req: Request, res: Response) => {
     const records = await runWithExamSchemaHeal(() => db.select().from(schema.provasEnviadas));
     const normalized = await syncAndNormalizeExamRows(records, nowMs, true);
     const caller = await resolveExamCaller(req);
-    const exams = sanitizeExamsForCaller(normalized, caller);
+    const exams = sanitizeExamsForCaller(normalized, caller, nowMs);
     res.json({ success: true, exams, serverTimeMs: nowMs });
   } catch (error) {
     sendExamDbError(res, 'GET /exams', 'Failed to fetch exams', error);
+  }
+});
+
+// Static/specific exam routes MUST come before GET /exams/:id
+router.get('/exams/attempts/my', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const requestedAlunoId = req.query?.alunoId ? String(req.query.alunoId) : undefined;
+    const participant = await resolveAttemptParticipant(req.user, requestedAlunoId);
+    if (!participant) {
+      return res.status(401).json({ success: false, error: 'Participante não autenticado.' });
+    }
+    const attempts = await runWithExamSchemaHeal(() => getMyExamAttempts(participant));
+    return res.json({ success: true, attempts, serverTimeMs: Date.now() });
+  } catch (error) {
+    return sendExamDbError(res, 'GET /exams/attempts/my', 'Failed to fetch user attempts', error);
+  }
+});
+
+router.post('/exams/attempts/start', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { examId, alunoId } = req.body || {};
+    if (!examId) {
+      return res.status(400).json({ success: false, code: 'MISSING_EXAM_ID', error: 'examId é obrigatório.' });
+    }
+    const participant = await resolveAttemptParticipant(req.user, alunoId);
+    if (!participant) {
+      return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Participante não autenticado.' });
+    }
+    const result = await runWithExamSchemaHeal(() =>
+      startOrResumeExamAttempt(String(examId), participant, Date.now())
+    );
+    if ('error' in result) {
+      return res.status(result.status).json({
+        success: false,
+        code: result.code,
+        error: result.error,
+        serverTimeMs: Date.now(),
+      });
+    }
+    const caller = await resolveExamCaller(req);
+    const sanitizedExam = sanitizeExamForCaller(result.exam, caller, result.serverTimeMs);
+    return res.json({
+      success: true,
+      attempt: result.attempt,
+      exam: sanitizedExam || result.exam,
+      serverTimeMs: result.serverTimeMs,
+    });
+  } catch (error) {
+    return sendExamDbError(res, 'POST /exams/attempts/start', 'Failed to start exam attempt', error);
+  }
+});
+
+router.post('/exams/attempts/enter-question', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { attemptId, questionIndex, alunoId } = req.body || {};
+    if (!attemptId || questionIndex === undefined || questionIndex === null) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_PARAMS',
+        error: 'attemptId e questionIndex são obrigatórios.',
+      });
+    }
+    const participant = await resolveAttemptParticipant(req.user, alunoId);
+    if (!participant) {
+      return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Participante não autenticado.' });
+    }
+    const result = await runWithExamSchemaHeal(() =>
+      enterQuestionOnServer(String(attemptId), Number(questionIndex), participant, Date.now())
+    );
+    if ('error' in result) {
+      return res.status(result.status).json({
+        success: false,
+        code: result.code,
+        error: result.error,
+        serverTimeMs: Date.now(),
+      });
+    }
+    return res.json({
+      success: true,
+      attempt: result.attempt,
+      serverTimeMs: result.serverTimeMs,
+    });
+  } catch (error) {
+    return sendExamDbError(res, 'POST /exams/attempts/enter-question', 'Failed to enter question', error);
+  }
+});
+
+router.post('/exams/attempts/answer', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { attemptId, questionIndex, answer, alunoId } = req.body || {};
+    if (!attemptId || questionIndex === undefined || questionIndex === null) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_PARAMS',
+        error: 'attemptId e questionIndex são obrigatórios.',
+      });
+    }
+    const participant = await resolveAttemptParticipant(req.user, alunoId);
+    if (!participant) {
+      return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Participante não autenticado.' });
+    }
+    const result = await runWithExamSchemaHeal(() =>
+      submitAnswerOnServer(String(attemptId), Number(questionIndex), String(answer ?? ''), participant, Date.now())
+    );
+    if ('error' in result) {
+      return res.status(result.status).json({
+        success: false,
+        code: result.code,
+        error: result.error,
+        serverTimeMs: Date.now(),
+      });
+    }
+    return res.json({
+      success: true,
+      attempt: result.attempt,
+      expiredOnServer: result.expiredOnServer,
+      isLastQuestion: result.isLastQuestion,
+      feedback: result.feedback,
+      serverTimeMs: result.serverTimeMs,
+    });
+  } catch (error) {
+    return sendExamDbError(res, 'POST /exams/attempts/answer', 'Failed to submit question answer', error);
+  }
+});
+
+router.post('/exams/attempts/expire-question', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { attemptId, questionIndex, alunoId } = req.body || {};
+    if (!attemptId || questionIndex === undefined || questionIndex === null) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_PARAMS',
+        error: 'attemptId e questionIndex são obrigatórios.',
+      });
+    }
+    const participant = await resolveAttemptParticipant(req.user, alunoId);
+    if (!participant) {
+      return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Participante não autenticado.' });
+    }
+    const result = await runWithExamSchemaHeal(() =>
+      expireQuestionActionOnServer(String(attemptId), Number(questionIndex), participant, Date.now())
+    );
+    if ('error' in result) {
+      return res.status(result.status).json({
+        success: false,
+        code: result.code,
+        error: result.error,
+        serverTimeMs: Date.now(),
+      });
+    }
+    return res.json({
+      success: true,
+      attempt: result.attempt,
+      autoFinalized: result.autoFinalized,
+      exam: result.exam,
+      serverTimeMs: result.serverTimeMs,
+    });
+  } catch (error) {
+    return sendExamDbError(res, 'POST /exams/attempts/expire-question', 'Failed to expire question', error);
+  }
+});
+
+router.post('/exams/attempts/finish', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { attemptId, alunoId, isAntifraude, antifraudeDetail, answersMap } = req.body || {};
+    if (!attemptId) {
+      return res.status(400).json({ success: false, code: 'MISSING_ATTEMPT_ID', error: 'attemptId é obrigatório.' });
+    }
+    const participant = await resolveAttemptParticipant(req.user, alunoId);
+    if (!participant) {
+      return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Participante não autenticado.' });
+    }
+    const result = await runWithExamSchemaHeal(() =>
+      finishAttemptActionOnServer(
+        String(attemptId),
+        participant,
+        {
+          isAntifraude: Boolean(isAntifraude),
+          antifraudeDetail: antifraudeDetail ? String(antifraudeDetail) : null,
+          answersMap: answersMap && typeof answersMap === 'object' ? answersMap : undefined,
+        },
+        Date.now()
+      )
+    );
+    if ('error' in result) {
+      return res.status(result.status).json({
+        success: false,
+        code: result.code,
+        error: result.error,
+        serverTimeMs: Date.now(),
+      });
+    }
+    return res.json({
+      success: true,
+      attempt: result.attempt,
+      exam: result.exam,
+      serverTimeMs: result.serverTimeMs,
+    });
+  } catch (error) {
+    return sendExamDbError(res, 'POST /exams/attempts/finish', 'Failed to finish exam attempt', error);
+  }
+});
+
+router.get('/exams/staff-results', requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const role = req.query?.role ? String(req.query.role) : undefined;
+    const examId = req.query?.examId ? String(req.query.examId) : undefined;
+    const status = req.query?.status ? String(req.query.status) : undefined;
+    const startDate = req.query?.startDate ? String(req.query.startDate) : undefined;
+    const endDate = req.query?.endDate ? String(req.query.endDate) : undefined;
+    const participantId = req.query?.participantId ? String(req.query.participantId) : undefined;
+
+    const overview = await runWithExamSchemaHeal(() =>
+      listStaffExamResultsFromDb({ role, examId, status, startDate, endDate, participantId })
+    );
+    return res.json({
+      success: true,
+      kpis: overview.kpis,
+      results: overview.items,
+      serverTimeMs: Date.now(),
+    });
+  } catch (error) {
+    return sendExamDbError(res, 'GET /exams/staff-results', 'Failed to fetch staff exam results', error);
+  }
+});
+
+router.get('/exams/staff-results/:attemptId', requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const attemptId = String(req.params.attemptId || '').trim();
+    if (!attemptId) {
+      return res.status(400).json({ success: false, error: 'attemptId é obrigatório.' });
+    }
+    const detail = await runWithExamSchemaHeal(() => getStaffAttemptDetailFromDb(attemptId));
+    if (!detail) {
+      return res.status(404).json({ success: false, code: 'ATTEMPT_NOT_FOUND', error: 'Avaliação da equipe não encontrada.' });
+    }
+    return res.json({
+      success: true,
+      attempt: detail.attempt,
+      exam: detail.exam,
+      serverTimeMs: Date.now(),
+    });
+  } catch (error) {
+    return sendExamDbError(res, 'GET /exams/staff-results/:attemptId', 'Failed to fetch staff attempt detail', error);
+  }
+});
+
+router.post('/exams/staff-results/:attemptId/grade', requireStrictAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const attemptId = String(req.params.attemptId || '').trim();
+    const { score, feedbackProfessor, questionScores } = req.body || {};
+    if (!attemptId || score === undefined || score === null) {
+      return res.status(400).json({ success: false, error: 'attemptId e score são obrigatórios.' });
+    }
+    const result = await runWithExamSchemaHeal(() =>
+      gradeStaffDiscursiveAttemptFromDb(
+        attemptId,
+        Number(score),
+        req.user?.name || 'Administrador Geral',
+        feedbackProfessor ? String(feedbackProfessor) : null,
+        questionScores && typeof questionScores === 'object' ? questionScores : undefined
+      )
+    );
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    return res.json({ success: true, attempt: result.attempt, serverTimeMs: Date.now() });
+  } catch (error) {
+    return sendExamDbError(res, 'POST /exams/staff-results/:attemptId/grade', 'Failed to grade staff exam', error);
   }
 });
 
@@ -11664,6 +11950,16 @@ router.get('/exams/:id', async (req: Request, res: Response) => {
     const [exam] = await syncAndNormalizeExamRows(records, nowMs, true);
     const caller = await resolveExamCaller(req);
 
+    const sanitized = sanitizeExamForCaller(exam, caller, nowMs);
+    if (!sanitized) {
+      return res.status(403).json({
+        success: false,
+        code: 'EXAM_NOT_ASSIGNED',
+        error: 'Você não possui permissão para visualizar esta avaliação.',
+        serverTimeMs: nowMs,
+      });
+    }
+
     if (exam.statusLiberacao === 'PROGRAMADA' && !caller.isProfessorOrAdmin) {
       return res.status(403).json({
         success: false,
@@ -11675,7 +11971,7 @@ router.get('/exams/:id', async (req: Request, res: Response) => {
       });
     }
 
-    return res.json({ success: true, exam, serverTimeMs: nowMs });
+    return res.json({ success: true, exam: sanitized, serverTimeMs: nowMs });
   } catch (error) {
     return sendExamDbError(res, 'GET /exams/:id', 'Failed to fetch exam', error);
   }
@@ -11705,10 +12001,13 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
       ? ((existingRow.rawProva as any) || normalizeExamLifecycle(existingRow, existingRow, nowMs).exam)
       : null;
 
+    const callerIsStrictAdmin =
+      isStrictAdmin(req.user) || req.user?.tipo === 'admin' || Boolean((req.user as any)?.admin);
+
     const prepared = prepareExamForSave(
       { ...examData, id: rawIncomingId !== '' ? examData.id : id },
       existingRaw,
-      { name: req.user?.name, uid: req.user?.uid },
+      { name: req.user?.name, uid: req.user?.uid, isStrictAdmin: callerIsStrictAdmin },
       nowMs
     );
 
@@ -11781,6 +12080,15 @@ router.post('/exams/submit', async (req: Request, res: Response) => {
     const record = existing[0];
     const norm = normalizeExamLifecycle((record.rawProva as any) || record, record, nowMs);
     const rawExam: any = norm.exam;
+
+    // Staff-only exams MUST NEVER write to student respostas/notas
+    if (isStaffOnlyExamServer(rawExam)) {
+      return res.status(403).json({
+        success: false,
+        code: 'STAFF_EXAM_USE_ATTEMPTS_API',
+        error: 'Avaliações de professores e instrutores devem ser enviadas pelo módulo dedicado de tentativas.',
+      });
+    }
 
     // SECURITY ENFORCEMENT: Never allow submission before scheduled release timestamp
     if (norm.statusLiberacao === 'PROGRAMADA') {
@@ -11945,6 +12253,15 @@ router.post('/exams/reset-attempt', requireProfessorOrAdmin, async (req: AuthReq
     }
     const record = existing[0];
     const rawExam: any = (record.rawProva as any) || {};
+    const callerIsStrictAdmin =
+      isStrictAdmin(req.user) || req.user?.tipo === 'admin' || Boolean((req.user as any)?.admin);
+    if (isStaffOnlyExamServer(rawExam) && !callerIsStrictAdmin) {
+      return res.status(403).json({
+        error: 'Forbidden: Apenas o Administrador Geral pode liberar nova tentativa para provas da equipe.',
+        code: 'FORBIDDEN',
+      });
+    }
+
     const updatedRespostas = { ...(rawExam.respostas || {}) };
     delete updatedRespostas[alunoId];
     const updatedNotas = { ...(rawExam.notas || {}) };
@@ -11967,14 +12284,35 @@ router.post('/exams/reset-attempt', requireProfessorOrAdmin, async (req: AuthReq
       antifraudeFlags: updatedAntifraude,
       refazerLiberadoFlags: updatedRefazer,
     };
-    await runWithExamSchemaHeal(() =>
-      db.update(schema.provasEnviadas)
+    await runWithExamSchemaHeal(async () => {
+      await db.update(schema.provasEnviadas)
         .set({
           nota: JSON.stringify(updatedNotas),
           rawProva: updatedExam,
         })
-        .where(eq(schema.provasEnviadas.id, idStr))
-    );
+        .where(eq(schema.provasEnviadas.id, idStr));
+
+      // Ensure any in-progress server attempt for this participant is closed so next /attempts/start starts fresh
+      const targetStr = String(alunoId);
+      await db.update(schema.provaTentativas)
+        .set({
+          status: 'expirada',
+          finishedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(schema.provaTentativas.examId, idStr),
+            eq(schema.provaTentativas.status, 'em_andamento'),
+            or(
+              eq(schema.provaTentativas.participantId, targetStr),
+              eq(schema.provaTentativas.alunoId, targetStr),
+              eq(schema.provaTentativas.userUid, targetStr),
+              eq(schema.provaTentativas.userId, targetStr)
+            )
+          )
+        );
+    });
 
     res.json({ success: true, exam: updatedExam });
   } catch (error) {
@@ -11990,9 +12328,24 @@ router.delete('/exams/:id', requireProfessorOrAdmin, async (req: AuthRequest, re
     }
 
     const { id } = req.params;
-    await runWithExamSchemaHeal(() =>
-      db.delete(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, String(id)))
+    const idStr = String(id);
+    const callerIsStrictAdmin =
+      isStrictAdmin(req.user) || req.user?.tipo === 'admin' || Boolean((req.user as any)?.admin);
+
+    const existingRows = await runWithExamSchemaHeal(() =>
+      db.select().from(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr)).limit(1)
     );
+    if (existingRows.length > 0 && isStaffOnlyExamServer((existingRows[0].rawProva as any) || existingRows[0]) && !callerIsStrictAdmin) {
+      return res.status(403).json({
+        error: 'Forbidden: Apenas o Administrador Geral pode excluir provas da equipe.',
+        code: 'FORBIDDEN',
+      });
+    }
+
+    await runWithExamSchemaHeal(async () => {
+      await db.delete(schema.provaTentativas).where(eq(schema.provaTentativas.examId, idStr));
+      await db.delete(schema.provasEnviadas).where(eq(schema.provasEnviadas.id, idStr));
+    });
     res.json({ success: true, id });
   } catch (error) {
     sendExamDbError(res, 'DELETE /exams/:id', 'Failed to delete exam', error);

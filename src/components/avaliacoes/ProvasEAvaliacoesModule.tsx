@@ -20,6 +20,7 @@ import {
   canAccessProvasTeoricas,
   canManageEvaluationSettings,
   isInstructor,
+  isStrictAdmin,
 } from '../../utils/authorizationUtils';
 import { getSaoPauloDateInfo } from '../../utils/scheduleUtils';
 import AbaAvaliacoes from './AbaAvaliacoes';
@@ -27,12 +28,16 @@ import AbaDashboard from './AbaDashboard';
 import AbaHistorico from './AbaHistorico';
 import AbaConfiguracoes from './AbaConfiguracoes';
 import ProvasPane from '../ProvasPane';
+import StaffExamsSection from './StaffExamsSection';
+import AvaliacoesProfessoresAdminPane from './AvaliacoesProfessoresAdminPane';
 import {
   Award,
   BarChart3,
   Archive,
   Settings,
   BookOpen,
+  ClipboardList,
+  Users,
 } from 'lucide-react';
 
 interface ProvasEAvaliacoesModuleProps {
@@ -47,6 +52,8 @@ interface ProvasEAvaliacoesModuleProps {
   onRemoverProva?: (id: number) => void;
   onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => Promise<boolean> | boolean | void;
   onLiberarRefazerProva?: (provaId: number, alunoId: number) => void;
+  onRefreshExamOnRelease?: (examId: number) => Promise<SentExam | null | void> | void;
+  initialTab?: 'provas' | 'avaliacoes' | 'dashboard' | 'historico' | 'configuracoes' | 'minhasProvas' | 'avaliacoesEquipe';
 }
 
 export default function ProvasEAvaliacoesModule({
@@ -61,6 +68,8 @@ export default function ProvasEAvaliacoesModule({
   onRemoverProva,
   onLancarNotaProva,
   onLiberarRefazerProva,
+  onRefreshExamOnRelease,
+  initialTab,
 }: ProvasEAvaliacoesModuleProps) {
   // Filter EXCLUSIVELY approved students (REGRA 3 & REGRA 5)
   const approvedAlunos = useMemo(() => {
@@ -91,9 +100,26 @@ export default function ProvasEAvaliacoesModule({
   }, [alunos, usuarios]);
   const canAccessProvas = canAccessProvasTeoricas(currentUser);
   const canAccessConfig = canManageEvaluationSettings(currentUser);
+  const isAdminMaster = isStrictAdmin(currentUser);
+  const canTakeStaffExams = !isAdminMaster && (currentUser?.tipo === 'professor' || currentUser?.tipo === 'instrutor');
 
   // Top Active Tab inside Provas e Avaliações
-  const [activeTab, setActiveTab] = useState<'provas' | 'avaliacoes' | 'dashboard' | 'historico' | 'configuracoes'>('avaliacoes');
+  const [activeTab, setActiveTab] = useState<
+    'provas' | 'avaliacoes' | 'dashboard' | 'historico' | 'configuracoes' | 'minhasProvas' | 'avaliacoesEquipe'
+  >(() => {
+    if (initialTab === 'minhasProvas' && canTakeStaffExams) return 'minhasProvas';
+    if (initialTab === 'avaliacoesEquipe' && isAdminMaster) return 'avaliacoesEquipe';
+    if (initialTab) return initialTab;
+    return 'avaliacoes';
+  });
+
+  useEffect(() => {
+    if (initialTab === 'minhasProvas' && canTakeStaffExams) {
+      setActiveTab('minhasProvas');
+    } else if (initialTab === 'avaliacoesEquipe' && isAdminMaster) {
+      setActiveTab('avaliacoesEquipe');
+    }
+  }, [initialTab, canTakeStaffExams, isAdminMaster]);
 
   // Ensure activeTab is valid for current role
   useEffect(() => {
@@ -103,7 +129,13 @@ export default function ProvasEAvaliacoesModule({
     if (activeTab === 'configuracoes' && !canAccessConfig) {
       setActiveTab('avaliacoes');
     }
-  }, [activeTab, canAccessProvas, canAccessConfig]);
+    if (activeTab === 'minhasProvas' && !canTakeStaffExams) {
+      setActiveTab('avaliacoes');
+    }
+    if (activeTab === 'avaliacoesEquipe' && !isAdminMaster) {
+      setActiveTab('avaliacoes');
+    }
+  }, [activeTab, canAccessProvas, canAccessConfig, canTakeStaffExams, isAdminMaster]);
 
   // Cycles State
   const [cycles, setCycles] = useState<EvaluationCycle[]>(() => {
@@ -406,6 +438,36 @@ export default function ProvasEAvaliacoesModule({
           <span className="truncate">Histórico</span>
         </button>
 
+        {canTakeStaffExams && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('minhasProvas')}
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+              activeTab === 'minhasProvas'
+                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
+                : 'text-neutral-400 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4 shrink-0" />
+            <span className="truncate">Minhas Provas</span>
+          </button>
+        )}
+
+        {isAdminMaster && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('avaliacoesEquipe')}
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+              activeTab === 'avaliacoesEquipe'
+                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
+                : 'text-neutral-400 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Users className="w-4 h-4 shrink-0" />
+            <span className="truncate">Avaliações da Equipe</span>
+          </button>
+        )}
+
         {canAccessConfig && (
           <button
             type="button"
@@ -427,6 +489,7 @@ export default function ProvasEAvaliacoesModule({
         <ProvasPane
           alunos={approvedAlunos}
           turmas={turmas}
+          usuarios={usuarios}
           provasEnviadas={provasEnviadas}
           onEnviarProva={onEnviarProva!}
           onRemoverProva={onRemoverProva!}
@@ -434,6 +497,22 @@ export default function ProvasEAvaliacoesModule({
           onLiberarRefazerProva={onLiberarRefazerProva}
           activeCycle={activeCycle}
           currentUser={currentUser}
+        />
+      )}
+
+      {activeTab === 'minhasProvas' && canTakeStaffExams && (
+        <StaffExamsSection
+          currentUser={currentUser}
+          provasEnviadas={provasEnviadas}
+          onRefreshExamOnRelease={onRefreshExamOnRelease}
+        />
+      )}
+
+      {activeTab === 'avaliacoesEquipe' && isAdminMaster && (
+        <AvaliacoesProfessoresAdminPane
+          currentUser={currentUser}
+          provasEnviadas={provasEnviadas}
+          usuarios={usuarios}
         />
       )}
 

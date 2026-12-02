@@ -5,6 +5,8 @@ const { Pool } = pkg;
 let isSchemaVerified = false;
 let provasSchemaVerified = false;
 let provasSchemaPromise: Promise<void> | null = null;
+let provaTentativasSchemaVerified = false;
+let provaTentativasSchemaPromise: Promise<void> | null = null;
 
 export const PROVAS_ENVIADAS_REQUIRED_COLUMNS = [
   'data_liberacao_programada',
@@ -34,6 +36,79 @@ export const PROVAS_ENVIADAS_DDL_STATEMENTS = [
   `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS status_liberacao TEXT;`,
   `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS prazo_dias INTEGER;`,
   `ALTER TABLE provas_enviadas ADD COLUMN IF NOT EXISTS data_encerramento TIMESTAMP WITH TIME ZONE;`,
+];
+
+export const PROVA_TENTATIVAS_REQUIRED_COLUMNS = [
+  'exam_id',
+  'participant_type',
+  'participant_id',
+  'current_question_index',
+  'question_started_at',
+  'question_deadline_at',
+  'question_timings_json',
+  'status',
+  'score',
+  'raw_tentativa',
+] as const;
+
+export const PROVA_TENTATIVAS_DDL_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS prova_tentativas (
+      id TEXT PRIMARY KEY,
+      exam_id TEXT NOT NULL,
+      participant_type TEXT NOT NULL,
+      participant_id TEXT NOT NULL,
+      user_id TEXT,
+      user_uid TEXT,
+      aluno_id TEXT,
+      participant_name TEXT,
+      participant_role TEXT,
+      attempt_number INTEGER NOT NULL DEFAULT 1,
+      formato_apresentacao TEXT DEFAULT 'sequencial',
+      current_question_index INTEGER NOT NULL DEFAULT 0,
+      total_questions INTEGER NOT NULL DEFAULT 0,
+      respostas_json JSONB,
+      confirmed_questions_json JSONB,
+      expired_questions_json JSONB,
+      question_timings_json JSONB,
+      started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+      question_started_at TIMESTAMP WITH TIME ZONE,
+      question_deadline_at TIMESTAMP WITH TIME ZONE,
+      finished_at TIMESTAMP WITH TIME ZONE,
+      total_time_spent_sec INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'em_andamento',
+      score REAL,
+      max_score REAL,
+      antifraude_triggered BOOLEAN NOT NULL DEFAULT FALSE,
+      antifraude_detail TEXT,
+      raw_tentativa JSONB,
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    );`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS user_id TEXT;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS user_uid TEXT;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS aluno_id TEXT;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS participant_name TEXT;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS participant_role TEXT;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS attempt_number INTEGER NOT NULL DEFAULT 1;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS formato_apresentacao TEXT DEFAULT 'sequencial';`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS current_question_index INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS total_questions INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS respostas_json JSONB;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS confirmed_questions_json JSONB;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS expired_questions_json JSONB;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS question_timings_json JSONB;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS question_started_at TIMESTAMP WITH TIME ZONE;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS question_deadline_at TIMESTAMP WITH TIME ZONE;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP WITH TIME ZONE;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS total_time_spent_sec INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'em_andamento';`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS score REAL;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS max_score REAL;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS antifraude_triggered BOOLEAN NOT NULL DEFAULT FALSE;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS antifraude_detail TEXT;`,
+  `ALTER TABLE prova_tentativas ADD COLUMN IF NOT EXISTS raw_tentativa JSONB;`,
+  `CREATE INDEX IF NOT EXISTS idx_prova_tentativas_lookup ON prova_tentativas(exam_id, participant_type, participant_id);`,
+  `CREATE INDEX IF NOT EXISTS idx_prova_tentativas_staff ON prova_tentativas(participant_type, status);`,
 ];
 
 export async function ensureProvasEnviadasSchema(pool: InstanceType<typeof Pool>, force = false): Promise<void> {
@@ -82,6 +157,54 @@ export async function ensureProvasEnviadasSchema(pool: InstanceType<typeof Pool>
   }
 
   return provasSchemaPromise;
+}
+
+export async function ensureProvaTentativasSchema(pool: InstanceType<typeof Pool>, force = false): Promise<void> {
+  if (force) {
+    provaTentativasSchemaVerified = false;
+    provaTentativasSchemaPromise = null;
+  } else if (provaTentativasSchemaVerified) {
+    return;
+  }
+
+  if (!provaTentativasSchemaPromise) {
+    provaTentativasSchemaPromise = (async () => {
+      try {
+        if (!force) {
+          const checkRes = await pool.query(
+            `SELECT column_name
+             FROM information_schema.columns
+             WHERE table_schema = 'public'
+               AND table_name = 'prova_tentativas'
+               AND column_name = ANY($1::text[]);`,
+            [Array.from(PROVA_TENTATIVAS_REQUIRED_COLUMNS)]
+          );
+          const existingCols = new Set((checkRes.rows || []).map((r: any) => String(r.column_name)));
+          const allPresent = PROVA_TENTATIVAS_REQUIRED_COLUMNS.every((col) => existingCols.has(col));
+          if (allPresent) {
+            provaTentativasSchemaVerified = true;
+            return;
+          }
+        }
+
+        for (const stmt of PROVA_TENTATIVAS_DDL_STATEMENTS) {
+          await pool.query(stmt);
+        }
+        provaTentativasSchemaVerified = true;
+      } catch (err: any) {
+        provaTentativasSchemaPromise = null;
+        provaTentativasSchemaVerified = false;
+        console.error('[Schema Bootstrap] Failed ensuring prova_tentativas schema:', {
+          code: err?.code,
+          message: err?.message || String(err),
+          detail: err?.detail,
+        });
+        throw err;
+      }
+    })();
+  }
+
+  return provaTentativasSchemaPromise;
 }
 
 function isConnectionError(err: any): boolean {

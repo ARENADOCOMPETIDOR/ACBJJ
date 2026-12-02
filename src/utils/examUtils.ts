@@ -1,4 +1,4 @@
-import { ClassUnit, SentExam, Student } from '../types';
+import { ClassUnit, ExamPresentationFormat, ExamQuestion, ExamTargetAudienceType, SentExam, Student, User } from '../types';
 
 export const OFFICIAL_EXAM_TIMEZONE = 'America/Sao_Paulo'; // UTC-3 (Brasília / Fortaleza)
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,6 +16,215 @@ function parseIsoMs(value?: string | number | Date | null): number | null {
   }
   const parsed = Date.parse(String(value).trim());
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function isStaffOnlyExam(exam?: Partial<SentExam> | null): boolean {
+  if (!exam) return false;
+  const pType = String(exam.publicoAlvoTipo || '').trim();
+  if (
+    pType === 'todos_professores' ||
+    pType === 'todos_instrutores' ||
+    pType === 'todos_professores_instrutores' ||
+    pType === 'profissionais_selecionados'
+  ) {
+    return true;
+  }
+  const targetVal = String(exam.alunoId || '').trim();
+  return (
+    targetVal === 'professores_todos' ||
+    targetVal === 'instrutores_todos' ||
+    targetVal === 'equipe_todos' ||
+    targetVal === 'profissionais_selecionados' ||
+    targetVal.startsWith('staff:')
+  );
+}
+
+export function resolveExamPresentationFormat(exam?: Partial<SentExam> | null): ExamPresentationFormat {
+  if (!exam) return 'lista';
+  if (exam.formatoApresentacao === 'sequencial') return 'sequencial';
+  if (exam.formatoApresentacao === 'lista') return 'lista';
+  // Legacy exams created before formatoApresentacao existed keep traditional list mode
+  return 'lista';
+}
+
+export function getQuestionTimeLimitSeconds(
+  exam?: Partial<SentExam> | null,
+  question?: Partial<ExamQuestion> | null
+): number | null {
+  const defaultSec = Number(exam?.tempoPadraoSegundos || 0);
+  if (Number.isFinite(defaultSec) && defaultSec > 0) {
+    return Math.round(defaultSec);
+  }
+  const indivSec = Number(question?.tempoSegundos || 0);
+  if (Number.isFinite(indivSec) && indivSec > 0) {
+    return Math.round(indivSec);
+  }
+  return null;
+}
+
+export function formatSecondsToMMSS(seconds?: number | null): string {
+  const safe = Math.max(0, Math.floor(Number(seconds || 0)));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatSecondsHumanPt(seconds?: number | null): string {
+  const safe = Math.max(0, Math.round(Number(seconds || 0)));
+  if (safe <= 0) return 'Sem limite';
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours}h`);
+  if (mins > 0) parts.push(`${mins}m`);
+  if (secs > 0 || parts.length === 0) parts.push(`${secs}s`);
+  return parts.join(' ');
+}
+
+export function getExamEstimatedDurationSummary(
+  questoes: Array<Partial<ExamQuestion>> = [],
+  tempoPadraoSegundos?: number | null
+): {
+  totalSeconds: number;
+  timedCount: number;
+  untimedCount: number;
+  totalQuestions: number;
+  hasUntimedQuestions: boolean;
+  allTimed: boolean;
+  formattedTotal: string;
+} {
+  const list = Array.isArray(questoes) ? questoes : [];
+  const defaultSec = Number(tempoPadraoSegundos || 0);
+  const hasDefault = Number.isFinite(defaultSec) && defaultSec > 0;
+
+  let totalSeconds = 0;
+  let timedCount = 0;
+  let untimedCount = 0;
+
+  list.forEach((q) => {
+    const qLimit = hasDefault
+      ? Math.round(defaultSec)
+      : Number(q?.tempoSegundos || 0) > 0
+      ? Math.round(Number(q.tempoSegundos))
+      : 0;
+    if (qLimit > 0) {
+      totalSeconds += qLimit;
+      timedCount += 1;
+    } else {
+      untimedCount += 1;
+    }
+  });
+
+  return {
+    totalSeconds,
+    timedCount,
+    untimedCount,
+    totalQuestions: list.length,
+    hasUntimedQuestions: untimedCount > 0,
+    allTimed: list.length > 0 && untimedCount === 0,
+    formattedTotal: totalSeconds > 0 ? formatSecondsHumanPt(totalSeconds) : 'Sem limite definido',
+  };
+}
+
+export function getExamTargetAudienceLabel(
+  exam?: Partial<SentExam> | null,
+  alunos: Array<Partial<Student>> = [],
+  turmas: Array<Partial<ClassUnit>> = [],
+  usuarios: Array<Partial<User>> = []
+): string {
+  if (!exam) return 'Não definido';
+  const pType: ExamTargetAudienceType | string = exam.publicoAlvoTipo || '';
+  const targetVal = String(exam.alunoId || '').trim();
+
+  if (pType === 'todos_professores' || targetVal === 'professores_todos') {
+    return 'Todos os Professores';
+  }
+  if (pType === 'todos_instrutores' || targetVal === 'instrutores_todos') {
+    return 'Todos os Instrutores';
+  }
+  if (pType === 'todos_professores_instrutores' || targetVal === 'equipe_todos') {
+    return 'Todos os Professores e Instrutores';
+  }
+  if (
+    pType === 'profissionais_selecionados' ||
+    targetVal === 'profissionais_selecionados' ||
+    targetVal.startsWith('staff:selected')
+  ) {
+    if (Array.isArray(exam.destinatariosMeta) && exam.destinatariosMeta.length > 0) {
+      const names = exam.destinatariosMeta.map((m) => m.nome).filter(Boolean);
+      if (names.length <= 2) return `Equipe: ${names.join(', ')}`;
+      return `Equipe selecionada (${names.length} profissionais)`;
+    }
+    const ids = Array.isArray(exam.destinatariosIds) ? exam.destinatariosIds : [];
+    if (ids.length > 0 && usuarios.length > 0) {
+      const matched = usuarios
+        .filter((u) => ids.includes(String(u.id)) || (u.uid && ids.includes(String(u.uid))))
+        .map((u) => u.nome)
+        .filter(Boolean);
+      if (matched.length > 0 && matched.length <= 2) return `Equipe: ${matched.join(', ')}`;
+      if (matched.length > 0) return `Equipe selecionada (${matched.length} profissionais)`;
+    }
+    return `Profissionais selecionados (${ids.length || 0})`;
+  }
+
+  if (targetVal === 'todos' || pType === 'todos_alunos') {
+    return 'Todos os Alunos';
+  }
+  if (exam.turmaNome) {
+    return `Turma: ${exam.turmaNome}`;
+  }
+  if (targetVal.startsWith('turma:')) {
+    const tId = targetVal.slice(6);
+    const tName = turmas.find((t) => String(t.id) === tId)?.nome || tId;
+    return `Turma: ${tName}`;
+  }
+  const matchedStu = alunos.find((a) => String(a.id) === targetVal);
+  return matchedStu?.nome || 'Aluno';
+}
+
+export function isExamAssignedToStaffUser(
+  exam?: Partial<SentExam> | null,
+  user?: Partial<User> | null
+): boolean {
+  if (!exam || !user) return false;
+  if (!isStaffOnlyExam(exam)) return false;
+
+  const userTipo = String(user.tipo || '').trim().toLowerCase();
+  const isStaffRole = userTipo === 'professor' || userTipo === 'instrutor';
+  const pType = String(exam.publicoAlvoTipo || '').trim();
+  const targetVal = String(exam.alunoId || '').trim();
+
+  if (pType === 'todos_professores' || targetVal === 'professores_todos') {
+    return userTipo === 'professor';
+  }
+  if (pType === 'todos_instrutores' || targetVal === 'instrutores_todos') {
+    return userTipo === 'instrutor';
+  }
+  if (pType === 'todos_professores_instrutores' || targetVal === 'equipe_todos') {
+    return isStaffRole;
+  }
+
+  if (
+    pType === 'profissionais_selecionados' ||
+    targetVal === 'profissionais_selecionados' ||
+    targetVal.startsWith('staff:selected')
+  ) {
+    const ids = new Set(
+      (Array.isArray(exam.destinatariosIds) ? exam.destinatariosIds : []).map((x) => String(x).trim())
+    );
+    if (user.id !== undefined && user.id !== null && ids.has(String(user.id).trim())) return true;
+    if (user.uid && ids.has(String(user.uid).trim())) return true;
+    if (targetVal.startsWith('staff:') && targetVal !== 'staff:selected') {
+      const explicitId = targetVal.slice(6).trim();
+      if (explicitId && (explicitId === String(user.id) || (user.uid && explicitId === String(user.uid)))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return false;
 }
 
 /**
@@ -269,6 +478,7 @@ export function getExamDateRange(exam: SentExam): {
 /**
  * Checks whether a student belongs to the exam's configured target audience
  * ('todos', specific `alunoId`, or `turmaId` / `turma:<id>`).
+ * Staff-only exams are ALWAYS excluded from students.
  */
 export function isExamAssignedToStudent(
   exam?: SentExam | null,
@@ -276,6 +486,7 @@ export function isExamAssignedToStudent(
   turmasList?: ClassUnit[]
 ): boolean {
   if (!exam || !student) return false;
+  if (isStaffOnlyExam(exam)) return false;
 
   const targetVal = exam.alunoId;
   if (targetVal === 'todos') {
@@ -382,8 +593,8 @@ export function formatCountdownBreakdown(diffMs: number): {
 }
 
 /**
- * Automatically applies a 0 (zero) score to unanswered exams whose deadline has expired.
- * Does NOT grade scheduled/unreleased exams, manually graded scores, or submitted answers.
+ * Automatically applies a 0 (zero) score to unanswered student exams whose deadline has expired.
+ * Staff-only exams and scheduled/unreleased exams are strictly skipped.
  */
 export function applyExpiredExamZeroGrades(
   provasEnviadas: SentExam[],
@@ -395,6 +606,9 @@ export function applyExpiredExamZeroGrades(
   let changesMade = false;
 
   const updatedProvas = (provasEnviadas || []).map((exam) => {
+    if (isStaffOnlyExam(exam)) {
+      return exam;
+    }
     if (!isExamExpired(exam, nowMs)) {
       return exam;
     }

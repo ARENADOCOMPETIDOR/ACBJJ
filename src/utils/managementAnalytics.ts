@@ -720,8 +720,23 @@ export function calculateManagementIntelligence(params: {
     }
   });
 
-  const avaliacoesRealizadas = sentExams.filter((e) => (typeof e.alunoId === 'number' ? scopedStudentIds.has(e.alunoId) : false) && (e as any).status !== 'pendente').length;
-  const avaliacoesPendentes = sentExams.filter((e) => (typeof e.alunoId === 'number' ? scopedStudentIds.has(e.alunoId) : false) && (e as any).status === 'pendente').length;
+  const isStaffTarget = (e: SentExam) => {
+    const pt = String(e.publicoAlvoTipo || '');
+    const aid = String(e.alunoId || '');
+    return (
+      pt === 'todos_professores' ||
+      pt === 'todos_instrutores' ||
+      pt === 'todos_professores_instrutores' ||
+      pt === 'profissionais_selecionados' ||
+      aid === 'professores_todos' ||
+      aid === 'instrutores_todos' ||
+      aid === 'equipe_todos' ||
+      aid === 'profissionais_selecionados' ||
+      aid.startsWith('staff:')
+    );
+  };
+  const avaliacoesRealizadas = sentExams.filter((e) => !isStaffTarget(e) && (typeof e.alunoId === 'number' ? scopedStudentIds.has(e.alunoId) : false) && (e as any).status !== 'pendente').length;
+  const avaliacoesPendentes = sentExams.filter((e) => !isStaffTarget(e) && (typeof e.alunoId === 'number' ? scopedStudentIds.has(e.alunoId) : false) && (e as any).status === 'pendente').length;
   const graduacoesRecentes = scopedStudents.filter((s) => {
     if (Array.isArray(s.historicoGraduacoes) && s.historicoGraduacoes.length > 0) {
       const lastGrad = s.historicoGraduacoes[s.historicoGraduacoes.length - 1];

@@ -42,9 +42,21 @@ import {
 } from '../utils/notificationUtils';
 import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText, getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE, findCanonicalStudentForUser } from '../utils/operationalEligibility';
 import { formatProfessorDisplayName, getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
-import { isExamExpired, getExamDateRange, applyExpiredExamZeroGrades, getExamDeadlineMs, getExamReleaseStatus, getExamReleaseMs, isExamScheduled, isExamAssignedToStudent } from '../utils/examUtils';
+import {
+  isExamExpired,
+  getExamDateRange,
+  applyExpiredExamZeroGrades,
+  getExamDeadlineMs,
+  getExamReleaseStatus,
+  getExamReleaseMs,
+  isExamScheduled,
+  isExamAssignedToStudent,
+  resolveExamPresentationFormat,
+  getExamEstimatedDurationSummary,
+} from '../utils/examUtils';
 import { useServerNow, getServerNow } from '../hooks/useServerClock';
 import { ExamCountdown, ScheduledReleaseCountdown } from './avaliacoes/ExamCountdown';
+import SequentialExamRunner from './avaliacoes/SequentialExamRunner';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { FrequencyCalendar, MONTH_NAMES_PTBR } from './FrequencyCalendar';
 import PasswordStrengthMeter from './PasswordStrengthMeter';
@@ -129,6 +141,7 @@ interface AlunoAreaProps {
   onRegisterAcceptance?: (record: Omit<ContractAcceptanceRecord, 'id'>) => void;
   onLogout?: () => void;
   onPendingAbsenceBlockChange?: (blocked: boolean) => void;
+  onExamStateSynced?: (updatedExam: SentExam) => void;
 }
 
 export default function AlunoArea({
@@ -178,6 +191,7 @@ export default function AlunoArea({
   onLogout,
   onPendingAbsenceBlockChange,
   onRefreshExamOnRelease,
+  onExamStateSynced,
 }: AlunoAreaProps) {
   const serverNow = useServerNow();
   const requestedUnlockExamIdsRef = React.useRef<Set<string>>(new Set());
@@ -1480,10 +1494,8 @@ export default function AlunoArea({
   // Month select for student presence grid
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
 
-  // Exam answering state
+  // Exam answering state (managed via SequentialExamRunner backed by prova_tentativas)
   const [answeringExam, setAnsweringExam] = useState<SentExam | null>(null);
-  const [studentAnswers, setStudentAnswers] = useState<{ [qIdx: number]: string }>({});
-  const [lockedQuestions, setLockedQuestions] = useState<{ [qIdx: number]: boolean }>({});
 
   // Pre-exam anti-fraud warning confirmation state
   const [pendingExamWarning, setPendingExamWarning] = useState<SentExam | null>(null);
@@ -1499,45 +1511,6 @@ export default function AlunoArea({
     professorNome?: string;
     honorQuote?: string;
   } | null>(null);
-
-  const studentAnswersRef = React.useRef(studentAnswers);
-  studentAnswersRef.current = studentAnswers;
-  const answeringExamRef = React.useRef(answeringExam);
-  answeringExamRef.current = answeringExam;
-
-  React.useEffect(() => {
-    if (!answeringExam) return;
-
-    const handleVisibilityChange = () => {
-      if (document.hidden && answeringExamRef.current) {
-        const currentExam = answeringExamRef.current;
-        const answers = studentAnswersRef.current;
-        const answeredKeys = Object.keys(answers || {}).filter(
-          (k) => answers[Number(k)] !== undefined && String(answers[Number(k)]).trim() !== ''
-        );
-
-        // Auto-submit with antifraud flag and close exam immediately
-        onSubmitProvaRespostas(currentExam.id, answers, true);
-        setAnsweringExam(null);
-
-        // Open high-impact alert modal with full breach details
-        setFraudAlertData({
-          examTitle: currentExam.tituloProva,
-          examType: currentExam.tipo === 'objetiva' ? 'Objetiva (Múltipla Escolha)' : 'Discursiva (Texto)',
-          answeredCount: answeredKeys.length,
-          totalCount: currentExam.questoes.length,
-          timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-          professorNome: currentStudent?.professorResponsavelNome || 'Mestre Responsável',
-          honorQuote: getRandomHonorQuote(),
-        });
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [answeringExam, currentStudent]);
 
   // Request to start exam -> Opens mandatory anti-fraud warning modal
   const handleStartExam = (exam: SentExam) => {
@@ -1570,51 +1543,12 @@ export default function AlunoArea({
     setPendingExamWarning(null);
     setAntifraudeChecked(false);
     setAnsweringExam(examToStart);
-    setStudentAnswers({});
-    setLockedQuestions({});
     setActiveTab('provas');
   };
 
   const handleCancelStartExam = () => {
     setPendingExamWarning(null);
     setAntifraudeChecked(false);
-  };
-
-  const handleSelectOption = (qIdx: number, val: string) => {
-    if (lockedQuestions[qIdx]) return;
-    setStudentAnswers((prev) => ({ ...prev, [qIdx]: val }));
-    setLockedQuestions((prev) => ({ ...prev, [qIdx]: true }));
-  };
-
-  const handleTextAnswerChange = (qIdx: number, val: string) => {
-    if (lockedQuestions[qIdx]) return;
-    setStudentAnswers((prev) => ({ ...prev, [qIdx]: val }));
-  };
-
-  const handleConfirmDiscursiva = (qIdx: number) => {
-    const val = studentAnswers[qIdx]?.trim();
-    if (!val) {
-      alert('Por favor, digite sua resposta antes de travar!');
-      return;
-    }
-    setLockedQuestions((prev) => ({ ...prev, [qIdx]: true }));
-  };
-
-  const handleSubmitExamAnswers = async () => {
-    if (!answeringExam || !currentStudent) return;
-    const qCount = answeringExam.questoes.length;
-    const allLocked = answeringExam.questoes.every((_, idx) => lockedQuestions[idx]);
-
-    if (!allLocked) {
-      alert(`⚠️ Você precisa responder e travar todas as ${qCount} questões antes de submeter a prova!`);
-      return;
-    }
-
-    const ok = await onSubmitProvaRespostas(answeringExam.id, studentAnswers, false);
-    if (ok !== false) {
-      alert('🥋 Parabéns por concluir o desafio! Suas respostas foram salvas e enviadas ao Mestre.');
-      setAnsweringExam(null);
-    }
   };
 
   // Helper Stats
@@ -3869,154 +3803,32 @@ export default function AlunoArea({
           {/* PROVAS TAB (Assigned tests / exam taking interface) */}
           {activeTab === 'provas' && (
             <div className="space-y-6 animate-fade-in text-left">
-              {answeringExam ? (
-                // ACTIVE EXAM TAKER PANEL
-                <div className="bg-[#141414] p-6 rounded-2xl border-2 border-orange-500/40 shadow-xl max-w-2xl mx-auto space-y-6">
-                  <div className="flex justify-between items-start border-b border-neutral-900 pb-4 flex-wrap gap-2">
-                    <div>
-                      <span className="text-[10px] font-black uppercase tracking-widest text-orange-500 block">Desafio em Lançamento</span>
-                      <h3 className="text-lg font-bold text-white mt-1">{answeringExam.tituloProva}</h3>
-                    </div>
-                    <button
-                      onClick={() => setAnsweringExam(null)}
-                      className="text-xs text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 py-1.5 px-3 rounded-lg"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-
-                  <div className="space-y-5">
-                    {answeringExam.questoes.map((q, idx) => {
-                      const isLocked = lockedQuestions[idx];
-                      const chosenAnswer = studentAnswers[idx];
-
-                      return (
-                        <div key={idx} className="bg-neutral-950/40 p-4 rounded-xl border border-neutral-900 space-y-3">
-                          <div className="flex justify-between items-center">
-                            <span className="text-xs text-orange-400 font-extrabold uppercase">Questão {q.numero} ({q.pontuacao} pts)</span>
-                            {isLocked ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] text-red-400 bg-red-500/10 py-0.5 px-2.5 rounded border border-red-500/25 font-bold uppercase">
-                                🔒 Travada
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[10px] text-amber-400 bg-amber-500/10 py-0.5 px-2.5 rounded border border-amber-500/25 font-bold uppercase animate-pulse">
-                                🔓 Aberta
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-white text-sm font-semibold">{q.pergunta}</p>
-
-                          {q.tipo === 'objetiva' ? (
-                            <div className="space-y-2 pt-2">
-                              {['A', 'B', 'C', 'D', 'E'].map((letter) => {
-                                const optionText = (q as any)[`opcao${letter}`];
-                                if (!optionText) return null;
-                                const isSelected = chosenAnswer === letter;
-                                const isCorrectOption = letter === q.respostaCorreta;
-
-                                // Style definitions depending on lock state
-                                let buttonClass = '';
-                                if (isLocked) {
-                                  if (isSelected) {
-                                    buttonClass = isCorrectOption
-                                      ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400'
-                                      : 'bg-red-500/10 border-red-500 text-red-400';
-                                  } else if (isCorrectOption) {
-                                    buttonClass = 'bg-emerald-500/5 border-dashed border-emerald-500/40 text-emerald-400 opacity-80';
-                                  } else {
-                                    buttonClass = 'bg-[#1a1a1a]/40 border-neutral-900 text-neutral-500 opacity-50 cursor-not-allowed';
-                                  }
-                                } else {
-                                  buttonClass = isSelected
-                                    ? 'bg-orange-500/10 border-orange-500 text-orange-400 cursor-pointer'
-                                    : 'bg-[#1a1a1a] border-neutral-850 text-neutral-300 hover:border-neutral-700 cursor-pointer';
-                                }
-
-                                let badgeClass = '';
-                                if (isLocked) {
-                                  if (isSelected) {
-                                    badgeClass = isCorrectOption ? 'bg-emerald-500 text-white' : 'bg-red-500 text-white';
-                                  } else if (isCorrectOption) {
-                                    badgeClass = 'bg-emerald-500 text-white';
-                                  } else {
-                                    badgeClass = 'bg-neutral-800 text-neutral-600';
-                                  }
-                                } else {
-                                  badgeClass = isSelected ? 'bg-orange-500 text-white' : 'bg-neutral-800 text-neutral-400';
-                                }
-
-                                return (
-                                  <button
-                                    key={letter}
-                                    type="button"
-                                    disabled={isLocked}
-                                    onClick={() => handleSelectOption(idx, letter)}
-                                    className={`w-full flex items-center gap-3 p-3 rounded-xl text-left border text-xs font-medium transition ${buttonClass}`}
-                                  >
-                                    <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${badgeClass}`}>
-                                      {letter}
-                                    </span>
-                                    {optionText}
-                                  </button>
-                                );
-                              })}
-
-                              {/* Immediate feedback banner */}
-                              {isLocked && (
-                                <div className="mt-3 animate-scale-in">
-                                  {chosenAnswer === q.respostaCorreta ? (
-                                    <div className="flex items-center gap-2 p-3 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-xl text-xs font-bold">
-                                      ✨ Resposta Correta! Você acertou e somou {q.pontuacao} pts.
-                                    </div>
-                                  ) : (
-                                    <div className="flex items-center gap-2 p-3 bg-red-500/10 text-red-400 border border-red-500/20 rounded-xl text-xs font-bold">
-                                      ❌ Resposta Incorreta! O gabarito oficial era a Alternativa {q.respostaCorreta}.
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="space-y-2 pt-2">
-                              <textarea
-                                rows={3}
-                                disabled={isLocked}
-                                placeholder="Escreva detalhadamente sua resposta discursiva..."
-                                value={chosenAnswer || ''}
-                                onChange={(e) => handleTextAnswerChange(idx, e.target.value)}
-                                className={`w-full text-white border rounded-xl py-2.5 px-3.5 text-xs outline-none transition min-h-[80px] ${
-                                  isLocked
-                                    ? 'bg-[#1a1a1a]/50 border-neutral-900 text-neutral-400 cursor-not-allowed'
-                                    : 'bg-[#1a1a1a] border-neutral-800 focus:border-orange-500'
-                                }`}
-                              />
-                              {!isLocked ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleConfirmDiscursiva(idx)}
-                                  className="text-xs font-bold bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-neutral-300 hover:text-white py-1.5 px-3.5 rounded-xl transition flex items-center gap-1.5 cursor-pointer ml-auto"
-                                >
-                                  <span>🔒 Confirmar e Bloquear Resposta</span>
-                                </button>
-                              ) : (
-                                <div className="flex items-center gap-2 p-3 bg-blue-500/10 text-blue-400 border border-blue-500/20 rounded-xl text-xs font-bold animate-scale-in">
-                                  <span>🔒 Resposta gravada e bloqueada! Aguardando a avaliação do Mestre.</span>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    onClick={handleSubmitExamAnswers}
-                    className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-sm py-3 px-4 rounded-xl shadow-lg shadow-orange-500/10 cursor-pointer"
-                  >
-                    Enviar Minhas Respostas
-                  </button>
-                </div>
+              {answeringExam && currentStudent ? (
+                <SequentialExamRunner
+                  exam={answeringExam}
+                  participantType="aluno"
+                  alunoId={currentStudent.id}
+                  onCancel={() => setAnsweringExam(null)}
+                  onCompleted={({ exam: syncedExam }) => {
+                    if (syncedExam) {
+                      onExamStateSynced?.(syncedExam);
+                    } else {
+                      onRefreshExamOnRelease?.(answeringExam.id);
+                    }
+                  }}
+                  onAntifraudTriggered={(details) => {
+                    setAnsweringExam(null);
+                    setFraudAlertData({
+                      examTitle: details.examTitle,
+                      examType: details.examType,
+                      answeredCount: details.answeredCount,
+                      totalCount: details.totalCount,
+                      timestamp: details.timestamp,
+                      professorNome: currentStudent?.professorResponsavelNome || 'Mestre Responsável',
+                      honorQuote: getRandomHonorQuote(),
+                    });
+                  }}
+                />
               ) : (
                 // PROVAS LIST
                 <div className="bg-[#141414] p-6 rounded-2xl border border-neutral-800 shadow-md">
@@ -4043,6 +3855,8 @@ export default function AlunoArea({
                         const qTotal = p.questoes?.length || p.questoesCount || 0;
                         const isSyncingQuestions = !isProgramada && (!p.questoes || p.questoes.length === 0) && (p.questoesCount ?? 0) > 0;
                         const wasScheduledRelease = Boolean(p.dataLiberacaoProgramadaISO);
+                        const examFormat = resolveExamPresentationFormat(p);
+                        const durationSummary = getExamEstimatedDurationSummary(p.questoes || [], p.tempoPadraoSegundos);
 
                         return (
                           <div
@@ -4060,9 +3874,16 @@ export default function AlunoArea({
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <span className="text-[9px] font-extrabold uppercase tracking-widest bg-neutral-900 text-neutral-400 py-1 px-2.5 rounded-md">
-                                {p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[9px] font-extrabold uppercase tracking-widest bg-neutral-900 text-neutral-400 py-1 px-2.5 rounded-md">
+                                  {p.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}
+                                </span>
+                                {examFormat === 'sequencial' && (
+                                  <span className="text-[9px] font-extrabold uppercase tracking-wider bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 py-0.5 px-2 rounded-md">
+                                    1 questão por vez
+                                  </span>
+                                )}
+                              </div>
                               {isProgramada ? (
                                 <span className="text-[9px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 py-0.5 px-2 rounded-md border border-amber-500/40 flex items-center gap-1">
                                   <CalendarClock className="w-3 h-3" /> PROVA PROGRAMADA — AGUARDANDO LIBERAÇÃO
@@ -4092,6 +3913,15 @@ export default function AlunoArea({
 
                             <div className="text-xs text-neutral-400 space-y-1">
                               <p>Questões: <strong className="text-neutral-300">{qTotal}</strong> | Pontuação máxima: <strong className="text-neutral-300">{p.pontuacaoTotal} pts</strong></p>
+                              {durationSummary.timedCount > 0 && (
+                                <p className="text-[11px] text-cyan-300 flex items-center gap-1">
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    Duração estimada por cronômetro: <strong>{durationSummary.formattedTotal}</strong>
+                                    {durationSummary.hasUntimedQuestions ? ' (+ questões sem limite)' : ''}
+                                  </span>
+                                </p>
+                              )}
                               {p.enviadoPor && (
                                 <p className="text-[11px] text-neutral-400">
                                   Professor responsável: <strong className="text-neutral-300">{p.enviadoPor}</strong>
@@ -5593,6 +5423,14 @@ export default function AlunoArea({
                     <strong className="text-white">Depois de iniciar a prova, permaneça nela até concluí-la e enviá-la.</strong>
                   </span>
                 </li>
+                {resolveExamPresentationFormat(pendingExamWarning) === 'sequencial' && (
+                  <li className="flex items-start gap-2">
+                    <span className="text-cyan-400 font-bold shrink-0 mt-0.5">•</span>
+                    <span>
+                      <strong className="text-cyan-300">Execução sequencial:</strong> as questões serão exibidas uma por vez, sem retorno ou alteração após confirmação, com cronômetro controlado oficialmente pelo servidor.
+                    </span>
+                  </li>
+                )}
               </ul>
 
               <div className="pt-2 border-t border-neutral-800/80">

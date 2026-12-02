@@ -4,7 +4,7 @@ import pkg from 'pg';
 const { Pool } = pkg;
 import tls from 'tls';
 import * as schema from './schema.js';
-import { ensureTablesCreated, ensureProvasEnviadasSchema } from './ensure-schema.js';
+import { ensureTablesCreated, ensureProvasEnviadasSchema, ensureProvaTentativasSchema } from './ensure-schema.js';
 
 // Clean up PGHOST if default env contains localhost or 127.0.0.1
 if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || process.env.PGHOST === '::1') {
@@ -264,7 +264,12 @@ export const CHECK_SCHEMA_EXISTS_SQL = `SELECT
           FROM information_schema.columns
           WHERE table_schema = 'public' AND table_name = 'provas_enviadas'
             AND column_name = 'data_encerramento'
-        ) AS has_provas_data_encerramento;`;
+        ) AS has_provas_data_encerramento,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'prova_tentativas'
+        ) AS has_prova_tentativas;`;
 
 export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
   try {
@@ -284,7 +289,8 @@ export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
       row.has_provas_data_liberacao_efetiva &&
       row.has_provas_status_liberacao &&
       row.has_provas_prazo_dias &&
-      row.has_provas_data_encerramento
+      row.has_provas_data_encerramento &&
+      row.has_prova_tentativas
     );
   } catch (err: any) {
     if (isConnectionError(err)) {
@@ -327,6 +333,7 @@ export async function ensureSchema(force = false) {
 
         await ensureTablesCreated(pool, forceBootstrap);
         await ensureProvasEnviadasSchema(pool, forceBootstrap);
+        await ensureProvaTentativasSchema(pool, forceBootstrap);
         isSchemaVerified = true;
         lastSchemaErrorTime = 0;
       } catch (err: any) {
@@ -341,5 +348,5 @@ export async function ensureSchema(force = false) {
 }
 
 export const db = drizzle(pool, { schema });
-export { schema, ensureProvasEnviadasSchema };
+export { schema, ensureProvasEnviadasSchema, ensureProvaTentativasSchema };
 

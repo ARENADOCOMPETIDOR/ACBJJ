@@ -5,12 +5,24 @@ import * as schema from './schema.js';
 import { isStrictAdmin } from './auth.js';
 
 export type ExamReleaseStatus = 'PROGRAMADA' | 'LIBERADA' | 'ENCERRADA';
+export type ExamPresentationFormatServer = 'sequencial' | 'lista';
+export type ExamTargetAudienceTypeServer =
+  | 'todos_alunos'
+  | 'turma'
+  | 'aluno_especifico'
+  | 'todos_professores'
+  | 'todos_instrutores'
+  | 'todos_professores_instrutores'
+  | 'profissionais_selecionados';
 
 export interface ExamCallerContext {
   authenticated: boolean;
+  isStrictAdmin: boolean;
   isProfessorOrAdmin: boolean;
   isInstrutor: boolean;
   isStudent: boolean;
+  userNumericId?: number;
+  userUid?: string;
   userId?: string;
   alunoId?: string;
   tipo?: string;
@@ -19,6 +31,132 @@ export interface ExamCallerContext {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PAST_CLOCK_TOLERANCE_MS = 5000;
+
+export function isStaffOnlyExamServer(exam: any): boolean {
+  if (!exam || typeof exam !== 'object') return false;
+  const pType = String(exam.publicoAlvoTipo || '').trim();
+  if (
+    pType === 'todos_professores' ||
+    pType === 'todos_instrutores' ||
+    pType === 'todos_professores_instrutores' ||
+    pType === 'profissionais_selecionados'
+  ) {
+    return true;
+  }
+  const targetVal = String(exam.alunoId || '').trim();
+  return (
+    targetVal === 'professores_todos' ||
+    targetVal === 'instrutores_todos' ||
+    targetVal === 'equipe_todos' ||
+    targetVal === 'profissionais_selecionados' ||
+    targetVal.startsWith('staff:')
+  );
+}
+
+export function isStaffCallerTargetedByExam(exam: any, caller: ExamCallerContext): boolean {
+  if (!exam || !caller.authenticated) return false;
+  if (!isStaffOnlyExamServer(exam)) return false;
+
+  const tipo = String(caller.tipo || '').trim().toLowerCase();
+  const isStaffRole = tipo === 'professor' || tipo === 'instrutor';
+  const pType = String(exam.publicoAlvoTipo || '').trim();
+  const targetVal = String(exam.alunoId || '').trim();
+
+  if (pType === 'todos_professores' || targetVal === 'professores_todos') {
+    return tipo === 'professor';
+  }
+  if (pType === 'todos_instrutores' || targetVal === 'instrutores_todos') {
+    return tipo === 'instrutor';
+  }
+  if (pType === 'todos_professores_instrutores' || targetVal === 'equipe_todos') {
+    return isStaffRole;
+  }
+  if (
+    pType === 'profissionais_selecionados' ||
+    targetVal === 'profissionais_selecionados' ||
+    targetVal.startsWith('staff:selected')
+  ) {
+    const ids = new Set(
+      (Array.isArray(exam.destinatariosIds) ? exam.destinatariosIds : []).map((x: any) => String(x).trim())
+    );
+    if (caller.userNumericId !== undefined && ids.has(String(caller.userNumericId))) return true;
+    if (caller.userUid && ids.has(String(caller.userUid).trim())) return true;
+    if (caller.userId && ids.has(String(caller.userId).trim())) return true;
+    if (targetVal.startsWith('staff:') && targetVal !== 'staff:selected') {
+      const explicitId = targetVal.slice(6).trim();
+      if (
+        explicitId &&
+        (explicitId === String(caller.userNumericId) ||
+          explicitId === String(caller.userUid || '') ||
+          explicitId === String(caller.userId || ''))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return false;
+}
+
+export function resolveExamTargetAudienceTypeServer(exam: any): ExamTargetAudienceTypeServer {
+  const rawType = String(exam?.publicoAlvoTipo || '').trim();
+  if (
+    rawType === 'todos_alunos' ||
+    rawType === 'turma' ||
+    rawType === 'aluno_especifico' ||
+    rawType === 'todos_professores' ||
+    rawType === 'todos_instrutores' ||
+    rawType === 'todos_professores_instrutores' ||
+    rawType === 'profissionais_selecionados'
+  ) {
+    return rawType;
+  }
+  const targetVal = String(exam?.alunoId || 'todos').trim();
+  if (targetVal === 'professores_todos') return 'todos_professores';
+  if (targetVal === 'instrutores_todos') return 'todos_instrutores';
+  if (targetVal === 'equipe_todos') return 'todos_professores_instrutores';
+  if (targetVal === 'profissionais_selecionados' || targetVal.startsWith('staff:')) {
+    return 'profissionais_selecionados';
+  }
+  if (exam?.turmaId || targetVal.startsWith('turma:')) return 'turma';
+  if (targetVal === 'todos' || !targetVal) return 'todos_alunos';
+  return 'aluno_especifico';
+}
+
+export function computeExamTimingSummaryServer(
+  questoes: any[] = [],
+  tempoPadraoSegundos?: number | null
+): {
+  tempoPadraoSegundos: number | null;
+  tempoTotalEstimadoSegundos: number;
+  possuiQuestoesSemTempo: boolean;
+} {
+  const defaultSecRaw = Number(tempoPadraoSegundos || 0);
+  const normalizedDefault = Number.isFinite(defaultSecRaw) && defaultSecRaw > 0 ? Math.round(defaultSecRaw) : null;
+  const list = Array.isArray(questoes) ? questoes : [];
+  let total = 0;
+  let hasUntimed = list.length === 0;
+
+  for (const q of list) {
+    if (normalizedDefault !== null) {
+      total += normalizedDefault;
+    } else {
+      const qSec = Number(q?.tempoSegundos || 0);
+      if (Number.isFinite(qSec) && qSec > 0) {
+        total += Math.round(qSec);
+      } else {
+        hasUntimed = true;
+      }
+    }
+  }
+
+  return {
+    tempoPadraoSegundos: normalizedDefault,
+    tempoTotalEstimadoSegundos: total,
+    possuiQuestoesSemTempo: normalizedDefault !== null ? false : hasUntimed,
+  };
+}
 
 export function parseValidTimestampMs(value?: string | number | Date | null): number | null {
   if (value === null || value === undefined || value === '') return null;
@@ -205,8 +343,23 @@ export function normalizeExamLifecycle(
     ? base.questoes.length
     : Number(base.questoesCount || 0);
 
+  const formatoApresentacao: ExamPresentationFormatServer =
+    base.formatoApresentacao === 'sequencial' ? 'sequencial' : 'lista';
+  const publicoAlvoTipo = resolveExamTargetAudienceTypeServer(base);
+  const timingSummary = computeExamTimingSummaryServer(
+    Array.isArray(base.questoes) ? base.questoes : [],
+    base.tempoPadraoSegundos
+  );
+
   const normalizedExam = {
     ...base,
+    formatoApresentacao,
+    publicoAlvoTipo,
+    tempoPadraoSegundos: timingSummary.tempoPadraoSegundos,
+    tempoTotalEstimadoSegundos:
+      base.tempoTotalEstimadoSegundos ?? timingSummary.tempoTotalEstimadoSegundos,
+    possuiQuestoesSemTempo:
+      base.possuiQuestoesSemTempo ?? timingSummary.possuiQuestoesSemTempo,
     questoesCount,
     prazoDias: prazoDias ?? base.prazoDias,
     dataLimiteISO: dataLimiteISO ?? base.dataLimiteISO,
@@ -248,7 +401,7 @@ export function normalizeExamLifecycle(
 export function prepareExamForSave(
   examData: any,
   existingRaw: any | null,
-  callerInfo: { name?: string; uid?: string },
+  callerInfo: { name?: string; uid?: string; isStrictAdmin?: boolean },
   nowMs: number = Date.now()
 ): { ok: true; exam: any; dbFields: Record<string, any> } | { ok: false; status: number; code: string; error: string } {
   const merged = existingRaw ? { ...existingRaw, ...examData } : { ...examData };
@@ -261,6 +414,120 @@ export function prepareExamForSave(
     delete merged.turmaId;
     delete merged.turmaNome;
   }
+
+  // Audience & Strict Admin verification for staff-targeted exams
+  const publicoAlvoTipo = resolveExamTargetAudienceTypeServer(merged);
+  const staffTargeted = isStaffOnlyExamServer({ ...merged, publicoAlvoTipo });
+  if (staffTargeted && callerInfo.isStrictAdmin !== true) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'FORBIDDEN_STAFF_EXAM',
+      error: 'Apenas o Administrador Geral pode criar ou editar provas direcionadas a professores ou instrutores.',
+    };
+  }
+  if (!staffTargeted && existingRaw && isStaffOnlyExamServer(existingRaw) && callerInfo.isStrictAdmin !== true) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'FORBIDDEN_STAFF_EXAM',
+      error: 'Apenas o Administrador Geral pode editar provas direcionadas a professores ou instrutores.',
+    };
+  }
+
+  if (publicoAlvoTipo === 'todos_professores') {
+    merged.alunoId = 'professores_todos';
+    delete merged.turmaId;
+    delete merged.turmaNome;
+  } else if (publicoAlvoTipo === 'todos_instrutores') {
+    merged.alunoId = 'instrutores_todos';
+    delete merged.turmaId;
+    delete merged.turmaNome;
+  } else if (publicoAlvoTipo === 'todos_professores_instrutores') {
+    merged.alunoId = 'equipe_todos';
+    delete merged.turmaId;
+    delete merged.turmaNome;
+  } else if (publicoAlvoTipo === 'profissionais_selecionados') {
+    const cleanIds = Array.from(
+      new Set(
+        (Array.isArray(merged.destinatariosIds) ? merged.destinatariosIds : [])
+          .map((id: any) => String(id).trim())
+          .filter(Boolean)
+      )
+    );
+    if (cleanIds.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'MISSING_STAFF_TARGETS',
+        error: 'Selecione ao menos um professor ou instrutor destinatário.',
+      };
+    }
+    merged.alunoId = 'profissionais_selecionados';
+    merged.destinatariosIds = cleanIds;
+    delete merged.turmaId;
+    delete merged.turmaNome;
+  } else {
+    // Student audiences should not keep stale staff recipient lists
+    delete merged.destinatariosIds;
+    delete merged.destinatariosMeta;
+  }
+
+  // Presentation format: new exams default to 'sequencial'; updates preserve existing if omitted
+  let formatoApresentacao: ExamPresentationFormatServer;
+  if (merged.formatoApresentacao === 'lista' || merged.formatoApresentacao === 'sequencial') {
+    formatoApresentacao = merged.formatoApresentacao;
+  } else if (existingRaw?.formatoApresentacao === 'lista' || existingRaw?.formatoApresentacao === 'sequencial') {
+    formatoApresentacao = existingRaw.formatoApresentacao;
+  } else if (existingRaw) {
+    formatoApresentacao = 'lista';
+  } else {
+    formatoApresentacao = 'sequencial';
+  }
+
+  // Validate per-question and default timers
+  if (merged.tempoPadraoSegundos !== undefined && merged.tempoPadraoSegundos !== null && merged.tempoPadraoSegundos !== '') {
+    const rawDefault = Number(merged.tempoPadraoSegundos);
+    if (!Number.isFinite(rawDefault) || rawDefault < 0 || rawDefault > 86400) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_DEFAULT_TIMER',
+        error: 'O tempo padrão por questão deve ser um valor válido em segundos.',
+      };
+    }
+  }
+
+  const rawQuestions = Array.isArray(merged.questoes) ? merged.questoes : [];
+  const normalizedQuestions = [];
+  for (let idx = 0; idx < rawQuestions.length; idx++) {
+    const q = rawQuestions[idx];
+    const rawQSec = q?.tempoSegundos;
+    let qTimer: number | null = null;
+    if (rawQSec !== undefined && rawQSec !== null && rawQSec !== '') {
+      const parsedQSec = Number(rawQSec);
+      if (!Number.isFinite(parsedQSec) || parsedQSec < 0 || parsedQSec > 86400) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_QUESTION_TIMER',
+          error: `Tempo inválido na questão ${idx + 1}.`,
+        };
+      }
+      qTimer = parsedQSec > 0 ? Math.round(parsedQSec) : null;
+    }
+    normalizedQuestions.push({
+      ...q,
+      tempoSegundos: qTimer,
+    });
+  }
+
+  const timingSummary = computeExamTimingSummaryServer(normalizedQuestions, merged.tempoPadraoSegundos);
+  // If default timer is set (> 0), apply consistently so question objects also carry canonical value or keep clean
+  const finalQuestions =
+    timingSummary.tempoPadraoSegundos !== null
+      ? normalizedQuestions.map((q) => ({ ...q, tempoSegundos: timingSummary.tempoPadraoSegundos }))
+      : normalizedQuestions;
 
   const prazoDiasRaw = Number(merged.prazoDias ?? 7);
   if (!Number.isFinite(prazoDiasRaw) || prazoDiasRaw <= 0 || prazoDiasRaw > 36500) {
@@ -335,7 +602,7 @@ export function prepareExamForSave(
         ok: false,
         status: 400,
         code: 'EXAM_ALREADY_IN_PROGRESS',
-        error: 'Não é possível reagendar uma prova que já possui respostas enviadas por alunos.',
+        error: 'Não é possível reagendar uma prova que já possui respostas enviadas por participantes.',
       };
     }
 
@@ -386,6 +653,12 @@ export function prepareExamForSave(
   const finalExam = JSON.parse(
     JSON.stringify({
       ...cleanMerged,
+      publicoAlvoTipo,
+      formatoApresentacao,
+      tempoPadraoSegundos: timingSummary.tempoPadraoSegundos,
+      tempoTotalEstimadoSegundos: timingSummary.tempoTotalEstimadoSegundos,
+      possuiQuestoesSemTempo: timingSummary.possuiQuestoesSemTempo,
+      questoes: finalQuestions,
       prazoDias,
       dataEnvioISO: cleanMerged.dataEnvioISO || new Date(nowMs).toISOString(),
       dataCriacaoISO: cleanMerged.dataCriacaoISO || cleanMerged.dataEnvioISO || new Date(nowMs).toISOString(),
@@ -394,7 +667,7 @@ export function prepareExamForSave(
       dataLiberacaoEfetivaISO,
       statusLiberacao,
       agendamentoAtivo: statusLiberacao === 'PROGRAMADA',
-      questoesCount: Array.isArray(cleanMerged.questoes) ? cleanMerged.questoes.length : 0,
+      questoesCount: finalQuestions.length,
       respostas: cleanMerged.respostas || {},
       notas: cleanMerged.notas || {},
       enviadoPor: callerInfo.name || cleanMerged.enviadoPor || 'Professor',
@@ -415,9 +688,18 @@ export function prepareExamForSave(
   };
 }
 
+function stripAnswerKeysFromQuestions(questoes: any): any[] {
+  if (!Array.isArray(questoes)) return [];
+  return questoes.map((q: any) => {
+    if (!q || typeof q !== 'object') return q;
+    const { respostaCorreta: _rc, ...safeQ } = q;
+    return safeQ;
+  });
+}
+
 /**
- * Strips sensitive question content and answer keys from scheduled exams before release
- * when caller is NOT an authenticated Professor or Admin.
+ * Strips sensitive question content, answer keys, and cross-user submissions according to role & release status.
+ * Returns `null` when caller should not see the exam at all (e.g., staff-only exam queried by student/public).
  */
 export function sanitizeExamForCaller(
   exam: any,
@@ -425,22 +707,73 @@ export function sanitizeExamForCaller(
   nowMs: number = Date.now()
 ): any {
   if (!exam || typeof exam !== 'object') return exam;
+
+  const staffOnly = isStaffOnlyExamServer(exam);
+
+  if (staffOnly) {
+    // Only Strict Admin sees full staff exam definitions + answer keys
+    if (caller.isStrictAdmin) {
+      return exam;
+    }
+    // Only targeted staff members may see the staff exam metadata (NEVER students, public, or untargeted staff)
+    if (!isStaffCallerTargetedByExam(exam, caller)) {
+      return null;
+    }
+    const normalized = normalizeExamLifecycle(exam, null, nowMs);
+    if (normalized.statusLiberacao === 'PROGRAMADA') {
+      return {
+        ...normalized.exam,
+        questoes: [],
+        questoesCount: Array.isArray(exam.questoes) ? exam.questoes.length : Number(exam.questoesCount || 0),
+        respostas: {},
+        notas: {},
+        antifraudeFlags: {},
+      };
+    }
+    // Released staff exam viewed by assigned professor/instructor: strip answer keys & any other responses
+    return {
+      ...normalized.exam,
+      questoes: stripAnswerKeysFromQuestions(normalized.exam.questoes),
+      respostas: {},
+      notas: {},
+      antifraudeFlags: {},
+    };
+  }
+
+  // Student-targeted exam
   if (caller.isProfessorOrAdmin) {
     return exam;
   }
 
   const normalized = normalizeExamLifecycle(exam, null, nowMs);
-  if (normalized.statusLiberacao !== 'PROGRAMADA') {
-    return normalized.exam;
+  if (normalized.statusLiberacao === 'PROGRAMADA') {
+    return {
+      ...normalized.exam,
+      questoes: [],
+      questoesCount: Array.isArray(exam.questoes) ? exam.questoes.length : Number(exam.questoesCount || 0),
+      respostas: {},
+      notas: {},
+    };
   }
 
-  return {
-    ...normalized.exam,
-    questoes: [],
-    questoesCount: Array.isArray(exam.questoes) ? exam.questoes.length : Number(exam.questoesCount || 0),
-    respostas: {},
-    notas: {},
-  };
+  // In sequential mode, strip answer keys for non-teacher callers until submitted so DevTools cannot leak answers
+  if (normalized.exam.formatoApresentacao === 'sequencial') {
+    const alunoKey = caller.alunoId ? String(caller.alunoId) : '';
+    const hasSubmitted =
+      Boolean(alunoKey) &&
+      ((normalized.exam.respostas &&
+        normalized.exam.respostas[alunoKey] &&
+        Object.keys(normalized.exam.respostas[alunoKey] || {}).length > 0) ||
+        (normalized.exam.notas && normalized.exam.notas[alunoKey] !== undefined));
+    if (!hasSubmitted) {
+      return {
+        ...normalized.exam,
+        questoes: stripAnswerKeysFromQuestions(normalized.exam.questoes),
+      };
+    }
+  }
+
+  return normalized.exam;
 }
 
 export function sanitizeExamsForCaller(
@@ -449,7 +782,9 @@ export function sanitizeExamsForCaller(
   nowMs: number = Date.now()
 ): any[] {
   if (!Array.isArray(exams)) return [];
-  return exams.map((ex) => sanitizeExamForCaller(ex, caller, nowMs));
+  return exams
+    .map((ex) => sanitizeExamForCaller(ex, caller, nowMs))
+    .filter((ex) => ex !== null && ex !== undefined);
 }
 
 /**
@@ -468,6 +803,7 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
   if (!token) {
     return {
       authenticated: false,
+      isStrictAdmin: false,
       isProfessorOrAdmin: false,
       isInstrutor: false,
       isStudent: false,
@@ -478,6 +814,7 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
   if (!tokenUid) {
     return {
       authenticated: false,
+      isStrictAdmin: false,
       isProfessorOrAdmin: false,
       isInstrutor: false,
       isStudent: false,
@@ -510,6 +847,7 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
         if (!isApproved) {
           return {
             authenticated: false,
+            isStrictAdmin: false,
             isProfessorOrAdmin: false,
             isInstrutor: false,
             isStudent: false,
@@ -518,12 +856,34 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
 
         const adminFlag = isStrictAdmin(userRow) || tipo === 'admin';
         const isProfOrAdmin = adminFlag || tipo === 'professor';
+        let resolvedAlunoId: string | undefined = undefined;
+        if (tipo === 'aluno' && !adminFlag) {
+          const userIdentifiers = [userRow.uid, String(userRow.id)].filter(Boolean).map(String);
+          const stuRows = await db
+            .select()
+            .from(schema.alunos)
+            .where(
+              or(
+                ...userIdentifiers.map((uidVal) => eq(schema.alunos.userId, uidVal)),
+                ...userIdentifiers.map((uidVal) => eq(schema.alunos.id, uidVal))
+              )
+            )
+            .limit(1);
+          if (stuRows.length > 0) {
+            resolvedAlunoId = String(stuRows[0].id);
+          }
+        }
+
         return {
           authenticated: true,
+          isStrictAdmin: adminFlag,
           isProfessorOrAdmin: isProfOrAdmin,
           isInstrutor: tipo === 'instrutor' && !adminFlag,
           isStudent: tipo === 'aluno' && !adminFlag,
+          userNumericId: userRow.id,
+          userUid: userRow.uid || undefined,
           userId: userRow.uid || String(userRow.id),
+          alunoId: resolvedAlunoId,
           tipo,
           name: userRow.name,
         };
@@ -537,6 +897,7 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
       if (byAluno.length > 0) {
         return {
           authenticated: true,
+          isStrictAdmin: false,
           isProfessorOrAdmin: false,
           isInstrutor: false,
           isStudent: true,
@@ -554,9 +915,12 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
   if (tokenUid === '1' || tokenUid === 'usr-admin' || tokenUid === 'admin') {
     return {
       authenticated: true,
+      isStrictAdmin: true,
       isProfessorOrAdmin: true,
       isInstrutor: false,
       isStudent: false,
+      userNumericId: 1,
+      userUid: tokenUid,
       userId: tokenUid,
       tipo: 'admin',
       name: 'Admin User',
@@ -565,6 +929,7 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
 
   return {
     authenticated: false,
+    isStrictAdmin: false,
     isProfessorOrAdmin: false,
     isInstrutor: false,
     isStudent: false,

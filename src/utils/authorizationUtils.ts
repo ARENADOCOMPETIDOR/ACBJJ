@@ -940,6 +940,7 @@ export function canAccessModule(user?: Partial<User> | null, moduleTab?: string)
     'checkin',
     'provas',
     'avaliacoes',
+    'minhasProvas',
     'videos',
     'certificados',
     'minhaCarteirinha',

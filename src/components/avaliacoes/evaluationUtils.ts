@@ -9,7 +9,7 @@ import {
 } from '../../types';
 import { getSaoPauloDateInfo } from '../../utils/scheduleUtils';
 import { getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE } from '../../utils/operationalEligibility';
-import { getExamReleaseStatus, isExamAssignedToStudent } from '../../utils/examUtils';
+import { getExamReleaseStatus, isExamAssignedToStudent, isStaffOnlyExam } from '../../utils/examUtils';
 import {
   CRITERIOS_OFICIAIS,
   sanitizarEProtegerCriterios,
@@ -137,9 +137,9 @@ export const calculateTeoriaConceitosGrade = (
   mensagemEstado: string;
   detalheProvas: DetalheProvaTeorica[];
 } => {
-  // 1. Filter released exams for this student AND within the active evaluation cycle
+  // 1. Filter released student-only exams for this student AND within the active evaluation cycle
   const studentExams = (provasEnviadas || []).filter((p) => {
-    if (!p || getExamReleaseStatus(p) === 'PROGRAMADA') return false;
+    if (!p || isStaffOnlyExam(p) || getExamReleaseStatus(p) === 'PROGRAMADA') return false;
     const isTargetStudent = studentObj
       ? isExamAssignedToStudent(p, studentObj, turmasList)
       : (p.alunoId === 'todos' || p.alunoId === studentId || String(p.alunoId) === String(studentId));

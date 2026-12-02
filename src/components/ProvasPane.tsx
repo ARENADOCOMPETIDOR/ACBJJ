@@ -1,7 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Student, SentExam, ExamQuestion, User, ClassUnit } from '../types';
-import { canAccessProvasTeoricas } from '../utils/authorizationUtils';
+import {
+  Student,
+  SentExam,
+  ExamQuestion,
+  User,
+  ClassUnit,
+  ExamPresentationFormat,
+  ExamTargetAudienceType,
+  ExamStaffTargetMeta,
+} from '../types';
+import { canAccessProvasTeoricas, isStrictAdmin } from '../utils/authorizationUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
 import {
   isExamExpired,
@@ -12,14 +21,20 @@ import {
   getExamReleaseStatus,
   getExamReleaseMs,
   isExamAssignedToStudent,
+  isStaffOnlyExam,
+  resolveExamPresentationFormat,
+  getExamEstimatedDurationSummary,
+  getExamTargetAudienceLabel,
+  formatSecondsHumanPt,
 } from '../utils/examUtils';
 import { useServerNow, getServerNow } from '../hooks/useServerClock';
 import { ScheduledReleaseCountdown } from './avaliacoes/ExamCountdown';
-import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert, RotateCcw, Lock, AlertCircle, Info, Clock, Calendar, CalendarClock, Edit3, X } from 'lucide-react';
+import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert, RotateCcw, Lock, AlertCircle, Info, Clock, Calendar, CalendarClock, Edit3, X, Timer, Layers, Search, UserCheck } from 'lucide-react';
 
 interface ProvasPaneProps {
   alunos: Student[];
   turmas?: ClassUnit[];
+  usuarios?: User[];
   provasEnviadas: SentExam[];
   onEnviarProva: (novaProva: SentExam) => Promise<boolean> | boolean | void;
   onRemoverProva: (id: number) => void;
@@ -32,6 +47,7 @@ interface ProvasPaneProps {
 export default function ProvasPane({
   alunos,
   turmas = [],
+  usuarios = [],
   provasEnviadas,
   onEnviarProva,
   onRemoverProva,
@@ -56,9 +72,15 @@ export default function ProvasPane({
     );
   }
 
+  const canTargetStaff = isStrictAdmin(currentUser);
   const serverNow = useServerNow();
   const [targetAlunoId, setTargetAlunoId] = useState<number | 'todos' | string>('todos');
+  const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
+  const [staffSearchTerm, setStaffSearchTerm] = useState<string>('');
   const [tipo, setTipo] = useState<'objetiva' | 'discursiva'>('objetiva');
+  const [formatoApresentacao, setFormatoApresentacao] = useState<ExamPresentationFormat>('sequencial');
+  const [defaultMinutesInput, setDefaultMinutesInput] = useState<string>('');
+  const [defaultSecondsInput, setDefaultSecondsInput] = useState<string>('');
   const [tituloProvaInput, setTituloProvaInput] = useState<string>('');
   const [prazoDias, setPrazoDias] = useState<number>(7);
   const [releaseDateInput, setReleaseDateInput] = useState<string>('');
@@ -68,7 +90,48 @@ export default function ProvasPane({
   const [questoes, setQuestoes] = useState<Omit<ExamQuestion, 'numero'>[]>([]);
   const [expandedProvaId, setExpandedProvaId] = useState<number | null>(null);
 
-  // Auto-apply 0 to unanswered expired exams (scheduled/unreleased exams are skipped inside helper)
+  const staffUsersList = useMemo(() => {
+    return (usuarios || [])
+      .filter((u) => {
+        const t = String(u.tipo || '').toLowerCase();
+        if (t !== 'professor' && t !== 'instrutor') return false;
+        if (u.aprovado === false) return false;
+        return true;
+      })
+      .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+  }, [usuarios]);
+
+  const filteredStaffUsers = useMemo(() => {
+    const q = staffSearchTerm.trim().toLowerCase();
+    if (!q) return staffUsersList;
+    return staffUsersList.filter(
+      (u) =>
+        (u.nome || '').toLowerCase().includes(q) ||
+        (u.tipo || '').toLowerCase().includes(q) ||
+        (u.faixa || '').toLowerCase().includes(q)
+    );
+  }, [staffUsersList, staffSearchTerm]);
+
+  const tempoPadraoSegundos = useMemo(() => {
+    const mins = Math.max(0, parseInt(defaultMinutesInput || '0', 10) || 0);
+    const secs = Math.max(0, parseInt(defaultSecondsInput || '0', 10) || 0);
+    const total = mins * 60 + secs;
+    return total > 0 ? total : null;
+  }, [defaultMinutesInput, defaultSecondsInput]);
+
+  const estimatedDuration = useMemo(
+    () => getExamEstimatedDurationSummary(questoes, tempoPadraoSegundos),
+    [questoes, tempoPadraoSegundos]
+  );
+
+  // Visible exams in "Desafios Enviados": non-admin professors only see student exams
+  const visibleSentExams = useMemo(() => {
+    const list = provasEnviadas || [];
+    if (canTargetStaff) return list;
+    return list.filter((p) => !isStaffOnlyExam(p));
+  }, [provasEnviadas, canTargetStaff]);
+
+  // Auto-apply 0 to unanswered expired student exams (staff & scheduled exams skipped inside helper)
   useEffect(() => {
     if (provasEnviadas && provasEnviadas.length > 0 && alunos && alunos.length > 0) {
       applyExpiredExamZeroGrades(provasEnviadas, alunos, onLancarNotaProva, turmas, getServerNow());
@@ -135,6 +198,7 @@ export default function ProvasPane({
           opcaoD: '',
           opcaoE: '',
           respostaCorreta: '',
+          tempoSegundos: null,
         },
       ]);
     } else {
@@ -145,6 +209,7 @@ export default function ProvasPane({
           pergunta: '',
           pontuacao: 1,
           respostaCorreta: '',
+          tempoSegundos: null,
         },
       ]);
     }
@@ -157,15 +222,33 @@ export default function ProvasPane({
     setQuestoes(updated);
   };
 
+  const handleQuestaoTimerPartsChange = (index: number, minsRaw: string, secsRaw: string) => {
+    const mins = Math.max(0, parseInt(minsRaw || '0', 10) || 0);
+    const secs = Math.max(0, Math.min(59, parseInt(secsRaw || '0', 10) || 0));
+    const total = mins * 60 + secs;
+    handleQuestaoChange(index, 'tempoSegundos', total > 0 ? total : null);
+  };
+
   const handleRemoveQuestao = (index: number) => {
     const updated = [...questoes];
     updated.splice(index, 1);
     setQuestoes(updated);
   };
 
+  const toggleStaffRecipient = (idStr: string) => {
+    setSelectedStaffIds((prev) =>
+      prev.includes(idStr) ? prev.filter((item) => item !== idStr) : [...prev, idStr]
+    );
+  };
+
   const resetElaborationForm = () => {
     setQuestoes([]);
     setTargetAlunoId('todos');
+    setSelectedStaffIds([]);
+    setStaffSearchTerm('');
+    setFormatoApresentacao('sequencial');
+    setDefaultMinutesInput('');
+    setDefaultSecondsInput('');
     setTituloProvaInput('');
     setReleaseDateInput('');
     setReleaseTimeInput('');
@@ -174,12 +257,39 @@ export default function ProvasPane({
 
   const handleStartEditScheduledExam = (exam: SentExam) => {
     setEditingScheduledExam(exam);
-    if (exam.turmaId) {
+    if (exam.publicoAlvoTipo === 'todos_professores' || exam.alunoId === 'professores_todos') {
+      setTargetAlunoId('professores_todos');
+      setSelectedStaffIds([]);
+    } else if (exam.publicoAlvoTipo === 'todos_instrutores' || exam.alunoId === 'instrutores_todos') {
+      setTargetAlunoId('instrutores_todos');
+      setSelectedStaffIds([]);
+    } else if (exam.publicoAlvoTipo === 'todos_professores_instrutores' || exam.alunoId === 'equipe_todos') {
+      setTargetAlunoId('equipe_todos');
+      setSelectedStaffIds([]);
+    } else if (
+      exam.publicoAlvoTipo === 'profissionais_selecionados' ||
+      exam.alunoId === 'profissionais_selecionados'
+    ) {
+      setTargetAlunoId('profissionais_selecionados');
+      setSelectedStaffIds(Array.isArray(exam.destinatariosIds) ? exam.destinatariosIds.map(String) : []);
+    } else if (exam.turmaId) {
       setTargetAlunoId(`turma:${exam.turmaId}`);
+      setSelectedStaffIds([]);
     } else {
       setTargetAlunoId(exam.alunoId);
+      setSelectedStaffIds([]);
     }
+
     setTipo(exam.tipo);
+    setFormatoApresentacao(resolveExamPresentationFormat(exam));
+    const defSec = Number(exam.tempoPadraoSegundos || 0);
+    if (defSec > 0) {
+      setDefaultMinutesInput(String(Math.floor(defSec / 60)));
+      setDefaultSecondsInput(String(defSec % 60));
+    } else {
+      setDefaultMinutesInput('');
+      setDefaultSecondsInput('');
+    }
     setTituloProvaInput(exam.tituloProva || '');
     setPrazoDias(exam.prazoDias || 7);
     const fmt = formatOfficialDateTime(exam.dataLiberacaoProgramadaISO);
@@ -196,6 +306,7 @@ export default function ProvasPane({
         opcaoD: q.opcaoD,
         opcaoE: q.opcaoE,
         respostaCorreta: q.respostaCorreta,
+        tempoSegundos: q.tempoSegundos ?? null,
       }))
     );
   };
@@ -216,6 +327,11 @@ export default function ProvasPane({
   const handleEnviarProva = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSavingExam) return;
+
+    if (targetAlunoId === 'profissionais_selecionados' && selectedStaffIds.length === 0) {
+      alert('Selecione ao menos um professor ou instrutor destinatário para enviar a prova.');
+      return;
+    }
 
     if (questoes.length === 0) {
       alert('Adicione ao menos uma questão para enviar a prova!');
@@ -273,6 +389,7 @@ export default function ProvasPane({
       opcaoD: q.opcaoD,
       opcaoE: q.opcaoE,
       respostaCorreta: q.respostaCorreta,
+      tempoSegundos: tempoPadraoSegundos !== null ? tempoPadraoSegundos : (q.tempoSegundos ?? null),
     }));
 
     const pontuacaoTotal = compiledQuestoes.reduce((s, q) => s + q.pontuacao, 0);
@@ -292,17 +409,65 @@ export default function ProvasPane({
       ? turmas.find((t) => String(t.id) === String(selectedTurmaId))
       : undefined;
 
+    let publicoAlvoTipo: ExamTargetAudienceType = 'todos_alunos';
+    let destinatariosIds: string[] | undefined = undefined;
+    let destinatariosMeta: ExamStaffTargetMeta[] | undefined = undefined;
+
+    if (targetAlunoId === 'professores_todos') {
+      publicoAlvoTipo = 'todos_professores';
+    } else if (targetAlunoId === 'instrutores_todos') {
+      publicoAlvoTipo = 'todos_instrutores';
+    } else if (targetAlunoId === 'equipe_todos') {
+      publicoAlvoTipo = 'todos_professores_instrutores';
+    } else if (targetAlunoId === 'profissionais_selecionados') {
+      publicoAlvoTipo = 'profissionais_selecionados';
+      const chosenMeta: ExamStaffTargetMeta[] = [];
+      const canonicalIds: string[] = [];
+      selectedStaffIds.forEach((selId) => {
+        const matched = staffUsersList.find(
+          (u) => String(u.uid || u.id) === selId || String(u.id) === selId
+        );
+        if (matched) {
+          canonicalIds.push(String(matched.id));
+          if (matched.uid) canonicalIds.push(String(matched.uid));
+          chosenMeta.push({
+            id: matched.id,
+            uid: matched.uid,
+            nome: matched.nome,
+            tipo: matched.tipo === 'instrutor' ? 'instrutor' : 'professor',
+          });
+        } else {
+          canonicalIds.push(selId);
+        }
+      });
+      destinatariosIds = Array.from(new Set(canonicalIds));
+      destinatariosMeta = chosenMeta;
+    } else if (selectedTurmaId) {
+      publicoAlvoTipo = 'turma';
+    } else if (targetAlunoId !== 'todos') {
+      publicoAlvoTipo = 'aluno';
+    }
+
     const finalTitle =
       tituloProvaInput.trim() ||
       `Desafio Teórico - ${tipo === 'objetiva' ? 'Objetivo' : 'Discursivo'}`;
+
+    const durationStats = getExamEstimatedDurationSummary(compiledQuestoes, tempoPadraoSegundos);
 
     const novaProva: SentExam = {
       id: editingScheduledExam ? editingScheduledExam.id : Date.now(),
       cicloId: editingScheduledExam?.cicloId || activeCycle?.id || 'ciclo-2026-2',
       alunoId: targetAlunoId,
+      publicoAlvoTipo,
+      ...(destinatariosIds ? { destinatariosIds } : {}),
+      ...(destinatariosMeta ? { destinatariosMeta } : {}),
       ...(selectedTurmaId ? { turmaId: selectedTurmaId, turmaNome: selectedTurmaObj?.nome || selectedTurmaId } : {}),
       tipo,
       tituloProva: finalTitle,
+      formatoApresentacao,
+      tempoPadraoSegundos,
+      tempoTotalEstimadoSegundos: durationStats.totalSeconds,
+      possuiQuestoesSemTempo: durationStats.hasUntimedQuestions,
       questoes: compiledQuestoes,
       questoesCount: compiledQuestoes.length,
       pontuacaoTotal,
@@ -377,12 +542,19 @@ export default function ProvasPane({
           <form onSubmit={handleEnviarProva} className="space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
               <div className="space-y-1 text-left">
-                <label className="text-xs font-semibold text-neutral-400 uppercase block">Atleta Alvo *</label>
+                <label className="text-xs font-semibold text-neutral-400 uppercase block">Público-Alvo / Destinatário *</label>
                 <select
                   value={targetAlunoId}
                   onChange={(e) => {
                     const val = e.target.value;
-                    if (val === 'todos' || val.startsWith('turma:')) {
+                    if (
+                      val === 'todos' ||
+                      val.startsWith('turma:') ||
+                      val === 'professores_todos' ||
+                      val === 'instrutores_todos' ||
+                      val === 'equipe_todos' ||
+                      val === 'profissionais_selecionados'
+                    ) {
                       setTargetAlunoId(val);
                     } else {
                       setTargetAlunoId(parseInt(val, 10));
@@ -390,16 +562,15 @@ export default function ProvasPane({
                   }}
                   className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-3 px-4 text-sm focus:border-orange-500 outline-none cursor-pointer"
                 >
-                  <option value="todos">Enviar para todos</option>
-                  {turmas.length > 0 && (
-                    <optgroup label="Turmas / Grupos">
-                      {turmas.map((t) => (
+                  <optgroup label="Alunos e Turmas">
+                    <option value="todos">Todos os Alunos</option>
+                    {turmas.length > 0 &&
+                      turmas.map((t) => (
                         <option key={`turma-${t.id}`} value={`turma:${t.id}`}>
                           🥋 Turma: {t.nome}
                         </option>
                       ))}
-                    </optgroup>
-                  )}
+                  </optgroup>
                   <optgroup label="Atletas Individuais">
                     {alunos.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -407,6 +578,14 @@ export default function ProvasPane({
                       </option>
                     ))}
                   </optgroup>
+                  {canTargetStaff && (
+                    <optgroup label="Professores e Instrutores (Equipe Docente)">
+                      <option value="professores_todos">🎓 Todos os Professores</option>
+                      <option value="instrutores_todos">🥋 Todos os Instrutores</option>
+                      <option value="equipe_todos">👥 Todos os Professores e Instrutores</option>
+                      <option value="profissionais_selecionados">✅ Profissionais Selecionados...</option>
+                    </optgroup>
+                  )}
                 </select>
               </div>
 
@@ -441,6 +620,181 @@ export default function ProvasPane({
                   <option value={15}>15 Dias</option>
                   <option value={30}>30 Dias (1 Mês)</option>
                 </select>
+              </div>
+            </div>
+
+            {/* MULTI-SELECT DE PROFISSIONAIS (QUANDO SELECIONADO) */}
+            {canTargetStaff && targetAlunoId === 'profissionais_selecionados' && (
+              <div className="bg-[#1a1a1a] border border-orange-500/30 rounded-2xl p-4 space-y-3 text-left animate-fade-in">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <UserCheck className="w-4 h-4 text-orange-400" />
+                    <span className="text-xs font-black text-white uppercase tracking-wider">
+                      Selecionar Professores e Instrutores ({selectedStaffIds.length} selecionado(s))
+                    </span>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={staffSearchTerm}
+                      onChange={(e) => setStaffSearchTerm(e.target.value)}
+                      placeholder="Buscar por nome ou cargo..."
+                      className="w-full bg-[#141414] border border-neutral-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:border-orange-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                {filteredStaffUsers.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                    {filteredStaffUsers.map((staff) => {
+                      const canonicalKey = String(staff.id);
+                      const isChecked =
+                        selectedStaffIds.includes(canonicalKey) ||
+                        (staff.uid ? selectedStaffIds.includes(String(staff.uid)) : false);
+                      return (
+                        <label
+                          key={canonicalKey}
+                          className={`flex items-center gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                            isChecked
+                              ? 'bg-orange-500/10 border-orange-500/50 text-white'
+                              : 'bg-[#141414] border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleStaffRecipient(canonicalKey)}
+                            className="accent-orange-500 w-4 h-4 rounded cursor-pointer"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold truncate">{staff.nome}</p>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <span
+                                className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded ${
+                                  staff.tipo === 'professor'
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : 'bg-sky-500/15 text-sky-300'
+                                }`}
+                              >
+                                {staff.tipo === 'professor' ? 'Professor' : 'Instrutor'}
+                              </span>
+                              {staff.faixa && (
+                                <span className="text-[10px] text-neutral-400 truncate">{staff.faixa}</span>
+                              )}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-neutral-500 py-2">
+                    Nenhum professor ou instrutor ativo encontrado para seleção.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* FORMATO DE APRESENTAÇÃO + TEMPO PADRÃO POR QUESTÃO */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-[#181818] border border-neutral-800/90 rounded-2xl p-4 text-left">
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-neutral-400 uppercase flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-orange-400" />
+                  <span>Formato de Apresentação *</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFormatoApresentacao('sequencial')}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      formatoApresentacao === 'sequencial'
+                        ? 'bg-orange-500/15 border-orange-500 text-white'
+                        : 'bg-[#141414] border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                    }`}
+                  >
+                    <p className="text-xs font-black uppercase tracking-wide">1 Questão por Vez</p>
+                    <p className="text-[10px] text-neutral-400 mt-0.5">Sequencial (Padrão)</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormatoApresentacao('lista')}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      formatoApresentacao === 'lista'
+                        ? 'bg-orange-500/15 border-orange-500 text-white'
+                        : 'bg-[#141414] border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                    }`}
+                  >
+                    <p className="text-xs font-black uppercase tracking-wide">Lista Completa</p>
+                    <p className="text-[10px] text-neutral-400 mt-0.5">Todas juntas (Tradicional)</p>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-neutral-400 uppercase flex items-center gap-1.5">
+                    <Timer className="w-3.5 h-3.5 text-orange-400" />
+                    <span>Tempo Padrão por Questão (Opcional)</span>
+                  </label>
+                  {tempoPadraoSegundos !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDefaultMinutesInput('');
+                        setDefaultSecondsInput('');
+                      }}
+                      className="text-[10px] font-bold text-orange-400 hover:text-orange-300 cursor-pointer"
+                    >
+                      Usar tempo individual
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      max={180}
+                      placeholder="0"
+                      aria-label="Minutos do tempo padrão por questão"
+                      value={defaultMinutesInput}
+                      onChange={(e) => setDefaultMinutesInput(e.target.value)}
+                      className="w-full bg-[#141414] text-white border border-neutral-800 rounded-xl py-2.5 pl-3 pr-12 text-sm focus:border-orange-500 outline-none"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-neutral-500 uppercase">
+                      min
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      max={59}
+                      placeholder="0"
+                      aria-label="Segundos do tempo padrão por questão"
+                      value={defaultSecondsInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setDefaultSecondsInput('');
+                        } else {
+                          const clamped = Math.max(0, Math.min(59, parseInt(raw, 10) || 0));
+                          setDefaultSecondsInput(String(clamped));
+                        }
+                      }}
+                      className="w-full bg-[#141414] text-white border border-neutral-800 rounded-xl py-2.5 pl-3 pr-12 text-sm focus:border-orange-500 outline-none"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-neutral-500 uppercase">
+                      seg
+                    </span>
+                  </div>
+                </div>
+                <p className="text-[11px] text-neutral-400 leading-snug">
+                  {tempoPadraoSegundos !== null
+                    ? `Padrão ativo: ${formatSecondsHumanPt(tempoPadraoSegundos)} por questão (desabilita o tempo individual das questões).`
+                    : 'Quando preenchido, será aplicado igualmente a todas as questões desta prova. Vazio = usa o tempo individual de cada questão.'}
+                </p>
               </div>
             </div>
 
@@ -524,9 +878,35 @@ export default function ProvasPane({
               </div>
             </div>
 
+            {/* RESUMO AUTOMÁTICO DE DURAÇÃO TOTAL ESTIMADA */}
+            {questoes.length > 0 && (
+              <div className="bg-[#181818] border border-neutral-800 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-orange-400 shrink-0" />
+                  <span className="text-xs font-bold text-neutral-200">
+                    Duração Total Estimada:{' '}
+                    <span className="text-orange-400">{estimatedDuration.formattedTotal}</span>
+                  </span>
+                </div>
+                <span className="text-[11px] text-neutral-400">
+                  {estimatedDuration.allTimed
+                    ? `${estimatedDuration.timedCount}/${estimatedDuration.totalQuestions} questões cronometradas`
+                    : estimatedDuration.timedCount > 0
+                    ? `Parcial: ${estimatedDuration.timedCount} cronometrada(s) • Aviso: ${estimatedDuration.untimedCount} questão(ões) sem tempo limite`
+                    : 'Todas as questões estão sem limite individual de tempo'}
+                </span>
+              </div>
+            )}
+
             {/* QUESTÕES CONTAINER */}
             <div className="space-y-4 pt-3">
-              {questoes.map((q, idx) => (
+              {questoes.map((q, idx) => {
+                const effectiveQSec =
+                  tempoPadraoSegundos !== null ? tempoPadraoSegundos : Number(q.tempoSegundos || 0);
+                const qMinsStr = effectiveQSec > 0 ? String(Math.floor(effectiveQSec / 60)) : '';
+                const qSecsStr = effectiveQSec > 0 ? String(effectiveQSec % 60) : '';
+
+                return (
                 <div
                   key={idx}
                   className="bg-[#1a1a1a] p-5 rounded-xl border border-neutral-800 text-left relative animate-scale-in"
@@ -534,22 +914,32 @@ export default function ProvasPane({
                   <button
                     type="button"
                     onClick={() => handleRemoveQuestao(idx)}
-                    className="absolute top-4 right-4 text-neutral-500 hover:text-red-500 transition"
+                    className="absolute top-4 right-4 text-neutral-500 hover:text-red-500 transition cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
 
-                  <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center gap-2 mb-3 flex-wrap">
                     <span className="bg-orange-500/10 text-orange-400 text-xs font-bold px-2.5 py-1 rounded-md">
                       Questão {idx + 1}
                     </span>
                     <span className="text-neutral-500 text-xs uppercase font-semibold">
                       - {q.tipo === 'objetiva' ? 'Múltipla Escolha' : 'Discursiva'}
                     </span>
+                    {effectiveQSec > 0 ? (
+                      <span className="text-[10px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-md flex items-center gap-1">
+                        <Timer className="w-3 h-3" />
+                        {formatSecondsHumanPt(effectiveQSec)}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-medium text-neutral-500 bg-neutral-900 px-2 py-0.5 rounded-md">
+                        Sem limite de tempo
+                      </span>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-                    <div className="md:col-span-2 space-y-1">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-4">
+                    <div className="md:col-span-6 space-y-1">
                       <label className="text-[10px] text-neutral-400 uppercase font-bold block">Pergunta / Enunciado</label>
                       <input
                         type="text"
@@ -560,7 +950,7 @@ export default function ProvasPane({
                         className="w-full bg-[#141414] text-white border border-neutral-800 rounded-lg py-2 px-3 text-xs focus:border-orange-500 outline-none transition uppercase"
                       />
                     </div>
-                    <div className="space-y-1">
+                    <div className="md:col-span-3 space-y-1">
                       <label className="text-[10px] text-neutral-400 uppercase font-bold block">Pontuação (Peso)</label>
                       <select
                         value={q.pontuacao}
@@ -573,6 +963,41 @@ export default function ProvasPane({
                         <option value="2.5">2.5 Pontos</option>
                         <option value="3">3.0 Pontos</option>
                       </select>
+                    </div>
+                    <div className="md:col-span-3 space-y-1">
+                      <label className="text-[10px] text-neutral-400 uppercase font-bold block">
+                        Tempo para Responder
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div className="relative">
+                          <input
+                            type="number"
+                            min={0}
+                            max={180}
+                            disabled={tempoPadraoSegundos !== null}
+                            placeholder="0"
+                            aria-label={`Minutos da questão ${idx + 1}`}
+                            value={qMinsStr}
+                            onChange={(e) => handleQuestaoTimerPartsChange(idx, e.target.value, qSecsStr)}
+                            className="w-full bg-[#141414] disabled:opacity-50 text-white border border-neutral-800 rounded-lg py-2 pl-2 pr-7 text-xs focus:border-orange-500 outline-none"
+                          />
+                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-neutral-500">m</span>
+                        </div>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            min={0}
+                            max={59}
+                            disabled={tempoPadraoSegundos !== null}
+                            placeholder="0"
+                            aria-label={`Segundos da questão ${idx + 1}`}
+                            value={qSecsStr}
+                            onChange={(e) => handleQuestaoTimerPartsChange(idx, qMinsStr, e.target.value)}
+                            className="w-full bg-[#141414] disabled:opacity-50 text-white border border-neutral-800 rounded-lg py-2 pl-2 pr-7 text-xs focus:border-orange-500 outline-none"
+                          />
+                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-neutral-500">s</span>
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -624,7 +1049,8 @@ export default function ProvasPane({
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="flex gap-3 pt-3 border-t border-neutral-900/50">
@@ -664,27 +1090,27 @@ export default function ProvasPane({
           </div>
 
           <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
-            {provasEnviadas.length > 0 ? (
-              provasEnviadas.slice().reverse().map((p) => {
-                const targetAluno =
-                  p.alunoId === 'todos'
-                    ? 'Todos os Alunos'
-                    : p.turmaNome
-                    ? `Turma: ${p.turmaNome}`
-                    : typeof p.alunoId === 'string' && p.alunoId.startsWith('turma:')
-                    ? `Turma: ${turmas.find((t) => String(t.id) === String(p.alunoId).slice(6))?.nome || String(p.alunoId).slice(6)}`
-                    : alunos.find((a) => String(a.id) === String(p.alunoId))?.nome || 'Aluno';
+            {visibleSentExams.length > 0 ? (
+              visibleSentExams.slice().reverse().map((p) => {
+                const isStaff = isStaffOnlyExam(p);
+                const targetLabel = getExamTargetAudienceLabel(p, alunos, turmas, usuarios);
                 const respondidosCount = p.respostas ? Object.keys(p.respostas).length : 0;
                 const releaseStatus = getExamReleaseStatus(p, serverNow);
                 const releaseMs = getExamReleaseMs(p);
                 const dateRange = getExamDateRange(p);
                 const qLen = p.questoes?.length ?? p.questoesCount ?? 0;
+                const pFormat = resolveExamPresentationFormat(p);
+                const pDuration = getExamEstimatedDurationSummary(p.questoes || [], p.tempoPadraoSegundos);
 
                 return (
                   <div
                     key={p.id}
                     className={`bg-[#1a1a1a] p-4 rounded-xl border text-left hover:border-neutral-700 transition space-y-2 relative ${
-                      releaseStatus === 'PROGRAMADA' ? 'border-amber-500/35' : 'border-neutral-800'
+                      releaseStatus === 'PROGRAMADA'
+                        ? 'border-amber-500/35'
+                        : isStaff
+                        ? 'border-sky-500/30'
+                        : 'border-neutral-800'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -692,6 +1118,14 @@ export default function ProvasPane({
                         <span className="text-[9px] font-extrabold text-orange-500 uppercase tracking-widest bg-orange-500/10 py-0.5 px-2 rounded-md">
                           {p.tipo === 'objetiva' ? 'Objetiva' : 'Discursiva'}
                         </span>
+                        <span className="text-[9px] font-bold text-neutral-300 uppercase tracking-wider bg-neutral-800 py-0.5 px-2 rounded-md">
+                          {pFormat === 'sequencial' ? '1 por vez' : 'Lista'}
+                        </span>
+                        {isStaff && (
+                          <span className="text-[9px] font-black text-sky-300 uppercase tracking-wider bg-sky-500/15 border border-sky-500/30 py-0.5 px-2 rounded-md">
+                            Equipe Docente
+                          </span>
+                        )}
                         {releaseStatus === 'PROGRAMADA' ? (
                           <span className="text-[9px] font-black text-amber-300 uppercase tracking-wider bg-amber-500/15 border border-amber-500/30 py-0.5 px-2 rounded-md flex items-center gap-1">
                             <CalendarClock className="w-3 h-3" />
@@ -736,11 +1170,24 @@ export default function ProvasPane({
                     <h4 className="font-bold text-white text-sm pt-0.5">{p.tituloProva}</h4>
 
                     <div className="text-xs text-neutral-400 space-y-0.5">
-                      <p>Público-alvo: <strong className="text-neutral-300">{targetAluno}</strong></p>
+                      <p>Público-alvo: <strong className="text-neutral-300">{targetLabel}</strong></p>
                       <p>Responsável: <strong className="text-neutral-300">{p.enviadoPor || 'Professor'}</strong></p>
-                      <p>Questões: <strong className="text-neutral-300">{qLen}</strong> | Pontos: <strong className="text-neutral-300">{p.pontuacaoTotal} pts</strong></p>
-                      {releaseStatus !== 'PROGRAMADA' && (
+                      <p>
+                        Questões: <strong className="text-neutral-300">{qLen}</strong> | Pontos:{' '}
+                        <strong className="text-neutral-300">{p.pontuacaoTotal} pts</strong>
+                        {pDuration.totalSeconds > 0 && (
+                          <>
+                            {' '}| Tempo est.: <strong className="text-amber-300">{pDuration.formattedTotal}</strong>
+                          </>
+                        )}
+                      </p>
+                      {releaseStatus !== 'PROGRAMADA' && !isStaff && (
                         <p>Respondidas: <strong className="text-neutral-300">{respondidosCount} atleta(s)</strong></p>
+                      )}
+                      {isStaff && (
+                        <p className="text-sky-300/90 text-[11px] font-medium">
+                          Resultados disponíveis na aba "Avaliações de Professores e Instrutores".
+                        </p>
                       )}
                       {releaseStatus === 'PROGRAMADA' && dateRange.releaseFormatted && (
                         <div className="pt-1 space-y-1.5">

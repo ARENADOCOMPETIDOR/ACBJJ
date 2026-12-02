@@ -36,6 +36,8 @@ import {
 } from '../utils/managementAnalytics';
 import { isColorVeryLight } from '../utils/themeColorUtils';
 import { ModalEditarCoresPaint } from './ModalEditarCoresPaint';
+import { getAuthHeaders } from '../utils/authHeaders';
+import { getExamReleaseStatus, isExamAssignedToStaffUser } from '../utils/examUtils';
 
 export function formatDiasSemana(diasStr: string): string {
   if (!diasStr) return '';
@@ -189,6 +191,49 @@ export default function DashboardPane({
       setDashboardMode('operacional');
     }
   }, [isAdmin, dashboardMode]);
+
+  // Pending theoretical exams for non-admin Professors / Instructors
+  const [myStaffAttempts, setMyStaffAttempts] = useState<any[]>([]);
+  const isNonAdminStaff = !isStrictAdmin(user) && (user?.tipo === 'professor' || user?.tipo === 'instrutor');
+
+  useEffect(() => {
+    if (!isNonAdminStaff) return;
+    let active = true;
+    fetch(`/api/cloudsql/exams/attempts/my?_t=${Date.now()}`, {
+      headers: getAuthHeaders({ 'Cache-Control': 'no-cache' }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.success && Array.isArray(d.attempts)) {
+          setMyStaffAttempts(d.attempts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isNonAdminStaff, sentExams.length]);
+
+  const pendingStaffExams = useMemo(() => {
+    if (!isNonAdminStaff) return [];
+    const nowMs = Date.now();
+    return (sentExams || []).filter((ex) => {
+      if (!isExamAssignedToStaffUser(ex, user)) return false;
+      if (getExamReleaseStatus(ex, nowMs) !== 'LIBERADA') return false;
+      const latestAtt = myStaffAttempts
+        .filter((a) => String(a.examId) === String(ex.id))
+        .sort((a, b) => Number(b.attemptNumber || 0) - Number(a.attemptNumber || 0))[0];
+      const retakeCount = Number(
+        ex.refazerLiberadoFlags?.[String(user.id)]?.vezesLiberadas ??
+          ex.refazerLiberadoFlags?.[String(user.uid || '')]?.vezesLiberadas ??
+          0
+      );
+      if (latestAtt && latestAtt.status !== 'em_andamento' && Number(latestAtt.attemptNumber || 1) >= 1 + retakeCount) {
+        return false;
+      }
+      return true;
+    });
+  }, [isNonAdminStaff, sentExams, user, myStaffAttempts]);
 
   // Management Intelligence Filter State
   const [analyticsFilters, setAnalyticsFilters] = useState<DashboardFilterState>({
@@ -709,6 +754,38 @@ export default function DashboardPane({
           currentUserRole={user.tipo}
         />
       ) : null}
+
+      {isNonAdminStaff && pendingStaffExams.length > 0 && (
+        <div className="bg-gradient-to-r from-orange-950/35 via-[#181412] to-amber-950/25 p-4 sm:p-5 rounded-2xl border-2 border-orange-500/45 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-left">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-orange-500/20 border border-orange-500/35 text-orange-400 shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-widest text-orange-400 block">
+                Avaliação Teórica Pendente ({user.tipo === 'instrutor' ? 'Instrutor' : 'Professor'})
+              </span>
+              <h3 className="text-sm sm:text-base font-black text-white mt-0.5">
+                Você possui {pendingStaffExams.length}{' '}
+                {pendingStaffExams.length === 1 ? 'prova teórica liberada' : 'provas teóricas liberadas'} para responder
+              </h3>
+              <p className="text-xs text-neutral-300 mt-0.5">
+                {pendingStaffExams.map((e) => e.tituloProva).slice(0, 2).join(' • ')}
+                {pendingStaffExams.length > 2 ? ` e mais ${pendingStaffExams.length - 2}` : ''}
+              </p>
+            </div>
+          </div>
+          {onNavigateToTab && (
+            <button
+              type="button"
+              onClick={() => onNavigateToTab('minhasProvas')}
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-black text-xs uppercase tracking-wider shadow-md cursor-pointer shrink-0"
+            >
+              Responder Agora
+            </button>
+          )}
+        </div>
+      )}
 
       {exibirPublicidadeAdmin && (
         <PublicidadeCarousel

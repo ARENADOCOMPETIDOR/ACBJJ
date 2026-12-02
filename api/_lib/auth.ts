@@ -59,6 +59,8 @@ export const requireAuth = async (
           if (isApproved) {
             decodedToken = {
               uid: userRow.uid || String(userRow.id),
+              userNumericId: userRow.id,
+              userUid: userRow.uid || undefined,
               email: userRow.email,
               name: userRow.name,
               tipo: userRow.tipo || 'aluno',
@@ -74,6 +76,8 @@ export const requireAuth = async (
               const userRow = dbUsersById[0];
               decodedToken = {
                 uid: userRow.uid || String(userRow.id),
+                userNumericId: userRow.id,
+                userUid: userRow.uid || undefined,
                 email: userRow.email,
                 name: userRow.name,
                 tipo: userRow.tipo || 'aluno',

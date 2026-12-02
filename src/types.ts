@@ -439,6 +439,24 @@ export interface MensalidadeAluno {
   updatedAt?: string;
 }
 
+export type ExamPresentationFormat = 'sequencial' | 'lista';
+
+export type ExamTargetAudienceType =
+  | 'todos_alunos'
+  | 'turma'
+  | 'aluno'
+  | 'todos_professores'
+  | 'todos_instrutores'
+  | 'todos_professores_instrutores'
+  | 'profissionais_selecionados';
+
+export interface ExamStaffTargetMeta {
+  id: number | string;
+  uid?: string;
+  nome: string;
+  tipo: 'professor' | 'instrutor' | 'admin';
+}
+
 export interface ExamQuestion {
   numero: number;
   tipo: 'objetiva' | 'discursiva';
@@ -450,6 +468,7 @@ export interface ExamQuestion {
   opcaoD?: string;
   opcaoE?: string;
   respostaCorreta: string; // Correct letter (A-E) or teacher's key answer
+  tempoSegundos?: number | null; // Optional individual per-question time limit in seconds
 }
 
 export interface SentExam {
@@ -458,8 +477,15 @@ export interface SentExam {
   alunoId: number | 'todos' | string;
   turmaId?: string;
   turmaNome?: string;
+  publicoAlvoTipo?: ExamTargetAudienceType;
+  destinatariosIds?: string[];
+  destinatariosMeta?: ExamStaffTargetMeta[];
   tipo: 'objetiva' | 'discursiva';
   tituloProva: string;
+  formatoApresentacao?: ExamPresentationFormat; // Defaults to 'sequencial' for new exams, 'lista' for legacy
+  tempoPadraoSegundos?: number | null; // Global per-question time limit in seconds (overrides individual)
+  tempoTotalEstimadoSegundos?: number | null; // Sum of question limits when all questions are timed
+  possuiQuestoesSemTempo?: boolean;
   questoes: ExamQuestion[];
   questoesCount?: number;
   pontuacaoTotal: number;
@@ -492,6 +518,65 @@ export interface SentExam {
       vezesLiberadas: number;
     };
   };
+}
+
+export type ExamAttemptQuestionStatus =
+  | 'nao_iniciada'
+  | 'em_andamento'
+  | 'respondida'
+  | 'expirada'
+  | 'antifraude';
+
+export interface ExamAttemptQuestionTiming {
+  questionIndex: number;
+  questionNumber: number;
+  questionType: 'objetiva' | 'discursiva';
+  pontuacaoMax: number;
+  timeLimitSeconds: number | null;
+  startedAtMs: number | null;
+  deadlineAtMs: number | null;
+  finishedAtMs: number | null;
+  timeSpentSec: number;
+  status: ExamAttemptQuestionStatus;
+  chosenAnswer?: string | null;
+  correctAnswer?: string | null;
+  isCorrect?: boolean | null;
+  pointsAwarded?: number | null;
+}
+
+export interface ExamAttempt {
+  id: string;
+  examId: string | number;
+  examTitle?: string;
+  examType?: 'objetiva' | 'discursiva';
+  participantType: 'aluno' | 'professor' | 'instrutor';
+  participantId: string;
+  userId?: string | null;
+  userUid?: string | null;
+  alunoId?: string | null;
+  participantName?: string;
+  participantRole?: string;
+  attemptNumber: number;
+  formatoApresentacao: ExamPresentationFormat;
+  currentQuestionIndex: number;
+  totalQuestions: number;
+  respostas: { [questionIndex: number]: string };
+  confirmedQuestions: { [questionIndex: number]: boolean };
+  expiredQuestions: { [questionIndex: number]: boolean };
+  questionTimings: { [questionIndex: number]: ExamAttemptQuestionTiming };
+  startedAtISO: string;
+  questionStartedAtISO?: string | null;
+  questionDeadlineAtISO?: string | null;
+  finishedAtISO?: string | null;
+  totalTimeSpentSec: number;
+  status: 'em_andamento' | 'concluida' | 'antifraude' | 'expirada';
+  score: number | null;
+  maxScore: number;
+  antifraudeTriggered: boolean;
+  antifraudeDetail?: string | null;
+  gradedBy?: string | null;
+  gradedAtISO?: string | null;
+  feedbackProfessor?: string | null;
 }
 
 export interface NewsItem {

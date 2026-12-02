@@ -113,3 +113,35 @@
     animation: none !important;
   }
 }
+
+/* Sequential Exam Question Transition & Burning Fuse Ember */
+@keyframes questionSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fuseSparkPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 8px 2px rgba(251, 146, 60, 0.85), 0 0 18px 4px rgba(239, 68, 68, 0.55);
+  }
+  50% {
+    transform: scale(1.22);
+    box-shadow: 0 0 14px 4px rgba(253, 224, 71, 0.95), 0 0 26px 8px rgba(249, 115, 22, 0.8);
+  }
+}
+
+.animate-question-enter {
+  animation: questionSlideIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-fuse-spark {
+  animation: fuseSparkPulse 0.85s ease-in-out infinite;
+}
+

@@ -297,6 +297,40 @@ export const provasEnviadas = pgTable('provas_enviadas', {
   rawProva: jsonb('raw_prova'),
 });
 
+// 12B. TENTATIVAS DE PROVAS (CRONOMETRIA NO SERVIDOR + RESULTADOS SEPARADOS DE PROFESSORES/INSTRUTORES)
+export const provaTentativas = pgTable('prova_tentativas', {
+  id: text('id').primaryKey(),
+  examId: text('exam_id').notNull(),
+  participantType: text('participant_type').notNull(), // 'aluno' | 'professor' | 'instrutor'
+  participantId: text('participant_id').notNull(),
+  userId: text('user_id'),
+  userUid: text('user_uid'),
+  alunoId: text('aluno_id'),
+  participantName: text('participant_name'),
+  participantRole: text('participant_role'),
+  attemptNumber: integer('attempt_number').default(1).notNull(),
+  formatoApresentacao: text('formato_apresentacao').default('sequencial'),
+  currentQuestionIndex: integer('current_question_index').default(0).notNull(),
+  totalQuestions: integer('total_questions').default(0).notNull(),
+  respostasJson: jsonb('respostas_json'),
+  confirmedQuestionsJson: jsonb('confirmed_questions_json'),
+  expiredQuestionsJson: jsonb('expired_questions_json'),
+  questionTimingsJson: jsonb('question_timings_json'),
+  startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
+  questionStartedAt: timestamp('question_started_at', { withTimezone: true }),
+  questionDeadlineAt: timestamp('question_deadline_at', { withTimezone: true }),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  totalTimeSpentSec: integer('total_time_spent_sec').default(0).notNull(),
+  status: text('status').default('em_andamento').notNull(), // 'em_andamento' | 'concluida' | 'antifraude' | 'expirada'
+  score: real('score'),
+  maxScore: real('max_score'),
+  antifraudeTriggered: boolean('antifraude_triggered').default(false).notNull(),
+  antifraudeDetail: text('antifraude_detail'),
+  rawTentativa: jsonb('raw_tentativa'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+});
+
 // 13. CONTRATOS OFICIAIS
 export const contratosOficiais = pgTable('contratos_oficiais', {
   id: text('id').primaryKey(),

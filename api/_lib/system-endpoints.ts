@@ -180,7 +180,8 @@ export async function handleDataRoute(req: Request, res: Response) {
     }
 
     const bodyStr = JSON.stringify(state);
-    const etag = `"${crypto.createHash('md5').update(`${examCaller.isProfessorOrAdmin ? 'prof' : 'pub'}:${bodyStr}`).digest('hex')}"`;
+    const callerKey = `${examCaller.isStrictAdmin ? 'adm' : examCaller.isProfessorOrAdmin ? 'prof' : examCaller.tipo || 'pub'}:${examCaller.userId || 'anon'}`;
+    const etag = `"${crypto.createHash('md5').update(`${callerKey}:${bodyStr}`).digest('hex')}"`;
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
