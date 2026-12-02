@@ -55,6 +55,7 @@ import {
   startOrResumeExamAttempt,
   submitAnswerOnServer,
 } from './exam-attempt-service.js';
+import { getConsolidatedExamResultsReportFromDb } from './exam-results-report-service.js';
 import { INITIAL_USERS, INITIAL_STUDENTS, INITIAL_REWARDS } from './initial-data.js';
 import { validatePersonName, validateCPF } from './input-validation.js';
 import { runContaminatedStudentsScan } from './contaminated-students-service.js';
@@ -11984,6 +11985,47 @@ router.get('/exams/:examId/student-attempt/:alunoId', requireProfessorOrAdmin, a
     });
   } catch (error) {
     return sendExamDbError(res, 'GET /exams/:examId/student-attempt/:alunoId', 'Failed to fetch student exam attempt detail', error);
+  }
+});
+
+router.get('/exams/:examId/results-report', requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    if (req.user?.tipo === 'instrutor') {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Instrutores não possuem acesso à central consolidada de resultados das provas teóricas.',
+      });
+    }
+    const examId = String(req.params.examId || '').trim();
+    const callerForCheck = req.user
+      ? {
+          ...req.user,
+          isStrictAdmin: isStrictAdmin(req.user),
+          admin: Boolean((req.user as any).admin),
+        }
+      : null;
+
+    const result = await runWithExamSchemaHeal(() =>
+      getConsolidatedExamResultsReportFromDb(examId, callerForCheck)
+    );
+
+    if ('error' in result) {
+      return res.status(result.status).json({
+        success: false,
+        code: result.code,
+        error: result.error,
+        serverTimeMs: Date.now(),
+      });
+    }
+
+    return res.json({
+      success: true,
+      report: result.report,
+      serverTimeMs: result.serverTimeMs,
+    });
+  } catch (error) {
+    return sendExamDbError(res, 'GET /exams/:examId/results-report', 'Failed to consolidate exam results report', error);
   }
 });
 

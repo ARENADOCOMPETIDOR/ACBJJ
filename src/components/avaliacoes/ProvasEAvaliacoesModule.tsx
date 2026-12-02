@@ -30,6 +30,7 @@ import AbaConfiguracoes from './AbaConfiguracoes';
 import ProvasPane from '../ProvasPane';
 import StaffExamsSection from './StaffExamsSection';
 import AvaliacoesProfessoresAdminPane from './AvaliacoesProfessoresAdminPane';
+import AbaResultadosProvas from './AbaResultadosProvas';
 import {
   Award,
   BarChart3,
@@ -37,6 +38,7 @@ import {
   Settings,
   BookOpen,
   ClipboardList,
+  FileSpreadsheet,
   Users,
 } from 'lucide-react';
 
@@ -53,7 +55,7 @@ interface ProvasEAvaliacoesModuleProps {
   onLancarNotaProva?: (provaId: number, alunoId: number, nota: number) => Promise<boolean> | boolean | void;
   onLiberarRefazerProva?: (provaId: number, alunoId: number) => void;
   onRefreshExamOnRelease?: (examId: number) => Promise<SentExam | null | void> | void;
-  initialTab?: 'provas' | 'avaliacoes' | 'dashboard' | 'historico' | 'configuracoes' | 'minhasProvas' | 'avaliacoesEquipe';
+  initialTab?: 'provas' | 'avaliacoes' | 'dashboard' | 'historico' | 'resultadosProvas' | 'configuracoes' | 'minhasProvas' | 'avaliacoesEquipe';
 }
 
 export default function ProvasEAvaliacoesModule({
@@ -105,10 +107,11 @@ export default function ProvasEAvaliacoesModule({
 
   // Top Active Tab inside Provas e Avaliações
   const [activeTab, setActiveTab] = useState<
-    'provas' | 'avaliacoes' | 'dashboard' | 'historico' | 'configuracoes' | 'minhasProvas' | 'avaliacoesEquipe'
+    'provas' | 'avaliacoes' | 'dashboard' | 'historico' | 'resultadosProvas' | 'configuracoes' | 'minhasProvas' | 'avaliacoesEquipe'
   >(() => {
     if (initialTab === 'minhasProvas' && canTakeStaffExams) return 'minhasProvas';
     if (initialTab === 'avaliacoesEquipe' && isAdminMaster) return 'avaliacoesEquipe';
+    if (initialTab === 'resultadosProvas' && canAccessProvas) return 'resultadosProvas';
     if (initialTab) return initialTab;
     return 'avaliacoes';
   });
@@ -118,12 +121,17 @@ export default function ProvasEAvaliacoesModule({
       setActiveTab('minhasProvas');
     } else if (initialTab === 'avaliacoesEquipe' && isAdminMaster) {
       setActiveTab('avaliacoesEquipe');
+    } else if (initialTab === 'resultadosProvas' && canAccessProvas) {
+      setActiveTab('resultadosProvas');
     }
-  }, [initialTab, canTakeStaffExams, isAdminMaster]);
+  }, [initialTab, canTakeStaffExams, isAdminMaster, canAccessProvas]);
 
   // Ensure activeTab is valid for current role
   useEffect(() => {
     if (activeTab === 'provas' && !canAccessProvas) {
+      setActiveTab('avaliacoes');
+    }
+    if (activeTab === 'resultadosProvas' && !canAccessProvas) {
       setActiveTab('avaliacoes');
     }
     if (activeTab === 'configuracoes' && !canAccessConfig) {
@@ -438,6 +446,21 @@ export default function ProvasEAvaliacoesModule({
           <span className="truncate">Histórico</span>
         </button>
 
+        {canAccessProvas && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('resultadosProvas')}
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+              activeTab === 'resultadosProvas'
+                ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
+                : 'text-neutral-400 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4 shrink-0" />
+            <span className="truncate">Resultados das Provas</span>
+          </button>
+        )}
+
         {canTakeStaffExams && (
           <button
             type="button"
@@ -552,6 +575,13 @@ export default function ProvasEAvaliacoesModule({
           cycles={cycles}
           records={records}
           settings={settings}
+        />
+      )}
+
+      {activeTab === 'resultadosProvas' && canAccessProvas && (
+        <AbaResultadosProvas
+          currentUser={currentUser}
+          provasEnviadas={provasEnviadas}
         />
       )}
 

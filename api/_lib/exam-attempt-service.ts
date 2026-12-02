@@ -897,7 +897,7 @@ async function ensureAttemptAndExamSchemas() {
   await ensureProvaTentativasSchema(pool);
 }
 
-function dbRowToAttempt(row: any): ServerExamAttempt {
+export function dbRowToAttempt(row: any): ServerExamAttempt {
   const raw = (row?.rawTentativa && typeof row.rawTentativa === 'object' ? row.rawTentativa : {}) as any;
   const startedAtMs = parseValidTimestampMs(row?.startedAt) ?? Date.now();
   const questionStartedAtMs = parseValidTimestampMs(row?.questionStartedAt);
