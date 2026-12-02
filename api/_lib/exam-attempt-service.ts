@@ -1833,3 +1833,386 @@ export async function gradeStaffDiscursiveAttemptFromDb(
   await persistAttemptRow(updated, { tituloProva: updated.examTitle, tipo: updated.examType });
   return { ok: true as const, attempt: updated };
 }
+
+function normalizeTeacherMatchText(value?: unknown): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function stripTitlePrefix(normName: string): string {
+  return normName.replace(/^(prof\.|professor|professora|mestre|instrutor|instrutora)\s+/i, '').trim();
+}
+
+function namesLikelyMatch(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ca = stripTitlePrefix(a);
+  const cb = stripTitlePrefix(b);
+  return Boolean(ca && cb && (ca === cb || ca.includes(cb) || cb.includes(ca)));
+}
+
+/**
+ * Selects the newest exam attempt deterministically:
+ * highest `attemptNumber` wins (ensuring 2nd-chance retakes never show 1st-attempt timings),
+ * with most recent timestamp as tie-breaker.
+ */
+export function selectLatestAttemptRecord(attempts: ServerExamAttempt[]): ServerExamAttempt | null {
+  if (!Array.isArray(attempts) || attempts.length === 0) return null;
+  const sorted = [...attempts].sort((a, b) => {
+    const numDiff = Number(b.attemptNumber || 1) - Number(a.attemptNumber || 1);
+    if (numDiff !== 0) return numDiff;
+    const bTs = Date.parse(b.finishedAtISO || b.startedAtISO || '') || 0;
+    const aTs = Date.parse(a.finishedAtISO || a.startedAtISO || '') || 0;
+    return bTs - aTs;
+  });
+  return sorted[0] || null;
+}
+
+export interface TeacherAttemptCallerInput {
+  uid?: string | null;
+  userUid?: string | null;
+  id?: string | number | null;
+  userNumericId?: string | number | null;
+  name?: string | null;
+  email?: string | null;
+  tipo?: string | null;
+  isStrictAdmin?: boolean;
+  admin?: boolean;
+  isAdmin?: boolean;
+}
+
+/**
+ * Enforces canonical role + teacher-student/exam authorization before exposing
+ * a student's sequential attempt timings/answers to a caller.
+ */
+export function authorizeTeacherStudentAttemptAccess(params: {
+  caller: TeacherAttemptCallerInput | null | undefined;
+  exam: any;
+  student?: any;
+  turmas?: any[];
+  turmaProfessoresRows?: any[];
+  usuarioTurmaIds?: string[];
+}): { allowed: true } | { allowed: false; status: number; code: string; error: string } {
+  const { caller, exam, student, turmas = [], turmaProfessoresRows = [], usuarioTurmaIds = [] } = params;
+
+  if (!caller || (!caller.tipo && !caller.uid && !caller.id && !caller.userNumericId)) {
+    return {
+      allowed: false,
+      status: 401,
+      code: 'UNAUTHENTICATED',
+      error: 'Autenticação obrigatória para consultar detalhes da tentativa.',
+    };
+  }
+
+  const role = String(caller.tipo || '').trim().toLowerCase();
+  if (role === 'aluno') {
+    return {
+      allowed: false,
+      status: 403,
+      code: 'FORBIDDEN',
+      error: 'Alunos não possuem acesso ao endpoint docente de gabarito e tempos.',
+    };
+  }
+  if (role === 'instrutor') {
+    return {
+      allowed: false,
+      status: 403,
+      code: 'FORBIDDEN',
+      error: 'Instrutores não possuem acesso à correção ou gabarito detalhado de provas teóricas.',
+    };
+  }
+
+  const callerIsStrictAdmin =
+    Boolean(caller.isStrictAdmin) ||
+    role === 'admin' ||
+    Boolean(caller.admin) ||
+    isStrictAdmin(caller);
+
+  if (role !== 'professor' && !callerIsStrictAdmin) {
+    return {
+      allowed: false,
+      status: 403,
+      code: 'FORBIDDEN',
+      error: 'Perfil sem permissão para consultar tentativas de alunos.',
+    };
+  }
+
+  if (isStaffOnlyExamServer(exam)) {
+    return {
+      allowed: false,
+      status: 403,
+      code: 'FORBIDDEN_STAFF_EXAM',
+      error: 'Este endpoint consulta apenas tentativas de alunos.',
+    };
+  }
+
+  if (callerIsStrictAdmin) {
+    return { allowed: true };
+  }
+
+  // Non-strict-admin professor: must match exam creator OR be canonically linked to the student / class
+  const callerIds = new Set(
+    [caller.id, caller.userNumericId, caller.uid, caller.userUid]
+      .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+      .map((v) => String(v).trim().toLowerCase())
+  );
+  const callerNameNorm = normalizeTeacherMatchText(caller.name);
+
+  const examProfId =
+    exam?.professorId !== undefined && exam?.professorId !== null
+      ? String(exam.professorId).trim().toLowerCase()
+      : '';
+  if (examProfId && callerIds.has(examProfId)) {
+    return { allowed: true };
+  }
+  if (!examProfId && callerNameNorm && namesLikelyMatch(normalizeTeacherMatchText(exam?.professor), callerNameNorm)) {
+    return { allowed: true };
+  }
+
+  if (student) {
+    const directProfIds = [student.professorResponsavelId, student.professorId]
+      .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+      .map((v) => String(v).trim().toLowerCase());
+    if (directProfIds.some((pid) => callerIds.has(pid))) {
+      return { allowed: true };
+    }
+
+    const studentProfNameNorm = normalizeTeacherMatchText(
+      student.professorResponsavelNome || student.professorResponsavel || student.professor
+    );
+    if (callerNameNorm && studentProfNameNorm && namesLikelyMatch(studentProfNameNorm, callerNameNorm)) {
+      return { allowed: true };
+    }
+
+    // Collect student's turma keys (IDs + names + N:N usuario_turmas)
+    const studentTurmaKeys = new Set<string>();
+    (usuarioTurmaIds || []).forEach((tid) => {
+      if (tid) studentTurmaKeys.add(String(tid).trim().toLowerCase());
+    });
+    if (Array.isArray(student.turmaIds)) {
+      student.turmaIds.forEach((tid: any) => {
+        if (tid !== null && tid !== undefined && String(tid).trim() !== '') {
+          studentTurmaKeys.add(String(tid).trim().toLowerCase());
+        }
+      });
+    }
+    if (Array.isArray(student.turmas)) {
+      student.turmas.forEach((tn: any) => {
+        if (tn) studentTurmaKeys.add(String(tn).trim().toLowerCase());
+      });
+    }
+    if (student.turmaId) studentTurmaKeys.add(String(student.turmaId).trim().toLowerCase());
+    if (student.turma) {
+      String(student.turma)
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+        .forEach((s) => studentTurmaKeys.add(s));
+    }
+
+    for (const tp of turmaProfessoresRows || []) {
+      const tIdKey = String(tp.turmaId || '').trim().toLowerCase();
+      const pIdKey = String(tp.professorId || '').trim().toLowerCase();
+      if (tIdKey && pIdKey && studentTurmaKeys.has(tIdKey) && callerIds.has(pIdKey)) {
+        return { allowed: true };
+      }
+    }
+
+    for (const t of turmas || []) {
+      const tIdKey = String(t.id || '').trim().toLowerCase();
+      const tNameKey = String(t.nome || '').trim().toLowerCase();
+      if (!studentTurmaKeys.has(tIdKey) && !(tNameKey && studentTurmaKeys.has(tNameKey))) {
+        continue;
+      }
+      const tProfId = String(t.professorId || '').trim().toLowerCase();
+      const tInstId = String(t.instrutorId || '').trim().toLowerCase();
+      if ((tProfId && callerIds.has(tProfId)) || (tInstId && callerIds.has(tInstId))) {
+        return { allowed: true };
+      }
+      const nList = Array.isArray(t.professores) ? t.professores : [];
+      const nIds = Array.isArray(t.professoresIds)
+        ? t.professoresIds
+        : Array.isArray(t.professorIds)
+        ? t.professorIds
+        : [];
+      if (nIds.some((id: any) => callerIds.has(String(id).trim().toLowerCase()))) {
+        return { allowed: true };
+      }
+      if (nList.some((tp: any) => callerIds.has(String(tp.professorId || tp.id || tp.uid || '').trim().toLowerCase()))) {
+        return { allowed: true };
+      }
+      if (
+        callerNameNorm &&
+        (namesLikelyMatch(normalizeTeacherMatchText(t.professorNome || t.professor), callerNameNorm) ||
+          nList.some((tp: any) => namesLikelyMatch(normalizeTeacherMatchText(tp.nome || tp.name), callerNameNorm)))
+      ) {
+        return { allowed: true };
+      }
+    }
+  }
+
+  return {
+    allowed: false,
+    status: 403,
+    code: 'FORBIDDEN',
+    error: 'Você não possui vínculo docente com este aluno ou avaliação.',
+  };
+}
+
+export async function getLatestStudentExamAttemptForTeacherFromDb(
+  examId: string,
+  alunoId: string,
+  callerUser: TeacherAttemptCallerInput | null | undefined
+): Promise<
+  | {
+      ok: true;
+      attempt: ServerExamAttempt | null;
+      legacyOrNoAttempt: boolean;
+      serverTimeMs: number;
+    }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      error: string;
+    }
+> {
+  await ensureAttemptAndExamSchemas();
+  const examIdStr = String(examId || '').trim();
+  const alunoIdStr = String(alunoId || '').trim();
+  if (!examIdStr || !alunoIdStr) {
+    return { ok: false, status: 400, code: 'INVALID_PARAMS', error: 'examId e alunoId são obrigatórios.' };
+  }
+
+  const examRows = await db
+    .select()
+    .from(schema.provasEnviadas)
+    .where(eq(schema.provasEnviadas.id, examIdStr))
+    .limit(1);
+
+  if (examRows.length === 0) {
+    return { ok: false, status: 404, code: 'EXAM_NOT_FOUND', error: 'Prova não encontrada.' };
+  }
+
+  const nowMs = Date.now();
+  const exam = normalizeExamLifecycle((examRows[0].rawProva as any) || examRows[0], examRows[0], nowMs).exam;
+
+  const studentRows = await db
+    .select()
+    .from(schema.alunos)
+    .where(eq(schema.alunos.id, alunoIdStr))
+    .limit(1);
+  const studentRow = studentRows[0] || null;
+  const studentObj = studentRow
+    ? {
+        ...((studentRow.rawStudent as any) || {}),
+        id: studentRow.id,
+        userId: studentRow.userId,
+        nome: studentRow.nome,
+        professorResponsavel: studentRow.professorResponsavel,
+      }
+    : null;
+
+  const isStrictCaller =
+    Boolean(callerUser?.isStrictAdmin) ||
+    String(callerUser?.tipo || '').trim().toLowerCase() === 'admin' ||
+    Boolean(callerUser?.admin) ||
+    isStrictAdmin(callerUser);
+
+  let turmasList: any[] = [];
+  let turmaProfRows: any[] = [];
+  let usuarioTurmaIds: string[] = [];
+
+  if (!isStrictCaller) {
+    const [rawTurmas, rawTurmaProfs] = await Promise.all([
+      db.select().from(schema.turmas),
+      db.select().from(schema.turmaProfessores),
+    ]);
+    turmasList = rawTurmas.map((t) => ({
+      ...((t.rawTurma as any) || {}),
+      id: t.id,
+      nome: t.nome,
+      professor: t.professor,
+      professorId: t.professorId,
+      instrutorId: t.instrutorId,
+      instrutorNome: t.instrutorNome,
+    }));
+    turmaProfRows = rawTurmaProfs;
+    if (studentRow?.userId) {
+      const utRows = await db
+        .select()
+        .from(schema.usuarioTurmas)
+        .where(eq(schema.usuarioTurmas.usuarioId, String(studentRow.userId)));
+      usuarioTurmaIds = utRows.map((u) => String(u.turmaId));
+    }
+  }
+
+  const authCheck = authorizeTeacherStudentAttemptAccess({
+    caller: callerUser,
+    exam,
+    student: studentObj,
+    turmas: turmasList,
+    turmaProfessoresRows: turmaProfRows,
+    usuarioTurmaIds,
+  });
+
+  if ('error' in authCheck) {
+    return {
+      ok: false,
+      status: authCheck.status,
+      code: authCheck.code,
+      error: authCheck.error,
+    };
+  }
+
+  const candidateIds = new Set<string>([alunoIdStr]);
+  if (studentRow?.id) candidateIds.add(String(studentRow.id));
+  if (studentRow?.userId) candidateIds.add(String(studentRow.userId));
+  if (studentObj?.usuarioId) candidateIds.add(String(studentObj.usuarioId));
+
+  if (studentRow?.userId) {
+    const linkedUsers = await db
+      .select({ id: schema.users.id, uid: schema.users.uid })
+      .from(schema.users)
+      .where(eq(schema.users.uid, String(studentRow.userId)))
+      .limit(1);
+    if (linkedUsers.length > 0) {
+      candidateIds.add(String(linkedUsers[0].id));
+      if (linkedUsers[0].uid) candidateIds.add(String(linkedUsers[0].uid));
+    }
+  }
+
+  const attemptRows = await db
+    .select()
+    .from(schema.provaTentativas)
+    .where(
+      and(
+        eq(schema.provaTentativas.examId, examIdStr),
+        eq(schema.provaTentativas.participantType, 'aluno')
+      )
+    )
+    .orderBy(desc(schema.provaTentativas.attemptNumber), desc(schema.provaTentativas.updatedAt));
+
+  const matchingAttempts = attemptRows
+    .filter(
+      (r) =>
+        candidateIds.has(String(r.participantId)) ||
+        (r.alunoId && candidateIds.has(String(r.alunoId))) ||
+        (r.userId && candidateIds.has(String(r.userId))) ||
+        (r.userUid && candidateIds.has(String(r.userUid)))
+    )
+    .map(dbRowToAttempt);
+
+  const latestAttempt = selectLatestAttemptRecord(matchingAttempts);
+
+  return {
+    ok: true,
+    attempt: latestAttempt,
+    legacyOrNoAttempt: latestAttempt === null,
+    serverTimeMs: nowMs,
+  };
+}

@@ -16,7 +16,10 @@ import {
   finalizeAttemptOnServer,
   reconcileAttemptOnResume,
   computeStaffResultsOverview,
+  selectLatestAttemptRecord,
+  authorizeTeacherStudentAttemptAccess,
   type AttemptParticipantIdentity,
+  type ServerExamAttempt,
 } from '../api/_lib/exam-attempt-service.js';
 import {
   CHECK_SCHEMA_EXISTS_SQL,
@@ -35,6 +38,7 @@ import {
   isExamAssignedToStudent,
   isExamAssignedToStaffUser,
   applyExpiredExamZeroGrades,
+  classifyStudentQuestionOutcome,
 } from '../src/utils/examUtils.js';
 import { calculateTeoriaConceitosGrade } from '../src/components/avaliacoes/evaluationUtils.js';
 import { calculateManagementIntelligence } from '../src/utils/managementAnalytics.js';
@@ -642,6 +646,330 @@ async function runAsyncChecks() {
   check(
     ddlExecuted.some((s) => s.includes('CREATE TABLE IF NOT EXISTS prova_tentativas')),
     '6.4 ensureProvaTentativasSchema cria e auto-repara tabela prova_tentativas no Neon'
+  );
+
+  // 7. Teacher Answer-Key Per-Question Timing, 3-Way Unanswered Classification, Retake #2 & Authorization
+  const seqExamObj: Partial<SentExam> = {
+    id: 30001,
+    alunoId: 'todos',
+    tituloProva: 'Prova Sequencial Gabarito e Tempos',
+    tipo: 'objetiva',
+    formatoApresentacao: 'sequencial',
+    professorId: 'prof-10',
+    professor: 'Prof. Marcos',
+    questoes: [
+      { ...twoTimedQuestions[0], tempoSegundos: 45 },
+      { ...twoTimedQuestions[1], tempoSegundos: null },
+      {
+        numero: 3,
+        tipo: 'objetiva',
+        pergunta: 'Pontuação de raspagem?',
+        opcaoA: '2 pts',
+        opcaoB: '3 pts',
+        opcaoC: '4 pts',
+        opcaoD: '1 pt',
+        opcaoE: '0 pt',
+        respostaCorreta: 'A',
+        pontuacao: 5,
+        tempoSegundos: 30,
+      },
+      {
+        numero: 4,
+        tipo: 'objetiva',
+        pergunta: 'Pontuação de queda?',
+        opcaoA: '2 pts',
+        opcaoB: '3 pts',
+        opcaoC: '4 pts',
+        opcaoD: '1 pt',
+        opcaoE: '0 pt',
+        respostaCorreta: 'A',
+        pontuacao: 5,
+        tempoSegundos: 30,
+      },
+    ],
+  };
+
+  const attemptWithMixedTimings: ServerExamAttempt = {
+    id: 'att-mix-1',
+    examId: '30001',
+    participantType: 'aluno',
+    participantId: '101',
+    alunoId: '101',
+    attemptNumber: 1,
+    formatoApresentacao: 'sequencial',
+    currentQuestionIndex: 3,
+    totalQuestions: 4,
+    respostas: { 0: 'B', 1: 'A' },
+    confirmedQuestions: { 0: true, 1: true },
+    expiredQuestions: { 2: true },
+    startedAtISO: new Date(NOW_BASE).toISOString(),
+    finishedAtISO: new Date(NOW_BASE + 75_000).toISOString(),
+    totalTimeSpentSec: 75,
+    status: 'antifraude',
+    score: 0,
+    maxScore: 20,
+    antifraudeTriggered: true,
+    questionTimings: {
+      0: {
+        questionIndex: 0,
+        questionNumber: 1,
+        questionType: 'objetiva',
+        pontuacaoMax: 5,
+        timeLimitSeconds: 45,
+        startedAtMs: NOW_BASE,
+        deadlineAtMs: NOW_BASE + 45_000,
+        finishedAtMs: NOW_BASE + 18_000,
+        timeSpentSec: 18,
+        status: 'respondida',
+        chosenAnswer: 'B',
+        correctAnswer: 'B',
+        isCorrect: true,
+        pointsAwarded: 5,
+      },
+      1: {
+        questionIndex: 1,
+        questionNumber: 2,
+        questionType: 'objetiva',
+        pontuacaoMax: 5,
+        timeLimitSeconds: null,
+        startedAtMs: NOW_BASE + 20_000,
+        deadlineAtMs: null,
+        finishedAtMs: NOW_BASE + 47_000,
+        timeSpentSec: 27,
+        status: 'respondida',
+        chosenAnswer: 'A',
+        correctAnswer: 'C',
+        isCorrect: false,
+        pointsAwarded: 0,
+      },
+      2: {
+        questionIndex: 2,
+        questionNumber: 3,
+        questionType: 'objetiva',
+        pontuacaoMax: 5,
+        timeLimitSeconds: 30,
+        startedAtMs: NOW_BASE + 49_000,
+        deadlineAtMs: NOW_BASE + 79_000,
+        finishedAtMs: NOW_BASE + 79_000,
+        timeSpentSec: 30,
+        status: 'expirada',
+        chosenAnswer: null,
+        correctAnswer: 'A',
+        isCorrect: false,
+        pointsAwarded: 0,
+      },
+      3: {
+        questionIndex: 3,
+        questionNumber: 4,
+        questionType: 'objetiva',
+        pontuacaoMax: 5,
+        timeLimitSeconds: 30,
+        startedAtMs: null,
+        deadlineAtMs: null,
+        finishedAtMs: NOW_BASE + 82_000,
+        timeSpentSec: 0,
+        status: 'antifraude',
+        chosenAnswer: null,
+        correctAnswer: 'A',
+        isCorrect: false,
+        pointsAwarded: 0,
+      },
+    },
+  };
+
+  // 7.1 Answered timed question
+  const outQ0 = classifyStudentQuestionOutcome({
+    exam: seqExamObj,
+    question: seqExamObj.questoes![0],
+    questionIndex: 0,
+    answer: 'B',
+    isExamAntifraude: true,
+    attempt: attemptWithMixedTimings,
+  });
+  check(
+    outQ0.hasAnswer === true &&
+      outQ0.isCorrect === true &&
+      outQ0.hasAttemptTiming === true &&
+      outQ0.timeSpentFormatted === '00:18' &&
+      outQ0.timeLimitFormatted === '00:45' &&
+      outQ0.isUntimedQuestion === false,
+    '7.1 Gabarito exibe tempo real (00:18) e limite (00:45) em questão respondida com cronômetro'
+  );
+
+  // 7.2 Answered untimed sequential question
+  const outQ1 = classifyStudentQuestionOutcome({
+    exam: seqExamObj,
+    question: seqExamObj.questoes![1],
+    questionIndex: 1,
+    answer: 'A',
+    isExamAntifraude: true,
+    attempt: attemptWithMixedTimings,
+  });
+  check(
+    outQ1.hasAttemptTiming === true &&
+      outQ1.timeSpentFormatted === '00:27' &&
+      outQ1.timeLimitFormatted === null &&
+      outQ1.isUntimedQuestion === true,
+    '7.2 Questão sequencial sem limite de tempo exibe tempo gasto (00:27) e sinaliza isUntimedQuestion=true'
+  );
+
+  // 7.3 Expired by timer in sequential mode (even if later question triggered antifraud!)
+  const outQ2 = classifyStudentQuestionOutcome({
+    exam: seqExamObj,
+    question: seqExamObj.questoes![2],
+    questionIndex: 2,
+    answer: undefined,
+    isExamAntifraude: true,
+    attempt: attemptWithMixedTimings,
+  });
+  check(
+    outQ2.unansweredReason === 'tempo_esgotado' &&
+      outQ2.timeSpentFormatted === '00:30' &&
+      outQ2.timeLimitFormatted === '00:30',
+    '7.3 Questão sequencial expirada no cronômetro é classificada como "tempo_esgotado" com tempo consumido 00:30 e limite 00:30'
+  );
+
+  // 7.4 Antifraud blocked question
+  const outQ3 = classifyStudentQuestionOutcome({
+    exam: seqExamObj,
+    question: seqExamObj.questoes![3],
+    questionIndex: 3,
+    answer: undefined,
+    isExamAntifraude: true,
+    attempt: attemptWithMixedTimings,
+  });
+  check(
+    outQ3.unansweredReason === 'antifraude' && outQ3.hasStartedQuestionTiming === false,
+    '7.4 Questão bloqueada por violação antifraude preserva classificação estrita "antifraude"'
+  );
+
+  // 7.5 Traditional list format blank question is NEVER classified as tempo_esgotado
+  const listExamObj: Partial<SentExam> = {
+    id: 30002,
+    alunoId: 'todos',
+    tituloProva: 'Prova Lista Tradicional',
+    tipo: 'objetiva',
+    formatoApresentacao: 'lista',
+    questoes: twoTimedQuestions,
+  };
+  const outListBlank = classifyStudentQuestionOutcome({
+    exam: listExamObj,
+    question: listExamObj.questoes![0],
+    questionIndex: 0,
+    answer: '',
+    isExamAntifraude: false,
+    attempt: null,
+  });
+  check(
+    outListBlank.unansweredReason === 'em_branco' &&
+      outListBlank.hasAttemptTiming === false &&
+      outListBlank.timeSpentSec === null,
+    '7.5 Prova tradicional em lista deixada em branco mantém "em_branco" e NÃO inventa tempos'
+  );
+
+  // 7.6 Legacy sequential exam without attempt record never invents times
+  const outLegacyNoAttempt = classifyStudentQuestionOutcome({
+    exam: seqExamObj,
+    question: seqExamObj.questoes![0],
+    questionIndex: 0,
+    answer: 'B',
+    isExamAntifraude: false,
+    attempt: null,
+  });
+  check(
+    outLegacyNoAttempt.hasAttemptTiming === false &&
+      outLegacyNoAttempt.timeSpentFormatted === null &&
+      outLegacyNoAttempt.timeLimitFormatted === null,
+    '7.6 Registro legado ou sem tentativa no banco não fabrica tempos fictícios'
+  );
+
+  // 7.7 Retake (#2) strictly supersedes Attempt #1
+  const attempt1: ServerExamAttempt = {
+    ...attemptWithMixedTimings,
+    id: 'att-1',
+    attemptNumber: 1,
+    totalTimeSpentSec: 90,
+  };
+  const attempt2: ServerExamAttempt = {
+    ...attemptWithMixedTimings,
+    id: 'att-2',
+    attemptNumber: 2,
+    status: 'concluida',
+    antifraudeTriggered: false,
+    totalTimeSpentSec: 22,
+    questionTimings: {
+      0: {
+        ...attemptWithMixedTimings.questionTimings[0],
+        timeSpentSec: 11,
+      },
+    },
+  };
+  const chosenAttempt = selectLatestAttemptRecord([attempt1, attempt2]);
+  check(
+    chosenAttempt !== null && chosenAttempt.id === 'att-2' && chosenAttempt.attemptNumber === 2 && chosenAttempt.questionTimings[0].timeSpentSec === 11,
+    '7.7 Após refazer prova, selectLatestAttemptRecord seleciona exclusivamente a Tentativa #2 (nunca mistura #1)'
+  );
+
+  // 7.8 Authorization rules for GET /exams/:examId/student-attempt/:alunoId
+  const studentStub = {
+    id: '101',
+    professorResponsavelId: 'prof-10',
+    turmaIds: ['turma-a'],
+  };
+  const turmasStub = [{ id: 'turma-a', nome: 'Adulto Noite', professorId: 'prof-10' }];
+
+  const authUnauth = authorizeTeacherStudentAttemptAccess({
+    caller: null,
+    exam: seqExamObj,
+    student: studentStub,
+    turmas: turmasStub,
+  });
+  const authStudent = authorizeTeacherStudentAttemptAccess({
+    caller: { uid: 'u-101', userNumericId: 101, tipo: 'aluno', name: 'Atleta' },
+    exam: seqExamObj,
+    student: studentStub,
+    turmas: turmasStub,
+  });
+  const authInstrutor = authorizeTeacherStudentAttemptAccess({
+    caller: { uid: 'u-77', userNumericId: 77, tipo: 'instrutor', name: 'Inst. Paulo' },
+    exam: seqExamObj,
+    student: studentStub,
+    turmas: turmasStub,
+  });
+  const authOtherProf = authorizeTeacherStudentAttemptAccess({
+    caller: { uid: 'prof-99', userNumericId: 99, tipo: 'professor', name: 'Prof. Outro' },
+    exam: { ...seqExamObj, professorId: 'prof-10', professor: 'Prof. Marcos' },
+    student: studentStub,
+    turmas: turmasStub,
+  });
+  const authLinkedProf = authorizeTeacherStudentAttemptAccess({
+    caller: { uid: 'prof-10', userNumericId: 10, tipo: 'professor', name: 'Prof. Marcos' },
+    exam: seqExamObj,
+    student: studentStub,
+    turmas: turmasStub,
+  });
+  const authAdmin = authorizeTeacherStudentAttemptAccess({
+    caller: { uid: '1', userNumericId: 1, tipo: 'admin', isStrictAdmin: true, name: 'Mestre Yuri' },
+    exam: seqExamObj,
+    student: { id: '999', professorResponsavelId: 'prof-99' },
+    turmas: [],
+  });
+  const authStaffExamDenied = authorizeTeacherStudentAttemptAccess({
+    caller: { uid: '1', userNumericId: 1, tipo: 'admin', isStrictAdmin: true, name: 'Mestre Yuri' },
+    exam: { ...seqExamObj, publicoAlvoTipo: 'todos_professores', alunoId: 'professores_todos' },
+    student: studentStub,
+    turmas: turmasStub,
+  });
+
+  check(
+    !authUnauth.allowed &&
+      !authStudent.allowed &&
+      !authInstrutor.allowed &&
+      !authOtherProf.allowed &&
+      authLinkedProf.allowed &&
+      authAdmin.allowed &&
+      !authStaffExamDenied.allowed,
+    '7.8 Autorização docente bloqueia anônimo/aluno/instrutor/professor sem vínculo e libera professor vinculado e Admin Geral'
   );
 }
 

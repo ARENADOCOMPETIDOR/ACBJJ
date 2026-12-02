@@ -1,4 +1,14 @@
-import { ClassUnit, ExamPresentationFormat, ExamQuestion, ExamTargetAudienceType, SentExam, Student, User } from '../types';
+import {
+  ClassUnit,
+  ExamAttempt,
+  ExamAttemptQuestionTiming,
+  ExamPresentationFormat,
+  ExamQuestion,
+  ExamTargetAudienceType,
+  SentExam,
+  Student,
+  User,
+} from '../types';
 
 export const OFFICIAL_EXAM_TIMEZONE = 'America/Sao_Paulo'; // UTC-3 (Brasília / Fortaleza)
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -80,6 +90,97 @@ export function formatSecondsHumanPt(seconds?: number | null): string {
   if (mins > 0) parts.push(`${mins}m`);
   if (secs > 0 || parts.length === 0) parts.push(`${secs}s`);
   return parts.join(' ');
+}
+
+export type StudentQuestionUnansweredReason = 'antifraude' | 'tempo_esgotado' | 'em_branco' | null;
+
+export interface StudentQuestionOutcome {
+  hasAnswer: boolean;
+  isCorrect: boolean;
+  unansweredReason: StudentQuestionUnansweredReason;
+  hasAttemptTiming: boolean;
+  hasStartedQuestionTiming: boolean;
+  timeSpentSec: number | null;
+  timeLimitSeconds: number | null;
+  timeSpentFormatted: string | null;
+  timeLimitFormatted: string | null;
+  isUntimedQuestion: boolean;
+}
+
+/**
+ * Classifies a student's question outcome for the teacher's Answer Key checklist:
+ * - Strictly distinguishes Antifraud vs Sequential Timer Expiration vs Traditional Blank.
+ * - Uses only server-persisted timing (`attempt.questionTimings`), never fabricating missing times.
+ */
+export function classifyStudentQuestionOutcome(params: {
+  exam?: Partial<SentExam> | null;
+  question?: Partial<ExamQuestion> | null;
+  questionIndex: number;
+  answer?: string | null;
+  isExamAntifraude?: boolean;
+  attempt?: Partial<ExamAttempt> | null;
+}): StudentQuestionOutcome {
+  const { exam, question, questionIndex, answer, isExamAntifraude = false, attempt } = params;
+  const hasAnswer = answer !== undefined && answer !== null && String(answer).trim() !== '';
+  const isCorrect =
+    exam?.tipo === 'objetiva' &&
+    hasAnswer &&
+    String(answer).trim().toUpperCase() === String(question?.respostaCorreta || '').trim().toUpperCase();
+
+  const rawTimings = attempt?.questionTimings as Record<string | number, ExamAttemptQuestionTiming> | undefined;
+  const timing: ExamAttemptQuestionTiming | null =
+    rawTimings?.[questionIndex] ?? rawTimings?.[String(questionIndex)] ?? null;
+
+  const isSequential = resolveExamPresentationFormat(exam) === 'sequencial';
+  const examAntifraudActive = Boolean(isExamAntifraude || attempt?.antifraudeTriggered);
+
+  let unansweredReason: StudentQuestionUnansweredReason = null;
+  if (!hasAnswer) {
+    if (timing?.status === 'antifraude') {
+      unansweredReason = 'antifraude';
+    } else if (isSequential && timing?.status === 'expirada') {
+      unansweredReason = 'tempo_esgotado';
+    } else if (examAntifraudActive) {
+      unansweredReason = 'antifraude';
+    } else {
+      unansweredReason = 'em_branco';
+    }
+  }
+
+  const hasValidTimeSpent =
+    timing !== null &&
+    typeof timing.timeSpentSec === 'number' &&
+    Number.isFinite(timing.timeSpentSec) &&
+    timing.status !== 'nao_iniciada';
+
+  const hasStartedQuestionTiming = Boolean(
+    hasValidTimeSpent &&
+      (timing!.status === 'respondida' ||
+        timing!.status === 'expirada' ||
+        (timing!.startedAtMs !== null && timing!.startedAtMs !== undefined) ||
+        timing!.timeSpentSec > 0)
+  );
+
+  const timeSpentSec = hasValidTimeSpent ? Math.max(0, Math.round(timing!.timeSpentSec)) : null;
+  const rawLimit =
+    timing && timing.timeLimitSeconds !== null && timing.timeLimitSeconds !== undefined
+      ? Number(timing.timeLimitSeconds)
+      : null;
+  const timeLimitSeconds =
+    rawLimit !== null && Number.isFinite(rawLimit) && rawLimit > 0 ? Math.round(rawLimit) : null;
+
+  return {
+    hasAnswer,
+    isCorrect,
+    unansweredReason,
+    hasAttemptTiming: Boolean(hasValidTimeSpent),
+    hasStartedQuestionTiming,
+    timeSpentSec,
+    timeLimitSeconds,
+    timeSpentFormatted: timeSpentSec !== null ? formatSecondsToMMSS(timeSpentSec) : null,
+    timeLimitFormatted: timeLimitSeconds !== null ? formatSecondsToMMSS(timeLimitSeconds) : null,
+    isUntimedQuestion: Boolean(hasValidTimeSpent && timeLimitSeconds === null),
+  };
 }
 
 export function getExamEstimatedDurationSummary(

@@ -897,12 +897,6 @@ export const SequentialExamRunner: React.FC<SequentialExamRunnerProps> = ({
   const isCriticalTime = currentLimitSec !== null && (percentRemaining <= 25 || (remainingSecDisplay !== null && remainingSecDisplay <= 10));
   const isWarningTime = currentLimitSec !== null && !isCriticalTime && percentRemaining <= 50;
 
-  const fuseGradientClass = isCriticalTime
-    ? 'from-red-600 via-orange-500 to-amber-300'
-    : isWarningTime
-    ? 'from-amber-600 via-amber-500 to-yellow-300'
-    : 'from-emerald-600 via-emerald-500 to-teal-300';
-
   const timerPillClass = isCriticalTime
     ? 'bg-red-500/15 border-red-500/50 text-red-300 animate-pulse'
     : isWarningTime
@@ -954,30 +948,187 @@ export const SequentialExamRunner: React.FC<SequentialExamRunnerProps> = ({
           )}
         </div>
 
-        {/* Burning Fuse Track (Pavio Queimando) */}
-        {currentLimitSec !== null && (
-          <div className="relative pt-1">
-            <div className="relative h-3 w-full rounded-full bg-neutral-900 border border-neutral-800 overflow-visible shadow-inner">
-              {/* Burned trail */}
+        {/* Burning Fuse Track (Pavio Realmente Queimando) */}
+        {currentLimitSec !== null && (() => {
+          const clampedPercent = Math.max(0, Math.min(100, percentRemaining));
+          const isFlameLit = clampedPercent > 0 && remainingMs !== null && remainingMs > 0 && feedback === null;
+          const cordBaseColor = isCriticalTime
+            ? '#dc2626'
+            : isWarningTime
+            ? '#d97706'
+            : '#10b981';
+          const cordHighlightColor = isCriticalTime
+            ? '#fb923c'
+            : isWarningTime
+            ? '#fbbf24'
+            : '#34d399';
+          const cordShadowColor = isCriticalTime
+            ? '#7f1d1d'
+            : isWarningTime
+            ? '#78350f'
+            : '#064e3b';
+
+          return (
+            <div className="relative pt-5">
+              {/* Physical Fuse Track Wrapper */}
               <div
-                className={`relative h-full rounded-full bg-gradient-to-r ${fuseGradientClass} transition-[width] duration-100 ease-linear`}
-                style={{ width: `${percentRemaining}%` }}
+                className="relative h-2.5 w-full flex items-center select-none"
+                role="progressbar"
+                aria-label="Tempo restante do pavio"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(clampedPercent)}
               >
-                {/* Glowing Ember / Spark at burn tip */}
-                {percentRemaining > 0 && feedback === null && (
-                  <span
-                    className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-gradient-to-tr from-orange-500 via-yellow-300 to-white animate-fuse-spark pointer-events-none"
+                {/* Consumed / Carbonized Burned Cord Trail (right side behind burn front) */}
+                <div
+                  className="absolute inset-x-0 h-[7px] rounded-r-[3px] rounded-l-[2px] border border-neutral-800/80 overflow-hidden"
+                  style={{
+                    backgroundImage: `
+                      linear-gradient(180deg, rgba(255,255,255,0.04) 0%, rgba(0,0,0,0.45) 55%, rgba(0,0,0,0.75) 100%),
+                      repeating-linear-gradient(125deg, #1b1715 0px, #1b1715 3px, #0b0908 3px, #0b0908 6px)
+                    `,
+                  }}
+                >
+                  {/* Residual ash / fading ember glow right behind the advancing burn point */}
+                  {clampedPercent > 0 && clampedPercent < 99.5 && (
+                    <div
+                      className="absolute inset-y-0 w-10 pointer-events-none transition-[left] duration-100 ease-linear"
+                      style={{
+                        left: `${clampedPercent}%`,
+                        background:
+                          'linear-gradient(90deg, rgba(234,88,12,0.5) 0%, rgba(120,53,15,0.28) 38%, rgba(28,25,23,0) 100%)',
+                      }}
+                    />
+                  )}
+                </div>
+
+                {/* Unburned Braided Fuse Cord (left side, shrinks leftwards as time burns) */}
+                <div
+                  className="relative h-[8px] rounded-l-[3px] transition-[width] duration-100 ease-linear overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.65)]"
+                  style={{
+                    width: `${clampedPercent}%`,
+                    backgroundImage: `
+                      linear-gradient(180deg, rgba(255,255,255,0.26) 0%, rgba(255,255,255,0.04) 45%, rgba(0,0,0,0.42) 100%),
+                      repeating-linear-gradient(120deg, ${cordHighlightColor} 0px, ${cordBaseColor} 3px, ${cordShadowColor} 3px, ${cordShadowColor} 5.5px)
+                    `,
+                  }}
+                >
+                  {/* Heat-scorched tip right at the burning seam */}
+                  {isFlameLit && (
+                    <span
+                      className="absolute right-0 inset-y-0 w-2.5 pointer-events-none"
+                      style={{
+                        background:
+                          'linear-gradient(90deg, transparent 0%, rgba(234,88,12,0.75) 55%, #1c1917 100%)',
+                      }}
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+
+                {/* Organic Animated SVG Flame + Rising Sparks + Subtle Smoke at Exact Burn Front */}
+                {isFlameLit && (
+                  <div
+                    className="absolute top-1/2 -translate-y-[74%] -translate-x-1/2 pointer-events-none transition-[left] duration-100 ease-linear z-10"
+                    style={{ left: `${clampedPercent}%` }}
                     aria-hidden="true"
-                  />
+                  >
+                    {/* Subtle warm illumination halo around the burn point (organic soft light, not a sphere border) */}
+                    <div
+                      className="absolute left-1/2 top-[70%] -translate-x-1/2 -translate-y-1/2 w-9 h-7 blur-md animate-fuse-glow"
+                      style={{
+                        background: isCriticalTime
+                          ? 'radial-gradient(ellipse at center, rgba(251,146,60,0.65) 0%, rgba(220,38,38,0.28) 55%, transparent 75%)'
+                          : 'radial-gradient(ellipse at center, rgba(253,224,71,0.55) 0%, rgba(249,115,22,0.28) 55%, transparent 75%)',
+                      }}
+                    />
+
+                    <svg
+                      width="34"
+                      height="38"
+                      viewBox="0 0 34 38"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="relative block overflow-visible drop-shadow-[0_0_6px_rgba(249,115,22,0.75)]"
+                    >
+                      <defs>
+                        <linearGradient id="fuseFlameOuter" x1="17" y1="30" x2="17" y2="5" gradientUnits="userSpaceOnUse">
+                          <stop offset="0%" stopColor="#b91c1c" />
+                          <stop offset="45%" stopColor="#ea580c" />
+                          <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.88" />
+                        </linearGradient>
+                        <linearGradient id="fuseFlameMid" x1="17" y1="30" x2="17" y2="11" gradientUnits="userSpaceOnUse">
+                          <stop offset="0%" stopColor="#ea580c" />
+                          <stop offset="55%" stopColor="#f97316" />
+                          <stop offset="100%" stopColor="#fde047" />
+                        </linearGradient>
+                        <linearGradient id="fuseFlameCore" x1="17" y1="29" x2="17" y2="18" gradientUnits="userSpaceOnUse">
+                          <stop offset="0%" stopColor="#fef08a" />
+                          <stop offset="100%" stopColor="#ffffff" />
+                        </linearGradient>
+                      </defs>
+
+                      {/* Delicate rising smoke curl */}
+                      <path
+                        className="animate-fuse-smoke"
+                        d="M17 11 C15.2 8.2 19.8 6.4 17.8 3.2 C16.6 1.5 18.6 0.4 19.6 0"
+                        stroke="#a8a29e"
+                        strokeOpacity="0.38"
+                        strokeWidth="1.25"
+                        strokeLinecap="round"
+                      />
+
+                      {/* Incandescent rising sparks (tiny sharp flecks, never a ball) */}
+                      <path
+                        className="animate-fuse-ember-1"
+                        d="M14 19 L12.8 16.5 L14.5 17.2 Z"
+                        fill="#fde047"
+                      />
+                      <path
+                        className="animate-fuse-ember-2"
+                        d="M20.2 18.5 L21.7 15.8 L19.8 16.6 Z"
+                        fill="#fb923c"
+                      />
+
+                      {/* Outer asymmetric red-orange flame tongue */}
+                      <path
+                        className="animate-flame-outer"
+                        d="M17 30.2 C12.4 29.9 10.6 26.2 11.7 22.1 C12.6 18.7 14.9 16.4 15.8 11.9 C16.2 9.9 16.4 8.2 16.7 6.8 C18.1 9.6 19.7 11.8 19.4 14.9 C20.8 13.7 21.8 12.1 21.6 10.7 C23.2 13.4 23.6 17.1 22.4 20.6 C21.8 22.4 22.8 24.4 21.8 26.8 C20.9 28.9 19.1 30.3 17 30.2 Z"
+                        fill="url(#fuseFlameOuter)"
+                      />
+
+                      {/* Mid orange-amber flickering flame */}
+                      <path
+                        className="animate-flame-inner"
+                        d="M17 29.8 C14 29.5 12.9 26.8 13.7 23.8 C14.3 21.3 16 18.9 16.9 14.9 C17.7 17.2 18.7 18.4 18.5 20.5 C19.5 19.7 20.1 18.4 20.3 17.4 C21.1 20 20.9 23.3 19.9 25.9 C19.2 27.9 18.4 29.9 17 29.8 Z"
+                        fill="url(#fuseFlameMid)"
+                      />
+
+                      {/* White-yellow incandescent core anchored on charred cord tip */}
+                      <path
+                        className="animate-flame-inner"
+                        d="M17 29.4 C15.4 29.2 14.9 27.5 15.4 25.5 C15.9 23.7 16.7 22.1 17.1 20.1 C17.8 22.2 18.7 24.1 18.6 26.3 C18.5 28 18 29.5 17 29.4 Z"
+                        fill="url(#fuseFlameCore)"
+                      />
+
+                      {/* Irregular charred ember notch right at the cord burn seam */}
+                      <path
+                        d="M14.8 28.8 L16.2 27.9 L17.3 28.4 L18.9 27.8 L19.4 29.3 L17.1 30.3 L15.1 29.7 Z"
+                        fill="#f97316"
+                        fillOpacity="0.9"
+                      />
+                    </svg>
+                  </div>
                 )}
               </div>
+
+              <div className="flex justify-between text-[10px] text-neutral-500 font-mono mt-1.5">
+                <span>{Math.round(clampedPercent)}% do pavio restante</span>
+                <span>Limite: {formatSecondsToMMSS(currentLimitSec)}</span>
+              </div>
             </div>
-            <div className="flex justify-between text-[10px] text-neutral-500 font-mono mt-1">
-              <span>{Math.round(percentRemaining)}% do pavio restante</span>
-              <span>Limite: {formatSecondsToMMSS(currentLimitSec)}</span>
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Active Question Card */}

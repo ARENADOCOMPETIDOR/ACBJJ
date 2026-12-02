@@ -4,12 +4,14 @@ import {
   Student,
   SentExam,
   ExamQuestion,
+  ExamAttempt,
   User,
   ClassUnit,
   ExamPresentationFormat,
   ExamTargetAudienceType,
   ExamStaffTargetMeta,
 } from '../types';
+import { getAuthHeaders } from '../utils/authHeaders';
 import { canAccessProvasTeoricas, isStrictAdmin } from '../utils/authorizationUtils';
 import { formatProfessorDisplayName } from '../utils/professorUtils';
 import {
@@ -26,10 +28,11 @@ import {
   getExamEstimatedDurationSummary,
   getExamTargetAudienceLabel,
   formatSecondsHumanPt,
+  classifyStudentQuestionOutcome,
 } from '../utils/examUtils';
 import { useServerNow, getServerNow } from '../hooks/useServerClock';
 import { ScheduledReleaseCountdown } from './avaliacoes/ExamCountdown';
-import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert, RotateCcw, Lock, AlertCircle, Info, Clock, Calendar, CalendarClock, Edit3, X, Timer, Layers, Search, UserCheck } from 'lucide-react';
+import { ClipboardList, Plus, Trash2, CheckCircle, Send, HelpCircle, Users, ShieldAlert, RotateCcw, Lock, AlertCircle, Info, Clock, Calendar, CalendarClock, Edit3, X, Timer, Layers, Search, UserCheck, Loader2 } from 'lucide-react';
 
 interface ProvasPaneProps {
   alunos: Student[];
@@ -143,6 +146,98 @@ export default function ProvasPane({
   const [selectedExamIdForChecklist, setSelectedExamIdForChecklist] = useState<number | null>(null);
   const [discursiveGradeInput, setDiscursiveGradeInput] = useState<string>('');
   const [isSubmittingGrade, setIsSubmittingGrade] = useState<boolean>(false);
+  const [checklistAttemptData, setChecklistAttemptData] = useState<{
+    key: string;
+    attempt: ExamAttempt | null;
+    loading: boolean;
+    error: string | null;
+  }>({
+    key: '',
+    attempt: null,
+    loading: false,
+    error: null,
+  });
+
+  const selectedChecklistExam = useMemo(
+    () => (provasEnviadas || []).find((e) => e.id === selectedExamIdForChecklist) || null,
+    [provasEnviadas, selectedExamIdForChecklist]
+  );
+
+  const selectedChecklistSubmissionSignature = useMemo(() => {
+    if (!selectedChecklistExam || !selectedStudentIdForChecklist) return '';
+    const hasResp = Boolean(selectedChecklistExam.respostas?.[selectedStudentIdForChecklist]);
+    const nota = selectedChecklistExam.notas?.[selectedStudentIdForChecklist] ?? '';
+    const retakeCount =
+      selectedChecklistExam.refazerLiberadoFlags?.[selectedStudentIdForChecklist]?.vezesLiberadas || 0;
+    const anti = selectedChecklistExam.antifraudeFlags?.[selectedStudentIdForChecklist] ? 1 : 0;
+    return `${selectedChecklistExam.id}:${selectedStudentIdForChecklist}:${hasResp ? 1 : 0}:${nota}:${retakeCount}:${anti}`;
+  }, [selectedChecklistExam, selectedStudentIdForChecklist]);
+
+  useEffect(() => {
+    if (!selectedExamIdForChecklist || !selectedStudentIdForChecklist || !selectedChecklistExam) {
+      setChecklistAttemptData({ key: '', attempt: null, loading: false, error: null });
+      return;
+    }
+    const hasAnswered = Boolean(selectedChecklistExam.respostas?.[selectedStudentIdForChecklist]);
+    if (!hasAnswered) {
+      setChecklistAttemptData({ key: '', attempt: null, loading: false, error: null });
+      return;
+    }
+
+    const requestKey = `${selectedExamIdForChecklist}:${selectedStudentIdForChecklist}`;
+    const controller = new AbortController();
+    let cancelled = false;
+
+    setChecklistAttemptData({
+      key: requestKey,
+      attempt: null,
+      loading: true,
+      error: null,
+    });
+
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/cloudsql/exams/${encodeURIComponent(String(selectedExamIdForChecklist))}/student-attempt/${encodeURIComponent(String(selectedStudentIdForChecklist))}`,
+          {
+            method: 'GET',
+            headers: getAuthHeaders(),
+            signal: controller.signal,
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok || data?.success === false) {
+          setChecklistAttemptData({
+            key: requestKey,
+            attempt: null,
+            loading: false,
+            error: data?.error || 'Não foi possível carregar os tempos individuais desta tentativa.',
+          });
+          return;
+        }
+        setChecklistAttemptData({
+          key: requestKey,
+          attempt: (data?.attempt as ExamAttempt | null) || null,
+          loading: false,
+          error: null,
+        });
+      } catch (err: any) {
+        if (cancelled || err?.name === 'AbortError') return;
+        setChecklistAttemptData({
+          key: requestKey,
+          attempt: null,
+          loading: false,
+          error: 'Erro de conexão ao consultar os tempos individuais da tentativa.',
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [selectedExamIdForChecklist, selectedStudentIdForChecklist, selectedChecklistSubmissionSignature, selectedChecklistExam]);
 
   // Deleting exam confirmation modal state
   const [examToDelete, setExamToDelete] = useState<SentExam | null>(null);
@@ -1486,21 +1581,57 @@ export default function ProvasPane({
 
                       const studentAnswersForExam = exam.respostas && exam.respostas[student.id] ? exam.respostas[student.id] : {};
                       const isAntifraude = !!(exam.antifraudeFlags && exam.antifraudeFlags[student.id]);
+                      const expectedAttemptKey = `${exam.id}:${student.id}`;
+                      const isAttemptCurrent = checklistAttemptData.key === expectedAttemptKey;
+                      const activeChecklistAttempt = isAttemptCurrent ? checklistAttemptData.attempt : null;
+                      const isLoadingAttempt = isAttemptCurrent && checklistAttemptData.loading;
+                      const attemptLoadError = isAttemptCurrent ? checklistAttemptData.error : null;
+                      const isSequentialFormat = resolveExamPresentationFormat(exam) === 'sequencial';
 
                       return (
                         <div className="mt-4 p-4 bg-neutral-950/40 rounded-xl border border-neutral-800 space-y-4 animate-fade-in">
-                          <div className="flex items-center justify-between border-b border-neutral-900 pb-2">
+                          <div className="flex items-start justify-between gap-2 border-b border-neutral-900 pb-2.5 flex-wrap">
                             <div>
-                              <h5 className="text-xs font-black text-orange-400 uppercase tracking-wider">Gabarito & Respostas do Aluno</h5>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h5 className="text-xs font-black text-orange-400 uppercase tracking-wider">Gabarito & Respostas do Aluno</h5>
+                                {activeChecklistAttempt && (
+                                  <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-neutral-900 text-emerald-300 border border-emerald-500/30 font-mono">
+                                    Tentativa #{activeChecklistAttempt.attemptNumber}
+                                  </span>
+                                )}
+                                {isSequentialFormat && (
+                                  <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-neutral-900 text-neutral-300 border border-neutral-800">
+                                    Sequencial
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-[10px] text-neutral-400 mt-0.5">{exam.tituloProva}</p>
                             </div>
                             <button
                               onClick={() => setSelectedExamIdForChecklist(null)}
-                              className="text-[9px] text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 py-1 px-2 rounded"
+                              className="text-[9px] text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 py-1 px-2 rounded cursor-pointer"
                             >
                               Fechar Detalhes
                             </button>
                           </div>
+
+                          {/* Attempt timing metadata banner */}
+                          {isLoadingAttempt ? (
+                            <div className="px-3 py-2 rounded-lg bg-neutral-900/70 border border-neutral-800 flex items-center gap-2 text-[11px] text-neutral-300">
+                              <Loader2 className="w-3.5 h-3.5 text-orange-400 animate-spin shrink-0" />
+                              <span>Carregando tempos individuais registrados por questão...</span>
+                            </div>
+                          ) : attemptLoadError ? (
+                            <div className="px-3 py-2 rounded-lg bg-red-950/30 border border-red-500/30 flex items-center gap-2 text-[11px] text-red-300">
+                              <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                              <span>{attemptLoadError}</span>
+                            </div>
+                          ) : !activeChecklistAttempt ? (
+                            <div className="px-3 py-2 rounded-lg bg-neutral-900/60 border border-neutral-800/80 flex items-center gap-2 text-[10.5px] text-neutral-400">
+                              <Info className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                              <span>Tempos individuais não disponíveis para este registro (prova antiga ou formato tradicional).</span>
+                            </div>
+                          ) : null}
 
                           {/* Banner explicativo de Antifraude */}
                           {isAntifraude && (
@@ -1518,7 +1649,7 @@ export default function ProvasPane({
                                   </span>
                                 </div>
                                 <p className="text-[11.5px] text-neutral-200 leading-relaxed pt-0.5">
-                                  O aluno saiu da tela da avaliação, alternou de aba ou minimizou a janela. <strong className="text-white">Veja a distinção abaixo:</strong> as questões respondidas antes do incidente foram salvas normalmente; as questões posteriores estão sinalizadas como <span className="text-red-400 font-bold">"Bloqueada por Antifraude"</span> (diferente de questões que o aluno apenas optou por não assinalar).
+                                  O aluno saiu da tela da avaliação, alternou de aba ou minimizou a janela. <strong className="text-white">Veja a distinção abaixo:</strong> as questões respondidas antes do incidente foram salvas normalmente; as questões posteriores estão sinalizadas como <span className="text-red-400 font-bold">"Bloqueada por Antifraude"</span> (diferente de questões que o aluno apenas optou por não assinalar ou cujo tempo se esgotou).
                                 </p>
                               </div>
                             </div>
@@ -1572,12 +1703,20 @@ export default function ProvasPane({
                             );
                           })()}
 
-                          <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1">
+                          <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
                             {exam.questoes.map((q, qidx) => {
                               const answer = studentAnswersForExam[qidx];
-                              const hasAnswer = answer !== undefined && answer !== null && String(answer).trim() !== '';
-                              const isCorrect = exam.tipo === 'objetiva' && hasAnswer && answer === q.respostaCorreta;
-                              const isUnansweredByFraud = !hasAnswer && isAntifraude;
+                              const outcome = classifyStudentQuestionOutcome({
+                                exam,
+                                question: q,
+                                questionIndex: qidx,
+                                answer,
+                                isExamAntifraude: isAntifraude,
+                                attempt: activeChecklistAttempt,
+                              });
+                              const { hasAnswer, isCorrect, unansweredReason } = outcome;
+                              const isUnansweredByFraud = unansweredReason === 'antifraude';
+                              const isUnansweredByTimeout = unansweredReason === 'tempo_esgotado';
 
                               return (
                                 <div
@@ -1585,14 +1724,22 @@ export default function ProvasPane({
                                   className={`p-3.5 rounded-xl border text-xs space-y-2.5 transition ${
                                     isUnansweredByFraud
                                       ? 'bg-red-950/20 border-red-500/30'
+                                      : isUnansweredByTimeout
+                                      ? 'bg-amber-950/15 border-amber-500/35'
                                       : 'bg-neutral-900/60 border-neutral-850'
                                   }`}
                                 >
-                                  <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-start justify-between gap-2 flex-wrap">
                                     <div className="flex items-start gap-2 flex-1">
-                                      <span className={`font-bold text-[9px] py-0.5 px-2 rounded h-fit block shrink-0 ${
-                                        isUnansweredByFraud ? 'bg-red-900/60 text-red-200 border border-red-700/50' : 'bg-neutral-800 text-neutral-300'
-                                      }`}>
+                                      <span
+                                        className={`font-bold text-[9px] py-0.5 px-2 rounded h-fit block shrink-0 ${
+                                          isUnansweredByFraud
+                                            ? 'bg-red-900/60 text-red-200 border border-red-700/50'
+                                            : isUnansweredByTimeout
+                                            ? 'bg-amber-900/50 text-amber-200 border border-amber-600/40'
+                                            : 'bg-neutral-800 text-neutral-300'
+                                        }`}
+                                      >
                                         Questão {qidx + 1}
                                       </span>
                                       <p className="font-semibold text-neutral-200 flex-1 leading-relaxed">{q.pergunta}</p>
@@ -1603,12 +1750,24 @@ export default function ProvasPane({
                                         Interrompida por Antifraude
                                       </span>
                                     )}
+                                    {isUnansweredByTimeout && (
+                                      <span className="text-[9px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded border border-amber-500/40 shrink-0 flex items-center gap-1">
+                                        <Timer className="w-3 h-3 text-amber-400" />
+                                        Tempo Esgotado
+                                      </span>
+                                    )}
                                   </div>
 
                                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pl-2 pt-1">
-                                    <div className={`p-2.5 rounded-xl border ${
-                                      isUnansweredByFraud ? 'bg-red-950/40 border-red-900/60' : 'bg-neutral-950/50 border-neutral-900'
-                                    }`}>
+                                    <div
+                                      className={`p-2.5 rounded-xl border ${
+                                        isUnansweredByFraud
+                                          ? 'bg-red-950/40 border-red-900/60'
+                                          : isUnansweredByTimeout
+                                          ? 'bg-amber-950/30 border-amber-700/40'
+                                          : 'bg-neutral-950/50 border-neutral-900'
+                                      }`}
+                                    >
                                       <span className="text-[9px] font-black text-neutral-400 uppercase tracking-widest block mb-1">
                                         Resposta do Atleta:
                                       </span>
@@ -1632,6 +1791,30 @@ export default function ProvasPane({
                                               <p className="text-[10px] text-red-300/80 leading-snug">
                                                 ⚠️ O atleta não chegou a responder esta questão porque a prova foi travada imediatamente após ele sair da tela.
                                               </p>
+                                            </div>
+                                          ) : isUnansweredByTimeout ? (
+                                            <div className="space-y-1.5 py-0.5">
+                                              <div className="flex items-center gap-1.5 text-amber-300 font-black text-[10px] uppercase bg-amber-500/20 px-2.5 py-1 rounded-lg border border-amber-500/40 w-fit">
+                                                <Timer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                                SEM RESPOSTA — TEMPO ESGOTADO
+                                              </div>
+                                              <p className="text-[10px] text-amber-200/85 leading-snug">
+                                                O atleta não realizou a marcação da alternativa dentro do tempo disponibilizado para esta questão. O cronômetro atingiu o limite estabelecido e a questão foi automaticamente anulada, com pontuação zero.
+                                              </p>
+                                              {outcome.hasAttemptTiming && (
+                                                <div className="pt-1 border-t border-amber-500/20 space-y-0.5 text-[10px] font-mono text-amber-200">
+                                                  <div>
+                                                    <span className="text-amber-400/90 font-bold">TEMPO CONSUMIDO:</span>{' '}
+                                                    <span className="font-black text-white">{outcome.timeSpentFormatted}</span>
+                                                  </div>
+                                                  <div>
+                                                    <span className="text-amber-400/90 font-bold">LIMITE DA QUESTÃO:</span>{' '}
+                                                    <span className="font-black text-white">
+                                                      {outcome.timeLimitFormatted ?? 'Sem limite de tempo configurado'}
+                                                    </span>
+                                                  </div>
+                                                </div>
+                                              )}
                                             </div>
                                           ) : (
                                             <div className="space-y-1">
@@ -1659,6 +1842,30 @@ export default function ProvasPane({
                                               ⚠️ Prova interrompida e congelada pelo sistema antes de o atleta preencher o texto desta questão.
                                             </p>
                                           </div>
+                                        ) : isUnansweredByTimeout ? (
+                                          <div className="space-y-1.5 py-0.5">
+                                            <div className="flex items-center gap-1.5 text-amber-300 font-black text-[10px] uppercase bg-amber-500/20 px-2.5 py-1 rounded-lg border border-amber-500/40 w-fit">
+                                              <Timer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                              SEM RESPOSTA — TEMPO ESGOTADO
+                                            </div>
+                                            <p className="text-[10px] text-amber-200/85 leading-snug">
+                                              O atleta não realizou o preenchimento dentro do tempo disponibilizado para esta questão. O cronômetro atingiu o limite estabelecido e a questão foi automaticamente anulada, com pontuação zero.
+                                            </p>
+                                            {outcome.hasAttemptTiming && (
+                                              <div className="pt-1 border-t border-amber-500/20 space-y-0.5 text-[10px] font-mono text-amber-200">
+                                                <div>
+                                                  <span className="text-amber-400/90 font-bold">TEMPO CONSUMIDO:</span>{' '}
+                                                  <span className="font-black text-white">{outcome.timeSpentFormatted}</span>
+                                                </div>
+                                                <div>
+                                                  <span className="text-amber-400/90 font-bold">LIMITE DA QUESTÃO:</span>{' '}
+                                                  <span className="font-black text-white">
+                                                    {outcome.timeLimitFormatted ?? 'Sem limite de tempo configurado'}
+                                                  </span>
+                                                </div>
+                                              </div>
+                                            )}
+                                          </div>
                                         ) : (
                                           <div className="space-y-1">
                                             <span className="font-black uppercase text-[10px] px-2 py-0.5 rounded bg-neutral-800 text-neutral-400 border border-neutral-700 block w-fit">
@@ -1672,24 +1879,51 @@ export default function ProvasPane({
                                       )}
                                     </div>
 
-                                    <div className="p-2.5 bg-neutral-950/50 rounded-xl border border-neutral-900">
-                                      <span className="text-[9px] font-black text-neutral-400 uppercase tracking-widest block mb-1">Gabarito Oficial / Critério:</span>
-                                      {exam.tipo === 'objetiva' ? (
-                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                          <span className="bg-emerald-500/15 text-emerald-400 font-black uppercase text-xs px-2 py-0.5 rounded border border-emerald-500/30">
-                                            Opção {q.respostaCorreta}
-                                          </span>
-                                          <span className="text-[11px] text-neutral-300 font-medium">{(q as any)[`opcao${q.respostaCorreta}`]}</span>
+                                    <div className="p-2.5 bg-neutral-950/50 rounded-xl border border-neutral-900 flex flex-col justify-between gap-2">
+                                      <div>
+                                        <span className="text-[9px] font-black text-neutral-400 uppercase tracking-widest block mb-1">Gabarito Oficial / Critério:</span>
+                                        {exam.tipo === 'objetiva' ? (
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="bg-emerald-500/15 text-emerald-400 font-black uppercase text-xs px-2 py-0.5 rounded border border-emerald-500/30">
+                                              Opção {q.respostaCorreta}
+                                            </span>
+                                            <span className="text-[11px] text-neutral-300 font-medium">{(q as any)[`opcao${q.respostaCorreta}`]}</span>
+                                          </div>
+                                        ) : (
+                                          <p className="text-[11px] text-emerald-400 font-semibold whitespace-pre-wrap">
+                                            {q.respostaCorreta}
+                                          </p>
+                                        )}
+                                      </div>
+
+                                      {/* Real Per-Question Timing Recorded in Server Attempt */}
+                                      {outcome.hasAttemptTiming && (
+                                        <div className="pt-2 border-t border-neutral-800/80 space-y-1 text-[10px]">
+                                          <div className="flex items-center justify-between gap-2 font-mono">
+                                            <span className="text-neutral-400 font-bold uppercase tracking-wider flex items-center gap-1">
+                                              <Clock className="w-3 h-3 text-orange-400 shrink-0" />
+                                              TEMPO PARA RESPONDER:
+                                            </span>
+                                            <span className="font-black text-white">
+                                              {outcome.hasStartedQuestionTiming
+                                                ? outcome.timeSpentFormatted
+                                                : 'Não iniciada'}
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center justify-between gap-2 font-mono">
+                                            <span className="text-neutral-500 font-bold uppercase tracking-wider">
+                                              LIMITE DA QUESTÃO:
+                                            </span>
+                                            <span className={outcome.timeLimitFormatted ? 'text-neutral-300 font-bold' : 'text-neutral-500 italic font-sans'}>
+                                              {outcome.timeLimitFormatted ?? 'Sem limite de tempo configurado'}
+                                            </span>
+                                          </div>
                                         </div>
-                                      ) : (
-                                        <p className="text-[11px] text-emerald-400 font-semibold whitespace-pre-wrap">
-                                          {q.respostaCorreta}
-                                        </p>
                                       )}
                                     </div>
                                   </div>
 
-                                  {exam.tipo === 'objetiva' && (
+                                  {exam.tipo === 'objetiva' ? (
                                     <div className="pl-2 pt-1 flex items-center gap-1.5 flex-wrap">
                                       {isCorrect ? (
                                         <span className="inline-flex items-center gap-1 text-[9px] text-emerald-400 font-black bg-emerald-500/10 py-1 px-2.5 rounded-lg border border-emerald-500/20">
@@ -1698,6 +1932,10 @@ export default function ProvasPane({
                                       ) : isUnansweredByFraud ? (
                                         <span className="inline-flex items-center gap-1 text-[9px] text-red-400 font-black bg-red-500/20 py-1 px-2.5 rounded-lg border border-red-500/40">
                                           🛑 0 pts — Bloqueado por Violação Antifraude (Interrompido)
+                                        </span>
+                                      ) : isUnansweredByTimeout ? (
+                                        <span className="inline-flex items-center gap-1 text-[9px] text-amber-300 font-black bg-amber-500/20 py-1 px-2.5 rounded-lg border border-amber-500/40">
+                                          ⏱ 0 pts — Tempo Esgotado
                                         </span>
                                       ) : hasAnswer ? (
                                         <span className="inline-flex items-center gap-1 text-[9px] text-red-400 font-black bg-red-500/10 py-1 px-2.5 rounded-lg border border-red-500/20">
@@ -1709,7 +1947,13 @@ export default function ProvasPane({
                                         </span>
                                       )}
                                     </div>
-                                  )}
+                                  ) : isUnansweredByTimeout ? (
+                                    <div className="pl-2 pt-1 flex items-center gap-1.5 flex-wrap">
+                                      <span className="inline-flex items-center gap-1 text-[9px] text-amber-300 font-black bg-amber-500/20 py-1 px-2.5 rounded-lg border border-amber-500/40">
+                                        ⏱ 0 pts — Tempo Esgotado
+                                      </span>
+                                    </div>
+                                  ) : null}
                                 </div>
                               );
                             })}

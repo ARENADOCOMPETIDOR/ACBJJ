@@ -46,6 +46,7 @@ import {
   enterQuestionOnServer,
   expireQuestionActionOnServer,
   finishAttemptActionOnServer,
+  getLatestStudentExamAttemptForTeacherFromDb,
   getMyExamAttempts,
   getStaffAttemptDetailFromDb,
   gradeStaffDiscursiveAttemptFromDb,
@@ -11931,6 +11932,58 @@ router.post('/exams/staff-results/:attemptId/grade', requireStrictAdmin, async (
     return res.json({ success: true, attempt: result.attempt, serverTimeMs: Date.now() });
   } catch (error) {
     return sendExamDbError(res, 'POST /exams/staff-results/:attemptId/grade', 'Failed to grade staff exam', error);
+  }
+});
+
+router.get('/exams/:examId/student-attempt/:alunoId', requireProfessorOrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    if (req.user?.tipo === 'instrutor') {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Forbidden: Instrutores não possuem acesso ao gabarito e tempos de provas teóricas.',
+      });
+    }
+
+    const examId = String(req.params.examId || '').trim();
+    const alunoId = String(req.params.alunoId || '').trim();
+    if (!examId || !alunoId) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_PARAMS',
+        error: 'examId e alunoId são obrigatórios.',
+      });
+    }
+
+    const callerForCheck = req.user
+      ? {
+          ...req.user,
+          isStrictAdmin: isStrictAdmin(req.user),
+          admin: Boolean((req.user as any).admin),
+        }
+      : null;
+
+    const result = await runWithExamSchemaHeal(() =>
+      getLatestStudentExamAttemptForTeacherFromDb(examId, alunoId, callerForCheck)
+    );
+
+    if ('error' in result) {
+      return res.status(result.status).json({
+        success: false,
+        code: result.code,
+        error: result.error,
+        serverTimeMs: Date.now(),
+      });
+    }
+
+    return res.json({
+      success: true,
+      attempt: result.attempt,
+      legacyOrNoAttempt: result.legacyOrNoAttempt,
+      serverTimeMs: result.serverTimeMs,
+    });
+  } catch (error) {
+    return sendExamDbError(res, 'GET /exams/:examId/student-attempt/:alunoId', 'Failed to fetch student exam attempt detail', error);
   }
 });
 
