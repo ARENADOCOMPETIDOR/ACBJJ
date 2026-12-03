@@ -209,6 +209,9 @@ export const SequentialExamRunner: React.FC<SequentialExamRunnerProps> = ({
             antifraudeDetail: 'Troca de aba ou perda de foco durante a prova',
             ...(alunoId !== undefined && alunoId !== null ? { alunoId } : {}),
           }),
+          // Keep the server-side antifraud closure request alive when the browser
+          // moves the page into the background, so the finish timestamp is persisted.
+          keepalive: true,
         });
         const data = await res.json().catch(() => ({}));
         const finishedAttempt: ExamAttempt = data?.attempt || {
