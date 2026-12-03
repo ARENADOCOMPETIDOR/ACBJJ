@@ -775,19 +775,19 @@ export default function AbaResultadosProvas({
               <>
                 {/* WIDE DESKTOP: compact table, without one chip per question */}
                 <div className="hidden xl:block overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[1080px]">
+                  <table className="w-full text-center border-collapse min-w-[1080px]">
                     <thead>
                       <tr className="bg-[#0d0d0f] border-b border-neutral-800 text-[10px] font-black uppercase tracking-wider text-neutral-400">
-                        <th className="py-3 px-4">Aluno</th>
-                        <th className="py-3 px-3">Turma / Faixa</th>
-                        <th className="py-3 px-3">Situação</th>
+                        <th className="py-3 px-4 text-center">Aluno</th>
+                        <th className="py-3 px-3 text-center">Turma / Faixa</th>
+                        <th className="py-3 px-3 text-center">Situação</th>
                         <th className="py-3 px-2.5 text-center">Acertos</th>
                         <th className="py-3 px-2.5 text-center">Erros</th>
                         <th className="py-3 px-2.5 text-center">Sem Resp. / Exp.</th>
-                        <th className="py-3 px-3 text-right">Nota da Prova</th>
-                        <th className="py-3 px-3">Realização</th>
-                        <th className="py-3 px-3">Resumo</th>
-                        <th className="py-3 px-4 text-right">Ações</th>
+                        <th className="py-3 px-3 text-center">Nota da Prova</th>
+                        <th className="py-3 px-3 text-center">Realização</th>
+                        <th className="py-3 px-3 text-center">Resumo</th>
+                        <th className="py-3 px-4 text-center">Ações</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-neutral-800/80 text-xs">
@@ -800,9 +800,9 @@ export default function AbaResultadosProvas({
 
                         return (
                           <tr key={row.studentId} className="hover:bg-white/[0.025] transition-colors">
-                            <td className="py-3 px-4 align-middle">
-                              <div className="font-bold text-white max-w-[190px] break-words">{row.nome}</div>
-                              <div className="text-[10px] text-neutral-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <td className="py-3 px-4 align-middle text-center">
+                              <div className="font-bold text-white max-w-[190px] mx-auto text-center break-words">{row.nome}</div>
+                              <div className="text-[10px] text-neutral-500 mt-1 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5">
                                 {row.retakeWaitingStart && (
                                   <span className="text-amber-300 font-bold">Nova tentativa liberada</span>
                                 )}
@@ -815,13 +815,13 @@ export default function AbaResultadosProvas({
                               </div>
                             </td>
 
-                            <td className="py-3 px-3 align-middle">
-                              <div className="font-medium text-neutral-200 max-w-[170px] break-words">{row.turmaDisplay}</div>
-                              <div className="text-[10px] text-neutral-500 mt-0.5">{row.faixa}</div>
+                            <td className="py-3 px-3 align-middle text-center">
+                              <div className="font-medium text-neutral-200 max-w-[170px] mx-auto text-center break-words">{row.turmaDisplay}</div>
+                              <div className="text-[10px] text-neutral-500 mt-0.5 text-center">{row.faixa}</div>
                             </td>
 
-                            <td className="py-3 px-3 align-middle">
-                              <span className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap ${sitStyle.container}`}>
+                            <td className="py-3 px-3 align-middle text-center">
+                              <span className={`inline-flex items-center justify-center mx-auto gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap ${sitStyle.container}`}>
                                 <span className={`w-1.5 h-1.5 rounded-full ${sitStyle.dot}`} />
                                 {row.situacaoLabel}
                               </span>
@@ -839,7 +839,7 @@ export default function AbaResultadosProvas({
                               {row.situacao === 'nao_realizou' ? row.totalQuestoes : missingTotal}
                             </td>
 
-                            <td className="py-3 px-3 text-right align-middle tabular-nums whitespace-nowrap">
+                            <td className="py-3 px-3 text-center align-middle tabular-nums whitespace-nowrap">
                               <span className={row.notaObtida !== null ? 'font-black text-white' : 'font-bold text-neutral-400 text-[11px]'}>
                                 {formatNotaDisplay(row)}
                               </span>
@@ -848,31 +848,31 @@ export default function AbaResultadosProvas({
                               )}
                             </td>
 
-                            <td className="py-3 px-3 align-middle text-[10px] text-neutral-400 whitespace-nowrap">
+                            <td className="py-3 px-3 align-middle text-center text-[10px] text-neutral-400 whitespace-nowrap">
                               {row.dataRealizacaoFormatada}
                             </td>
 
-                            <td className="py-3 px-3 align-middle min-w-[150px]">
+                            <td className="py-3 px-3 align-middle min-w-[150px] text-center">
                               {row.situacao === 'nao_realizou' ? (
                                 <span className="text-[10px] text-neutral-500">Sem tentativa iniciada</span>
                               ) : (
                                 <div className="space-y-1.5">
-                                  <div className="flex flex-wrap items-center gap-x-2 text-[10px] font-bold tabular-nums">
+                                  <div className="flex flex-wrap items-center justify-center gap-x-2 text-[10px] font-bold tabular-nums">
                                     <span className="text-emerald-300">{row.acertos} certas</span>
                                     <span className="text-red-300">{row.erros} erradas</span>
                                     {missingTotal > 0 && <span className="text-amber-300">{missingTotal} pendentes</span>}
                                   </div>
                                   <QuestionDistributionBar counts={questionCounts} total={questionTotal} />
-                                  <span className="block text-[10px] text-neutral-500">{questionTotal} questões · detalhes ao lado</span>
+                                  <span className="block text-center text-[10px] text-neutral-500">{questionTotal} questões · detalhes ao lado</span>
                                 </div>
                               )}
                             </td>
 
-                            <td className="py-3 px-4 text-right align-middle">
+                            <td className="py-3 px-4 text-center align-middle">
                               <button
                                 type="button"
                                 onClick={() => setDetailStudent(row)}
-                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-[10px] font-bold text-white transition cursor-pointer whitespace-nowrap"
+                                className="inline-flex items-center justify-center mx-auto gap-1.5 px-3 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-[10px] font-bold text-white transition cursor-pointer whitespace-nowrap"
                               >
                                 <Eye className="w-3.5 h-3.5 text-orange-400" />
                                 Detalhes
