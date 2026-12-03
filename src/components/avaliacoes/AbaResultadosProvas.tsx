@@ -104,6 +104,61 @@ function getQuestionChipStyle(status: ConsolidatedQuestionStatus): string {
   }
 }
 
+function getQuestionStatusCounts(questions: ConsolidatedQuestionResult[]) {
+  return questions.reduce(
+    (counts, question) => {
+      counts[question.status] += 1;
+      return counts;
+    },
+    {
+      correta: 0,
+      incorreta: 0,
+      tempo_esgotado: 0,
+      nao_respondida: 0,
+      antifraude: 0,
+      aguardando_correcao: 0,
+    }
+  );
+}
+
+function QuestionDistributionBar({
+  counts,
+  total,
+}: {
+  counts: ReturnType<typeof getQuestionStatusCounts>;
+  total: number;
+}) {
+  if (total <= 0) return null;
+
+  const segments: Array<{ key: keyof typeof counts; color: string }> = [
+    { key: 'correta', color: 'bg-emerald-400' },
+    { key: 'incorreta', color: 'bg-red-400' },
+    { key: 'tempo_esgotado', color: 'bg-amber-400' },
+    { key: 'antifraude', color: 'bg-rose-700' },
+    { key: 'aguardando_correcao', color: 'bg-indigo-400' },
+    { key: 'nao_respondida', color: 'bg-neutral-600' },
+  ];
+
+  return (
+    <div
+      className="flex h-1.5 w-full overflow-hidden rounded-full bg-neutral-800"
+      role="img"
+      aria-label={`Distribuição de ${total} questões: ${counts.corretas} corretas, ${counts.incorreta} incorretas e demais situações.`}
+    >
+      {segments.map(({ key, color }) =>
+        counts[key] > 0 ? (
+          <span
+            key={key}
+            className={`${color} h-full`}
+            style={{ width: `${(counts[key] / total) * 100}%` }}
+          />
+        ) : null
+      )}
+    </div>
+  );
+}
+
+
 function renderQuestionStatusIcon(status: ConsolidatedQuestionStatus) {
   switch (status) {
     case 'correta':
@@ -710,7 +765,7 @@ export default function AbaResultadosProvas({
             </div>
 
             {filteredResults.length === 0 ? (
-              <div className="p-10 text-center space-y-2">
+              <div className="p-8 sm:p-10 text-center space-y-2">
                 <p className="text-sm font-bold text-neutral-300">
                   Nenhum aluno corresponde aos critérios atuais.
                 </p>
@@ -725,158 +780,248 @@ export default function AbaResultadosProvas({
                 )}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[1040px]">
-                  <thead>
-                    <tr className="bg-[#0d0d0f] border-b border-neutral-800 text-[10px] font-black uppercase tracking-wider text-neutral-400">
-                      <th className="py-3 px-4">Aluno</th>
-                      <th className="py-3 px-3">Turma / Faixa</th>
-                      <th className="py-3 px-3">Situação</th>
-                      <th className="py-3 px-2.5 text-center">Acertos</th>
-                      <th className="py-3 px-2.5 text-center">Erros</th>
-                      <th className="py-3 px-2.5 text-center">Sem Resp. / Exp.</th>
-                      <th className="py-3 px-3 text-right">Nota da Prova</th>
-                      <th className="py-3 px-3">Realização</th>
-                      <th className="py-3 px-3">Desempenho por Questão</th>
-                      <th className="py-3 px-4 text-right">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-neutral-800/80 text-xs">
-                    {filteredResults.map((row) => {
-                      const sitStyle = getSituationClasses(row.situacao);
-                      const missingTotal =
-                        row.tempoEsgotadoCount + row.naoRespondidasCount + row.antifraudeCount;
-                      return (
-                        <tr key={row.studentId} className="hover:bg-white/[0.025] transition-colors">
-                          <td className="py-3.5 px-4 align-top">
-                            <div className="font-bold text-white">{row.nome}</div>
-                            <div className="text-[11px] text-neutral-500 mt-0.5 flex flex-wrap items-center gap-2">
-                              {row.retakeWaitingStart && (
-                                <span className="text-amber-300 font-bold">
-                                  Nova tentativa liberada (aguardando início)
-                                </span>
+              <>
+                {/* WIDE DESKTOP: compact table, without one chip per question */}
+                <div className="hidden xl:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[1080px]">
+                    <thead>
+                      <tr className="bg-[#0d0d0f] border-b border-neutral-800 text-[10px] font-black uppercase tracking-wider text-neutral-400">
+                        <th className="py-3 px-4">Aluno</th>
+                        <th className="py-3 px-3">Turma / Faixa</th>
+                        <th className="py-3 px-3">Situação</th>
+                        <th className="py-3 px-2.5 text-center">Acertos</th>
+                        <th className="py-3 px-2.5 text-center">Erros</th>
+                        <th className="py-3 px-2.5 text-center">Sem Resp. / Exp.</th>
+                        <th className="py-3 px-3 text-right">Nota da Prova</th>
+                        <th className="py-3 px-3">Realização</th>
+                        <th className="py-3 px-3">Resumo</th>
+                        <th className="py-3 px-4 text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-800/80 text-xs">
+                      {filteredResults.map((row) => {
+                        const sitStyle = getSituationClasses(row.situacao);
+                        const missingTotal =
+                          row.tempoEsgotadoCount + row.naoRespondidasCount + row.antifraudeCount;
+                        const questionCounts = getQuestionStatusCounts(row.questoes);
+                        const questionTotal = Math.max(row.totalQuestoes, row.questoes.length);
+
+                        return (
+                          <tr key={row.studentId} className="hover:bg-white/[0.025] transition-colors">
+                            <td className="py-3 px-4 align-middle">
+                              <div className="font-bold text-white max-w-[190px] break-words">{row.nome}</div>
+                              <div className="text-[10px] text-neutral-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                {row.retakeWaitingStart && (
+                                  <span className="text-amber-300 font-bold">Nova tentativa liberada</span>
+                                )}
+                                {!row.retakeWaitingStart && row.attemptNumber && row.attemptNumber > 1 && (
+                                  <span className="text-sky-300 font-bold">{row.attemptNumber}ª tentativa</span>
+                                )}
+                                {row.hasTimingData && row.totalTimeSpentSec !== null && (
+                                  <span className="tabular-nums">Tempo: {formatSecondsShort(row.totalTimeSpentSec)}</span>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 align-middle">
+                              <div className="font-medium text-neutral-200 max-w-[170px] break-words">{row.turmaDisplay}</div>
+                              <div className="text-[10px] text-neutral-500 mt-0.5">{row.faixa}</div>
+                            </td>
+
+                            <td className="py-3 px-3 align-middle">
+                              <span className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap ${sitStyle.container}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${sitStyle.dot}`} />
+                                {row.situacaoLabel}
+                              </span>
+                            </td>
+
+                            <td className="py-3 px-2.5 text-center align-middle tabular-nums font-black text-emerald-400">
+                              {row.situacao === 'nao_realizou' ? '—' : row.acertos}
+                            </td>
+
+                            <td className="py-3 px-2.5 text-center align-middle tabular-nums font-black text-red-400">
+                              {row.situacao === 'nao_realizou' ? '—' : row.erros}
+                            </td>
+
+                            <td className="py-3 px-2.5 text-center align-middle tabular-nums font-bold text-neutral-400">
+                              {row.situacao === 'nao_realizou' ? row.totalQuestoes : missingTotal}
+                            </td>
+
+                            <td className="py-3 px-3 text-right align-middle tabular-nums whitespace-nowrap">
+                              <span className={row.notaObtida !== null ? 'font-black text-white' : 'font-bold text-neutral-400 text-[11px]'}>
+                                {formatNotaDisplay(row)}
+                              </span>
+                              {row.percentualNota !== null && (
+                                <div className="text-[10px] text-neutral-500">{row.percentualNota.toFixed(1)}%</div>
                               )}
-                              {!row.retakeWaitingStart && row.attemptNumber && row.attemptNumber > 1 && (
-                                <span className="text-sky-300 font-bold">
-                                  {row.attemptNumber}ª tentativa
-                                </span>
+                            </td>
+
+                            <td className="py-3 px-3 align-middle text-[10px] text-neutral-400 whitespace-nowrap">
+                              {row.dataRealizacaoFormatada}
+                            </td>
+
+                            <td className="py-3 px-3 align-middle min-w-[150px]">
+                              {row.situacao === 'nao_realizou' ? (
+                                <span className="text-[10px] text-neutral-500">Sem tentativa iniciada</span>
+                              ) : (
+                                <div className="space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-x-2 text-[10px] font-bold tabular-nums">
+                                    <span className="text-emerald-300">{row.acertos} certas</span>
+                                    <span className="text-red-300">{row.erros} erradas</span>
+                                    {missingTotal > 0 && <span className="text-amber-300">{missingTotal} pendentes</span>}
+                                  </div>
+                                  <QuestionDistributionBar counts={questionCounts} total={questionTotal} />
+                                  <span className="block text-[10px] text-neutral-500">{questionTotal} questões · detalhes ao lado</span>
+                                </div>
                               )}
-                              {row.hasTimingData && row.totalTimeSpentSec !== null && (
-                                <span className="tabular-nums">
-                                  Tempo: {formatSecondsShort(row.totalTimeSpentSec)}
-                                </span>
-                              )}
-                            </div>
-                          </td>
+                            </td>
 
-                          <td className="py-3.5 px-3 align-top">
-                            <div className="font-medium text-neutral-200">{row.turmaDisplay}</div>
-                            <div className="text-[11px] text-neutral-500 mt-0.5">{row.faixa}</div>
-                          </td>
+                            <td className="py-3 px-4 text-right align-middle">
+                              <button
+                                type="button"
+                                onClick={() => setDetailStudent(row)}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-[10px] font-bold text-white transition cursor-pointer whitespace-nowrap"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-orange-400" />
+                                Detalhes
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
 
-                          <td className="py-3.5 px-3 align-top">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap ${sitStyle.container}`}
-                            >
-                              <span className={`w-1.5 h-1.5 rounded-full ${sitStyle.dot}`} />
-                              {row.situacaoLabel}
-                            </span>
-                          </td>
+                {/* MOBILE + TABLET: compact participant cards */}
+                <div className="xl:hidden p-3 sm:p-4 space-y-2.5 sm:space-y-3">
+                  {filteredResults.map((row) => {
+                    const sitStyle = getSituationClasses(row.situacao);
+                    const missingTotal =
+                      row.tempoEsgotadoCount + row.naoRespondidasCount + row.antifraudeCount;
+                    const questionCounts = getQuestionStatusCounts(row.questoes);
+                    const questionTotal = Math.max(row.totalQuestoes, row.questoes.length);
 
-                          <td className="py-3.5 px-2.5 text-center align-top tabular-nums font-black text-emerald-400">
-                            {row.situacao === 'nao_realizou' ? '—' : row.acertos}
-                          </td>
-
-                          <td className="py-3.5 px-2.5 text-center align-top tabular-nums font-black text-red-400">
-                            {row.situacao === 'nao_realizou' ? '—' : row.erros}
-                          </td>
-
-                          <td className="py-3.5 px-2.5 text-center align-top tabular-nums font-bold text-neutral-400">
-                            {row.situacao === 'nao_realizou' ? row.totalQuestoes : missingTotal}
-                          </td>
-
-                          <td className="py-3.5 px-3 text-right align-top tabular-nums">
-                            <span
-                              className={
-                                row.notaObtida !== null
-                                  ? 'font-black text-white'
-                                  : 'font-bold text-neutral-400 text-[11px]'
-                              }
-                            >
+                    return (
+                      <article
+                        key={row.studentId}
+                        className="rounded-2xl border border-neutral-800 bg-[#0d0d0f] p-3.5 sm:p-4 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <h4 className="text-[13px] sm:text-sm font-black leading-snug text-white break-words">
+                              {row.nome}
+                            </h4>
+                            <p className="text-[10px] sm:text-[11px] text-neutral-400 mt-1 break-words">
+                              {row.turmaDisplay} · {row.faixa}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <div className="text-base sm:text-lg font-black text-white tabular-nums leading-tight">
                               {formatNotaDisplay(row)}
-                            </span>
+                            </div>
                             {row.percentualNota !== null && (
                               <div className="text-[10px] text-neutral-500">{row.percentualNota.toFixed(1)}%</div>
                             )}
-                          </td>
+                          </div>
+                        </div>
 
-                          <td className="py-3.5 px-3 align-top text-[11px] text-neutral-400 whitespace-nowrap">
-                            {row.dataRealizacaoFormatada}
-                          </td>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-bold ${sitStyle.container}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${sitStyle.dot}`} />
+                            {row.situacaoLabel}
+                          </span>
+                          {row.retakeWaitingStart && (
+                            <span className="text-[10px] font-bold text-amber-300">Nova tentativa liberada</span>
+                          )}
+                          {!row.retakeWaitingStart && row.attemptNumber && row.attemptNumber > 1 && (
+                            <span className="text-[10px] font-bold text-sky-300">{row.attemptNumber}ª tentativa</span>
+                          )}
+                        </div>
 
-                          <td className="py-3.5 px-3 align-top">
-                            <div className="flex flex-wrap gap-1 max-w-[260px]">
-                              {row.questoes.map((q) => (
-                                <span
-                                  key={q.questionIndex}
-                                  title={`Questão ${q.questionNumber}: ${q.statusLabel}${
-                                    q.chosenAnswer ? ` · Resposta: ${q.chosenAnswer}` : ''
-                                  }${q.hasTimingData ? ` · Tempo: ${formatSecondsShort(q.timeSpentSec)}` : ''}`}
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold tabular-nums ${getQuestionChipStyle(
-                                    q.status
-                                  )}`}
-                                >
-                                  <span>Q{q.questionNumber}</span>
-                                  <span aria-hidden="true">{q.shortSymbol}</span>
-                                  {q.questionType === 'objetiva' && q.chosenAnswer && q.chosenAnswer.length <= 2 && (
-                                    <span className="opacity-85">{q.chosenAnswer}</span>
-                                  )}
-                                </span>
-                              ))}
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="rounded-xl bg-neutral-900/80 border border-neutral-800 px-2 py-2 text-center">
+                            <div className="text-base font-black text-emerald-400 tabular-nums">
+                              {row.situacao === 'nao_realizou' ? '—' : row.acertos}
                             </div>
-                          </td>
+                            <div className="text-[9px] sm:text-[10px] uppercase font-bold text-neutral-500">Acertos</div>
+                          </div>
+                          <div className="rounded-xl bg-neutral-900/80 border border-neutral-800 px-2 py-2 text-center">
+                            <div className="text-base font-black text-red-400 tabular-nums">
+                              {row.situacao === 'nao_realizou' ? '—' : row.erros}
+                            </div>
+                            <div className="text-[9px] sm:text-[10px] uppercase font-bold text-neutral-500">Erros</div>
+                          </div>
+                          <div className="rounded-xl bg-neutral-900/80 border border-neutral-800 px-2 py-2 text-center">
+                            <div className="text-base font-black text-amber-300 tabular-nums">
+                              {row.situacao === 'nao_realizou' ? '—' : missingTotal}
+                            </div>
+                            <div className="text-[9px] sm:text-[10px] uppercase font-bold text-neutral-500">Sem resp. / exp.</div>
+                          </div>
+                        </div>
 
-                          <td className="py-3.5 px-4 text-right align-top">
-                            <button
-                              type="button"
-                              onClick={() => setDetailStudent(row)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-[11px] font-bold text-white transition cursor-pointer whitespace-nowrap"
-                            >
-                              <Eye className="w-3.5 h-3.5 text-orange-400" />
-                              Ver Detalhes
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                        {row.situacao === 'nao_realizou' ? (
+                          <div className="text-[10px] text-neutral-500">Nenhuma tentativa iniciada.</div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-[10px]">
+                              <span className="font-bold text-neutral-300">Desempenho geral</span>
+                              <span className="text-neutral-500 tabular-nums">{questionTotal} questões</span>
+                            </div>
+                            <QuestionDistributionBar counts={questionCounts} total={questionTotal} />
+                            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[9px] sm:text-[10px] font-bold">
+                              <span className="text-emerald-300">{row.acertos} corretas</span>
+                              <span className="text-red-300">{row.erros} incorretas</span>
+                              {row.tempoEsgotadoCount > 0 && <span className="text-amber-300">{row.tempoEsgotadoCount} expiradas</span>}
+                              {row.naoRespondidasCount > 0 && <span className="text-neutral-400">{row.naoRespondidasCount} em branco</span>}
+                              {row.antifraudeCount > 0 && <span className="text-rose-300">{row.antifraudeCount} antifraude</span>}
+                              {row.aguardandoCorrecaoCount > 0 && <span className="text-indigo-300">{row.aguardandoCorrecaoCount} aguardando correção</span>}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-neutral-800/80">
+                          <div className="min-w-0 text-[10px] text-neutral-500">
+                            <div>{row.dataRealizacaoFormatada}</div>
+                            {row.hasTimingData && row.totalTimeSpentSec !== null && (
+                              <div className="text-sky-300 mt-0.5">Tempo total: {formatSecondsShort(row.totalTimeSpentSec)}</div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setDetailStudent(row)}
+                            className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-[10px] sm:text-xs font-bold text-white transition cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-orange-400" />
+                            Ver {questionTotal} questões
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
             )}
-          </div>
-        </>
-      )}
-
       {/* STUDENT QUESTION DETAIL MODAL */}
       {detailStudent && report && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-detalhes-aluno-title"
           onClick={() => setDetailStudent(null)}
         >
           <div
-            className="bg-[#141414] border border-neutral-800 rounded-3xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
+            className="bg-[#141414] border border-neutral-800 rounded-2xl sm:rounded-3xl w-full max-w-4xl max-h-[96dvh] sm:max-h-[90vh] min-h-0 flex flex-col shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
-            <div className="px-6 py-4 border-b border-neutral-800 flex items-start justify-between gap-4 bg-[#101012]">
+            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-neutral-800 flex items-start justify-between gap-3 bg-[#101012]">
               <div>
                 <p className="text-[11px] font-black uppercase tracking-wider text-orange-400">
                   Auditoria Detalhada por Questão
                 </p>
-                <h3 id="modal-detalhes-aluno-title" className="text-lg font-black text-white mt-0.5">
+                <h3 id="modal-detalhes-aluno-title" className="text-base sm:text-lg font-black text-white mt-0.5 break-words">
                   {detailStudent.nome}
                 </h3>
                 <p className="text-xs text-neutral-400 mt-0.5">
@@ -894,7 +1039,7 @@ export default function AbaResultadosProvas({
             </div>
 
             {/* Modal Summary Strip */}
-            <div className="px-6 py-3 border-b border-neutral-800 bg-[#0d0d0f] flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="px-4 sm:px-6 py-3 border-b border-neutral-800 bg-[#0d0d0f] flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs">
               <div className="flex flex-wrap items-center gap-3">
                 <span
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-bold ${
@@ -940,11 +1085,11 @@ export default function AbaResultadosProvas({
             )}
 
             {/* Questions List */}
-            <div className="p-6 overflow-y-auto space-y-3">
+            <div className="min-h-0 flex-1 p-3 sm:p-6 overflow-y-auto overscroll-contain space-y-2.5 sm:space-y-3">
               {detailStudent.questoes.map((q: ConsolidatedQuestionResult) => (
                 <div
                   key={q.questionIndex}
-                  className="bg-[#0d0d0f] border border-neutral-800 rounded-2xl p-4 space-y-2.5"
+                  className="bg-[#0d0d0f] border border-neutral-800 rounded-2xl p-3 sm:p-4 space-y-2.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1008,7 +1153,7 @@ export default function AbaResultadosProvas({
               ))}
             </div>
 
-            <div className="px-6 py-3.5 border-t border-neutral-800 bg-[#101012] flex justify-end">
+            <div className="px-4 sm:px-6 py-3 border-t border-neutral-800 bg-[#101012] flex justify-end">
               <button
                 type="button"
                 onClick={() => setDetailStudent(null)}
