@@ -534,9 +534,9 @@ export default function AbaResultadosProvas({
           {/* KPI SUMMARY CARDS */}
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
             <div className="bg-[#141414] border border-neutral-800 rounded-2xl p-4">
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase text-neutral-400">
-                <span>Vinculados</span>
-                <Users className="w-4 h-4 text-neutral-500" />
+              <div className="flex items-start justify-between gap-2 min-h-[2.6em]">
+                <span className="text-[11px] leading-tight font-bold uppercase text-neutral-400 flex-1 min-h-[2.6em]">Vinculados</span>
+                <Users className="w-4 h-4 text-neutral-500 shrink-0 mt-0.5" />
               </div>
               <div className="text-2xl font-black text-white tabular-nums mt-1.5">
                 {activeSummary.totalVinculados}
@@ -549,9 +549,9 @@ export default function AbaResultadosProvas({
             </div>
 
             <div className="bg-[#141414] border border-neutral-800 rounded-2xl p-4">
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase text-neutral-400">
-                <span>Concluídas</span>
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <div className="flex items-start justify-between gap-2 min-h-[2.6em]">
+                <span className="text-[11px] leading-tight font-bold uppercase text-neutral-400 flex-1 min-h-[2.6em]">Concluídas</span>
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               </div>
               <div className="text-2xl font-black text-emerald-400 tabular-nums mt-1.5">
                 {activeSummary.concluidas}
@@ -562,9 +562,9 @@ export default function AbaResultadosProvas({
             </div>
 
             <div className="bg-[#141414] border border-neutral-800 rounded-2xl p-4">
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase text-neutral-400">
-                <span>Não realizaram</span>
-                <Clock className="w-4 h-4 text-amber-400" />
+              <div className="flex items-start justify-between gap-2 min-h-[2.6em]">
+                <span className="text-[11px] leading-tight font-bold uppercase text-neutral-400 flex-1 min-h-[2.6em]">Não realizaram</span>
+                <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               </div>
               <div className="text-2xl font-black text-amber-300 tabular-nums mt-1.5">
                 {activeSummary.naoRealizadas}
@@ -573,9 +573,9 @@ export default function AbaResultadosProvas({
             </div>
 
             <div className="bg-[#141414] border border-neutral-800 rounded-2xl p-4">
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase text-neutral-400">
-                <span>Interrompidas por antifraude</span>
-                <ShieldAlert className="w-4 h-4 text-red-400" />
+              <div className="flex items-start justify-between gap-2 min-h-[2.6em]">
+                <span className="text-[11px] leading-tight font-bold uppercase text-neutral-400 flex-1 min-h-[2.6em]">Interrompidas por antifraude</span>
+                <ShieldAlert className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
               </div>
               <div className="text-2xl font-black text-red-400 tabular-nums mt-1.5">
                 {activeSummary.antifraude}
@@ -584,9 +584,9 @@ export default function AbaResultadosProvas({
             </div>
 
             <div className="bg-[#141414] border border-orange-500/35 rounded-2xl p-4">
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase text-orange-300">
-                <span>Média geral corrigida</span>
-                <Award className="w-4 h-4 text-orange-400" />
+              <div className="flex items-start justify-between gap-2 min-h-[2.6em]">
+                <span className="text-[11px] leading-tight font-bold uppercase text-orange-300 flex-1 min-h-[2.6em]">Média geral corrigida</span>
+                <Award className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
               </div>
               <div className="text-2xl font-black text-orange-400 tabular-nums mt-1.5">
                 {activeSummary.mediaGeral !== null
