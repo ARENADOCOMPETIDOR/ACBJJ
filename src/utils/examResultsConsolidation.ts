@@ -1,6 +1,7 @@
 export type ConsolidatedAttemptSituation =
   | 'concluida'
   | 'em_andamento'
+  | 'sem_respostas'
   | 'nao_realizou'
   | 'expirada'
   | 'antifraude'
@@ -225,6 +226,8 @@ export function getSituationLabel(situacao: ConsolidatedAttemptSituation): strin
       return 'Concluída';
     case 'em_andamento':
       return 'Em andamento';
+    case 'sem_respostas':
+      return 'Sem respostas';
     case 'nao_realizou':
       return 'Não realizou';
     case 'expirada':
@@ -760,6 +763,17 @@ export function consolidateSingleStudentResult(params: {
     } else if (aguardandoCorrecaoCount > 0 && notaObtida === null) {
       situacao = 'aguardando_correcao';
       notaObtida = null;
+    } else if (
+      questionResults.length > 0 &&
+      questionResults.every((question) => question.chosenAnswer === null) &&
+      questionResults.every((question) => question.status !== 'antifraude')
+    ) {
+      // A finalized attempt with no marked answers is not a completed assessment.
+      // Keep it distinct from a student who never started the exam.
+      situacao = 'sem_respostas';
+      if (notaObtida === null && questoes.every((question) => question.tipo === 'objetiva')) {
+        notaObtida = 0;
+      }
     } else {
       situacao = 'concluida';
       if (notaObtida === null) {
@@ -901,6 +915,12 @@ export function consolidateSingleStudentResult(params: {
     notaObtida = notaObtida ?? 0;
   } else if (aguardandoCorrecaoCount > 0 && notaObtida === null) {
     situacao = 'aguardando_correcao';
+  } else if (questionResults.length > 0 && questionResults.every((question) => question.chosenAnswer === null)) {
+    // Legacy submission exists, but the participant submitted no answers.
+    situacao = 'sem_respostas';
+    if (notaObtida === null && questoes.every((question) => question.tipo === 'objetiva')) {
+      notaObtida = 0;
+    }
   } else {
     situacao = 'concluida';
     if (notaObtida === null && questoes.every((q) => q.tipo === 'objetiva')) {
@@ -911,10 +931,22 @@ export function consolidateSingleStudentResult(params: {
     }
   }
 
-  const legacyDateISO =
-    typeof legacyAntifraude === 'object' && legacyAntifraude?.dataHora
-      ? String(legacyAntifraude.dataHora)
-      : null;
+  const legacyDateRaw =
+    legacyRespostas?.dataRealizacaoISO ??
+    legacyRespostas?.finishedAtISO ??
+    legacyRespostas?.submittedAtISO ??
+    legacyRespostas?.completedAtISO ??
+    legacyRespostas?.dataHora ??
+    legacyNotaRaw?.dataRealizacaoISO ??
+    legacyNotaRaw?.finishedAtISO ??
+    legacyNotaRaw?.submittedAtISO ??
+    legacyAntifraude?.dataHora ??
+    null;
+  const legacyDateMs =
+    typeof legacyDateRaw === 'number'
+      ? (legacyDateRaw < 1e12 ? legacyDateRaw * 1000 : legacyDateRaw)
+      : parseBrazilianOrIsoDateMs(legacyDateRaw);
+  const legacyDateISO = legacyDateMs !== null ? new Date(legacyDateMs).toISOString() : null;
 
   const userIdVal = student.userId ?? student.usuarioId ?? null;
   return {
@@ -942,7 +974,7 @@ export function consolidateSingleStudentResult(params: {
         ? Math.round((notaObtida / pontuacaoMaxima) * 1000) / 10
         : null,
     dataRealizacaoISO: legacyDateISO,
-    dataRealizacaoFormatada: legacyDateISO ? formatIsoToPtBrDateTime(legacyDateISO) : 'Concluída (Histórico)',
+    dataRealizacaoFormatada: legacyDateISO ? formatIsoToPtBrDateTime(legacyDateISO) : 'Data não registrada',
     fonteDados: 'legado',
     formatoTentativa: 'lista',
     attemptNumber: 1,
@@ -961,13 +993,14 @@ export function consolidateSingleStudentResult(params: {
 export function computeExamSummaryStats(results: ConsolidatedStudentExamResult[]): ConsolidatedExamSummaryStats {
   const list = Array.isArray(results) ? results : [];
   const totalVinculados = list.length;
-  const naoRealizadas = list.filter((r) => r.situacao === 'nao_realizou').length;
+  const naoRealizadas = list.filter((r) => r.situacao === 'nao_realizou' || r.situacao === 'sem_respostas').length;
   const emAndamento = list.filter((r) => r.situacao === 'em_andamento').length;
   const expiradas = list.filter((r) => r.situacao === 'expirada').length;
   const antifraude = list.filter((r) => r.situacao === 'antifraude').length;
   const aguardandoCorrecao = list.filter((r) => r.situacao === 'aguardando_correcao').length;
   const iniciadas = list.filter((r) => r.situacao !== 'nao_realizou').length;
-  // Concluídas includes finalized submissions (concluida + aguardando_correcao)
+  // Concluídas includes answered/finalized submissions and those awaiting manual grading.
+  // Empty submissions remain separate from both completed and never-started students.
   const concluidas = list.filter(
     (r) => r.situacao === 'concluida' || r.situacao === 'aguardando_correcao'
   ).length;
