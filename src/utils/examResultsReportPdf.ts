@@ -654,6 +654,7 @@ export function createExamResultsPdfDocument(params: {
         question: ConsolidatedQuestionResult;
         text: string;
         width: number;
+        fontSize: number;
       }>> = [];
       let currentRow: Array<{
         question: ConsolidatedQuestionResult;
@@ -672,13 +673,15 @@ export function createExamResultsPdfDocument(params: {
         const text = 'Q' + question.questionNumber + ' ' + question.shortSymbol + answerText +
           ' · ' + questionTimeLabel(question) + ' · ' + questionPointsLabel(question);
 
-        doc.setFontSize(5.8);
+        let fontSize = 5.8;
+        doc.setFontSize(fontSize);
         let width = doc.getTextWidth(text) + 4;
-        if (width > 37) {
-          doc.setFontSize(5.2);
+        while (width > 43 && fontSize > 4.3) {
+          fontSize = Math.max(4.3, fontSize - 0.4);
+          doc.setFontSize(fontSize);
           width = doc.getTextWidth(text) + 4;
         }
-        width = Math.max(22, Math.min(39, width));
+        width = Math.max(22, Math.min(43, width));
 
         if (currentRow.length > 0 && currentX + width > pageWidth - margin) {
           rows.push(currentRow);
@@ -686,7 +689,7 @@ export function createExamResultsPdfDocument(params: {
           currentX = margin;
         }
 
-        currentRow.push({ question, text, width });
+        currentRow.push({ question, text, width, fontSize });
         currentX += width + 2;
       });
 
@@ -840,15 +843,14 @@ export function createExamResultsPdfDocument(params: {
           }
 
           let chipX = margin;
-          row.forEach(({ question, text, width }) => {
+          row.forEach(({ question, text, width, fontSize }) => {
             const fill = getQuestionChipFill(question.status);
             const stroke = getQuestionPdfColor(question.status);
             doc.setFillColor(...fill);
             doc.setDrawColor(...stroke);
             doc.roundedRect(chipX, y, width, chipHeight, 1.1, 1.1, 'FD');
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(5.8);
-            if (doc.getTextWidth(text) > width - 3) doc.setFontSize(5.2);
+            doc.setFontSize(fontSize);
             doc.setTextColor(...stroke);
             doc.text(text, chipX + width / 2, y + 4.6, {
               align: 'center',
@@ -1184,12 +1186,6 @@ export function buildExamResultsPrintHtml(params: {
     .question-section-title { background: #f8fafc; color: #475569; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .04em; padding: 6px 9px 3px; }
     .question-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px 8px; }
     .question-chip { display: inline-flex; align-items: center; white-space: nowrap; border: 1px solid #cbd5e1; border-radius: 5px; padding: 3px 5px; font-size: 8px; line-height: 1.2; break-inside: avoid; page-break-inside: avoid; }
-    .chip-correta { background: #dcfce7; color: #166534; border-color: #86efac; }
-    .chip-incorreta { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
-    .chip-tempo_esgotado { background: #ffedd5; color: #9a3412; border-color: #fdba74; }
-    .chip-antifraude { background: #fee2e2; color: #7f1d1d; border-color: #fca5a5; }
-    .chip-aguardando_correcao { background: #e0e7ff; color: #3730a3; border-color: #a5b4fc; }
-    .chip-nao_respondida { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
     .chip-correta { background: #dcfce7; color: #166534; border-color: #86efac; }
     .chip-incorreta { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
     .chip-tempo_esgotado { background: #ffedd5; color: #9a3412; border-color: #fdba74; }
