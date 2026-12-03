@@ -17,6 +17,7 @@ import {
   reconcileAttemptOnResume,
   computeStaffResultsOverview,
   selectLatestAttemptRecord,
+  dbRowToAttempt,
   authorizeTeacherStudentAttemptAccess,
   type AttemptParticipantIdentity,
   type ServerExamAttempt,
@@ -275,7 +276,8 @@ const twoTimedQuestions = [
       expQ1.attempt.status === 'concluida' &&
       expQ1.attempt.questionTimings[1].status === 'expirada' &&
       expQ1.attempt.questionTimings[1].pointsAwarded === 0 &&
-      expQ1.attempt.score === 5,
+      expQ1.attempt.score === 5 &&
+      expQ1.attempt.finishedAtISO === new Date(NOW_BASE + 12_000 + 45_500).toISOString(),
     '3.7 Expiração na última questão registra 0 pts nela, preserva acertos anteriores e finaliza prova automaticamente'
   );
 }
@@ -336,8 +338,40 @@ const twoTimedQuestions = [
     frauded.status === 'antifraude' &&
       frauded.antifraudeTriggered === true &&
       frauded.score === 0 &&
-      frauded.questionTimings[1].status === 'antifraude',
-    '4.2 Interrupção por antifraude trava questões restantes e zera nota com flag antifraudeTriggered=true'
+      frauded.questionTimings[1].status === 'antifraude' &&
+      frauded.finishedAtISO === new Date(NOW_BASE + 45_000).toISOString(),
+    '4.2 Interrupção por antifraude trava questões restantes, zera nota e registra data/hora exata do bloqueio'
+  );
+
+  const manuallyFinished = finalizeAttemptOnServer(
+    resumed.attempt,
+    exam,
+    { isAntifraude: false },
+    NOW_BASE + 50_000
+  );
+  check(
+    manuallyFinished.status === 'concluida' &&
+      manuallyFinished.finishedAtISO === new Date(NOW_BASE + 50_000).toISOString(),
+    '4.3 Conclusão manual grava data, hora, minuto e segundo do encerramento'
+  );
+
+  const rawFinishedAtISO = new Date(NOW_BASE + 52_000).toISOString();
+  const restoredAttempt = dbRowToAttempt({
+    id: 'att-legacy-finish-ts',
+    examId: '20005',
+    participantType: 'aluno',
+    participantId: '501',
+    startedAt: new Date(NOW_BASE),
+    finishedAt: null,
+    rawTentativa: {
+      status: 'antifraude',
+      finishedAtISO: rawFinishedAtISO,
+      questionTimings: {},
+    },
+  });
+  check(
+    restoredAttempt.finishedAtISO === rawFinishedAtISO,
+    '4.4 Leitura recupera data/hora de conclusão do JSON quando a coluna finished_at está vazia'
   );
 }
 
