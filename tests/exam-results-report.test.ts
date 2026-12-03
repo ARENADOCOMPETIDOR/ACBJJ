@@ -454,6 +454,36 @@ const legacyReport = consolidateExamResults({
 const legacyAna = legacyReport.results.find((r) => r.studentId === '1001')!;
 const legacyBruno = legacyReport.results.find((r) => r.studentId === '1002')!;
 const legacyCarlos = legacyReport.results.find((r) => r.studentId === '1003')!;
+
+const blankObjectiveExam = {
+  ...sequentialExam,
+  id: '650',
+  formatoApresentacao: 'lista',
+  respostas: {
+    '1001': { 0: '', 1: '', 2: '', 3: '' },
+  },
+  notas: {},
+  antifraudeFlags: {},
+};
+const blankObjectiveReport = consolidateExamResults({
+  exam: blankObjectiveExam,
+  students,
+  users,
+  turmas,
+  attempts: [],
+  nowMs,
+});
+const blankObjectiveStudent = blankObjectiveReport.results.find((r) => r.studentId === '1001')!;
+check(
+  blankObjectiveStudent.situacao === 'sem_respostas' && blankObjectiveStudent.notaObtida === 0,
+  '18A. Prova enviada sem nenhuma alternativa marcada fica como sem_respostas, não como concluída'
+);
+check(
+  blankObjectiveReport.summary.concluidas === 0 && blankObjectiveReport.summary.naoRealizadas >= 1,
+  '18B. Envio totalmente em branco não entra em concluídas e aparece no agrupamento de não realizadas/sem respostas'
+);
+
+
 check(
   legacyAna.situacao === 'concluida' && legacyAna.notaObtida === 9.5 && !legacyAna.hasTimingData,
   '16. Prova tradicional legada preserva nota sem fabricar dados de cronômetro'
@@ -466,6 +496,20 @@ check(
   legacyCarlos.situacao === 'nao_realizou' && legacyReport.summary.mediaGeral === 9.5,
   '18. Média geral da prova discursiva ignora aguardando_correcao e nao_realizou (9.5)'
 );
+
+const legacyDiscursivePrint = buildExamResultsPrintHtml({
+  report: legacyReport,
+  filteredResults: legacyReport.results,
+  filters: DEFAULT_EXAM_RESULTS_FILTER,
+  nowMs,
+});
+check(
+  legacyDiscursivePrint.includes('discursive-question') &&
+    legacyDiscursivePrint.includes('Enunciado:') &&
+    legacyDiscursivePrint.includes('Resposta do aluno:'),
+  '18C. Relatório de questões discursivas mantém enunciado e resposta textual completa'
+);
+
 
 // 6. Specific student exam
 const specificExam = {
