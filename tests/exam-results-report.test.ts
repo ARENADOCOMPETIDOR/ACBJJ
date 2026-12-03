@@ -312,6 +312,31 @@ if (adminAuthRes.ok) {
   check(rep.results.filter((r) => r.studentId === '1003').length === 1, '3. Deduplica 2ª tentativa (Carlos aparece 1 única vez)');
   const carlos = rep.results.find((r) => r.studentId === '1003')!;
   check(carlos.attemptNumber === 2 && carlos.situacao === 'concluida' && carlos.erros === 4, '4. Carlos exibe 2ª tentativa (todos erros, nota 0) e não tentativa #1');
+
+  const timestampFallbackAttempt = {
+    ...attempts[0],
+    finishedAtISO: undefined,
+    questionTimings: {
+      ...attempts[0].questionTimings,
+      3: {
+        ...attempts[0].questionTimings[3],
+        finishedAtMs: nowMs - 36000,
+      },
+    },
+  };
+  const timestampFallbackReport = consolidateExamResults({
+    exam: sequentialExam,
+    students: students.filter((student) => student.id === '1001'),
+    users,
+    turmas,
+    attempts: [timestampFallbackAttempt],
+    nowMs,
+  });
+  check(
+    timestampFallbackReport.results[0].dataRealizacaoISO === new Date(nowMs - 36000).toISOString(),
+    '5A. Quando finishedAtISO está ausente, o relatório recupera a data/hora pelo término da última questão'
+  );
+
   const bruno = rep.results.find((r) => r.studentId === '1002')!;
   check(
     bruno.acertos === 2 && bruno.erros === 1 && bruno.tempoEsgotadoCount === 1 && bruno.notaObtida === 5,
@@ -554,8 +579,8 @@ if (adminAuthRes.ok) {
   });
   const pdfHeader = Buffer.from(smallPdf.arrayBuffer).subarray(0, 5).toString('ascii');
   check(
-    pdfHeader === '%PDF-' && smallPdf.pageCount >= 1 && smallPdf.filename.startsWith('Relatorio_Resultados_Regras_CBJJ'),
-    `21. PDF oficial pequeno gerado com cabeçalho válido (%PDF-) e nome organizado (${smallPdf.filename})`
+    pdfHeader === '%PDF-' && smallPdf.pageCount >= 2 && smallPdf.filename.startsWith('Relatorio_Resultados_Regras_CBJJ'),
+    `21. PDF oficial inicia o detalhamento em página separada do resumo e mantém nome organizado (${smallPdf.pageCount} páginas)`
   );
 
   // Large volume PDF (45 students x 10 questions)
@@ -616,8 +641,11 @@ if (adminAuthRes.ok) {
   check(
     !printHtml.includes('<script>alert(1)</script>') &&
       printHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;') &&
-      printHtml.includes('Competidor Teste 45 da Silva'),
-    `23. Documento de impressão HTML preserva todos os alunos e escapa conteúdo dinâmico contra XSS`
+      printHtml.includes('Competidor Teste 45 da Silva') &&
+      printHtml.includes('<section class="detail-section">') &&
+      printHtml.includes('page-break-before: always') &&
+      !printHtml.includes('chip-metric'),
+    `23. Impressão separa o detalhamento em nova página, usa marcadores compactos e escapa conteúdo contra XSS`
   );
   check(
     buildExamResultsPdfFilename('Prova Avançada — CBJJ!', nowMs).startsWith('Relatorio_Resultados_Prova_Avancada_CBJJ_'),
