@@ -315,7 +315,23 @@ export function finalizeAttemptOnServer(
   nowMs: number = Date.now()
 ): ServerExamAttempt {
   if (attempt.status !== 'em_andamento') {
-    return attempt;
+    if (attempt.finishedAtISO) return attempt;
+
+    // Recover a precise server-side completion time from the last finalized question
+    // when an older/partially migrated row has no top-level finish timestamp.
+    const questionFinishTimes = Object.values(attempt.questionTimings || {})
+      .map((timing) =>
+        parseValidTimestampMs(timing?.finishedAtMs ?? (timing as any)?.finishedAtISO ?? (timing as any)?.finishedAt)
+      )
+      .filter((value): value is number => value !== null);
+    const completionMs = questionFinishTimes.length > 0
+      ? Math.max(...questionFinishTimes)
+      : nowMs;
+
+    return {
+      ...attempt,
+      finishedAtISO: new Date(completionMs).toISOString(),
+    };
   }
 
   const questoes = Array.isArray(exam?.questoes) ? exam.questoes : [];
@@ -902,7 +918,13 @@ export function dbRowToAttempt(row: any): ServerExamAttempt {
   const startedAtMs = parseValidTimestampMs(row?.startedAt) ?? Date.now();
   const questionStartedAtMs = parseValidTimestampMs(row?.questionStartedAt);
   const questionDeadlineAtMs = parseValidTimestampMs(row?.questionDeadlineAt);
-  const finishedAtMs = parseValidTimestampMs(row?.finishedAt);
+  // The dedicated DB column is authoritative. Fall back to the JSON snapshot so that
+  // older deployments/rows that have the finish time only inside raw_tentativa keep it.
+  const finishedAtMs =
+    parseValidTimestampMs(row?.finishedAt) ??
+    parseValidTimestampMs(raw?.finishedAtISO) ??
+    parseValidTimestampMs(raw?.finishedAtMs) ??
+    parseValidTimestampMs(raw?.finishedAt);
 
   return {
     ...raw,
