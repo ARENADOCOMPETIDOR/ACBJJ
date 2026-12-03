@@ -154,6 +154,8 @@ function getSituationPdfBadgeStyle(situacao: ConsolidatedStudentExamResult['situ
       return { bg: [254, 226, 226], fg: [153, 27, 27], border: [252, 165, 165] };
     case 'aguardando_correcao':
       return { bg: [224, 231, 255], fg: [67, 56, 202], border: [165, 180, 252] };
+    case 'sem_respostas':
+      return { bg: [255, 251, 235], fg: [180, 83, 9], border: [253, 230, 138] };
     case 'nao_realizou':
     default:
       return { bg: [241, 245, 249], fg: [71, 85, 105], border: [203, 213, 225] };
@@ -349,69 +351,77 @@ export function createExamResultsPdfDocument(params: {
     y += boxH + 3;
   }
 
-  // Exam Metadata Box
+  // Exam Metadata Box — stronger typography for quick reading
   const metaRows = [
     [
-      `Professor Responsável: ${report.exam.professorResponsavel}`,
-      `Público-Alvo: ${report.exam.publicoAlvoLabel}`,
-      `Formato: ${report.exam.formatoApresentacao === 'sequencial' ? 'Sequencial (1 questão por tela)' : 'Tradicional (Lista)'}`,
+      'Professor Responsável: ' + report.exam.professorResponsavel,
+      'Público-Alvo: ' + report.exam.publicoAlvoLabel,
+      'Formato: ' + (report.exam.formatoApresentacao === 'sequencial' ? 'Sequencial (1 questão por tela)' : 'Tradicional (Lista)'),
     ],
     [
-      `Questões: ${report.exam.totalQuestoes}`,
-      `Pontuação Máxima: ${report.exam.pontuacaoTotal.toFixed(1)} pts`,
-      `Prazo / Limite: ${report.exam.dataLimiteLabel} (${report.exam.statusLiberacao})`,
+      'Questões: ' + report.exam.totalQuestoes,
+      'Pontuação Máxima: ' + report.exam.pontuacaoTotal.toFixed(1) + ' pts',
+      'Prazo / Limite: ' + report.exam.dataLimiteLabel + ' (' + report.exam.statusLiberacao + ')',
     ],
   ];
-  ensureSpace(17);
+  ensureSpace(19);
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(margin, y, contentWidth, 14.5, 1.5, 1.5, 'FD');
+  doc.roundedRect(margin, y, contentWidth, 16.5, 1.5, 1.5, 'FD');
   const colW = (contentWidth - 8) / 3;
   metaRows.forEach((rowItems, rIdx) => {
     rowItems.forEach((txt, cIdx) => {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.8);
-      doc.setTextColor(51, 65, 85);
-      doc.text(txt, margin + 4 + cIdx * colW, y + 5.2 + rIdx * 5.6, { maxWidth: colW - 3 });
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.9);
+      doc.setTextColor(30, 41, 59);
+      const lines = doc.splitTextToSize(txt, colW - 4);
+      doc.text(lines, margin + 4 + cIdx * colW, y + 4.6 + rIdx * 6.3, {
+        maxWidth: colW - 4,
+        lineHeightFactor: 1.05,
+      });
     });
   });
-  y += 18;
+  y += 20;
 
-  // KPI Summary Strip (6 cards)
+  // KPI Summary Strip — remove transient "iniciadas/em andamento" cards
   ensureSpace(20);
   const kpis = [
     { label: 'VINCULADOS', value: String(summary.totalVinculados) },
-    { label: 'INICIADAS', value: String(summary.iniciadas) },
     { label: 'CONCLUÍDAS', value: String(summary.concluidas) },
-    { label: 'NÃO REALIZARAM', value: String(summary.naoRealizadas) },
-    { label: 'EM ANDAMENTO', value: String(summary.emAndamento) },
+    { label: 'NÃO REALIZARAM / SEM RESPOSTAS', value: String(summary.naoRealizadas) },
+    { label: 'INTERROMPIDAS POR ANTIFRAUDE', value: String(summary.antifraude) },
     {
       label: 'MÉDIA GERAL (CORRIGIDAS)',
       value:
         summary.mediaGeral !== null
-          ? `${summary.mediaGeral.toFixed(1)} / ${report.exam.pontuacaoTotal.toFixed(1)}`
+          ? summary.mediaGeral.toFixed(1) + ' / ' + report.exam.pontuacaoTotal.toFixed(1)
           : 'Aguardando',
     },
   ];
-  const cardGap = 2.5;
+  const cardGap = 3;
   const cardW = (contentWidth - cardGap * (kpis.length - 1)) / kpis.length;
   kpis.forEach((kpi, idx) => {
     const cx = margin + idx * (cardW + cardGap);
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(203, 213, 225);
-    doc.roundedRect(cx, y, cardW, 15, 1.5, 1.5, 'FD');
+    doc.roundedRect(cx, y, cardW, 16, 1.5, 1.5, 'FD');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text(kpi.label, cx + 3, y + 5, { maxWidth: cardW - 6 });
+    doc.setFontSize(6.1);
+    doc.setTextColor(71, 85, 105);
+    const labelLines = doc.splitTextToSize(kpi.label, cardW - 5);
+    doc.text(labelLines, cx + cardW / 2, y + 4.5, {
+      align: 'center',
+      maxWidth: cardW - 5,
+      lineHeightFactor: 1.0,
+    });
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
+    doc.setFontSize(10.3);
     doc.setTextColor(17, 24, 39);
-    doc.text(kpi.value, cx + 3, y + 11.8, { maxWidth: cardW - 6 });
+    doc.text(kpi.value, cx + cardW / 2, y + 13.1, { align: 'center', maxWidth: cardW - 5 });
   });
-  y += 19;
+  y += 20;
 
-  // Consolidated Student Results Table
+  // Consolidated Student Results Table — centered cell content and vertically centered wrapped names
   ensureSpace(16);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
@@ -420,15 +430,15 @@ export function createExamResultsPdfDocument(params: {
   y += 3.5;
 
   const columns = [
-    { header: 'ALUNO', width: 58, align: 'left' as const },
-    { header: 'TURMA', width: 42, align: 'left' as const },
-    { header: 'FAIXA', width: 24, align: 'left' as const },
-    { header: 'SITUAÇÃO', width: 42, align: 'left' as const },
-    { header: 'ACERTOS', width: 17, align: 'center' as const },
-    { header: 'ERROS', width: 15, align: 'center' as const },
-    { header: 'NÃO RESP./EXP.', width: 23, align: 'center' as const },
-    { header: 'NOTA DA PROVA', width: 28, align: 'right' as const },
-    { header: 'DATA', width: 24, align: 'right' as const },
+    { header: 'ALUNO', width: 58 },
+    { header: 'TURMA', width: 42 },
+    { header: 'FAIXA', width: 24 },
+    { header: 'SITUAÇÃO', width: 42 },
+    { header: 'ACERTOS', width: 17 },
+    { header: 'ERROS', width: 15 },
+    { header: 'NÃO RESP./EXP.', width: 23 },
+    { header: 'NOTA DA PROVA', width: 28 },
+    { header: 'DATA', width: 24 },
   ];
 
   const drawSummaryTableHeader = () => {
@@ -439,13 +449,10 @@ export function createExamResultsPdfDocument(params: {
     doc.setTextColor(255, 255, 255);
     let colX = margin;
     columns.forEach((col) => {
-      const tx =
-        col.align === 'center'
-          ? colX + col.width / 2
-          : col.align === 'right'
-          ? colX + col.width - 2
-          : colX + 2;
-      doc.text(col.header, tx, y + 5, { align: col.align, maxWidth: col.width - 3 });
+      doc.text(col.header, colX + col.width / 2, y + 5, {
+        align: 'center',
+        maxWidth: col.width - 2,
+      });
       colX += col.width;
     });
     y += 7.5;
@@ -466,10 +473,28 @@ export function createExamResultsPdfDocument(params: {
     y += 14;
   } else {
     filteredResults.forEach((row, idx) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.6);
       const nomeLines = doc.splitTextToSize(row.nome, columns[0].width - 4);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
       const turmaLines = doc.splitTextToSize(row.turmaDisplay, columns[1].width - 4);
-      const lineCount = Math.max(nomeLines.length, turmaLines.length, 1);
-      const rowHeight = Math.max(7.5, lineCount * 3.8 + 3.2);
+      const faixaLines = doc.splitTextToSize(row.faixa, columns[2].width - 4);
+      const situacaoLines = doc.splitTextToSize(row.situacaoLabel, columns[3].width - 5);
+      const notaLines = doc.splitTextToSize(formatNotaDisplay(row), columns[7].width - 4);
+      const dataLines = doc.splitTextToSize(row.dataRealizacaoFormatada, columns[8].width - 4);
+
+      const lineCount = Math.max(
+        nomeLines.length,
+        turmaLines.length,
+        faixaLines.length,
+        situacaoLines.length,
+        notaLines.length,
+        dataLines.length,
+        1
+      );
+      const rowHeight = Math.max(8.5, lineCount * 3.8 + 3.5);
 
       if (y + rowHeight > maxY) {
         doc.addPage();
@@ -485,84 +510,111 @@ export function createExamResultsPdfDocument(params: {
       doc.setLineWidth(0.2);
       doc.line(margin, y + rowHeight, margin + contentWidth, y + rowHeight);
 
+      const centeredBaseline = (fontSize: number, lines: string[]) => {
+        const lineHeight = fontSize * 0.3528 * 1.15;
+        const textBlockHeight = lines.length * lineHeight;
+        return y + (rowHeight - textBlockHeight) / 2 + lineHeight * 0.82;
+      };
+
       let colX = margin;
-      // Nome
+
+      // Student name: left aligned horizontally, centered vertically even when wrapped.
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.6);
       doc.setTextColor(17, 24, 39);
-      doc.text(nomeLines, colX + 2, y + 4.5);
+      doc.text(nomeLines, colX + 2, centeredBaseline(7.6, nomeLines), {
+        maxWidth: columns[0].width - 4,
+        lineHeightFactor: 1.15,
+      });
       colX += columns[0].width;
 
-      // Turma
+      // Class: centered in both directions; long class names wrap inside their cell.
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.3);
+      doc.setFontSize(7.2);
       doc.setTextColor(51, 65, 85);
-      doc.text(turmaLines, colX + 2, y + 4.5);
+      doc.text(turmaLines, colX + columns[1].width / 2, centeredBaseline(7.2, turmaLines), {
+        align: 'center',
+        maxWidth: columns[1].width - 4,
+        lineHeightFactor: 1.15,
+      });
       colX += columns[1].width;
 
-      // Faixa
-      doc.text(row.faixa, colX + 2, y + 4.5, { maxWidth: columns[2].width - 3 });
+      // Belt / grade
+      doc.text(faixaLines, colX + columns[2].width / 2, centeredBaseline(7.2, faixaLines), {
+        align: 'center',
+        maxWidth: columns[2].width - 4,
+        lineHeightFactor: 1.15,
+      });
       colX += columns[2].width;
 
-      // Situação pill
+      // Situation badge, centered vertically and horizontally.
       const badge = getSituationPdfBadgeStyle(row.situacao);
+      const badgeHeight = Math.min(6.2, rowHeight - 1.5);
+      const badgeY = y + (rowHeight - badgeHeight) / 2;
       doc.setFillColor(...badge.bg);
       doc.setDrawColor(...badge.border);
-      doc.roundedRect(colX + 1.5, y + 1.5, columns[3].width - 3, 4.6, 1, 1, 'FD');
+      doc.roundedRect(colX + 1.5, badgeY, columns[3].width - 3, badgeHeight, 1, 1, 'FD');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.4);
+      doc.setFontSize(6.2);
       doc.setTextColor(...badge.fg);
-      doc.text(row.situacaoLabel, colX + 3, y + 4.6, { maxWidth: columns[3].width - 6 });
+      doc.text(row.situacaoLabel, colX + columns[3].width / 2, y + rowHeight / 2 + 1.1, {
+        align: 'center',
+        maxWidth: columns[3].width - 6,
+      });
       colX += columns[3].width;
 
-      // Acertos / Erros / Não Resp./Exp.
+      // Correct answers
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.6);
       doc.setTextColor(21, 128, 61);
       doc.text(
         row.situacao === 'nao_realizou' ? '—' : String(row.acertos),
         colX + columns[4].width / 2,
-        y + 4.6,
+        y + rowHeight / 2 + 1.2,
         { align: 'center' }
       );
       colX += columns[4].width;
 
+      // Incorrect answers
       doc.setTextColor(185, 28, 28);
       doc.text(
         row.situacao === 'nao_realizou' ? '—' : String(row.erros),
         colX + columns[5].width / 2,
-        y + 4.6,
+        y + rowHeight / 2 + 1.2,
         { align: 'center' }
       );
       colX += columns[5].width;
 
+      // Blank / expired / antifraud
       const missingCount = row.tempoEsgotadoCount + row.naoRespondidasCount + row.antifraudeCount;
       doc.setTextColor(100, 116, 139);
       doc.text(
         row.situacao === 'nao_realizou' ? String(row.totalQuestoes) : String(missingCount),
         colX + columns[6].width / 2,
-        y + 4.6,
+        y + rowHeight / 2 + 1.2,
         { align: 'center' }
       );
       colX += columns[6].width;
 
-      // Nota da Prova
+      // Grade / score
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.1);
       doc.setTextColor(row.notaObtida !== null ? 17 : 100, row.notaObtida !== null ? 24 : 116, row.notaObtida !== null ? 39 : 139);
-      doc.text(formatNotaDisplay(row), colX + columns[7].width - 2, y + 4.6, {
-        align: 'right',
-        maxWidth: columns[7].width - 3,
+      doc.text(notaLines, colX + columns[7].width / 2, centeredBaseline(7.1, notaLines), {
+        align: 'center',
+        maxWidth: columns[7].width - 4,
+        lineHeightFactor: 1.15,
       });
       colX += columns[7].width;
 
-      // Data
+      // Completion date when available; never substitute the word "Histórico" for a date.
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.8);
       doc.setTextColor(71, 85, 105);
-      doc.text(row.dataRealizacaoFormatada, colX + columns[8].width - 2, y + 4.6, {
-        align: 'right',
-        maxWidth: columns[8].width - 3,
+      doc.text(dataLines, colX + columns[8].width / 2, centeredBaseline(6.8, dataLines), {
+        align: 'center',
+        maxWidth: columns[8].width - 4,
+        lineHeightFactor: 1.15,
       });
 
       y += rowHeight;
@@ -571,151 +623,191 @@ export function createExamResultsPdfDocument(params: {
   }
 
   // Detailed Per-Student Per-Question Section
-  if (filteredResults.length > 0 && report.exam.questoes.length > 0) {
+  // Objective questions are rendered as compact, color-coded inline chips.
+  // Only discursive questions get full prompt/answer text blocks.
+  const resultsWithQuestionDetails = filteredResults.filter(
+    (student) => student.situacao !== 'nao_realizou' && student.questoes.length > 0
+  );
+
+  if (resultsWithQuestionDetails.length > 0 && report.exam.questoes.length > 0) {
     ensureSpace(18);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
     doc.setTextColor(17, 24, 39);
     doc.text('DETALHAMENTO INDIVIDUAL POR QUESTÃO', margin, y);
-    y += 4;
+    y += 5;
 
-    const qCols = {
-      num: 12,
-      prompt: 105,
-      ans: 42,
-      key: 42,
-      status: 36,
-      time: 18,
-      pts: 18,
-    };
-
+    const detailHeaderHeight = 13.5;
     const drawStudentDetailHeader = (student: ConsolidatedStudentExamResult) => {
       doc.setFillColor(241, 245, 249);
       doc.setDrawColor(203, 213, 225);
-      doc.roundedRect(margin, y, contentWidth, 9.5, 1.2, 1.2, 'FD');
+      doc.roundedRect(margin, y, contentWidth, detailHeaderHeight, 1.2, 1.2, 'FD');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.5);
+      doc.setFontSize(8.2);
       doc.setTextColor(17, 24, 39);
-      doc.text(`${student.nome} · ${student.turmaDisplay} · Faixa ${student.faixa}`, margin + 3, y + 4.4, {
-        maxWidth: contentWidth - 90,
-      });
+      const studentLine = student.nome + ' · ' + student.turmaDisplay + ' · Faixa ' + student.faixa;
+      doc.text(studentLine, margin + 3, y + 4.8, { maxWidth: contentWidth - 88 });
+
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.6);
-      doc.setTextColor(234, 88, 12);
+      doc.setFontSize(7.2);
+      doc.setTextColor(194, 65, 12);
       const timeSummary = student.hasTimingData && student.totalTimeSpentSec !== null
-        ? ` | Tempo total: ${formatSecondsShort(student.totalTimeSpentSec)}`
+        ? ' · Tempo total: ' + formatSecondsShort(student.totalTimeSpentSec)
         : '';
       doc.text(
-        `${student.situacaoLabel} | Nota: ${formatNotaDisplay(student)}${timeSummary}`,
+        student.situacaoLabel + ' · Nota: ' + formatNotaDisplay(student) + timeSummary,
         pageWidth - margin - 3,
-        y + 4.4,
-        { align: 'right' }
+        y + 4.8,
+        { align: 'right', maxWidth: 84 }
       );
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.8);
-      doc.setTextColor(100, 116, 139);
-      doc.text(
-        `Acertos: ${student.acertos} | Erros: ${student.erros} | Tempo esgotado: ${student.tempoEsgotadoCount} | Não respondidas: ${student.naoRespondidasCount} | Realização: ${student.dataRealizacaoFormatada}`,
-        margin + 3,
-        y + 8
-      );
-      y += 10.5;
 
-      // Subtable header
-      doc.setFillColor(30, 41, 59);
-      doc.rect(margin, y, contentWidth, 5.8, 'F');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.5);
-      doc.setTextColor(255, 255, 255);
-      let sx = margin;
-      doc.text('Q#', sx + 2, y + 4);
-      sx += qCols.num;
-      doc.text('ENUNCIADO', sx + 2, y + 4);
-      sx += qCols.prompt;
-      doc.text('RESPOSTA DO ALUNO', sx + 2, y + 4);
-      sx += qCols.ans;
-      doc.text('GABARITO', sx + 2, y + 4);
-      sx += qCols.key;
-      doc.text('RESULTADO', sx + 2, y + 4);
-      sx += qCols.status;
-      doc.text('TEMPO', sx + qCols.time / 2, y + 4, { align: 'center' });
-      sx += qCols.time;
-      doc.text('PONTOS', sx + qCols.pts - 2, y + 4, { align: 'right' });
-      y += 5.8;
+      doc.setFontSize(6.8);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        'Acertos: ' + student.acertos + ' · Erros: ' + student.erros +
+          ' · Expiradas: ' + student.tempoEsgotadoCount +
+          ' · Em branco: ' + student.naoRespondidasCount,
+        margin + 3,
+        y + 10.5,
+        { maxWidth: contentWidth - 6 }
+      );
+      y += detailHeaderHeight + 2;
     };
 
-    filteredResults.forEach((student) => {
-      ensureSpace(24);
+    const addStudentDetailPage = (student: ConsolidatedStudentExamResult) => {
+      doc.addPage();
+      drawRunningHeader(false);
+      drawStudentDetailHeader(student);
+    };
+
+    const drawSectionLabel = (label: string) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(71, 85, 105);
+      doc.text(label.toUpperCase(), margin, y + 3.5);
+      y += 6;
+    };
+
+    const getQuestionChipFill = (status: ConsolidatedQuestionResult['status']): [number, number, number] => {
+      switch (status) {
+        case 'correta': return [220, 252, 231];
+        case 'incorreta': return [254, 226, 226];
+        case 'tempo_esgotado': return [255, 237, 213];
+        case 'antifraude': return [254, 226, 226];
+        case 'aguardando_correcao': return [224, 231, 255];
+        default: return [241, 245, 249];
+      }
+    };
+
+    resultsWithQuestionDetails.forEach((student) => {
+      ensureSpace(22);
       drawStudentDetailHeader(student);
 
-      student.questoes.forEach((q, qIdx) => {
-        const promptLines = doc.splitTextToSize(q.pergunta, qCols.prompt - 4);
-        const ansText = q.chosenAnswer || '—';
-        const keyText = q.correctAnswer || '—';
-        const ansLines = doc.splitTextToSize(ansText, qCols.ans - 4);
-        const keyLines = doc.splitTextToSize(keyText, qCols.key - 4);
-        const maxLines = Math.max(promptLines.length, ansLines.length, keyLines.length, 1);
-        const rowH = Math.max(6.4, maxLines * 3.5 + 2.8);
+      const objectiveQuestions = student.questoes.filter((question) => question.questionType === 'objetiva');
+      const discursiveQuestions = student.questoes.filter((question) => question.questionType === 'discursiva');
 
-        if (y + rowH > maxY) {
-          doc.addPage();
-          drawRunningHeader(false);
-          drawStudentDetailHeader(student);
-        }
+      if (objectiveQuestions.length > 0) {
+        drawSectionLabel('Questões objetivas · resultado por alternativa');
+        let chipX = margin;
+        const chipHeight = 7;
+        const chipGapX = 2;
+        const chipGapY = 2;
 
-        if (qIdx % 2 === 1) {
-          doc.setFillColor(248, 250, 252);
-          doc.rect(margin, y, contentWidth, rowH, 'F');
-        }
-        doc.setDrawColor(226, 232, 240);
-        doc.line(margin, y + rowH, margin + contentWidth, y + rowH);
+        objectiveQuestions.forEach((question) => {
+          const answerText = question.chosenAnswer ? question.chosenAnswer.slice(0, 5) : '—';
+          const timeText = question.hasTimingData
+            ? (question.timeLimitSeconds
+                ? formatSecondsShort(question.timeSpentSec) + '/' + formatSecondsShort(question.timeLimitSeconds)
+                : formatSecondsShort(question.timeSpentSec))
+            : (question.timeLimitSeconds ? '—/' + formatSecondsShort(question.timeLimitSeconds) : '—');
+          const pointsText = question.pointsAwarded !== null
+            ? question.pointsAwarded.toFixed(1) + 'pt'
+            : '—pt';
+          const chipText =
+            'Q' + question.questionNumber + ' ' + question.shortSymbol + ' ' + answerText +
+            ' · ' + timeText + ' · ' + pointsText;
 
-        let sx = margin;
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.2);
-        doc.setTextColor(30, 41, 59);
-        doc.text(`Q${q.questionNumber}`, sx + 2, y + 4.1);
-        sx += qCols.num;
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.25);
+          const chipWidth = Math.min(46, Math.max(30, doc.getTextWidth(chipText) + 5));
 
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7);
-        doc.setTextColor(51, 65, 85);
-        doc.text(promptLines, sx + 2, y + 4.1);
-        sx += qCols.prompt;
+          if (chipX + chipWidth > pageWidth - margin) {
+            chipX = margin;
+            y += chipHeight + chipGapY;
+          }
 
-        doc.text(ansLines, sx + 2, y + 4.1);
-        sx += qCols.ans;
+          if (y + chipHeight > maxY) {
+            addStudentDetailPage(student);
+            drawSectionLabel('Questões objetivas · continuação');
+            chipX = margin;
+          }
 
-        doc.text(keyLines, sx + 2, y + 4.1);
-        sx += qCols.key;
+          const fill = getQuestionChipFill(question.status);
+          const stroke = getQuestionPdfColor(question.status);
+          doc.setFillColor(...fill);
+          doc.setDrawColor(...stroke);
+          doc.roundedRect(chipX, y, chipWidth, chipHeight, 1.2, 1.2, 'FD');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.25);
+          doc.setTextColor(...stroke);
+          doc.text(chipText, chipX + chipWidth / 2, y + 4.55, {
+            align: 'center',
+            maxWidth: chipWidth - 3,
+          });
 
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.8);
-        doc.setTextColor(...getQuestionPdfColor(q.status));
-        doc.text(q.statusLabel, sx + 2, y + 4.1, { maxWidth: qCols.status - 3 });
-        sx += qCols.status;
+          chipX += chipWidth + chipGapX;
+        });
 
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7);
-        doc.setTextColor(71, 85, 105);
-        const timeText = q.hasTimingData
-          ? q.timeLimitSeconds
-            ? `${formatSecondsShort(q.timeSpentSec)}/${formatSecondsShort(q.timeLimitSeconds)}`
-            : formatSecondsShort(q.timeSpentSec)
-          : '—';
-        doc.text(timeText, sx + qCols.time / 2, y + 4.1, { align: 'center' });
-        sx += qCols.time;
+        y += chipHeight + 4;
+      }
 
-        const ptsText =
-          q.pointsAwarded !== null
-            ? `${q.pointsAwarded.toFixed(1)}/${q.pontuacaoMax.toFixed(1)}`
-            : `—/${q.pontuacaoMax.toFixed(1)}`;
-        doc.text(ptsText, sx + qCols.pts - 2, y + 4.1, { align: 'right' });
+      if (discursiveQuestions.length > 0) {
+        drawSectionLabel('Questões discursivas · respostas completas');
 
-        y += rowH;
-      });
+        discursiveQuestions.forEach((question) => {
+          const timeText = question.hasTimingData
+            ? (question.timeLimitSeconds
+                ? formatSecondsShort(question.timeSpentSec) + ' / limite ' + formatSecondsShort(question.timeLimitSeconds)
+                : formatSecondsShort(question.timeSpentSec))
+            : 'Sem registro de tempo';
+          const pointsText = question.pointsAwarded !== null
+            ? question.pointsAwarded.toFixed(1) + ' / ' + question.pontuacaoMax.toFixed(1) + ' pts'
+            : 'Aguardando correção · máximo ' + question.pontuacaoMax.toFixed(1) + ' pts';
 
-      y += 5;
+          const textBlocks = [
+            'Q' + question.questionNumber + ' · ' + question.statusLabel + ' · ' + pointsText + ' · Tempo: ' + timeText,
+            'Enunciado: ' + question.pergunta,
+            'Resposta do aluno: ' + (question.chosenAnswer || 'Sem resposta registrada'),
+            'Critério / gabarito oficial: ' + (question.correctAnswer || 'Critério docente'),
+          ];
+          const wrappedBlocks = textBlocks.map((block) => doc.splitTextToSize(block, contentWidth - 10));
+          const lineCount = wrappedBlocks.reduce((sum, lines) => sum + lines.length, 0);
+          const blockHeight = lineCount * 3.7 + 7;
+
+          if (y + blockHeight > maxY) {
+            addStudentDetailPage(student);
+            drawSectionLabel('Questões discursivas · continuação');
+          }
+
+          doc.setFillColor(255, 255, 255);
+          doc.setDrawColor(203, 213, 225);
+          doc.roundedRect(margin, y, contentWidth, blockHeight, 1.2, 1.2, 'FD');
+          let textY = y + 4.3;
+
+          wrappedBlocks.forEach((lines, index) => {
+            doc.setFont('helvetica', index === 0 ? 'bold' : 'normal');
+            doc.setFontSize(index === 0 ? 7.3 : 7);
+            doc.setTextColor(index === 0 ? 30 : 51, index === 0 ? 41 : 65, index === 0 ? 59 : 85);
+            doc.text(lines, margin + 4, textY, { maxWidth: contentWidth - 8, lineHeightFactor: 1.1 });
+            textY += lines.length * 3.7 + 1;
+          });
+
+          y += blockHeight + 2.5;
+        });
+      }
+
+      y += 3;
     });
   }
 
@@ -779,6 +871,8 @@ function getSituationHtmlClass(situacao: ConsolidatedStudentExamResult['situacao
       return 'badge-red';
     case 'aguardando_correcao':
       return 'badge-indigo';
+    case 'sem_respostas':
+      return 'badge-amber';
     case 'nao_realizou':
     default:
       return 'badge-slate';
@@ -825,75 +919,90 @@ export function buildExamResultsPrintHtml(params: {
           .map((row) => {
             const missingCount = row.tempoEsgotadoCount + row.naoRespondidasCount + row.antifraudeCount;
             return `<tr>
-              <td><strong>${escapeHtmlForPrint(row.nome)}</strong></td>
+              <td class="student-name"><strong>${escapeHtmlForPrint(row.nome)}</strong></td>
               <td>${escapeHtmlForPrint(row.turmaDisplay)}</td>
               <td>${escapeHtmlForPrint(row.faixa)}</td>
-              <td><span class="badge ${getSituationHtmlClass(row.situacao)}">${escapeHtmlForPrint(row.situacaoLabel)}</span></td>
+              <td class="center"><span class="badge ${getSituationHtmlClass(row.situacao)}">${escapeHtmlForPrint(row.situacaoLabel)}</span></td>
               <td class="center ok">${row.situacao === 'nao_realizou' ? '—' : row.acertos}</td>
               <td class="center err">${row.situacao === 'nao_realizou' ? '—' : row.erros}</td>
               <td class="center muted">${row.situacao === 'nao_realizou' ? row.totalQuestoes : missingCount}</td>
-              <td class="right bold">${escapeHtmlForPrint(formatNotaDisplay(row))}</td>
-              <td class="right muted">${escapeHtmlForPrint(row.dataRealizacaoFormatada)}</td>
+              <td class="center bold">${escapeHtmlForPrint(formatNotaDisplay(row))}</td>
+              <td class="center muted">${escapeHtmlForPrint(row.dataRealizacaoFormatada)}</td>
             </tr>`;
           })
           .join('');
 
   const detailBlocksHtml = filteredResults
+    .filter((student) => student.situacao !== 'nao_realizou' && student.questoes.length > 0)
     .map((student) => {
       const timeSummary =
         student.hasTimingData && student.totalTimeSpentSec !== null
-          ? ` · Tempo total: ${formatSecondsShort(student.totalTimeSpentSec)}`
+          ? ' · Tempo total: ' + formatSecondsShort(student.totalTimeSpentSec)
           : '';
-      const qRows = student.questoes
-        .map((q) => {
-          const timeText = q.hasTimingData
-            ? q.timeLimitSeconds
-              ? `${formatSecondsShort(q.timeSpentSec)} / ${formatSecondsShort(q.timeLimitSeconds)}`
-              : formatSecondsShort(q.timeSpentSec)
-            : '—';
-          const ptsText =
-            q.pointsAwarded !== null
-              ? `${q.pointsAwarded.toFixed(1)} / ${q.pontuacaoMax.toFixed(1)}`
-              : `— / ${q.pontuacaoMax.toFixed(1)}`;
-          return `<tr>
-            <td><strong>Q${q.questionNumber}</strong></td>
-            <td>${escapeHtmlForPrint(q.pergunta)}</td>
-            <td>${escapeHtmlForPrint(q.chosenAnswer || '—')}</td>
-            <td>${escapeHtmlForPrint(q.correctAnswer || '—')}</td>
-            <td><strong>${escapeHtmlForPrint(q.statusLabel)}</strong></td>
-            <td class="center">${escapeHtmlForPrint(timeText)}</td>
-            <td class="right">${escapeHtmlForPrint(ptsText)}</td>
-          </tr>`;
-        })
-        .join('');
+      const objectiveQuestions = student.questoes.filter((q) => q.questionType === 'objetiva');
+      const discursiveQuestions = student.questoes.filter((q) => q.questionType === 'discursiva');
 
-      return `<section class="student-block">
-        <div class="student-head">
-          <div>
-            <strong>${escapeHtmlForPrint(student.nome)}</strong>
-            <span class="muted"> · ${escapeHtmlForPrint(student.turmaDisplay)} · Faixa ${escapeHtmlForPrint(student.faixa)}</span>
-            <div class="subline">Acertos: ${student.acertos} · Erros: ${student.erros} · Tempo esgotado: ${student.tempoEsgotadoCount} · Não respondidas: ${student.naoRespondidasCount} · Realização: ${escapeHtmlForPrint(student.dataRealizacaoFormatada)}</div>
-          </div>
-          <div class="student-score">
-            <span class="badge ${getSituationHtmlClass(student.situacao)}">${escapeHtmlForPrint(student.situacaoLabel)}</span>
-            <div class="score-line">Nota: ${escapeHtmlForPrint(formatNotaDisplay(student))}${escapeHtmlForPrint(timeSummary)}</div>
-          </div>
-        </div>
-        <table class="detail-table">
-          <thead>
-            <tr>
-              <th style="width:42px;">Q#</th>
-              <th>Enunciado</th>
-              <th style="width:16%;">Resposta do Aluno</th>
-              <th style="width:16%;">Gabarito</th>
-              <th style="width:15%;">Resultado</th>
-              <th style="width:76px;text-align:center;">Tempo</th>
-              <th style="width:70px;text-align:right;">Pontos</th>
-            </tr>
-          </thead>
-          <tbody>${qRows}</tbody>
-        </table>
-      </section>`;
+      const questionTimeLabel = (q: ConsolidatedQuestionResult) => {
+        if (q.hasTimingData) {
+          return q.timeLimitSeconds
+            ? formatSecondsShort(q.timeSpentSec) + ' / ' + formatSecondsShort(q.timeLimitSeconds)
+            : formatSecondsShort(q.timeSpentSec);
+        }
+        return q.timeLimitSeconds ? '— / ' + formatSecondsShort(q.timeLimitSeconds) : 'Sem tempo';
+      };
+
+      const objectiveChipsHtml = objectiveQuestions.map((q) => {
+        const pointsText = q.pointsAwarded !== null
+          ? q.pointsAwarded.toFixed(1) + ' / ' + q.pontuacaoMax.toFixed(1) + ' pts'
+          : '— / ' + q.pontuacaoMax.toFixed(1) + ' pts';
+        const answerText = q.chosenAnswer || '—';
+        return '<span class="question-chip chip-' + escapeHtmlForPrint(q.status) + '">' +
+          '<strong>Q' + q.questionNumber + ' ' + escapeHtmlForPrint(q.shortSymbol) + '</strong>' +
+          '<span>Resp.: ' + escapeHtmlForPrint(answerText) + '</span>' +
+          '<span class="chip-metric">Tempo: ' + escapeHtmlForPrint(questionTimeLabel(q)) + '</span>' +
+          '<span class="chip-metric">Pontos: ' + escapeHtmlForPrint(pointsText) + '</span>' +
+          '</span>';
+      }).join('');
+
+      const discursiveBlocksHtml = discursiveQuestions.map((q) => {
+        const pointsText = q.pointsAwarded !== null
+          ? q.pointsAwarded.toFixed(1) + ' / ' + q.pontuacaoMax.toFixed(1) + ' pts'
+          : 'Aguardando correção · máximo ' + q.pontuacaoMax.toFixed(1) + ' pts';
+        return '<article class="discursive-question">' +
+          '<div class="discursive-title">Q' + q.questionNumber + ' · ' + escapeHtmlForPrint(q.statusLabel) +
+          ' · ' + escapeHtmlForPrint(pointsText) +
+          ' · Tempo: ' + escapeHtmlForPrint(questionTimeLabel(q)) + '</div>' +
+          '<p><strong>Enunciado:</strong> ' + escapeHtmlForPrint(q.pergunta) + '</p>' +
+          '<p><strong>Resposta do aluno:</strong> ' + escapeHtmlForPrint(q.chosenAnswer || 'Sem resposta registrada') + '</p>' +
+          '<p><strong>Critério / gabarito oficial:</strong> ' + escapeHtmlForPrint(q.correctAnswer || 'Critério docente') + '</p>' +
+          '</article>';
+      }).join('');
+
+      const objectiveSection = objectiveQuestions.length > 0
+        ? '<div class="question-flow">' + objectiveChipsHtml + '</div>'
+        : '';
+      const discursiveSection = discursiveQuestions.length > 0
+        ? '<div class="discursive-list">' + discursiveBlocksHtml + '</div>'
+        : '';
+
+      return '<section class="student-block">' +
+        '<div class="student-head">' +
+          '<div class="student-info">' +
+            '<strong>' + escapeHtmlForPrint(student.nome) + '</strong>' +
+            '<span class="muted"> · ' + escapeHtmlForPrint(student.turmaDisplay) + ' · Faixa ' + escapeHtmlForPrint(student.faixa) + '</span>' +
+            '<div class="subline">Acertos: ' + student.acertos + ' · Erros: ' + student.erros +
+              ' · Expiradas: ' + student.tempoEsgotadoCount +
+              ' · Não respondidas: ' + student.naoRespondidasCount +
+              ' · Realização: ' + escapeHtmlForPrint(student.dataRealizacaoFormatada) + '</div>' +
+          '</div>' +
+          '<div class="student-score">' +
+            '<span class="badge ' + getSituationHtmlClass(student.situacao) + '">' + escapeHtmlForPrint(student.situacaoLabel) + '</span>' +
+            '<div class="score-line">Nota: ' + escapeHtmlForPrint(formatNotaDisplay(student)) + escapeHtmlForPrint(timeSummary) + '</div>' +
+          '</div>' +
+        '</div>' +
+        (objectiveQuestions.length > 0 ? '<div class="question-section-title">Questões objetivas · resultado por alternativa</div>' + objectiveSection : '') +
+        (discursiveQuestions.length > 0 ? '<div class="question-section-title">Questões discursivas · respostas completas</div>' + discursiveSection : '') +
+      '</section>';
     })
     .join('');
 
@@ -949,7 +1058,7 @@ export function buildExamResultsPrintHtml(params: {
       padding: 8px 12px; margin-bottom: 12px; font-size: 10.5px; color: #334155;
     }
     .kpis {
-      display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 14px;
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px;
     }
     .kpi {
       border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; background: #fff;
@@ -959,10 +1068,11 @@ export function buildExamResultsPrintHtml(params: {
     h2 { font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em; margin: 14px 0 6px; color: #0f172a; }
     table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
     th {
-      background: #0f172a; color: #fff; text-align: left; font-size: 9.5px;
+      background: #0f172a; color: #fff; text-align: center; font-size: 9.5px;
       font-weight: 800; text-transform: uppercase; padding: 6px 7px;
     }
-    td { padding: 6px 7px; border-bottom: 1px solid #e2e8f0; font-size: 10.2px; vertical-align: top; }
+    td { padding: 6px 7px; border-bottom: 1px solid #e2e8f0; font-size: 10.2px; vertical-align: middle; text-align: center; overflow-wrap: anywhere; }
+    td.student-name { text-align: left; vertical-align: middle; white-space: normal; overflow-wrap: anywhere; }
     tbody tr:nth-child(even) { background: #f8fafc; }
     .center { text-align: center; }
     .right { text-align: right; }
@@ -981,12 +1091,29 @@ export function buildExamResultsPrintHtml(params: {
     .badge-red { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
     .badge-indigo { background: #e0e7ff; color: #4338ca; border-color: #a5b4fc; }
     .badge-slate { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
-    .student-block { break-inside: avoid; page-break-inside: avoid; margin-bottom: 14px; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; }
+    .badge-amber { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+    .student-block { break-inside: auto; page-break-inside: auto; margin-bottom: 12px; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; }
+    .question-section-title { background: #f8fafc; color: #475569; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .04em; padding: 6px 9px 3px; }
+    .question-flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 5px; padding: 7px 8px 9px; }
+    .question-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; border: 1px solid #cbd5e1; border-radius: 5px; padding: 4px 6px; font-size: 8.5px; line-height: 1.25; break-inside: avoid; page-break-inside: avoid; }
+    .question-chip strong { font-size: 9px; }
+    .chip-metric { color: #475569; font-size: 8px; white-space: nowrap; }
+    .chip-correta { background: #dcfce7; color: #166534; border-color: #86efac; }
+    .chip-incorreta { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+    .chip-tempo_esgotado { background: #ffedd5; color: #9a3412; border-color: #fdba74; }
+    .chip-antifraude { background: #fee2e2; color: #7f1d1d; border-color: #fca5a5; }
+    .chip-aguardando_correcao { background: #e0e7ff; color: #3730a3; border-color: #a5b4fc; }
+    .chip-nao_respondida { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+    .discursive-list { padding: 7px 8px 9px; }
+    .discursive-question { border: 1px solid #cbd5e1; border-radius: 5px; padding: 8px 9px; margin-bottom: 7px; break-inside: auto; page-break-inside: auto; font-size: 9.5px; }
+    .discursive-question p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .discursive-title { font-weight: 900; color: #1e293b; }
     .student-head {
       display: flex; justify-content: space-between; align-items: center; gap: 12px;
       background: #f1f5f9; padding: 8px 10px; border-bottom: 1px solid #cbd5e1;
     }
-    .subline { font-size: 9.5px; color: #475569; margin-top: 2px; }
+    .subline { font-size: 9.5px; color: #475569; margin-top: 2px; }    @media print { .question-chip, .discursive-question { break-inside: avoid; page-break-inside: avoid; } }
+    @media (max-width: 900px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .meta-box { grid-template-columns: repeat(2, minmax(0,1fr)); } .student-head { align-items: flex-start; } }
     .student-score { text-align: right; }
     .score-line { font-size: 10.5px; font-weight: 800; color: #ea580c; margin-top: 3px; }
     .detail-table { margin-bottom: 0; }
@@ -1019,15 +1146,10 @@ export function buildExamResultsPrintHtml(params: {
 
     <div class="kpis">
       <div class="kpi"><div class="kpi-label">Vinculados</div><div class="kpi-val">${summary.totalVinculados}</div></div>
-      <div class="kpi"><div class="kpi-label">Iniciadas</div><div class="kpi-val">${summary.iniciadas}</div></div>
       <div class="kpi"><div class="kpi-label">Concluídas</div><div class="kpi-val">${summary.concluidas}</div></div>
-      <div class="kpi"><div class="kpi-label">Não Realizaram</div><div class="kpi-val">${summary.naoRealizadas}</div></div>
-      <div class="kpi"><div class="kpi-label">Em Andamento</div><div class="kpi-val">${summary.emAndamento}</div></div>
-      <div class="kpi"><div class="kpi-label">Média Geral</div><div class="kpi-val">${
-        summary.mediaGeral !== null
-          ? `${summary.mediaGeral.toFixed(1)} / ${report.exam.pontuacaoTotal.toFixed(1)}`
-          : 'Aguardando'
-      }</div></div>
+      <div class="kpi"><div class="kpi-label">Não realizaram / sem respostas</div><div class="kpi-val">${summary.naoRealizadas}</div></div>
+      <div class="kpi"><div class="kpi-label">Interrompidas por antifraude</div><div class="kpi-val">${summary.antifraude}</div></div>
+      <div class="kpi"><div class="kpi-label">Média geral corrigida</div><div class="kpi-val">${summary.mediaGeral !== null ? summary.mediaGeral.toFixed(1) + ' / ' + report.exam.pontuacaoTotal.toFixed(1) : 'Aguardando'}</div></div>
     </div>
 
     <h2>Listagem Consolidada de Desempenho</h2>
