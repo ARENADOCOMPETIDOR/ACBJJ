@@ -799,7 +799,7 @@ export function consolidateSingleStudentResult(params: {
         return raw < 1e12 ? raw * 1000 : raw;
       }
       const text = String(raw).trim();
-      if (/^\\d{10,13}$/.test(text)) {
+      if (/^\d{10,13}$/.test(text)) {
         const numeric = Number(text);
         return numeric < 1e12 ? numeric * 1000 : numeric;
       }
