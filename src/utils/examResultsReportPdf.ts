@@ -52,6 +52,37 @@ export function formatSecondsShort(sec?: number | null): string {
   return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
 }
 
+function formatQuestionTimeCompact(seconds: number): string {
+  const rounded = Math.max(0, Math.round(seconds));
+  if (rounded < 60) return `${rounded}s`;
+  const minutes = Math.floor(rounded / 60);
+  const remainingSeconds = rounded % 60;
+  return remainingSeconds > 0 ? `${minutes}m${remainingSeconds}s` : `${minutes}m`;
+}
+
+/** One short, consistent label used in both the downloadable PDF and browser print. */
+export function formatObjectiveQuestionLabel(question: ConsolidatedQuestionResult): string {
+  const answer = question.chosenAnswer ? question.chosenAnswer.trim().slice(0, 2).toUpperCase() : '—';
+  const parts = [`Q${question.questionNumber}: ${answer}`];
+
+  if (question.hasTimingData && question.timeSpentSec !== null) {
+    parts.push(formatQuestionTimeCompact(question.timeSpentSec));
+  }
+
+  let pointsText = '—pt';
+  if (question.pointsAwarded !== null && question.pointsAwarded !== undefined) {
+    const points = Number(question.pointsAwarded);
+    const normalized = Number.isFinite(points) ? Number(points.toFixed(2)) : 0;
+    pointsText = `${normalized}pt`;
+  } else if (question.questionType === 'objetiva' && question.chosenAnswer === null) {
+    // An unanswered objective question is worth zero, not an unknown score.
+    pointsText = '0pt';
+  }
+  parts.push(pointsText);
+
+  return parts.join(' | ');
+}
+
 export function formatNotaDisplay(row: ConsolidatedStudentExamResult): string {
   if (row.situacao === 'nao_realizou') return 'Não atribuída';
   if (row.situacao === 'em_andamento') return 'Em andamento';
@@ -668,21 +699,19 @@ export function createExamResultsPdfDocument(params: {
       doc.setFontSize(5.8);
 
       questions.forEach((question) => {
-        const answerText = question.chosenAnswer ? question.chosenAnswer.slice(0, 2).toUpperCase() : '—';
-        // Compact single-line notation: question, result, chosen option, time and awarded points.
-        // No duplicated labels, limits, slash separators or long point descriptions.
-        const text = 'Q' + question.questionNumber + ' ' + question.shortSymbol + answerText +
-          ' · ' + questionTimeLabel(question) + ' · ' + questionPointsLabel(question);
+        // Format exactly as: Q11: B | 5s | 1pt. If there is no recorded time,
+        // the time segment is omitted completely: Q11: B | 1pt.
+        const text = formatObjectiveQuestionLabel(question);
 
-        let fontSize = 5.8;
+        let fontSize = 6.2;
         doc.setFontSize(fontSize);
         let width = doc.getTextWidth(text) + 4;
-        while (width > 43 && fontSize > 4.3) {
-          fontSize = Math.max(4.3, fontSize - 0.4);
+        while (width > 34 && fontSize > 5.0) {
+          fontSize = Math.max(5.0, fontSize - 0.3);
           doc.setFontSize(fontSize);
           width = doc.getTextWidth(text) + 4;
         }
-        width = Math.max(22, Math.min(43, width));
+        width = Math.max(18, width);
 
         if (currentRow.length > 0 && currentX + width > pageWidth - margin) {
           rows.push(currentRow);
@@ -835,9 +864,9 @@ export function createExamResultsPdfDocument(params: {
       if (objectiveQuestions.length > 0) {
         drawSectionLabel('Questões objetivas · resultado por alternativa');
 
-        const chipHeight = 7;
+        const chipHeight = 6.4;
         chipRows.forEach((row) => {
-          const rowHeight = chipHeight + 2;
+          const rowHeight = chipHeight + 1.6;
           if (y + rowHeight > maxY) {
             addContinuationPage(student);
             drawSectionLabel('Questões objetivas · continuação');
@@ -853,7 +882,7 @@ export function createExamResultsPdfDocument(params: {
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(fontSize);
             doc.setTextColor(...stroke);
-            doc.text(text, chipX + width / 2, y + 4.6, {
+            doc.text(text, chipX + width / 2, y + 4.25, {
               align: 'center',
               maxWidth: width - 3,
             });
@@ -1037,10 +1066,7 @@ export function buildExamResultsPrintHtml(params: {
       };
 
       const objectiveChipsHtml = objectiveQuestions.map((q) => {
-        const answerText = q.chosenAnswer ? q.chosenAnswer.slice(0, 2).toUpperCase() : '—';
-        const chipText =
-          'Q' + q.questionNumber + ' ' + q.shortSymbol + answerText +
-          ' · ' + questionTimeLabel(q) + ' · ' + questionPointsLabel(q);
+        const chipText = formatObjectiveQuestionLabel(q);
         return '<span class="question-chip chip-' + escapeHtmlForPrint(q.status) + '">' +
           escapeHtmlForPrint(chipText) +
           '</span>';
@@ -1186,7 +1212,7 @@ export function buildExamResultsPrintHtml(params: {
     .student-info { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
     .question-section-title { background: #f8fafc; color: #475569; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .04em; padding: 6px 9px 3px; }
     .question-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px 8px; }
-    .question-chip { display: inline-flex; align-items: center; white-space: nowrap; border: 1px solid #cbd5e1; border-radius: 5px; padding: 3px 5px; font-size: 8px; line-height: 1.2; break-inside: avoid; page-break-inside: avoid; }
+    .question-chip { display: inline-flex; align-items: center; white-space: nowrap; word-break: keep-all; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 4px; font-size: 7.6px; line-height: 1.15; break-inside: avoid; page-break-inside: avoid; }
     .chip-correta { background: #dcfce7; color: #166534; border-color: #86efac; }
     .chip-incorreta { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
     .chip-tempo_esgotado { background: #ffedd5; color: #9a3412; border-color: #fdba74; }
