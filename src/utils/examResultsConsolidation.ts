@@ -791,8 +791,42 @@ export function consolidateSingleStudentResult(params: {
         ? Math.round(Number(latestAttempt.maxScore) * 100) / 100
         : pontuacaoMaxima;
 
-    const dataRealizacaoISO =
-      latestAttempt.finishedAtISO || latestAttempt.startedAtISO || null;
+    // Prefer the authoritative attempt finish timestamp. Older rows can be missing the
+    // top-level finishedAtISO while still preserving the exact finish time of each question.
+    const parseAttemptTimestamp = (raw: unknown): number | null => {
+      if (raw === null || raw === undefined || raw === '') return null;
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        return raw < 1e12 ? raw * 1000 : raw;
+      }
+      const text = String(raw).trim();
+      if (/^\\d{10,13}$/.test(text)) {
+        const numeric = Number(text);
+        return numeric < 1e12 ? numeric * 1000 : numeric;
+      }
+      return parseBrazilianOrIsoDateMs(text);
+    };
+
+    const explicitFinishedAtMs = [
+      latestAttempt.finishedAtISO,
+      latestAttempt.completedAtISO,
+      latestAttempt.finalizedAtISO,
+      latestAttempt.finishedAtMs,
+      latestAttempt.finishedAt,
+    ]
+      .map(parseAttemptTimestamp)
+      .find((value) => value !== null) ?? null;
+
+    const questionFinishedAtMs = Object.values(latestAttempt.questionTimings || {})
+      .map((timing: any) =>
+        parseAttemptTimestamp(timing?.finishedAtMs ?? timing?.finishedAtISO ?? timing?.finishedAt)
+      )
+      .filter((value): value is number => value !== null)
+      .reduce<number | null>((latest, value) => (latest === null || value > latest ? value : latest), null);
+
+    const completionTimestampMs = explicitFinishedAtMs ?? questionFinishedAtMs;
+    const dataRealizacaoISO = completionTimestampMs !== null
+      ? new Date(completionTimestampMs).toISOString()
+      : latestAttempt.startedAtISO || null;
 
     const userIdVal = student.userId ?? student.usuarioId ?? null;
     return {
