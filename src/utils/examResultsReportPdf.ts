@@ -1055,7 +1055,7 @@ export function buildExamResultsPrintHtml(params: {
     .meta-box {
       display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 14px;
       background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;
-      padding: 8px 12px; margin-bottom: 12px; font-size: 10.5px; color: #334155;
+      padding: 8px 12px; margin-bottom: 12px; font-size: 10.8px; font-weight: 800; color: #1e293b;
     }
     .kpis {
       display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px;
@@ -1112,7 +1112,8 @@ export function buildExamResultsPrintHtml(params: {
       display: flex; justify-content: space-between; align-items: center; gap: 12px;
       background: #f1f5f9; padding: 8px 10px; border-bottom: 1px solid #cbd5e1;
     }
-    .subline { font-size: 9.5px; color: #475569; margin-top: 2px; }    @media print { .question-chip, .discursive-question { break-inside: avoid; page-break-inside: avoid; } }
+    .subline { font-size: 9.5px; color: #475569; margin-top: 2px; }
+    @media print { .question-chip, .discursive-question { break-inside: avoid; page-break-inside: avoid; } }
     @media (max-width: 900px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .meta-box { grid-template-columns: repeat(2, minmax(0,1fr)); } .student-head { align-items: flex-start; } }
     .student-score { text-align: right; }
     .score-line { font-size: 10.5px; font-weight: 800; color: #ea580c; margin-top: 3px; }
