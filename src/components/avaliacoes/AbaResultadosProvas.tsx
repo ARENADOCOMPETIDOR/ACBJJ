@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Award,
@@ -61,6 +62,11 @@ function getSituationClasses(situacao: ConsolidatedAttemptSituation): {
       return {
         container: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
         dot: 'bg-sky-400',
+      };
+    case 'sem_respostas':
+      return {
+        container: 'bg-amber-500/10 text-amber-200 border-amber-500/30',
+        dot: 'bg-amber-400',
       };
     case 'expirada':
       return {
@@ -526,7 +532,7 @@ export default function AbaResultadosProvas({
       {!loading && !errorMsg && report && (
         <>
           {/* KPI SUMMARY CARDS */}
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
             <div className="bg-[#141414] border border-neutral-800 rounded-2xl p-4">
               <div className="flex items-center justify-between text-[11px] font-bold uppercase text-neutral-400">
                 <span>Vinculados</span>
@@ -544,17 +550,6 @@ export default function AbaResultadosProvas({
 
             <div className="bg-[#141414] border border-neutral-800 rounded-2xl p-4">
               <div className="flex items-center justify-between text-[11px] font-bold uppercase text-neutral-400">
-                <span>Iniciadas</span>
-                <FileText className="w-4 h-4 text-sky-400" />
-              </div>
-              <div className="text-2xl font-black text-white tabular-nums mt-1.5">
-                {activeSummary.iniciadas}
-              </div>
-              <div className="text-[11px] text-neutral-500 mt-1">Com acesso registrado</div>
-            </div>
-
-            <div className="bg-[#141414] border border-neutral-800 rounded-2xl p-4">
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase text-neutral-400">
                 <span>Concluídas</span>
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
               </div>
@@ -568,33 +563,29 @@ export default function AbaResultadosProvas({
 
             <div className="bg-[#141414] border border-neutral-800 rounded-2xl p-4">
               <div className="flex items-center justify-between text-[11px] font-bold uppercase text-neutral-400">
-                <span>Não Realizaram</span>
-                <Clock className="w-4 h-4 text-neutral-400" />
+                <span>Não realizaram</span>
+                <Clock className="w-4 h-4 text-amber-400" />
               </div>
-              <div className="text-2xl font-black text-neutral-200 tabular-nums mt-1.5">
+              <div className="text-2xl font-black text-amber-300 tabular-nums mt-1.5">
                 {activeSummary.naoRealizadas}
               </div>
-              <div className="text-[11px] text-neutral-500 mt-1">Sem envio ou início</div>
+              <div className="text-[11px] text-neutral-500 mt-1">Sem tentativa ou sem respostas</div>
             </div>
 
             <div className="bg-[#141414] border border-neutral-800 rounded-2xl p-4">
               <div className="flex items-center justify-between text-[11px] font-bold uppercase text-neutral-400">
-                <span>Em Andamento</span>
-                <Clock className="w-4 h-4 text-amber-400" />
+                <span>Interrompidas por antifraude</span>
+                <ShieldAlert className="w-4 h-4 text-red-400" />
               </div>
-              <div className="text-2xl font-black text-amber-300 tabular-nums mt-1.5">
-                {activeSummary.emAndamento}
+              <div className="text-2xl font-black text-red-400 tabular-nums mt-1.5">
+                {activeSummary.antifraude}
               </div>
-              <div className="text-[11px] text-neutral-500 mt-1">
-                {activeSummary.expiradas + activeSummary.antifraude > 0
-                  ? `${activeSummary.expiradas} exp. · ${activeSummary.antifraude} antifraude`
-                  : 'Tentativas abertas'}
-              </div>
+              <div className="text-[11px] text-neutral-500 mt-1">Bloqueios registrados</div>
             </div>
 
             <div className="bg-[#141414] border border-orange-500/35 rounded-2xl p-4">
               <div className="flex items-center justify-between text-[11px] font-bold uppercase text-orange-300">
-                <span>Média (Nota da Prova)</span>
+                <span>Média geral corrigida</span>
                 <Award className="w-4 h-4 text-orange-400" />
               </div>
               <div className="text-2xl font-black text-orange-400 tabular-nums mt-1.5">
@@ -676,6 +667,7 @@ export default function AbaResultadosProvas({
                 <option value="concluida">Concluída</option>
                 <option value="em_andamento">Em andamento</option>
                 <option value="nao_realizou">Não realizou</option>
+                <option value="sem_respostas">Sem respostas</option>
                 <option value="expirada">Expirada sem conclusão</option>
                 <option value="antifraude">Interrompida por antifraude</option>
                 <option value="aguardando_correcao">Aguardando correção</option>
@@ -1007,9 +999,9 @@ export default function AbaResultadosProvas({
       )}
 
       {/* STUDENT QUESTION DETAIL MODAL */}
-      {detailStudent && report && (
+      {detailStudent && report && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+          className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-detalhes-aluno-title"
@@ -1168,6 +1160,8 @@ export default function AbaResultadosProvas({
             </div>
           </div>
         </div>
+      ,
+        document.body
       )}
     </div>
   );
