@@ -324,13 +324,15 @@ export function finalizeAttemptOnServer(
         parseValidTimestampMs(timing?.finishedAtMs ?? (timing as any)?.finishedAtISO ?? (timing as any)?.finishedAt)
       )
       .filter((value): value is number => value !== null);
-    const completionMs = questionFinishTimes.length > 0
-      ? Math.max(...questionFinishTimes)
-      : nowMs;
+    if (questionFinishTimes.length === 0) {
+      // Do not manufacture a completion date for historical closed attempts whose
+      // original timestamp was never persisted. New attempts are timestamped below.
+      return attempt;
+    }
 
     return {
       ...attempt,
-      finishedAtISO: new Date(completionMs).toISOString(),
+      finishedAtISO: new Date(Math.max(...questionFinishTimes)).toISOString(),
     };
   }
 
