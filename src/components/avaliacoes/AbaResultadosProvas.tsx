@@ -1002,6 +1002,10 @@ export default function AbaResultadosProvas({
                 </div>
               </>
             )}
+          </div>
+        </>
+      )}
+
       {/* STUDENT QUESTION DETAIL MODAL */}
       {detailStudent && report && (
         <div
