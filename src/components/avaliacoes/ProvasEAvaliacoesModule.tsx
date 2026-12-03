@@ -391,12 +391,12 @@ export default function ProvasEAvaliacoesModule({
   return (
     <div className="space-y-6 text-left animate-fade-in">
       {/* TOP FIVE MAIN TABS NAVIGATION */}
-      <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap gap-2 bg-[#141414] p-2 rounded-3xl border border-neutral-800 shadow-xl max-w-5xl w-full">
+      <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-nowrap sm:overflow-x-auto gap-2 bg-[#141414] p-2 rounded-3xl border border-neutral-800 shadow-xl w-full max-w-none">
         {canAccessProvas && (
           <button
             type="button"
             onClick={() => setActiveTab('provas')}
-            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center sm:shrink-0 sm:whitespace-nowrap ${
               activeTab === 'provas'
                 ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
@@ -410,7 +410,7 @@ export default function ProvasEAvaliacoesModule({
         <button
           type="button"
           onClick={() => setActiveTab('avaliacoes')}
-          className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+          className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center sm:shrink-0 sm:whitespace-nowrap ${
             activeTab === 'avaliacoes'
               ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
               : 'text-neutral-400 hover:text-white hover:bg-white/5'
@@ -423,7 +423,7 @@ export default function ProvasEAvaliacoesModule({
         <button
           type="button"
           onClick={() => setActiveTab('dashboard')}
-          className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+          className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center sm:shrink-0 sm:whitespace-nowrap ${
             activeTab === 'dashboard'
               ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
               : 'text-neutral-400 hover:text-white hover:bg-white/5'
@@ -436,7 +436,7 @@ export default function ProvasEAvaliacoesModule({
         <button
           type="button"
           onClick={() => setActiveTab('historico')}
-          className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+          className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center sm:shrink-0 sm:whitespace-nowrap ${
             activeTab === 'historico'
               ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
               : 'text-neutral-400 hover:text-white hover:bg-white/5'
@@ -450,7 +450,7 @@ export default function ProvasEAvaliacoesModule({
           <button
             type="button"
             onClick={() => setActiveTab('resultadosProvas')}
-            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center sm:shrink-0 sm:whitespace-nowrap ${
               activeTab === 'resultadosProvas'
                 ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
@@ -465,7 +465,7 @@ export default function ProvasEAvaliacoesModule({
           <button
             type="button"
             onClick={() => setActiveTab('minhasProvas')}
-            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center sm:shrink-0 sm:whitespace-nowrap ${
               activeTab === 'minhasProvas'
                 ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
@@ -480,7 +480,7 @@ export default function ProvasEAvaliacoesModule({
           <button
             type="button"
             onClick={() => setActiveTab('avaliacoesEquipe')}
-            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center ${
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center sm:shrink-0 sm:whitespace-nowrap ${
               activeTab === 'avaliacoesEquipe'
                 ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
@@ -495,7 +495,7 @@ export default function ProvasEAvaliacoesModule({
           <button
             type="button"
             onClick={() => setActiveTab('configuracoes')}
-            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center col-span-2 sm:col-span-1 ${
+            className={`flex items-center justify-center gap-2 py-3 px-3 sm:px-4 rounded-2xl text-xs font-black transition cursor-pointer text-center sm:shrink-0 sm:whitespace-nowrap col-span-2 sm:col-span-1 ${
               activeTab === 'configuracoes'
                 ? 'bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-lg'
                 : 'text-neutral-400 hover:text-white hover:bg-white/5'
