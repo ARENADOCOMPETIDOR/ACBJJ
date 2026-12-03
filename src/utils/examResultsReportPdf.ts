@@ -660,6 +660,7 @@ export function createExamResultsPdfDocument(params: {
         question: ConsolidatedQuestionResult;
         text: string;
         width: number;
+        fontSize: number;
       }> = [];
       let currentX = margin;
 
