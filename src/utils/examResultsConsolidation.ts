@@ -184,6 +184,31 @@ export function formatIsoToPtBrDateTime(iso?: string | null): string {
   }
 }
 
+export function formatIsoToPtBrDateTimeWithSeconds(iso?: string | null): string {
+  if (!iso) return 'Data não registrada';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return String(iso);
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toLocaleString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  }
+}
+
 export function parseBrazilianOrIsoDateMs(raw?: unknown): number | null {
   if (raw === null || raw === undefined) return null;
   const str = String(raw).trim();
@@ -824,9 +849,11 @@ export function consolidateSingleStudentResult(params: {
       .reduce<number | null>((latest, value) => (latest === null || value > latest ? value : latest), null);
 
     const completionTimestampMs = explicitFinishedAtMs ?? questionFinishedAtMs;
+    // This field represents the actual completion/interruption time, never the start time.
+    // When no persisted finish timestamp exists (older attempts), say so instead of guessing.
     const dataRealizacaoISO = completionTimestampMs !== null
       ? new Date(completionTimestampMs).toISOString()
-      : latestAttempt.startedAtISO || null;
+      : null;
 
     const userIdVal = student.userId ?? student.usuarioId ?? null;
     return {
@@ -854,7 +881,7 @@ export function consolidateSingleStudentResult(params: {
           ? Math.round((notaObtida / attemptMaxScore) * 1000) / 10
           : null,
       dataRealizacaoISO,
-      dataRealizacaoFormatada: formatIsoToPtBrDateTime(dataRealizacaoISO),
+      dataRealizacaoFormatada: formatIsoToPtBrDateTimeWithSeconds(dataRealizacaoISO),
       fonteDados: 'tentativa_sequencial',
       formatoTentativa: isSequentialAttempt ? 'sequencial' : 'lista',
       attemptNumber: Number(latestAttempt.attemptNumber || 1),
@@ -1008,7 +1035,7 @@ export function consolidateSingleStudentResult(params: {
         ? Math.round((notaObtida / pontuacaoMaxima) * 1000) / 10
         : null,
     dataRealizacaoISO: legacyDateISO,
-    dataRealizacaoFormatada: legacyDateISO ? formatIsoToPtBrDateTime(legacyDateISO) : 'Data não registrada',
+    dataRealizacaoFormatada: legacyDateISO ? formatIsoToPtBrDateTimeWithSeconds(legacyDateISO) : 'Data não registrada',
     fonteDados: 'legado',
     formatoTentativa: 'lista',
     attemptNumber: 1,
