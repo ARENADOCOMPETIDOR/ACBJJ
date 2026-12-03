@@ -790,9 +790,11 @@ export function createExamResultsPdfDocument(params: {
       const measuredHeader = measureStudentHeader(student);
 
       const objectiveSectionHeight = objectiveQuestions.length > 0
-        ? 6 + chipRows.length * 9
+        ? 8 + chipRows.length * 9
         : 0;
       const discursiveLayouts = discursiveQuestions.map((question) => {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
         const timeText = questionTimeLabel(question);
         const pointsText = question.pointsAwarded !== null
           ? questionPointsLabel(question) + ' / ' + question.pontuacaoMax.toFixed(1) + ' pts'
@@ -862,7 +864,7 @@ export function createExamResultsPdfDocument(params: {
       if (discursiveQuestions.length > 0) {
         drawSectionLabel('Questões discursivas · respostas completas');
 
-        discursiveLayouts.forEach(({ wrappedBlocks, blockHeight }, questionIndex) => {
+        discursiveLayouts.forEach(({ wrappedBlocks, blockHeight }) => {
           if (y + blockHeight > maxY) {
             addContinuationPage(student);
             drawSectionLabel('Questões discursivas · continuação');
