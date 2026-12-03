@@ -1,6 +1,7 @@
 import {
   consolidateExamResults,
   computeExamSummaryStats,
+  formatIsoToPtBrDateTimeWithSeconds,
   DEFAULT_EXAM_RESULTS_FILTER,
   filterAndSortConsolidatedResults,
 } from '../src/utils/examResultsConsolidation.js';
@@ -8,6 +9,7 @@ import { buildAuthorizedExamResultsReport } from '../api/_lib/exam-results-repor
 import type { ServerExamAttempt } from '../api/_lib/exam-attempt-service.js';
 import {
   buildExamResultsPdfFilename,
+  formatObjectiveQuestionLabel,
   buildExamResultsPrintHtml,
   createExamResultsPdfDocument,
 } from '../src/utils/examResultsReportPdf.js';
@@ -30,6 +32,69 @@ console.log('TESTES: CENTRAL CONSOLIDADA DE RESULTADOS DAS PROVAS + PDF OFICIAL'
 console.log('================================================================================\n');
 
 const nowMs = Date.UTC(2026, 11, 2, 18, 0, 0);
+
+const timestampWithSeconds = formatIsoToPtBrDateTimeWithSeconds('2026-12-03T11:14:15.000Z');
+check(
+  timestampWithSeconds === '03/12/2026, 08:14:15',
+  '0A. Data da realização mostra dia, hora, minuto e segundo no fuso de Brasília'
+);
+
+const objectiveChipTimed = formatObjectiveQuestionLabel({
+  questionIndex: 10,
+  questionNumber: 11,
+  questionType: 'objetiva',
+  pergunta: 'Questão de teste',
+  pontuacaoMax: 1,
+  chosenAnswer: 'B',
+  correctAnswer: 'B',
+  status: 'correta',
+  statusLabel: 'Correta',
+  shortSymbol: '✓',
+  pointsAwarded: 1,
+  timeLimitSeconds: 300,
+  timeSpentSec: 308,
+  hasTimingData: true,
+});
+const objectiveChipUntimed = formatObjectiveQuestionLabel({
+  questionIndex: 1,
+  questionNumber: 2,
+  questionType: 'objetiva',
+  pergunta: 'Questão sem cronômetro',
+  pontuacaoMax: 1,
+  chosenAnswer: 'C',
+  correctAnswer: 'C',
+  status: 'correta',
+  statusLabel: 'Correta',
+  shortSymbol: '✓',
+  pointsAwarded: 1,
+  timeLimitSeconds: null,
+  timeSpentSec: null,
+  hasTimingData: false,
+});
+const objectiveChipBlank = formatObjectiveQuestionLabel({
+  questionIndex: 2,
+  questionNumber: 3,
+  questionType: 'objetiva',
+  pergunta: 'Questão em branco',
+  pontuacaoMax: 1,
+  chosenAnswer: null,
+  correctAnswer: 'A',
+  status: 'nao_respondida',
+  statusLabel: 'Não respondida',
+  shortSymbol: '—',
+  pointsAwarded: null,
+  timeLimitSeconds: null,
+  timeSpentSec: null,
+  hasTimingData: false,
+});
+check(
+  objectiveChipTimed === 'Q11: B | 5m8s | 1pt' &&
+    objectiveChipUntimed === 'Q2: C | 1pt' &&
+    objectiveChipBlank === 'Q3: — | 0pt',
+  '0B. Marcadores objetivos usam apenas questão: resposta | tempo opcional | pontos, sem pontuação visual excedente'
+);
+
+
 
 const turmas = [
   { id: 't-juvenil', nome: 'Juvenil / Competição', professorId: 10, professor: 'Professor Marcos' },
