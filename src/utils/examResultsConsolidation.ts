@@ -799,7 +799,7 @@ export function consolidateSingleStudentResult(params: {
         return raw < 1e12 ? raw * 1000 : raw;
       }
       const text = String(raw).trim();
-      if (/^\\d{10,13}$/.test(text)) {
+      if (/^\d{10,13}$/.test(text)) {
         const numeric = Number(text);
         return numeric < 1e12 ? numeric * 1000 : numeric;
       }
@@ -1398,25 +1398,3 @@ export function describeActiveResultsFilters(
   filters: ExamResultsFilterState,
   availableTurmas: Array<{ id: string; nome: string }>
 ): string[] {
-  const parts: string[] = [];
-  if (filters.search.trim()) {
-    parts.push(`Busca: "${filters.search.trim()}"`);
-  }
-  if (filters.turmaId && filters.turmaId !== 'todas') {
-    const found = availableTurmas.find((t) => t.id === filters.turmaId);
-    parts.push(`Turma: ${found?.nome || filters.turmaId}`);
-  }
-  if (filters.situacao && filters.situacao !== 'todos') {
-    parts.push(`Situação: ${getSituationLabel(filters.situacao)}`);
-  }
-  if (filters.desempenho && filters.desempenho !== 'todos') {
-    const perfMap: Record<ExamResultsPerformanceFilter, string> = {
-      todos: 'Todos',
-      aprovado_70: 'Aproveitamento >= 70%',
-      abaixo_70: 'Aproveitamento < 70%',
-      gabaritou: 'Nota máxima (100%)',
-    };
-    parts.push(`Desempenho: ${perfMap[filters.desempenho]}`);
-  }
-  return parts;
-}
