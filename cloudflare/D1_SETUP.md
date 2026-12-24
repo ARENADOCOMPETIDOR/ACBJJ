@@ -41,6 +41,39 @@ A branch de migração está isolada em `migrate/cloudflare-d1-backend`, na PR d
 
 O banco D1 foi provisionado e a estrutura foi verificada. As tabelas de usuários, alunos, professores e configurações continuam vazias; nenhum cadastro do Neon foi copiado ou excluído. A verificação de chaves estrangeiras no D1 retornou sem inconsistências.
 
+## Preparação e execução da migração Neon → D1
+
+O importador está em `scripts/migrate-neon-to-d1.ts`, com o comando `npm run migrate:neon-to-d1`.
+
+**Prévia (somente leitura):**
+```bash
+npm run migrate:neon-to-d1
+```
+A prévia verifica autenticação do Worker, saúde do D1, 72 tabelas de origem, todas as colunas, contagens, vínculos, tamanho de cada instrução e o estado das tabelas que precisam iniciar vazias. Não grava nenhuma linha.
+
+**Importação (somente depois de aprovar a prévia e testar `/api/d1-test-connection`):**
+```bash
+npm run migrate:neon-to-d1 -- --apply
+```
+
+Se uma importação for interrompida, a retomada idempotente usa:
+```bash
+npm run migrate:neon-to-d1 -- --apply --resume
+```
+A retomada só é aceita quando as contagens de destino não excedem as da origem. O processo usa um snapshot PostgreSQL `REPEATABLE READ READ ONLY`, importa em lotes menores que o limite do Worker e não executa `DELETE`, `UPDATE` ou DDL no Neon.
+
+### Política de dados
+
+- Preserva IDs, UIDs, vínculos, perfis e credenciais existentes em `users.raw_user` e `alunos.raw_student`; as senhas não são exibidas nem regravadas em texto separado.
+- Mantém o conteúdo/configuração das provas e as 30 questões, mas remove respostas, notas, pontuação, flags antifraude e vínculo/nota individual antigos.
+- Não importa histórico do ciclo anterior: presença, check-ins, justificativas, XP, medalhas, conquistas, metas, tentativas/avaliações, ciclos antigos, sessões e tokens de redefinição ficam fora do D1.
+- Limpa somente caches JSON redundantes de presença, metas, conquistas, provas e alertas que já estão vazios na origem. Configurações de operação, layout do Terminal e demais preferências são mantidas.
+- Corrige vínculos legados de carteirinhas: quando `user_id` contém um ID de aluno, converte para o UID do usuário relacionado; quando não há usuário válido, mantém a carteirinha e deixa apenas o vínculo de usuário nulo.
+- Em quatro snapshots antigos de auditoria, remove somente cópias Base64 de foto acima de 500 KB que excedem o limite por linha do D1. As fotos atuais de usuários permanecem nas tabelas de perfil; os eventos e demais campos de auditoria são mantidos.
+- Antes de gravar, reprova qualquer instrução que exceda o payload seguro de 400 KB. Depois da importação, compara contagens, quantidade de credenciais com senha, questões preservadas e tabelas históricas vazias.
+
+**Não configure `ACBJJ_DATABASE_DRIVER=d1` e não faça o corte de produção nesta fase.** Só depois da importação conferida, teste de login com contas reais e validação das rotas será planejada a troca do banco ativo. Neon permanece intacto como rollback.
+
 ## Observação sobre compatibilidade
 
 O Worker bloqueia transações SQL interativas, locks advisory e DDL. As rotinas migradas usam lotes D1 atômicos. Se alguma rota remanescente tentar executar SQL específico de PostgreSQL não traduzido pelo Worker, ela retornará erro explícito; isso deve ser detectado nos testes de rotas antes da troca de produção.
