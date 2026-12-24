@@ -1,4 +1,5 @@
 import { db } from './db.js';
+import { eq, or } from 'drizzle-orm';
 import { d1Call } from './d1-client.js';
 import * as schema from './schema.js';
 
@@ -35,6 +36,108 @@ function resultChanged(result: any): number {
   return Number(result?.meta?.changes ?? result?.meta?.rows_written ?? 0);
 }
 
+
+/**
+ * Registra lançamentos comuns do XP por lote D1 e participa do mesmo controle
+ * de concorrência dos resgates. Assim, créditos/penalidades não alteram o saldo
+ * entre a leitura de elegibilidade e o débito de um resgate sem invalidar a versão.
+ */
+export async function registerLedgerEntryD1(params: {
+  alunoId: string;
+  tipoEvento: string;
+  categoria: string;
+  deltaXp: number;
+  natureza: string;
+  idempotencyKey: string;
+  referenciaTipo?: string;
+  referenciaId?: string;
+  transacaoOrigemId?: number;
+  descricao: string;
+  autorId?: string;
+  autorNome?: string;
+  motivo?: string;
+  metadata?: Record<string, any>;
+}) {
+  const aid = String(params.alunoId || '').trim();
+  const key = String(params.idempotencyKey || '').trim();
+  if (!aid || !key) throw new Error('D1_LEDGER_INVALID_INPUT: alunoId e idempotencyKey são obrigatórios.');
+
+  let delta = Number(params.deltaXp);
+  if (params.natureza === 'CREDITO_PROGRESSAO') delta = Math.abs(delta);
+  else if (params.natureza === 'ESTORNO_PROGRESSAO') delta = -Math.abs(delta);
+  else if (params.natureza === 'DEBITO_RECOMPENSA') delta = -Math.abs(delta);
+  else if (params.natureza === 'ESTORNO_RECOMPENSA') delta = Math.abs(delta);
+
+  const [already] = await db.select().from(schema.xpLedger)
+    .where(eq(schema.xpLedger.idempotencyKey, key)).limit(1);
+  if (already) {
+    return {
+      success: false, isNew: false, duplicate: true, code: 'EVENTO_JA_PROCESSADO',
+      message: 'Evento já registrado no ledger (ID ' + already.id + ')', entry: already,
+    };
+  }
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const version = await ensureWalletLock(aid);
+    const operationId = makeOperationId('ledger', aid);
+    const now = new Date().toISOString();
+    const batch = await d1Call('batch', {
+      queries: [
+        {
+          sql: 'UPDATE gamification_wallet_locks SET version = version + 1, last_operation_id = ?, updated_at = ? WHERE aluno_id = ? AND version = ?',
+          params: [operationId, now, aid, version],
+          method: 'run',
+        },
+        {
+          sql: `INSERT INTO gamification_operations (operation_id, aluno_id, operation_type, created_at)
+                SELECT ?, ?, 'ledger_entry', ?
+                WHERE EXISTS (SELECT 1 FROM gamification_wallet_locks WHERE aluno_id = ? AND last_operation_id = ?)
+                  AND NOT EXISTS (SELECT 1 FROM xp_ledger WHERE idempotency_key = ?)`,
+          params: [operationId, aid, now, aid, operationId, key],
+          method: 'run',
+        },
+        {
+          sql: `INSERT INTO xp_ledger
+            (aluno_id, tipo_evento, categoria, delta_xp, natureza, idempotency_key, referencia_tipo, referencia_id,
+             transacao_origem_id, descricao, autor_id, autor_nome, motivo, metadata, created_at)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM gamification_operations WHERE operation_id = ?)
+            RETURNING *`,
+          params: [
+            aid, params.tipoEvento, params.categoria, delta, params.natureza, key,
+            params.referenciaTipo || null, params.referenciaId ? String(params.referenciaId) : null,
+            params.transacaoOrigemId ? Number(params.transacaoOrigemId) : null,
+            params.descricao, params.autorId ? String(params.autorId) : null,
+            params.autorNome ? String(params.autorNome) : null,
+            params.motivo ? String(params.motivo) : null,
+            params.metadata ? JSON.stringify(params.metadata) : null, now, operationId,
+          ],
+          method: 'all',
+        },
+      ],
+    });
+
+    if (resultChanged(batch.results?.[1]) === 1) {
+      const entry = batch.results?.[2]?.rowObjects?.[0] || null;
+      if (!entry) throw new Error('D1_LEDGER_INSERT_FAILED: a operação foi aceita, mas o lançamento não retornou.');
+      return {
+        success: true, isNew: true, duplicate: false, code: 'REGISTRADO',
+        entry, message: 'Lançamento contábil de XP registrado com sucesso',
+      };
+    }
+
+    const [duplicate] = await db.select().from(schema.xpLedger)
+      .where(eq(schema.xpLedger.idempotencyKey, key)).limit(1);
+    if (duplicate) {
+      return {
+        success: false, isNew: false, duplicate: true, code: 'EVENTO_JA_PROCESSADO',
+        message: 'Evento já registrado no ledger por operação concorrente', entry: duplicate,
+      };
+    }
+  }
+  throw new Error('D1_LEDGER_CONCURRENCY: não foi possível serializar a gravação após várias tentativas.');
+}
+
 export async function processRedemptionRequestD1(
   params: {
     alunoId: string;
@@ -62,11 +165,11 @@ export async function processRedemptionRequestD1(
 
   try {
     const [existingLedger] = await db.select().from(schema.xpLedger)
-      .where((await import('drizzle-orm')).eq(schema.xpLedger.idempotencyKey, idempotencyKey))
+      .where(eq(schema.xpLedger.idempotencyKey, idempotencyKey))
       .limit(1);
     if (existingLedger?.referenciaId) {
       const [existingRedemption] = await db.select().from(schema.resgatesRecompensas)
-        .where((await import('drizzle-orm')).eq(schema.resgatesRecompensas.id, String(existingLedger.referenciaId)))
+        .where(eq(schema.resgatesRecompensas.id, String(existingLedger.referenciaId)))
         .limit(1);
       if (existingRedemption) {
         return {
@@ -80,7 +183,6 @@ export async function processRedemptionRequestD1(
       }
     }
 
-    const { eq, or } = await import('drizzle-orm');
     const rewardRows = await db.select().from(schema.gratificacoesRecompensas)
       .where(or(
         eq(schema.gratificacoesRecompensas.id, rawId),
@@ -119,6 +221,7 @@ export async function processRedemptionRequestD1(
       return { success: false, code: 'ESTOQUE_ESGOTADO', error: 'Estoque desta recompensa esgotado no momento' };
     }
 
+    const version = await ensureWalletLock(aid);
     const balances = await calculateBalances(aid);
     const xpRequired = Math.max(0, Number(reward.xpRequerido || params.custoXp || 0));
     const levelRequired = Math.max(1, Number(reward.nivelRequerido || 1));
@@ -132,7 +235,6 @@ export async function processRedemptionRequestD1(
       return { success: false, code: 'REQUISITOS_NAO_ATENDIDOS', error: 'É necessário ter Nível ' + levelRequired + ' OU ' + xpRequired + ' XP disponíveis' };
     }
 
-    const version = await ensureWalletLock(aid);
     const operationId = makeOperationId('redemption', aid);
     const now = new Date().toISOString();
     const redemptionId = makeOperationId('resg', aid);
@@ -261,7 +363,6 @@ export async function transitionRedemptionStatusD1(
   };
 
   try {
-    const { eq } = await import('drizzle-orm');
     const [existing] = await db.select().from(schema.resgatesRecompensas)
       .where(eq(schema.resgatesRecompensas.id, redemptionId)).limit(1);
     if (!existing) return { success: false, code: 'RESGATE_NAO_ENCONTRADO', error: 'Resgate não encontrado' };
@@ -288,8 +389,14 @@ export async function transitionRedemptionStatusD1(
     const rewardId = String(existing.recompensaId || '');
     let reward: any = null;
     if (rewardId) {
+      const alternateRewardId = rewardId.startsWith('rew-')
+        ? rewardId.replace(/^rew-/, 'rew_')
+        : rewardId.replace(/^rew_/, 'rew-');
       const [foundReward] = await db.select().from(schema.gratificacoesRecompensas)
-        .where(eq(schema.gratificacoesRecompensas.id, rewardId)).limit(1);
+        .where(or(
+          eq(schema.gratificacoesRecompensas.id, rewardId),
+          eq(schema.gratificacoesRecompensas.id, alternateRewardId),
+        )).limit(1);
       reward = foundReward || null;
     }
 
