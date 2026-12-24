@@ -3022,7 +3022,7 @@ async function deleteUserHandlerD1(req: AuthRequest, res: Response, cleanParam: 
     const entityIdsList = Array.from(new Set([...studentIdsList, ...userKeysList]));
     const cpfsList = Array.from(canonicalCpfs);
     const numericStudentIdsList = studentIdsList.map(Number).filter((value) => Number.isInteger(value) && value > 0);
-    const jsonParam = (values: string[] | number[]) => JSON.stringify(values);
+    const jsonParam = (values: readonly unknown[]) => JSON.stringify(values);
     const inJson = (column: string) => `${column} IN (SELECT value FROM json_each(?))`;
     const queries: any[] = [];
     const addDelete = (table: string, condition: string, params: any[]) => {
@@ -11863,7 +11863,7 @@ function isMissingExamSchemaError(err: any): boolean {
   );
 }
 
-async function runWithExamSchemaHeal<T>(operation: () => Promise<T>): Promise<T> {
+async function runWithExamSchemaHeal<T>(operation: () => Promise<T>): Promise<any> {
   if (isDatabaseUrlConfigured) {
     await ensureProvasEnviadasSchema(pool);
     await ensureProvaTentativasSchema(pool);
