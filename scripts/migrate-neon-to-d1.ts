@@ -315,7 +315,7 @@ async function main() {
     const studentUserUidById = new Map<string, string | null>(
       studentLinkRows.rows.map((r: any) => [String(r.id), r.user_id ? String(r.user_id) : null])
     );
-    const cardFixes = { remapped: 0, cleared: 0 };
+    const cardFixes = { remapped: 0, unresolved: 0 };
     const auditFixes = { oversizedProfilePhotosRemoved: 0 };
     const sanitizerContext = { validUserUids, studentUserUidById, cardFixes, auditFixes };
 
@@ -390,7 +390,7 @@ async function main() {
       throw new Error('Tabelas que deveriam iniciar zeradas já possuem dados no D1: ' + dirtyResetTables.map((entry) => entry.table + '=' + entry.destinationRows).join(', '));
     }
 
-    const preflightMetrics = { maxBatchStatementBytes: 0, oversizedProfilePhotosRemoved: 0, cardLinksRemapped: 0, cardLinksCleared: 0 };
+    const preflightMetrics = { maxBatchStatementBytes: 0, oversizedProfilePhotosRemoved: 0, cardLinksRemapped: 0, cardLinksUnresolved: 0 };
     const preflightContext = {
       validUserUids,
       studentUserUidById,
@@ -411,7 +411,7 @@ async function main() {
     }
     preflightMetrics.oversizedProfilePhotosRemoved = preflightContext.auditFixes.oversizedProfilePhotosRemoved;
     preflightMetrics.cardLinksRemapped = preflightContext.cardFixes.remapped;
-    preflightMetrics.cardLinksCleared = preflightContext.cardFixes.cleared;
+    preflightMetrics.cardLinksUnresolved = preflightContext.cardFixes.unresolved;
 
     console.log(JSON.stringify({
       mode: apply ? 'APPLY' : 'DRY_RUN',
