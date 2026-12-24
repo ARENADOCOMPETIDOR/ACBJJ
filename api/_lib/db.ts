@@ -385,7 +385,7 @@ export async function ensureSchema(force = false) {
   return schemaPromise;
 }
 
-export const db: any = USE_D1
+const d1Db: any = USE_D1
   ? drizzleSqliteProxy(
       async (query, params, method) => {
         const result = await d1Call('query', { sql: query, params, method });
@@ -397,7 +397,28 @@ export const db: any = USE_D1
       },
       { schema } as any,
     )
-  : drizzlePostgres(pool, { schema } as any);
+  : null;
+
+// Node/PostgreSQL code frequently calls db.execute() and expects pg-style
+// row objects. SQLite Proxy exposes all()/get()/run() instead, so provide a
+// compatible execute() method without changing the SQL produced by Drizzle.
+if (USE_D1) {
+  d1Db.execute = async (query: any) => {
+    const compiled = d1Db.dialect.sqlToQuery(query);
+    const result = await d1Call('query', {
+      sql: compiled.sql,
+      params: compiled.params || [],
+      method: 'all',
+    });
+    return {
+      rows: result.rowObjects || [],
+      rowCount: Number(result.meta?.changes || 0),
+      meta: result.meta,
+    };
+  };
+}
+
+export const db: any = USE_D1 ? d1Db : drizzlePostgres(pool, { schema } as any);
 
 export function isD1Driver(): boolean {
   return USE_D1;
