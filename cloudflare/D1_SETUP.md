@@ -1,42 +1,46 @@
 # Arena do Competidor — Cloudflare D1
 
-## Componentes
+## Recursos provisionados
 
 - D1 database: `acbjj-production`
+- Database ID: `645a1cfd-f3a4-4ae4-befd-36db5a10b538`
 - Worker: `acbjj-d1-api`
 - Binding: `DB`
+- Worker URL: `https://acbjj-d1-api.arenadocompetidor.workers.dev`
 
-## Publicação do Worker
+O Worker já está publicado e habilitado em `workers.dev`. O endpoint exige autenticação Bearer e não aceita requisições sem o segredo privado.
 
-Na raiz do projeto, publique com Wrangler:
+## Segredo do Worker e variáveis privadas do app
 
-```bash
-npx wrangler deploy --config wrangler.toml
-npx wrangler secret put ACBJJ_D1_API_TOKEN --config wrangler.toml
-```
+1. No painel Cloudflare, abra Workers & Pages → `acbjj-d1-api` → Settings → Variables and Secrets.
+2. Crie o Secret `ACBJJ_D1_API_TOKEN` com um segredo aleatório forte, de pelo menos 32 caracteres (recomendado 64). Não o coloque no código, no navegador, em variáveis públicas ou em mensagens.
+3. No ambiente privado do servidor da aplicação no Google AI Studio, defina:
+   - `ACBJJ_D1_API_URL=https://acbjj-d1-api.arenadocompetidor.workers.dev`
+   - `ACBJJ_D1_API_TOKEN=` o mesmo valor configurado no Worker.
+4. Não envie o segredo no chat. Mantenha o valor igual nos dois ambientes.
 
-Use um segredo forte e aleatório. Não coloque o segredo no código, navegador ou variável pública.
+## Driver de banco: manter Neon por enquanto
 
-## Variáveis privadas do servidor
+**Não configure `ACBJJ_DATABASE_DRIVER=d1` nesta etapa.** O Neon continua sendo o banco ativo da aplicação até a importação de dados, auditoria dos registros, testes de login e validação das rotas. Mantenha `NEON_DATABASE_URL` sem alterações.
 
-Depois de publicar o Worker e obter sua URL, configure no ambiente servidor do Arena:
+Depois que as variáveis privadas estiverem configuradas, o endpoint autenticado pode ser testado sem trocar o driver de produção. A troca para D1 será uma etapa separada, somente após a migração e os testes.
 
-- `ACBJJ_D1_API_URL=https://<worker-url>`
-- `ACBJJ_D1_API_TOKEN=<mesmo segredo configurado no Worker>`
-- `ACBJJ_DATABASE_DRIVER=d1`
+## Operações D1 já preparadas no código
 
-**Não ative `ACBJJ_DATABASE_DRIVER=d1` ainda.** O Neon continua como fonte de produção até a importação, limpeza controlada, testes de login, gravações e validação de rotas. Mantenha `NEON_DATABASE_URL` durante toda a migração.
+- Schema SQLite/Drizzle separado do schema PostgreSQL, mantendo o PostgreSQL como padrão.
+- Endpoint privado de consulta, lote e health check.
+- Prevenção de seed automático em D1 vazio.
+- Escritas comuns do ledger de XP e resgates com controle de concorrência e lote D1 atômico.
+- Transições de resgate com débito/estorno e ajuste de estoque em lote atômico.
+- Exclusão de conta/aluno com remoção de registros relacionados e auditoria em um único lote, mantendo proteção da conta administradora.
+- Sincronização de vínculos aluno/turma via lote D1.
 
-## Bloqueios conhecidos antes da virada
+## Testes e proteção de dados
 
-O D1 não aceita transações SQL interativas (`BEGIN/COMMIT/ROLLBACK`) através de Worker. Rotinas atuais que usam transações interativas ou bloqueios advisory do PostgreSQL precisam ser convertidas para lotes atômicos do D1 antes da troca de produção. O Worker retorna erros explícitos nesses comandos; ele não finge atomicidade.
+A branch de migração está isolada em `migrate/cloudflare-d1-backend`, na PR de rascunho #1. O workflow verifica TypeScript, build e testes de contrato. A PR permanece em rascunho e não foi mesclada.
 
-Enquanto essas conversões não forem feitas, os seguintes fluxos retornam um erro controlado no modo D1, sem alterar dados:
+O banco D1 foi provisionado e a estrutura foi verificada. As tabelas de usuários, alunos, professores e configurações continuam vazias; nenhum cadastro do Neon foi copiado ou excluído. A verificação de chaves estrangeiras no D1 retornou sem inconsistências.
 
-- Exclusão de contas/alunos: `DELETE /users/:uid`, `DELETE /usuarios/:uid`, `DELETE /students/:id` e `DELETE /alunos/:id`.
-- Solicitação de resgate de recompensa: `POST /gamificacao/recompensas/resgatar` e `POST /recompensas/resgatar`.
-- Mudança de status ou estorno de resgate: `PATCH|POST /gamificacao/resgates/:id/status` e `POST /gamificacao/resgates/:id/estorno` (inclui a rota de estorno sem parâmetro).
+## Observação sobre compatibilidade
 
-A sincronização de vínculos aluno/turma já usa lote atômico D1 e divide operações em blocos pequenos.
-
-O endpoint privado aceita apenas consultas da aplicação (`SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`), uma instrução por chamada. DDL e comandos administrativos não são expostos pela API.
+O Worker bloqueia transações SQL interativas, locks advisory e DDL. As rotinas migradas usam lotes D1 atômicos. Se alguma rota remanescente tentar executar SQL específico de PostgreSQL não traduzido pelo Worker, ela retornará erro explícito; isso deve ser detectado nos testes de rotas antes da troca de produção.
