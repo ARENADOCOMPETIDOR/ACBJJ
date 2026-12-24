@@ -1,5 +1,6 @@
 import { eq, and, or, inArray, desc, sql, ilike, isNull, isNotNull } from 'drizzle-orm';
-import { db, isDatabaseUrlConfigured } from './db.js';
+import { db, isDatabaseUrlConfigured, isD1Driver } from './db.js';
+import { processRedemptionRequestD1, transitionRedemptionStatusD1, registerLedgerEntryD1 } from './gamification-d1-service.js';
 import * as schema from './schema.js';
 
 export type TipoEventoGamificacao =
@@ -120,6 +121,13 @@ export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient
         createdAt: new Date(),
       },
     };
+  }
+
+  if (isD1Driver()) {
+    if (dbClient !== db) {
+      throw new Error('D1_LEDGER_CLIENT_UNSUPPORTED: lançamentos com transação externa devem usar o lote atômico do D1.');
+    }
+    return registerLedgerEntryD1(params);
   }
 
   try {
@@ -490,6 +498,9 @@ export async function processRedemptionRequest(params: {
       error: 'Banco de dados não configurado para processar resgate transacional',
     };
   }
+  if (isD1Driver()) {
+    return await processRedemptionRequestD1(params, calculateAlunoBalances) as ProcessRedemptionResult;
+  }
 
   const { alunoId, recompensaId } = params;
   if (!alunoId || !recompensaId) {
@@ -769,6 +780,12 @@ export async function transitionRedemptionStatus(
       code: 'DATABASE_UNAVAILABLE',
       error: 'Banco de dados não configurado',
     };
+  }
+  if (isD1Driver()) {
+    const params = typeof paramsOrId === 'string'
+      ? { resgateId: paramsOrId, novoStatus: posNovoStatus as StatusResgate, autorId: posAutorId, autorNome: posAutorNome, motivo: posMotivo }
+      : paramsOrId;
+    return await transitionRedemptionStatusD1(params, calculateAlunoBalances) as TransitionRedemptionResult;
   }
 
   const params = typeof paramsOrId === 'string'

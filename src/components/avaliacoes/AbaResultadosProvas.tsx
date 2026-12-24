@@ -149,7 +149,7 @@ function QuestionDistributionBar({
     <div
       className="flex h-1.5 w-full overflow-hidden rounded-full bg-neutral-800"
       role="img"
-      aria-label={`Distribuição de ${total} questões: ${counts.corretas} corretas, ${counts.incorreta} incorretas e demais situações.`}
+      aria-label={`Distribuição de ${total} questões: ${counts.correta} corretas, ${counts.incorreta} incorretas e demais situações.`}
     >
       {segments.map(({ key, color }) =>
         counts[key] > 0 ? (

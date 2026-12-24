@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import dbRouter, { handleAvatarRequest } from './src/server/db-routes';
 import { migrateDataToCloudSQL } from './src/server/migration';
-import { db, ensureSchema, isDatabaseUrlConfigured, checkSchemaExists, pool } from './src/db/index';
+import { db, ensureSchema, isDatabaseUrlConfigured, checkSchemaExists, pool, isD1Driver } from './src/db/index';
 import * as schema from './src/db/schema';
 import { eq } from 'drizzle-orm';
 import championshipOgHandler from './api/championship-og/[id].js';
@@ -199,7 +199,9 @@ import crypto from 'crypto';
 
     const existingUsers = await db.select().from(schema.users);
     const existingConfigs = await db.select().from(schema.systemConfigs);
-    if (existingUsers.length === 0 && existingConfigs.length === 0) {
+    if (existingUsers.length === 0 && existingConfigs.length === 0 && isD1Driver()) {
+      console.warn('[D1 startup] Banco de destino está vazio. Seed automático bloqueado até validar a importação de dados.');
+    } else if (existingUsers.length === 0 && existingConfigs.length === 0) {
       console.log('Cloud SQL is empty. Seeding initial data...');
       await migrateDataToCloudSQL(defaultState);
       console.log('Cloud SQL initial seeding complete!');
@@ -216,7 +218,7 @@ app.get('/api/data', async (req, res) => {
     return res.status(503).json({
       success: false,
       code: 'MISSING_DATABASE_URL',
-      error: 'Banco de dados não configurado. Defina NEON_DATABASE_URL ou DATABASE_URL no ambiente.',
+      error: isD1Driver() ? 'Cloudflare D1 não configurado. Defina ACBJJ_D1_API_URL e ACBJJ_D1_API_TOKEN no ambiente privado do servidor.' : 'Banco de dados não configurado. Defina NEON_DATABASE_URL ou DATABASE_URL no ambiente.',
     });
   }
 

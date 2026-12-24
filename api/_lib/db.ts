@@ -1,10 +1,14 @@
 import 'dotenv/config';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle as drizzlePostgres } from 'drizzle-orm/node-postgres';
+import { drizzle as drizzleSqliteProxy } from 'drizzle-orm/sqlite-proxy';
+import { d1Call, d1Health, getDatabaseDiagnostics, isD1Configured } from './d1-client.js';
 import pkg from 'pg';
 const { Pool } = pkg;
 import tls from 'tls';
 import * as schema from './schema.js';
-import { ensureTablesCreated, ensureProvasEnviadasSchema, ensureProvaTentativasSchema } from './ensure-schema.js';
+import { ensureTablesCreated, ensureProvasEnviadasSchema as ensurePgProvasEnviadasSchema, ensureProvaTentativasSchema as ensurePgProvaTentativasSchema } from './ensure-schema.js';
+
+const USE_D1 = process.env.ACBJJ_DATABASE_DRIVER === 'd1';
 
 // Clean up PGHOST if default env contains localhost or 127.0.0.1
 if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || process.env.PGHOST === '::1') {
@@ -12,6 +16,7 @@ if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || 
 }
 
 export function getConnectionString(): string {
+  if (USE_D1) return String(process.env.ACBJJ_D1_API_URL || '').trim();
   const neonUrl = process.env.NEON_DATABASE_URL ? process.env.NEON_DATABASE_URL.trim() : '';
   if (neonUrl) {
     return neonUrl;
@@ -61,6 +66,7 @@ export function isConnectionError(err: any): boolean {
 }
 
 function checkIsDbConfigured(): boolean {
+  if (USE_D1) return isD1Configured();
   const str = getConnectionString();
   if (!str) return false;
   try {
@@ -102,6 +108,7 @@ export const createPool = () => {
     const connStr = getConnectionString();
     if (connStr) {
       let cleanConnectionString = connStr;
+      let requestedSslMode = '';
 
       let host = '';
       let port = 5432;
@@ -111,6 +118,7 @@ export const createPool = () => {
 
       try {
         const parsed = new URL(connStr);
+        requestedSslMode = String(parsed.searchParams.get('sslmode') || '').toLowerCase();
         host = parsed.hostname;
         port = parsed.port ? Number(parsed.port) : 5432;
         database = parsed.pathname.replace(/^\//, '') || 'neondb';
@@ -135,7 +143,7 @@ export const createPool = () => {
       }
 
       const isNeon = host.includes('neon.tech') || host.includes('neon.build');
-      const ssl = { rejectUnauthorized: false };
+      const ssl = requestedSslMode === 'disable' ? false : { rejectUnauthorized: false };
 
       console.log(`[Database Pool] Initializing target database (host=${host}, port=${port}, database=${database}, provider=${isNeon ? 'Neon' : 'PostgreSQL'})`);
 
@@ -166,7 +174,23 @@ export const createPool = () => {
   return createDummyPool('DATABASE_URL is not configured');
 };
 
-export const pool = createPool();
+function createD1PoolShim() {
+  const query = async (text: string, params: any[] = []) => {
+    const result = await d1Call('query', { sql: text, params, method: 'all' });
+    return { rows: result.rowObjects || [], rowCount: Number(result.meta?.changes || 0) };
+  };
+  const shim: any = {
+    options: {},
+    on: () => shim,
+    removeListener: () => shim,
+    query,
+    connect: async () => ({ query, release: () => undefined }),
+    end: async () => undefined,
+  };
+  return shim;
+}
+
+export const pool = USE_D1 ? createD1PoolShim() : createPool();
 
 try {
   if (pool && typeof pool.on === 'function') {
@@ -272,6 +296,10 @@ export const CHECK_SCHEMA_EXISTS_SQL = `SELECT
         ) AS has_prova_tentativas;`;
 
 export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
+  if (USE_D1) {
+    try { const health = await d1Health(); return Boolean(health?.ok && health?.schemaAvailable); }
+    catch (err) { if (isConnectionError(err)) throw err; return false; }
+  }
   try {
     const res = await clientOrPool.query(CHECK_SCHEMA_EXISTS_SQL);
     const row = res.rows?.[0] || {};
@@ -301,6 +329,22 @@ export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
 }
 
 export async function ensureSchema(force = false) {
+  if (USE_D1) {
+    if (!isDatabaseUrlConfigured) throw new Error('Cloudflare D1 não configurado.');
+    if (force) resetSchemaVerification();
+    if (isSchemaVerified) return;
+    const health = await d1Health();
+    if (!health?.ok || !health?.schemaAvailable) {
+      const missing = [
+        ...(health?.missingTables || []),
+        ...(health?.missingColumns || []),
+      ];
+      throw new Error('Cloudflare D1 indisponível ou com estrutura obrigatória ausente: ' + missing.join(', '));
+    }
+    isSchemaVerified = true;
+    lastSchemaErrorTime = 0;
+    return;
+  }
   if (!isDatabaseUrlConfigured) {
     const err: any = new Error('DATABASE_URL is not configured');
     err.code = 'MISSING_DATABASE_URL';
@@ -332,8 +376,8 @@ export async function ensureSchema(force = false) {
         }
 
         await ensureTablesCreated(pool, forceBootstrap);
-        await ensureProvasEnviadasSchema(pool, forceBootstrap);
-        await ensureProvaTentativasSchema(pool, forceBootstrap);
+        await ensurePgProvasEnviadasSchema(pool, forceBootstrap);
+        await ensurePgProvaTentativasSchema(pool, forceBootstrap);
         isSchemaVerified = true;
         lastSchemaErrorTime = 0;
       } catch (err: any) {
@@ -347,6 +391,56 @@ export async function ensureSchema(force = false) {
   return schemaPromise;
 }
 
-export const db = drizzle(pool, { schema });
-export { schema, ensureProvasEnviadasSchema, ensureProvaTentativasSchema };
+const d1Db: any = USE_D1
+  ? drizzleSqliteProxy(
+      async (query, params, method) => {
+        const result = await d1Call('query', { sql: query, params, method });
+        return { rows: result.rows || [] };
+      },
+      async (queries) => {
+        const response = await d1Call('batch', { queries });
+        return (response.results || []).map((result: any) => ({ rows: result.rows || [] }));
+      },
+      { schema } as any,
+    )
+  : null;
+
+// Node/PostgreSQL code frequently calls db.execute() and expects pg-style
+// row objects. SQLite Proxy exposes all()/get()/run() instead, so provide a
+// compatible execute() method without changing the SQL produced by Drizzle.
+if (USE_D1) {
+  d1Db.execute = async (query: any) => {
+    const compiled = d1Db.dialect.sqlToQuery(query);
+    const result = await d1Call('query', {
+      sql: compiled.sql,
+      params: compiled.params || [],
+      method: 'all',
+    });
+    return {
+      rows: result.rowObjects || [],
+      rowCount: Number(result.meta?.changes || 0),
+      meta: result.meta,
+    };
+  };
+}
+
+export const db: any = USE_D1 ? d1Db : drizzlePostgres(pool, { schema } as any);
+
+export function isD1Driver(): boolean {
+  return USE_D1;
+}
+
+export async function ensureProvasEnviadasSchema(forceOrPool: any = false, maybeForce?: boolean) {
+  const force = typeof forceOrPool === 'boolean' ? forceOrPool : Boolean(maybeForce);
+  if (USE_D1) return ensureSchema(force);
+  return ensurePgProvasEnviadasSchema(pool, force);
+}
+
+export async function ensureProvaTentativasSchema(forceOrPool: any = false, maybeForce?: boolean) {
+  const force = typeof forceOrPool === 'boolean' ? forceOrPool : Boolean(maybeForce);
+  if (USE_D1) return ensureSchema(force);
+  return ensurePgProvaTentativasSchema(pool, force);
+}
+
+export { schema, getDatabaseDiagnostics };
 
