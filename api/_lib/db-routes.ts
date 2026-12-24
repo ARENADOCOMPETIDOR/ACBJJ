@@ -1120,22 +1120,35 @@ export async function syncUsuarioTurmasServer(
 
   if (isD1Driver()) {
     const statements: any[] = [];
-    if (allKeysToDelete.length > 0) {
+    const chunk = <T,>(items: T[], size: number): T[][] => {
+      const batches: T[][] = [];
+      for (let index = 0; index < items.length; index += size) {
+        batches.push(items.slice(index, index + size));
+      }
+      return batches;
+    };
+
+    // Keep each statement below conservative SQLite bind-variable limits.
+    for (const keys of chunk(allKeysToDelete, 25)) {
       statements.push(db.delete(schema.usuarioTurmas).where(
-        inArray(schema.usuarioTurmas.usuarioId, allKeysToDelete)
+        inArray(schema.usuarioTurmas.usuarioId, keys)
       ));
     }
+
     if (finalTurmaIds.length > 0 && verifiedUserUids.length > 0) {
-      for (const uUid of verifiedUserUids) {
-        for (const tid of finalTurmaIds) {
-          statements.push(
-            db.insert(schema.usuarioTurmas)
-              .values({ usuarioId: uUid, turmaId: tid })
-              .onConflictDoNothing()
-          );
-        }
+      const rows = verifiedUserUids.flatMap((uUid) =>
+        finalTurmaIds.map((tid) => ({ usuarioId: uUid, turmaId: tid }))
+      );
+      // 25 rows × 2 columns = at most 50 bind parameters per INSERT.
+      for (const values of chunk(rows, 25)) {
+        statements.push(
+          db.insert(schema.usuarioTurmas)
+            .values(values)
+            .onConflictDoNothing()
+        );
       }
     }
+
     if (statements.length > 0) await db.batch(statements);
     return;
   }
