@@ -1,5 +1,6 @@
 import { eq, and, or, inArray, desc, sql, ilike, isNull, isNotNull } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured, isD1Driver } from './db.js';
+import { processRedemptionRequestD1, transitionRedemptionStatusD1 } from './gamification-d1-service.js';
 import * as schema from './schema.js';
 
 export type TipoEventoGamificacao =
@@ -491,11 +492,7 @@ export async function processRedemptionRequest(params: {
     };
   }
   if (isD1Driver()) {
-    return {
-      success: false,
-      code: 'D1_TRANSACTION_REFACTOR_REQUIRED',
-      error: 'O processamento de resgates ainda precisa ser convertido para uma operação atômica do Cloudflare D1. Nenhuma movimentação foi realizada.',
-    };
+    return processRedemptionRequestD1(params, calculateAlunoBalances);
   }
 
   const { alunoId, recompensaId } = params;
@@ -778,11 +775,10 @@ export async function transitionRedemptionStatus(
     };
   }
   if (isD1Driver()) {
-    return {
-      success: false,
-      code: 'D1_TRANSACTION_REFACTOR_REQUIRED',
-      error: 'A transição de resgates ainda precisa ser convertida para uma operação atômica do Cloudflare D1. Nenhum status ou saldo foi alterado.',
-    };
+    const params = typeof paramsOrId === 'string'
+      ? { resgateId: paramsOrId, novoStatus: posNovoStatus as StatusResgate, autorId: posAutorId, autorNome: posAutorNome, motivo: posMotivo }
+      : paramsOrId;
+    return transitionRedemptionStatusD1(params, calculateAlunoBalances);
   }
 
   const params = typeof paramsOrId === 'string'
