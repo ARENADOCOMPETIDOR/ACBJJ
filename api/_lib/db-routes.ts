@@ -235,7 +235,7 @@ router.get('/test-connection', async (req: Request, res: Response) => {
 });
 
 // Diagnóstico isolado do Cloudflare D1. Não muda o driver ativo nem grava dados.
-router.get('/d1-test-connection', async (_req: Request, res: Response) => {
+router.get('/d1-test-connection', requireStrictAdmin, async (_req: AuthRequest, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
     const diagnostics = await d1Call<any>('health');
