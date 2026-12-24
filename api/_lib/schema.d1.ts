@@ -252,7 +252,7 @@ export const carteirinhas = sqliteTable('carteirinhas', {
   authCode: text('auth_code').notNull().unique(),
   entityType: text('entity_type').default('user'),
   entityId: text('entity_id'),
-  userId: text('user_id').references(() => users.uid, { onDelete: 'cascade' }).notNull(),
+  userId: text('user_id').notNull(), // Mirrors the legacy PostgreSQL NOT VALID FK: preserve historical orphan cards.
   userNome: text('user_nome').notNull(),
   userTipo: text('user_tipo'),
   fotoPerfil: text('foto_perfil'),
