@@ -234,10 +234,10 @@ router.get('/d1-test-connection', requireStrictAdmin, async (_req: AuthRequest, 
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 
-  const baseUrl = String(process.env.ACBJJ_D1_API_URL || '').trim().replace(/\\/+$/, '');
+  const baseUrl = String(process.env.ACBJJ_D1_API_URL || '').trim().replace(/\/+$/, '');
   const token = String(process.env.ACBJJ_D1_API_TOKEN || '').trim();
 
-  if (!/^https:\\/\\//i.test(baseUrl) || token.length < 32) {
+  if (!/^https:\/\//i.test(baseUrl) || token.length < 32) {
     return res.status(503).json({
       ok: false,
       driver: 'd1-probe',
