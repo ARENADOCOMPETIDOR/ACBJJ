@@ -275,6 +275,21 @@ async function main() {
       sourceColumns.get(row.table_name)!.add(row.column_name);
     }
 
+    const sourceCredentialAudit = await pool.query(`
+      SELECT
+        COUNT(*)::bigint AS users,
+        COUNT(*) FILTER (WHERE raw_user ? 'senha')::bigint AS users_with_password,
+        (SELECT COUNT(*)::bigint FROM public.alunos) AS alunos,
+        (SELECT COUNT(*) FILTER (WHERE raw_student ? 'senha')::bigint FROM public.alunos) AS alunos_with_password
+      FROM public.users
+    `);
+    const sourceExamAudit = await pool.query(`
+      SELECT
+        COUNT(*)::bigint AS exams,
+        COALESCE(SUM(CASE WHEN jsonb_typeof(raw_prova->'questoes')='array' THEN jsonb_array_length(raw_prova->'questoes') ELSE 0 END),0)::bigint AS questions
+      FROM public.provas_enviadas
+    `);
+
     const userUidRows = await pool.query("SELECT uid FROM public.users WHERE uid IS NOT NULL");
     const validUserUids = new Set<string>(userUidRows.rows.map((r: any) => String(r.uid)));
     const studentLinkRows = await pool.query("SELECT id, user_id FROM public.alunos");
@@ -434,18 +449,52 @@ async function main() {
     const credentialAudit = await d1Query(
       baseUrl,
       token,
-      "SELECT COUNT(*) AS users, SUM(CASE WHEN json_extract(raw_user, '$.senha') IS NOT NULL THEN 1 ELSE 0 END) AS users_with_password, (SELECT COUNT(*) FROM alunos) AS alunos FROM users"
+      "SELECT COUNT(*) AS users, SUM(CASE WHEN json_type(raw_user, '$.senha') IS NOT NULL THEN 1 ELSE 0 END) AS users_with_password, (SELECT COUNT(*) FROM alunos) AS alunos, (SELECT SUM(CASE WHEN json_type(raw_student, '$.senha') IS NOT NULL THEN 1 ELSE 0 END) FROM alunos) AS alunos_with_password FROM users"
     );
     const examAudit = await d1Query(
       baseUrl,
       token,
-      "SELECT COUNT(*) AS exams, SUM(CASE WHEN json_type(raw_prova, '$.questoes')='array' THEN json_array_length(json_extract(raw_prova, '$.questoes')) ELSE 0 END) AS questions, SUM(CASE WHEN json_type(raw_prova, '$.respostas') IS NULL AND json_type(raw_prova, '$.notas') IS NULL AND nota IS NULL AND aluno_id IS NULL THEN 1 ELSE 0 END) AS clean_exam_rows FROM provas_enviadas"
+      "SELECT COUNT(*) AS exams, COALESCE(SUM(CASE WHEN json_type(raw_prova, '$.questoes')='array' THEN json_array_length(json_extract(raw_prova, '$.questoes')) ELSE 0 END),0) AS questions, COALESCE(SUM(CASE WHEN json_type(raw_prova, '$.respostas') IS NULL AND json_type(raw_prova, '$.notas') IS NULL AND nota IS NULL AND aluno_id IS NULL THEN 1 ELSE 0 END),0) AS clean_exam_rows FROM provas_enviadas"
     );
+    const resetCountQueries = resetCounts.map((entry) => ({
+      sql: 'SELECT COUNT(*) AS total FROM ' + quoteIdentifier(entry.table),
+      params: [],
+      method: 'get',
+    }));
+    const resetAudit = resetCountQueries.length
+      ? await d1Request(baseUrl, token, 'batch', { queries: resetCountQueries })
+      : { results: [] };
+    const resetTableViolations = (resetAudit.results || [])
+      .map((result: any, index: number) => ({
+        table: resetCounts[index].table,
+        rows: Number(result.rowObjects?.[0]?.total || 0),
+      }))
+      .filter((entry: any) => entry.rows !== 0);
+
+    const expectedCredentials = sourceCredentialAudit.rows[0] || {};
+    const actualCredentials = credentialAudit.rowObjects?.[0] || {};
+    const credentialsMatch =
+      Number(actualCredentials.users || 0) === Number(expectedCredentials.users || 0) &&
+      Number(actualCredentials.users_with_password || 0) === Number(expectedCredentials.users_with_password || 0) &&
+      Number(actualCredentials.alunos || 0) === Number(expectedCredentials.alunos || 0) &&
+      Number(actualCredentials.alunos_with_password || 0) === Number(expectedCredentials.alunos_with_password || 0);
+
+    const expectedExams = sourceExamAudit.rows[0] || {};
+    const actualExams = examAudit.rowObjects?.[0] || {};
+    const examsMatch =
+      Number(actualExams.exams || 0) === Number(expectedExams.exams || 0) &&
+      Number(actualExams.questions || 0) === Number(expectedExams.questions || 0) &&
+      Number(actualExams.clean_exam_rows || 0) === Number(expectedExams.exams || 0);
+
+    if (!credentialsMatch) throw new Error('A conferência das contas/senhas no D1 não corresponde ao Neon.');
+    if (!examsMatch) throw new Error('A conferência das provas/questões sem respostas antigas não corresponde à origem.');
+    if (resetTableViolations.length) throw new Error('Algumas tabelas de histórico não ficaram vazias: ' + JSON.stringify(resetTableViolations));
+
     console.log(JSON.stringify({
       finalCountsVerified: mismatches.length === 0,
-      credentialAudit: credentialAudit.rowObjects?.[0] || null,
-      examAudit: examAudit.rowObjects?.[0] || null,
-      resetTablesRemainEmpty: resetCounts.map((entry) => ({ table: entry.table, rows: 0 })),
+      credentialAudit: { ...actualCredentials, matchesNeon: credentialsMatch },
+      examAudit: { ...actualExams, matchesNeonQuestions: examsMatch },
+      resetTablesRemainEmpty: resetTableViolations.length === 0,
       cardLinksNormalized: cardFixes,
       oversizedAuditPhotosRemoved: auditFixes.oversizedProfilePhotosRemoved,
       sourceNeonModified: false,
