@@ -183,18 +183,23 @@ import crypto from 'crypto';
       console.warn('[Startup] Turmas dedup check notice:', dedupErr);
     }
 
-    // Run unpenalized absences ledger sync on startup to guarantee full coverage
-    try {
-      const { syncUnpenalizedAbsencesToLedger } = await import('./api/_lib/gamification-ledger-service.js');
-      const syncRes = await syncUnpenalizedAbsencesToLedger({
-        authorId: 'startup_sync',
-        authorNome: 'Sistema (Inicialização do Servidor)',
-      });
-      if (syncRes.penalidadesInseridas > 0) {
-        console.log(`[Startup] Sincronização de faltas: ${syncRes.penalidadesInseridas} penalidades de -100 XP aplicadas no ledger.`);
+    // Neon retains its existing startup reconciliation. D1 starts with a deliberately
+    // clean academic cycle, so do not recreate historical absence penalties at boot.
+    if (!isD1Driver()) {
+      try {
+        const { syncUnpenalizedAbsencesToLedger } = await import('./api/_lib/gamification-ledger-service.js');
+        const syncRes = await syncUnpenalizedAbsencesToLedger({
+          authorId: 'startup_sync',
+          authorNome: 'Sistema (Inicialização do Servidor)',
+        });
+        if (syncRes.penalidadesInseridas > 0) {
+          console.log(`[Startup] Sincronização de faltas: ${syncRes.penalidadesInseridas} penalidades de -100 XP aplicadas no ledger.`);
+        }
+      } catch (syncErr) {
+        console.warn('[Startup] Gamification absences sync check notice:', syncErr);
       }
-    } catch (syncErr) {
-      console.warn('[Startup] Gamification absences sync check notice:', syncErr);
+    } else {
+      console.log('[D1 startup] Sincronização histórica automática de faltas desativada para manter o ciclo limpo.');
     }
 
     const existingUsers = await db.select().from(schema.users);
