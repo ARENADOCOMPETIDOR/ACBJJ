@@ -234,55 +234,82 @@ router.get('/test-connection', async (req: Request, res: Response) => {
   }
 });
 
-// Diagnóstico isolado do Cloudflare D1. Não muda o driver ativo nem grava dados.
-router.get('/d1-test-connection', requireStrictAdmin, async (_req: AuthRequest, res: Response) => {
+// --- CLOUDFLARE D1 DIAGNOSTIC (PUBLIC, READ-ONLY, NO STUDENT DATA EXPOSED) ---
+router.get('/d1-test-connection', async (_req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+  const baseUrl = String(process.env.ACBJJ_D1_API_URL || '').trim().replace(/\/+$/, '');
+  const token = String(process.env.ACBJJ_D1_API_TOKEN || '').trim();
+
+  if (!/^https:\/\//i.test(baseUrl) || token.length < 32) {
+    return res.status(503).json({
+      ok: false,
+      driver: 'd1-probe',
+      database: 'Cloudflare D1',
+      code: 'D1_NOT_CONFIGURED',
+    });
+  }
+
+  const callWorker = async (endpoint: string, body?: Record<string, any>) => {
+    const response = await fetch(baseUrl + '/' + endpoint, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        Accept: 'application/json',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      cache: 'no-store',
+    });
+    const raw = await response.text();
+    let payload: any;
+    try {
+      payload = raw ? JSON.parse(raw) : {};
+    } catch {
+      throw new Error('Resposta inválida do Worker D1 (HTTP ' + response.status + ').');
+    }
+    if (!response.ok || payload?.success === false) {
+      throw new Error('Falha na comunicação autenticada com o Worker D1 (HTTP ' + response.status + ').');
+    }
+    return payload;
+  };
+
   try {
-    const diagnostics = await d1Call<any>('health');
-    const missingTables = Array.isArray(diagnostics?.missingTables) ? diagnostics.missingTables : [];
-    const missingColumns = Array.isArray(diagnostics?.missingColumns) ? diagnostics.missingColumns : [];
-    const schemaAvailable = diagnostics?.schemaAvailable === true;
-    if (diagnostics?.ok !== true || !schemaAvailable) {
+    const health = await callWorker('health');
+    const schemaAvailable = health?.schemaAvailable === true;
+    if (health?.ok !== true || !schemaAvailable) {
       return res.status(503).json({
         ok: false,
         driver: 'd1-probe',
         database: 'Cloudflare D1',
         schemaAvailable,
-        tableCount: Array.isArray(diagnostics?.tables) ? diagnostics.tables.length : 0,
-        missingTables,
-        missingColumns,
+        missingTablesCount: Array.isArray(health?.missingTables) ? health.missingTables.length : null,
+        missingColumnsCount: Array.isArray(health?.missingColumns) ? health.missingColumns.length : null,
       });
     }
 
-    // Execute a real read-only SQL query through the authenticated Worker path.
-    const query = await d1Call<any>('query', {
-      sql: 'SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM alunos) AS alunos',
+    const query = await callWorker('query', {
+      sql: 'SELECT 1 AS num',
       params: [],
       method: 'get',
     });
-    const counts = query?.rowObjects?.[0] || query?.rows?.[0] || {};
-    const users = Number(counts.users);
-    const alunos = Number(counts.alunos);
-    const queryOk = Number.isFinite(users) && Number.isFinite(alunos);
+    const row = query?.rowObjects?.[0] || null;
+    const queryOk = Number(row?.num) === 1;
 
     return res.status(queryOk ? 200 : 503).json({
       ok: queryOk,
       driver: 'd1-probe',
       database: 'Cloudflare D1',
-      select_1: Number(diagnostics?.select_1) || 0,
+      select_1: queryOk ? 1 : 0,
       schemaAvailable,
-      tableCount: Array.isArray(diagnostics?.tables) ? diagnostics.tables.length : 0,
-      query: queryOk ? 'success' : 'failed',
-      counts: queryOk ? { users, alunos } : null,
-      missingTables,
-      missingColumns,
     });
-  } catch (err: any) {
+  } catch {
     return res.status(503).json({
       ok: false,
       driver: 'd1-probe',
+      database: 'Cloudflare D1',
       code: 'D1_PROBE_FAILED',
-      error: err?.message || String(err),
     });
   }
 });
