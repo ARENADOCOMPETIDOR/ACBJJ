@@ -20,15 +20,25 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
+function digitsOnlySql(expression: string): string {
+  // SQLite/D1 has no built-in REGEXP_REPLACE. Mirror [^0-9] for ASCII CPF
+  // values by removing letters, whitespace and punctuation while preserving digits.
+  const nonDigits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz \\t\\r\\n.-/()[]{}+_!@#$%^&*=,:?\\\\';
+  return Array.from(nonDigits).reduce((current, character) => {
+    const literal = character === "'" ? "''" : character;
+    return "REPLACE(" + current + ", '" + literal + "', '')";
+  }, expression);
+}
+
 function normalizeSql(input: string): string {
   let sql = String(input || '').trim();
   if (!sql) throw new Error('SQL vazio.');
-  if (/;\s*\S/.test(sql.replace(/;\s*$/, ''))) throw new Error('Somente uma instrução SQL por chamada é permitida.');
+  if (/;\\s*\\S/.test(sql.replace(/;\\s*$/, ''))) throw new Error('Somente uma instrução SQL por chamada é permitida.');
 
-  sql = sql.replace(/REGEXP_REPLACE\(\s*COALESCE\(\s*cpf\s*,\s*''\s*\)\s*,\s*'\[\^0-9\]'\s*,\s*''\s*,\s*'g'\s*\)/gi,
-    () => "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(cpf, ''), '.', ''), '-', ''), '/', ''), ' ', ''), '(', ''), ')', ''), 'INF-', ''), 'IIP-', '')");
-  sql = sql.replace(/REGEXP_REPLACE\(([^,]+),\s*'\[\^0-9\]'\s*,\s*''\s*,\s*'g'\s*\)/gi,
-    (_match, expression) => 'REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(' + expression + ", '.', ''), '-', ''), '/', ''), ' ', ''), '(', ''), ')', '')");
+  sql = sql.replace(/REGEXP_REPLACE\\(\\s*COALESCE\\(\\s*cpf\\s*,\\s*''\\s*\\)\\s*,\\s*'\\[\\^0-9\\]'\\s*,\\s*''\\s*,\\s*'g'\\s*\\)/gi,
+    () => digitsOnlySql("COALESCE(cpf, '')"));
+  sql = sql.replace(/REGEXP_REPLACE\\(([^,]+),\\s*'\\[\\^0-9\\]'\\s*,\\s*''\\s*,\\s*'g'\\s*\\)/gi,
+    (_match, expression) => digitsOnlySql(expression));
   sql = sql.replace(/::\s*(?:text|varchar|character varying|integer|bigint|smallint|numeric|boolean|regclass)\b/gi, '');
   sql = sql.replace(/\bILIKE\b/gi, 'LIKE');
   sql = sql.replace(/\bNOW\s*\(\s*\)/gi, 'CURRENT_TIMESTAMP');
