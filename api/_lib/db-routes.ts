@@ -234,6 +234,36 @@ router.get('/test-connection', async (req: Request, res: Response) => {
   }
 });
 
+// Diagnóstico isolado do Cloudflare D1. Não muda o driver ativo nem grava dados.
+router.get('/d1-test-connection', async (_req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    const diagnostics = await d1Call<any>('health');
+    const missingTables = Array.isArray(diagnostics?.missingTables) ? diagnostics.missingTables : [];
+    const missingColumns = Array.isArray(diagnostics?.missingColumns) ? diagnostics.missingColumns : [];
+    const schemaAvailable = diagnostics?.schemaAvailable === true;
+    const ok = diagnostics?.ok === true && schemaAvailable;
+
+    return res.status(ok ? 200 : 503).json({
+      ok,
+      driver: 'd1-probe',
+      database: 'Cloudflare D1',
+      select_1: Number(diagnostics?.select_1) || 0,
+      schemaAvailable,
+      tableCount: Array.isArray(diagnostics?.tables) ? diagnostics.tables.length : 0,
+      missingTables,
+      missingColumns,
+    });
+  } catch (err: any) {
+    return res.status(503).json({
+      ok: false,
+      driver: 'd1-probe',
+      code: 'D1_PROBE_FAILED',
+      error: err?.message || String(err),
+    });
+  }
+});
+
 // --- DEDICATED AVATAR IMAGE SERVING WITH CACHING (BEFORE SCHEMA BLOCKING) ---
 export const handleAvatarRequest = async (req: Request, res: Response) => {
   await serveAvatar(req, res);
