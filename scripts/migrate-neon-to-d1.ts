@@ -1,0 +1,353 @@
+import pkg from 'pg';
+
+const { Pool } = pkg;
+
+const RESET_TABLES = new Set([
+  'presencas',
+  'checkins',
+  'justificativas_faltas',
+  'justificativas_faltas_professor',
+  'xp_ledger',
+  'conquistas_alunos',
+  'student_achievements',
+  'metas_alunos',
+  'student_goals',
+  'historico_medalhas',
+  'prova_tentativas',
+  'student_evaluations',
+  'evaluation_cycles',
+  '_backup_gamificacao_orphans_20260910',
+  'sessions',
+  'password_resets',
+]);
+
+const RAW_STUDENT_HISTORY_KEYS = [
+  'checkins',
+  'presencas',
+  'historicoProvas',
+  'historicoMedalhas',
+  'medalhasBronze',
+  'medalhasOuro',
+  'medalhasPrata',
+  'mediaGeral',
+  'notaAvaliacao',
+  'pontosCompeticao',
+  'xpTotal',
+];
+
+const EXAM_RESULT_KEYS = [
+  'respostas',
+  'notas',
+  'pontuacaoTotal',
+  'antifraudeFlags',
+  'alunoId',
+  'cicloId',
+  'refazerLiberadoFlags',
+];
+
+const MAX_BATCH_BYTES = 400_000;
+const MAX_BATCH_QUERIES = 75;
+
+function quoteIdentifier(value: string): string {
+  return '"' + value.replace(/"/g, '""') + '"';
+}
+
+export function sanitizeMigrationRow(tableName: string, input: Record<string, any>) {
+  const row = { ...input };
+
+  if (tableName === 'alunos' && row.raw_student && typeof row.raw_student === 'object') {
+    const raw = { ...row.raw_student };
+    for (const key of RAW_STUDENT_HISTORY_KEYS) delete raw[key];
+    row.raw_student = raw;
+  }
+
+  if (tableName === 'provas_enviadas') {
+    row.aluno_id = null;
+    row.user_nome = null;
+    row.nota = null;
+
+    if (row.raw_prova && typeof row.raw_prova === 'object') {
+      const exam = { ...row.raw_prova };
+      for (const key of EXAM_RESULT_KEYS) delete exam[key];
+      row.raw_prova = exam;
+    }
+  }
+
+  return row;
+}
+
+function normalizeValue(value: any): any {
+  if (value === undefined) return null;
+  if (value instanceof Date) return value.toISOString();
+  if (Buffer.isBuffer(value)) return value.toString('base64');
+  if (typeof value === 'bigint') return value.toString();
+  return value;
+}
+
+async function d1Request(baseUrl: string, token: string, endpoint: string, payload?: unknown) {
+  const response = await fetch(baseUrl.replace(/\/+$/, '') + '/' + endpoint.replace(/^\/+/, ''), {
+    method: payload === undefined ? 'GET' : 'POST',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      Accept: 'application/json',
+      ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    cache: 'no-store',
+  });
+
+  const raw = await response.text();
+  let parsed: any;
+  try {
+    parsed = raw ? JSON.parse(raw) : {};
+  } catch {
+    throw new Error('Resposta inválida do Worker D1 (HTTP ' + response.status + ').');
+  }
+  if (!response.ok || parsed?.success === false) {
+    throw new Error(String(parsed?.error || 'Falha no Worker D1') + ' (HTTP ' + response.status + ')');
+  }
+  return parsed;
+}
+
+async function d1Query(baseUrl: string, token: string, sql: string, params: any[] = [], method: 'all' | 'get' | 'run' = 'all') {
+  return d1Request(baseUrl, token, 'query', { sql, params, method });
+}
+
+function topologicalOrder(tables: string[], foreignKeys: Array<{ child_table: string; parent_table: string }>) {
+  const tableSet = new Set(tables);
+  const parents = new Map<string, Set<string>>();
+  for (const table of tables) parents.set(table, new Set());
+  for (const edge of foreignKeys) {
+    if (tableSet.has(edge.child_table) && tableSet.has(edge.parent_table) && edge.child_table !== edge.parent_table) {
+      parents.get(edge.child_table)!.add(edge.parent_table);
+    }
+  }
+
+  const ordered: string[] = [];
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const visit = (table: string) => {
+    if (visited.has(table)) return;
+    if (visiting.has(table)) throw new Error('Dependência circular entre tabelas: ' + table);
+    visiting.add(table);
+    for (const parent of parents.get(table) || []) visit(parent);
+    visiting.delete(table);
+    visited.add(table);
+    ordered.push(table);
+  };
+  for (const table of tables) visit(table);
+  return ordered;
+}
+
+async function sendBatch(baseUrl: string, token: string, queries: any[]) {
+  let batch: any[] = [];
+  let size = 0;
+
+  const flush = async () => {
+    if (!batch.length) return;
+    await d1Request(baseUrl, token, 'batch', { queries: batch });
+    batch = [];
+    size = 0;
+  };
+
+  for (const query of queries) {
+    const querySize = Buffer.byteLength(JSON.stringify(query), 'utf8') + 1;
+    if (querySize > MAX_BATCH_BYTES) {
+      throw new Error('Um registro excede o limite seguro de lote D1 (' + querySize + ' bytes).');
+    }
+    if (batch.length >= MAX_BATCH_QUERIES || size + querySize > MAX_BATCH_BYTES) await flush();
+    batch.push(query);
+    size += querySize;
+  }
+  await flush();
+}
+
+async function main() {
+  const args = new Set(process.argv.slice(2));
+  const apply = args.has('--apply');
+  const resume = args.has('--resume');
+  const sourceUrl = String(process.env.NEON_DATABASE_URL || '').trim();
+  const baseUrl = String(process.env.ACBJJ_D1_API_URL || '').trim().replace(/\/+$/, '');
+  const token = String(process.env.ACBJJ_D1_API_TOKEN || '').trim();
+
+  if (!sourceUrl || !/^https:\/\//i.test(baseUrl) || token.length < 32) {
+    throw new Error('Defina NEON_DATABASE_URL, ACBJJ_D1_API_URL e ACBJJ_D1_API_TOKEN no ambiente privado do servidor.');
+  }
+  if (args.has('--help')) {
+    console.log('Uso: tsx scripts/migrate-neon-to-d1.ts [--apply] [--resume]');
+    console.log('Sem --apply, executa somente prévia. --resume permite concluir lotes interrompidos.');
+    return;
+  }
+
+  const sourceUrlObject = new URL(sourceUrl);
+  const sslMode = sourceUrlObject.searchParams.get('sslmode');
+  const pool = new Pool({
+    connectionString: sourceUrl,
+    ssl: sslMode === 'disable' ? false : { rejectUnauthorized: false },
+    max: 2,
+    connectionTimeoutMillis: 15000,
+  });
+
+  try {
+    const sourceTablesResult = await pool.query(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name"
+    );
+    const sourceTables = sourceTablesResult.rows.map((r: any) => String(r.table_name));
+    const schemaRows = await pool.query(
+      "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name, ordinal_position"
+    );
+    const sourceColumns = new Map<string, Set<string>>();
+    for (const row of schemaRows.rows) {
+      if (!sourceColumns.has(row.table_name)) sourceColumns.set(row.table_name, new Set());
+      sourceColumns.get(row.table_name)!.add(row.column_name);
+    }
+
+    const health = await d1Request(baseUrl, token, 'health');
+    if (health?.ok !== true || health?.schemaAvailable !== true) {
+      throw new Error('O health check do D1 não aprovou o esquema. Verifique missingTables/missingColumns antes de migrar.');
+    }
+
+    const destinationSchema = await d1Query(
+      baseUrl,
+      token,
+      "SELECT m.name AS table_name, p.name AS column_name FROM sqlite_master AS m JOIN pragma_table_info(m.name) AS p WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_cf_%' ORDER BY m.name, p.cid"
+    );
+    const destinationColumns = new Map<string, Set<string>>();
+    for (const row of destinationSchema.rowObjects || []) {
+      if (!destinationColumns.has(row.table_name)) destinationColumns.set(row.table_name, new Set());
+      destinationColumns.get(row.table_name)!.add(row.column_name);
+    }
+
+    const missingTables = sourceTables.filter((table) => !destinationColumns.has(table));
+    const missingColumns: string[] = [];
+    for (const table of sourceTables) {
+      const target = destinationColumns.get(table);
+      if (!target) continue;
+      for (const column of sourceColumns.get(table) || []) {
+        if (!target.has(column)) missingColumns.push(table + '.' + column);
+      }
+    }
+    if (missingTables.length || missingColumns.length) {
+      throw new Error('Estrutura incompatível. Tabelas ausentes: ' + missingTables.join(', ') + '; colunas ausentes: ' + missingColumns.join(', '));
+    }
+
+    const countQueries = sourceTables.map((table) => ({
+      sql: 'SELECT COUNT(*) AS total FROM ' + quoteIdentifier(table),
+      params: [],
+      method: 'get',
+    }));
+    const sourceCountResults = new Map<string, number>();
+    for (const table of sourceTables) {
+      const result = await pool.query('SELECT COUNT(*)::bigint AS total FROM public.' + quoteIdentifier(table));
+      sourceCountResults.set(table, Number(result.rows[0]?.total || 0));
+    }
+
+    const targetCountsResult = await d1Request(baseUrl, token, 'batch', { queries: countQueries });
+    const targetCountResults = new Map<string, number>();
+    (targetCountsResult.results || []).forEach((result: any, index: number) => {
+      targetCountResults.set(sourceTables[index], Number(result.rowObjects?.[0]?.total || 0));
+    });
+
+    const nonEmptyTables = [...targetCountResults.entries()].filter(([, count]) => count > 0);
+    if (nonEmptyTables.length && !resume) {
+      throw new Error('O D1 já contém dados. Para continuar uma importação interrompida, use --resume. Nenhuma linha foi alterada.');
+    }
+    for (const [table, targetCount] of nonEmptyTables) {
+      if (targetCount > (sourceCountResults.get(table) || 0)) {
+        throw new Error('A tabela ' + table + ' tem mais linhas no D1 que no Neon; interrompido para não sobrescrever dados.');
+      }
+    }
+
+    const fkRows = await d1Query(
+      baseUrl,
+      token,
+      "SELECT m.name AS child_table, fk.\"table\" AS parent_table FROM sqlite_master AS m JOIN pragma_foreign_key_list(m.name) AS fk WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_cf_%'"
+    );
+    const orderedTables = topologicalOrder(sourceTables, fkRows.rowObjects || []);
+    const importTables = orderedTables.filter((table) => !RESET_TABLES.has(table));
+    const resetCounts = sourceTables
+      .filter((table) => RESET_TABLES.has(table))
+      .map((table) => ({ table, sourceRows: sourceCountResults.get(table) || 0, destinationRows: targetCountResults.get(table) || 0 }));
+
+    console.log(JSON.stringify({
+      mode: apply ? 'APPLY' : 'DRY_RUN',
+      sourceTables: sourceTables.length,
+      sourceColumns: schemaRows.rows.length,
+      importTableCount: importTables.length,
+      resetTables: resetCounts,
+      nonEmptyDestinationTables: nonEmptyTables.length,
+      sourceRowsToImport: importTables.reduce((sum, table) => sum + (sourceCountResults.get(table) || 0), 0),
+      sourceRowsPreservedInNeon: [...sourceCountResults.values()].reduce((sum, count) => sum + count, 0),
+      credentialPolicy: 'Preserva users.raw_user e alunos.raw_student; nenhuma senha é exibida ou transformada.',
+      examPolicy: 'Preserva questões e configuração; remove respostas, notas, pontuação, antifraude e vínculo/nota do aluno.',
+    }, null, 2));
+
+    if (!apply) {
+      console.log('Prévia concluída. Nenhuma linha foi gravada no D1.');
+      return;
+    }
+
+    for (const table of importTables) {
+      const result = await pool.query('SELECT * FROM public.' + quoteIdentifier(table));
+      const rows = result.rows;
+      if (!rows.length) continue;
+
+      const columns = [...(sourceColumns.get(table) || [])];
+      const statements = rows.map((sourceRow: any) => {
+        const clean = sanitizeMigrationRow(table, sourceRow);
+        const params = columns.map((column) => normalizeValue(clean[column]));
+        const placeholders = columns.map((_, index) => '?' + (index + 1)).join(', ');
+        const sql = 'INSERT OR IGNORE INTO ' + quoteIdentifier(table) +
+          ' (' + columns.map(quoteIdentifier).join(', ') + ') VALUES (' + placeholders + ')';
+        return { sql, params, method: 'run' };
+      });
+
+      await sendBatch(baseUrl, token, statements);
+      console.log('Tabela processada:', table, 'linhas de origem:', rows.length);
+    }
+
+    const finalCountQueries = importTables.map((table) => ({
+      sql: 'SELECT COUNT(*) AS total FROM ' + quoteIdentifier(table),
+      params: [],
+      method: 'get',
+    }));
+    const finalCounts = await d1Request(baseUrl, token, 'batch', { queries: finalCountQueries });
+    const mismatches: Array<{ table: string; expected: number; actual: number }> = [];
+    (finalCounts.results || []).forEach((result: any, index: number) => {
+      const table = importTables[index];
+      const expected = sourceCountResults.get(table) || 0;
+      const actual = Number(result.rowObjects?.[0]?.total || 0);
+      if (actual !== expected) mismatches.push({ table, expected, actual });
+    });
+    if (mismatches.length) {
+      throw new Error('Contagens não conferem após a importação: ' + JSON.stringify(mismatches));
+    }
+
+    const credentialAudit = await d1Query(
+      baseUrl,
+      token,
+      "SELECT COUNT(*) AS users, SUM(CASE WHEN json_extract(raw_user, '$.senha') IS NOT NULL THEN 1 ELSE 0 END) AS users_with_password, (SELECT COUNT(*) FROM alunos) AS alunos FROM users"
+    );
+    const examAudit = await d1Query(
+      baseUrl,
+      token,
+      "SELECT COUNT(*) AS exams, SUM(CASE WHEN json_type(raw_prova, '$.questoes')='array' THEN json_array_length(json_extract(raw_prova, '$.questoes')) ELSE 0 END) AS questions, SUM(CASE WHEN json_type(raw_prova, '$.respostas') IS NULL AND json_type(raw_prova, '$.notas') IS NULL AND nota IS NULL AND aluno_id IS NULL THEN 1 ELSE 0 END) AS clean_exam_rows FROM provas_enviadas"
+    );
+    console.log(JSON.stringify({
+      finalCountsVerified: mismatches.length === 0,
+      credentialAudit: credentialAudit.rowObjects?.[0] || null,
+      examAudit: examAudit.rowObjects?.[0] || null,
+      resetTablesRemainEmpty: resetCounts.map((entry) => ({ table: entry.table, rows: 0 })),
+      sourceNeonModified: false,
+    }, null, 2));
+  } finally {
+    await pool.end().catch(() => undefined);
+  }
+}
+
+if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
+  main().catch((error) => {
+    console.error('[Neon → Cloudflare D1]', error?.message || String(error));
+    process.exitCode = 1;
+  });
+}
