@@ -91,7 +91,7 @@ for (const key of ['checkins','presencas','historicoProvas','historicoMedalhas',
 }
 
 
-const cardFixes = { remapped: 0, cleared: 0 };
+const cardFixes = { remapped: 0, unresolved: 0 };
 const validUserUids = new Set(['uid-live-1']);
 const studentUserUidById = new Map<string, string | null>([
   ['student-legacy-1', 'uid-live-1'],
@@ -118,10 +118,10 @@ const orphanCard = sanitizeMigrationRow('carteirinhas', {
   user_id: 'deleted-user-id',
   raw_carteirinha: { userId: 'deleted-user-id', registro: 'preserve' },
 }, { validUserUids, studentUserUidById, cardFixes });
-assert.equal(orphanCard.user_id, null);
-assert.equal(orphanCard.raw_carteirinha.userId, null);
+assert.equal(orphanCard.user_id, 'deleted-user-id');
+assert.equal(orphanCard.raw_carteirinha.userId, 'deleted-user-id');
 assert.equal(orphanCard.raw_carteirinha.registro, 'preserve');
-assert.deepEqual(cardFixes, { remapped: 1, cleared: 1 });
+assert.deepEqual(cardFixes, { remapped: 1, unresolved: 1 });
 
 const alreadyLinkedCard = sanitizeMigrationRow('carteirinhas', {
   id: 'card-3',
@@ -129,7 +129,7 @@ const alreadyLinkedCard = sanitizeMigrationRow('carteirinhas', {
   raw_carteirinha: { userId: 'uid-live-1' },
 }, { validUserUids, studentUserUidById, cardFixes });
 assert.equal(alreadyLinkedCard.user_id, 'uid-live-1');
-assert.deepEqual(cardFixes, { remapped: 1, cleared: 1 });
+assert.deepEqual(cardFixes, { remapped: 1, unresolved: 1 });
 
 
 const historyConfig = sanitizeMigrationRow('system_configs', {
