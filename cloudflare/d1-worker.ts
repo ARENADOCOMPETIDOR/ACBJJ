@@ -70,7 +70,7 @@ async function executeOne(env: Env, input: QueryInput) {
   }
   if (method === 'get') {
     const row = await statement.first<Record<string, any>>();
-    return { rows: row ? [Object.values(row)] : [], rowObjects: row ? [row] : [], meta: undefined };
+    return { rows: row ? Object.values(row) : [], rowObjects: row ? [row] : [], meta: undefined };
   }
   const result = await statement.all<Record<string, any>>();
   const rowObjects = result.results || [];
@@ -83,7 +83,6 @@ async function executeBatch(env: Env, queries: QueryInput[]) {
   }
   const prepared = queries.map((item) => {
     const sql = normalizeSql(item.sql);
-    if (item.method === 'get') throw new Error('Consultas get não são aceitas dentro de lote.');
     const params = Array.isArray(item.params) ? item.params.map(bindValue) : [];
     return env.DB.prepare(sql).bind(...params);
   });
@@ -103,7 +102,8 @@ export default {
 
     const auth = request.headers.get('Authorization') || '';
     const supplied = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-    if (!constantTimeEqual(supplied, env.ACBJJ_D1_API_TOKEN || '')) {
+    const expected = String(env.ACBJJ_D1_API_TOKEN || '');
+    if (expected.length < 32 || !constantTimeEqual(supplied, expected)) {
       return json({ success: false, error: 'Não autorizado.' }, 401);
     }
 
@@ -129,9 +129,9 @@ export default {
       if (request.method !== 'POST' || (url.pathname !== '/query' && url.pathname !== '/batch')) {
         return json({ success: false, error: 'Endpoint não encontrado.' }, 404);
       }
-      const length = Number(request.headers.get('Content-Length') || 0);
-      if (length > 512000) return json({ success: false, error: 'Payload excede o limite permitido.' }, 413);
-      const body = await request.json() as any;
+      const rawBody = await request.text();
+      if (new TextEncoder().encode(rawBody).byteLength > 512000) return json({ success: false, error: 'Payload excede o limite permitido.' }, 413);
+      const body = rawBody ? JSON.parse(rawBody) : {};
       if (url.pathname === '/query') return json({ success: true, ...(await executeOne(env, body as QueryInput)) });
       const results = await executeBatch(env, body?.queries);
       return json({ success: true, results });
