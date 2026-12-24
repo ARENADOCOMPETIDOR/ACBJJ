@@ -116,13 +116,36 @@ export default {
         const tables = (tableRows.results || []).map((row) => row.name);
         const required = ['users', 'alunos', 'professores', 'system_configs', 'provas_enviadas', 'prova_tentativas'];
         const missingTables = required.filter((name) => !tables.includes(name));
+        const requiredColumns: Record<string, string[]> = {
+          users: ['id', 'uid', 'cpf', 'email', 'tipo', 'raw_user'],
+          alunos: ['id', 'user_id', 'cpf', 'raw_student'],
+          professores: ['id', 'user_id', 'raw_professor'],
+          system_configs: ['key', 'value'],
+          provas_enviadas: ['id', 'aluno_id', 'raw_prova', 'data_liberacao_programada', 'status_liberacao'],
+          prova_tentativas: ['id', 'exam_id', 'participant_id', 'respostas_json', 'status'],
+          campeonato_inscricoes: ['id', 'campeonato_id', 'cpf', 'payment_intent_method', 'payment_analysis_expires_at'],
+        };
+        const missingColumns: string[] = [];
+        for (const [table, expectedColumns] of Object.entries(requiredColumns)) {
+          if (!tables.includes(table)) {
+            missingColumns.push(...expectedColumns.map((column) => table + '.' + column));
+            continue;
+          }
+          const info = await env.DB.prepare('PRAGMA table_info("' + table + '")').all<{ name: string }>();
+          const available = new Set((info.results || []).map((column) => column.name));
+          for (const column of expectedColumns) {
+            if (!available.has(column)) missingColumns.push(table + '.' + column);
+          }
+        }
+        const schemaAvailable = missingTables.length === 0 && missingColumns.length === 0;
         return json({
           success: true,
-          ok: Number(probe?.num) === 1 && missingTables.length === 0,
+          ok: Number(probe?.num) === 1 && schemaAvailable,
           database: 'Cloudflare D1 / SQLite',
           driver: 'd1',
-          schemaAvailable: missingTables.length === 0,
+          schemaAvailable,
           missingTables,
+          missingColumns,
           select_1: Number(probe?.num) || 0,
           tables,
         });
