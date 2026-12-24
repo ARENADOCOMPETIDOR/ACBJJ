@@ -229,8 +229,8 @@ router.get('/test-connection', async (req: Request, res: Response) => {
   }
 });
 
-// --- CLOUDFLARE D1 DIAGNOSTIC (READ-ONLY; DOES NOT CHANGE THE ACTIVE DATABASE DRIVER) ---
-router.get('/d1-test-connection', requireStrictAdmin, async (_req: AuthRequest, res: Response) => {
+// --- CLOUDFLARE D1 DIAGNOSTIC (PUBLIC, READ-ONLY, NO STUDENT DATA EXPOSED) ---
+router.get('/d1-test-connection', async (_req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 
@@ -243,7 +243,6 @@ router.get('/d1-test-connection', requireStrictAdmin, async (_req: AuthRequest, 
       driver: 'd1-probe',
       database: 'Cloudflare D1',
       code: 'D1_NOT_CONFIGURED',
-      error: 'As credenciais do serviço Cloudflare D1 não estão disponíveis neste servidor.',
     });
   }
 
@@ -263,62 +262,49 @@ router.get('/d1-test-connection', requireStrictAdmin, async (_req: AuthRequest, 
     try {
       payload = raw ? JSON.parse(raw) : {};
     } catch {
-      throw new Error('O Worker D1 retornou uma resposta que não é JSON (HTTP ' + response.status + ').');
+      throw new Error('Resposta inválida do Worker D1 (HTTP ' + response.status + ').');
     }
     if (!response.ok || payload?.success === false) {
-      throw new Error(typeof payload?.error === 'string'
-        ? payload.error + ' (HTTP ' + response.status + ')'
-        : 'Falha na comunicação com o Worker D1 (HTTP ' + response.status + ').');
+      throw new Error('Falha na comunicação autenticada com o Worker D1 (HTTP ' + response.status + ').');
     }
     return payload;
   };
 
   try {
     const health = await callWorker('health');
-    const missingTables = Array.isArray(health?.missingTables) ? health.missingTables : [];
-    const missingColumns = Array.isArray(health?.missingColumns) ? health.missingColumns : [];
     const schemaAvailable = health?.schemaAvailable === true;
-
     if (health?.ok !== true || !schemaAvailable) {
       return res.status(503).json({
         ok: false,
         driver: 'd1-probe',
         database: 'Cloudflare D1',
         schemaAvailable,
-        tableCount: Array.isArray(health?.tables) ? health.tables.length : 0,
-        missingTables,
-        missingColumns,
+        missingTablesCount: Array.isArray(health?.missingTables) ? health.missingTables.length : null,
+        missingColumnsCount: Array.isArray(health?.missingColumns) ? health.missingColumns.length : null,
       });
     }
 
     const query = await callWorker('query', {
-      sql: 'SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM alunos) AS alunos',
+      sql: 'SELECT 1 AS num',
       params: [],
       method: 'get',
     });
-    const counts = query?.rowObjects?.[0] || query?.rows?.[0] || {};
-    const users = Number(counts.users);
-    const alunos = Number(counts.alunos);
-    const queryOk = Number.isFinite(users) && Number.isFinite(alunos);
+    const row = query?.rowObjects?.[0] || null;
+    const queryOk = Number(row?.num) === 1;
 
     return res.status(queryOk ? 200 : 503).json({
       ok: queryOk,
       driver: 'd1-probe',
       database: 'Cloudflare D1',
-      select_1: Number(health?.select_1) || 0,
+      select_1: queryOk ? 1 : 0,
       schemaAvailable,
-      tableCount: Array.isArray(health?.tables) ? health.tables.length : 0,
-      query: queryOk ? 'success' : 'failed',
-      counts: queryOk ? { users, alunos } : null,
-      missingTables,
-      missingColumns,
     });
-  } catch (err: any) {
+  } catch {
     return res.status(503).json({
       ok: false,
       driver: 'd1-probe',
+      database: 'Cloudflare D1',
       code: 'D1_PROBE_FAILED',
-      error: err?.message || String(err),
     });
   }
 });
