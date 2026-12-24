@@ -62,8 +62,33 @@ for (const key of ['respostas','notas','pontuacaoTotal','antifraudeFlags','aluno
   assert.equal(Object.hasOwn(exam.raw_prova, key), false, 'exam result key should be removed: ' + key);
 }
 
-const untouched = sanitizeMigrationRow('users', { raw_user: { senha: 'keep', notificacoes: [] } });
-assert.deepEqual(untouched.raw_user, { senha: 'keep', notificacoes: [] });
+const cleanUser = sanitizeMigrationRow('users', {
+  id: 77,
+  raw_user: {
+    senha: 'keep',
+    faixa: 'azul',
+    graus: 2,
+    historicoGraduacoes: [{ faixa: 'branca' }],
+    notificacoes: [{ id: 'notification-keep' }],
+    checkins: [{ data: 'old' }],
+    historicoProvas: [{ nota: 9 }],
+    medalhasBronze: 1,
+    medalhasOuro: 2,
+    medalhasPrata: 3,
+    mediaGeral: 8.5,
+    notaAvaliacao: 9,
+    pontosCompeticao: 100,
+    xpTotal: 500,
+  },
+});
+assert.equal(cleanUser.raw_user.senha, 'keep');
+assert.equal(cleanUser.raw_user.faixa, 'azul');
+assert.equal(cleanUser.raw_user.graus, 2);
+assert.deepEqual(cleanUser.raw_user.historicoGraduacoes, [{ faixa: 'branca' }]);
+assert.deepEqual(cleanUser.raw_user.notificacoes, [{ id: 'notification-keep' }]);
+for (const key of ['checkins','presencas','historicoProvas','historicoMedalhas','medalhasBronze','medalhasOuro','medalhasPrata','mediaGeral','notaAvaliacao','pontosCompeticao','xpTotal']) {
+  assert.equal(Object.hasOwn(cleanUser.raw_user, key), false, 'duplicate user history key should be removed: ' + key);
+}
 
 
 const cardFixes = { remapped: 0, cleared: 0 };
