@@ -229,6 +229,100 @@ router.get('/test-connection', async (req: Request, res: Response) => {
   }
 });
 
+// --- CLOUDFLARE D1 DIAGNOSTIC (READ-ONLY; DOES NOT CHANGE THE ACTIVE DATABASE DRIVER) ---
+router.get('/d1-test-connection', requireStrictAdmin, async (_req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+  const baseUrl = String(process.env.ACBJJ_D1_API_URL || '').trim().replace(/\\/+$/, '');
+  const token = String(process.env.ACBJJ_D1_API_TOKEN || '').trim();
+
+  if (!/^https:\\/\\//i.test(baseUrl) || token.length < 32) {
+    return res.status(503).json({
+      ok: false,
+      driver: 'd1-probe',
+      database: 'Cloudflare D1',
+      code: 'D1_NOT_CONFIGURED',
+      error: 'As credenciais do serviço Cloudflare D1 não estão disponíveis neste servidor.',
+    });
+  }
+
+  const callWorker = async (endpoint: string, body?: Record<string, any>) => {
+    const response = await fetch(baseUrl + '/' + endpoint, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        Accept: 'application/json',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      cache: 'no-store',
+    });
+    const raw = await response.text();
+    let payload: any;
+    try {
+      payload = raw ? JSON.parse(raw) : {};
+    } catch {
+      throw new Error('O Worker D1 retornou uma resposta que não é JSON (HTTP ' + response.status + ').');
+    }
+    if (!response.ok || payload?.success === false) {
+      throw new Error(typeof payload?.error === 'string'
+        ? payload.error + ' (HTTP ' + response.status + ')'
+        : 'Falha na comunicação com o Worker D1 (HTTP ' + response.status + ').');
+    }
+    return payload;
+  };
+
+  try {
+    const health = await callWorker('health');
+    const missingTables = Array.isArray(health?.missingTables) ? health.missingTables : [];
+    const missingColumns = Array.isArray(health?.missingColumns) ? health.missingColumns : [];
+    const schemaAvailable = health?.schemaAvailable === true;
+
+    if (health?.ok !== true || !schemaAvailable) {
+      return res.status(503).json({
+        ok: false,
+        driver: 'd1-probe',
+        database: 'Cloudflare D1',
+        schemaAvailable,
+        tableCount: Array.isArray(health?.tables) ? health.tables.length : 0,
+        missingTables,
+        missingColumns,
+      });
+    }
+
+    const query = await callWorker('query', {
+      sql: 'SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM alunos) AS alunos',
+      params: [],
+      method: 'get',
+    });
+    const counts = query?.rowObjects?.[0] || query?.rows?.[0] || {};
+    const users = Number(counts.users);
+    const alunos = Number(counts.alunos);
+    const queryOk = Number.isFinite(users) && Number.isFinite(alunos);
+
+    return res.status(queryOk ? 200 : 503).json({
+      ok: queryOk,
+      driver: 'd1-probe',
+      database: 'Cloudflare D1',
+      select_1: Number(health?.select_1) || 0,
+      schemaAvailable,
+      tableCount: Array.isArray(health?.tables) ? health.tables.length : 0,
+      query: queryOk ? 'success' : 'failed',
+      counts: queryOk ? { users, alunos } : null,
+      missingTables,
+      missingColumns,
+    });
+  } catch (err: any) {
+    return res.status(503).json({
+      ok: false,
+      driver: 'd1-probe',
+      code: 'D1_PROBE_FAILED',
+      error: err?.message || String(err),
+    });
+  }
+});
+
 // --- DEDICATED AVATAR IMAGE SERVING WITH CACHING (BEFORE SCHEMA BLOCKING) ---
 export const handleAvatarRequest = async (req: Request, res: Response) => {
   await serveAvatar(req, res);
