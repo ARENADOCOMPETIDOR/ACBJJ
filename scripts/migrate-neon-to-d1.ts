@@ -145,6 +145,20 @@ function normalizeValue(value: any): any {
   return value;
 }
 
+function buildInsertQuery(
+  table: string,
+  sourceRow: Record<string, any>,
+  columns: string[],
+  context: MigrationSanitizerContext,
+) {
+  const clean = sanitizeMigrationRow(table, sourceRow, context);
+  const params = columns.map((column) => normalizeValue(clean[column]));
+  const placeholders = columns.map((_, index) => '?' + (index + 1)).join(', ');
+  const sql = 'INSERT OR IGNORE INTO ' + quoteIdentifier(table) +
+    ' (' + columns.map(quoteIdentifier).join(', ') + ') VALUES (' + placeholders + ')';
+  return { sql, params, method: 'run' as const };
+}
+
 async function d1Request(baseUrl: string, token: string, endpoint: string, payload?: unknown) {
   const response = await fetch(baseUrl.replace(/\/+$/, '') + '/' + endpoint.replace(/^\/+/, ''), {
     method: payload === undefined ? 'GET' : 'POST',
@@ -353,11 +367,12 @@ async function main() {
     for (const table of importTables) {
       const result = await pool.query('SELECT * FROM public.' + quoteIdentifier(table));
       for (const sourceRow of result.rows) {
-        const clean = sanitizeMigrationRow(table, sourceRow, preflightContext);
-        const rowBytes = Buffer.byteLength(JSON.stringify(clean), 'utf8');
-        preflightMetrics.maxSanitizedRowBytes = Math.max(preflightMetrics.maxSanitizedRowBytes, rowBytes);
-        if (rowBytes > MAX_D1_ROW_BYTES) {
-          throw new Error('Registro da tabela ' + table + ' excede a margem segura de tamanho para D1 (' + rowBytes + ' bytes). Nenhuma gravação foi iniciada.');
+        const columns = [...(sourceColumns.get(table) || [])];
+        const query = buildInsertQuery(table, sourceRow, columns, preflightContext);
+        const queryBytes = Buffer.byteLength(JSON.stringify(query), 'utf8') + 1;
+        preflightMetrics.maxSanitizedRowBytes = Math.max(preflightMetrics.maxSanitizedRowBytes, queryBytes);
+        if (queryBytes > MAX_BATCH_BYTES) {
+          throw new Error('Um registro sanitizado da tabela ' + table + ' excede o limite seguro de payload do Worker D1 (' + queryBytes + ' bytes). Nenhuma gravação foi iniciada.');
         }
       }
     }
@@ -393,14 +408,9 @@ async function main() {
       if (!rows.length) continue;
 
       const columns = [...(sourceColumns.get(table) || [])];
-      const statements = rows.map((sourceRow: any) => {
-        const clean = sanitizeMigrationRow(table, sourceRow, sanitizerContext);
-        const params = columns.map((column) => normalizeValue(clean[column]));
-        const placeholders = columns.map((_, index) => '?' + (index + 1)).join(', ');
-        const sql = 'INSERT OR IGNORE INTO ' + quoteIdentifier(table) +
-          ' (' + columns.map(quoteIdentifier).join(', ') + ') VALUES (' + placeholders + ')';
-        return { sql, params, method: 'run' };
-      });
+      const statements = rows.map((sourceRow: any) =>
+        buildInsertQuery(table, sourceRow, columns, sanitizerContext)
+      );
 
       await sendBatch(baseUrl, token, statements);
       console.log('Tabela processada:', table, 'linhas de origem:', rows.length);
