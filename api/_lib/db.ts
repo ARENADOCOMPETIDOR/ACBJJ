@@ -428,12 +428,14 @@ export function isD1Driver(): boolean {
   return USE_D1;
 }
 
-export async function ensureProvasEnviadasSchema(force = false) {
+export async function ensureProvasEnviadasSchema(forceOrPool: any = false, maybeForce?: boolean) {
+  const force = typeof forceOrPool === 'boolean' ? forceOrPool : Boolean(maybeForce);
   if (USE_D1) return ensureSchema(force);
   return ensurePgProvasEnviadasSchema(pool, force);
 }
 
-export async function ensureProvaTentativasSchema(force = false) {
+export async function ensureProvaTentativasSchema(forceOrPool: any = false, maybeForce?: boolean) {
+  const force = typeof forceOrPool === 'boolean' ? forceOrPool : Boolean(maybeForce);
   if (USE_D1) return ensureSchema(force);
   return ensurePgProvaTentativasSchema(pool, force);
 }
