@@ -14,6 +14,24 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    container:
+      image: node:22-bookworm
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: acbjj_ci
+        options: >-
+          --health-cmd "pg_isready -U postgres -d acbjj_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NEON_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/acbjj_ci?sslmode=disable
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/acbjj_ci?sslmode=disable
+      NODE_ENV: test
     timeout-minutes: 20
     steps:
       - name: Checkout
