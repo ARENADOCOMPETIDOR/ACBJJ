@@ -54,13 +54,44 @@ function quoteIdentifier(value: string): string {
   return '"' + value.replace(/"/g, '""') + '"';
 }
 
-export function sanitizeMigrationRow(tableName: string, input: Record<string, any>) {
+export type MigrationSanitizerContext = {
+  validUserUids?: Set<string>;
+  studentUserUidById?: Map<string, string | null>;
+  cardFixes?: { remapped: number; cleared: number };
+};
+
+export function sanitizeMigrationRow(
+  tableName: string,
+  input: Record<string, any>,
+  context: MigrationSanitizerContext = {},
+) {
   const row = { ...input };
 
   if (tableName === 'alunos' && row.raw_student && typeof row.raw_student === 'object') {
     const raw = { ...row.raw_student };
     for (const key of RAW_STUDENT_HISTORY_KEYS) delete raw[key];
     row.raw_student = raw;
+  }
+
+  if (tableName === 'carteirinhas' && row.user_id !== null && row.user_id !== undefined) {
+    const originalUserId = String(row.user_id);
+    const validUserUids = context.validUserUids;
+    if (validUserUids && !validUserUids.has(originalUserId)) {
+      const mappedUid = context.studentUserUidById?.get(originalUserId) || null;
+      const raw = row.raw_carteirinha && typeof row.raw_carteirinha === 'object'
+        ? { ...row.raw_carteirinha }
+        : null;
+      if (mappedUid && validUserUids.has(mappedUid)) {
+        row.user_id = mappedUid;
+        if (raw && String(raw.userId || '') === originalUserId) raw.userId = mappedUid;
+        if (context.cardFixes) context.cardFixes.remapped += 1;
+      } else {
+        row.user_id = null;
+        if (raw && String(raw.userId || '') === originalUserId) raw.userId = null;
+        if (context.cardFixes) context.cardFixes.cleared += 1;
+      }
+      if (raw) row.raw_carteirinha = raw;
+    }
   }
 
   if (tableName === 'provas_enviadas') {
@@ -204,6 +235,15 @@ async function main() {
       sourceColumns.get(row.table_name)!.add(row.column_name);
     }
 
+    const userUidRows = await pool.query("SELECT uid FROM public.users WHERE uid IS NOT NULL");
+    const validUserUids = new Set<string>(userUidRows.rows.map((r: any) => String(r.uid)));
+    const studentLinkRows = await pool.query("SELECT id, user_id FROM public.alunos");
+    const studentUserUidById = new Map<string, string | null>(
+      studentLinkRows.rows.map((r: any) => [String(r.id), r.user_id ? String(r.user_id) : null])
+    );
+    const cardFixes = { remapped: 0, cleared: 0 };
+    const sanitizerContext = { validUserUids, studentUserUidById, cardFixes };
+
     const health = await d1Request(baseUrl, token, 'health');
     if (health?.ok !== true || health?.schemaAvailable !== true) {
       throw new Error('O health check do D1 não aprovou o esquema. Verifique missingTables/missingColumns antes de migrar.');
@@ -286,6 +326,7 @@ async function main() {
       sourceRowsPreservedInNeon: [...sourceCountResults.values()].reduce((sum, count) => sum + count, 0),
       credentialPolicy: 'Preserva users.raw_user e alunos.raw_student; nenhuma senha é exibida ou transformada.',
       examPolicy: 'Preserva questões e configuração; remove respostas, notas, pontuação, antifraude e vínculo/nota do aluno.',
+      cardLinkPolicy: 'Normaliza carteirinhas.user_id para users.uid quando vier apontando para alunos.id; vínculos sem usuário válido ficam nulos, mantendo o registro da carteirinha.',
     }, null, 2));
 
     if (!apply) {
@@ -300,7 +341,7 @@ async function main() {
 
       const columns = [...(sourceColumns.get(table) || [])];
       const statements = rows.map((sourceRow: any) => {
-        const clean = sanitizeMigrationRow(table, sourceRow);
+        const clean = sanitizeMigrationRow(table, sourceRow, sanitizerContext);
         const params = columns.map((column) => normalizeValue(clean[column]));
         const placeholders = columns.map((_, index) => '?' + (index + 1)).join(', ');
         const sql = 'INSERT OR IGNORE INTO ' + quoteIdentifier(table) +
@@ -344,6 +385,7 @@ async function main() {
       credentialAudit: credentialAudit.rowObjects?.[0] || null,
       examAudit: examAudit.rowObjects?.[0] || null,
       resetTablesRemainEmpty: resetCounts.map((entry) => ({ table: entry.table, rows: 0 })),
+      cardLinksNormalized: cardFixes,
       sourceNeonModified: false,
     }, null, 2));
   } finally {
