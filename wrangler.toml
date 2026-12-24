@@ -1,0 +1,9 @@
+name = "acbjj-d1-api"
+main = "cloudflare/d1-worker.ts"
+compatibility_date = "2026-12-24"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "acbjj-production"
+database_id = "645a1cfd-f3a4-4ae4-befd-36db5a10b538"
