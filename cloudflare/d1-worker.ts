@@ -33,11 +33,11 @@ function digitsOnlySql(expression: string): string {
 function normalizeSql(input: string): string {
   let sql = String(input || '').trim();
   if (!sql) throw new Error('SQL vazio.');
-  if (/;\\s*\\S/.test(sql.replace(/;\\s*$/, ''))) throw new Error('Somente uma instrução SQL por chamada é permitida.');
+  if (/;\s*\S/.test(sql.replace(/;\s*$/, ''))) throw new Error('Somente uma instrução SQL por chamada é permitida.');
 
-  sql = sql.replace(/REGEXP_REPLACE\\(\\s*COALESCE\\(\\s*cpf\\s*,\\s*''\\s*\\)\\s*,\\s*'\\[\\^0-9\\]'\\s*,\\s*''\\s*,\\s*'g'\\s*\\)/gi,
+  sql = sql.replace(/REGEXP_REPLACE\(\s*COALESCE\(\s*cpf\s*,\s*''\s*\)\s*,\s*'\[\^0-9\]'\s*,\s*''\s*,\s*'g'\s*\)/gi,
     () => digitsOnlySql("COALESCE(cpf, '')"));
-  sql = sql.replace(/REGEXP_REPLACE\\(([^,]+),\\s*'\\[\\^0-9\\]'\\s*,\\s*''\\s*,\\s*'g'\\s*\\)/gi,
+  sql = sql.replace(/REGEXP_REPLACE\(([^,]+),\s*'\[\^0-9\]'\s*,\s*''\s*,\s*'g'\s*\)/gi,
     (_match, expression) => digitsOnlySql(expression));
   sql = sql.replace(/::\s*(?:text|varchar|character varying|integer|bigint|smallint|numeric|boolean|regclass)\b/gi, '');
   sql = sql.replace(/\bILIKE\b/gi, 'LIKE');
