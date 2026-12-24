@@ -108,6 +108,7 @@ export const createPool = () => {
     const connStr = getConnectionString();
     if (connStr) {
       let cleanConnectionString = connStr;
+      let requestedSslMode = '';
 
       let host = '';
       let port = 5432;
@@ -117,6 +118,7 @@ export const createPool = () => {
 
       try {
         const parsed = new URL(connStr);
+        requestedSslMode = String(parsed.searchParams.get('sslmode') || '').toLowerCase();
         host = parsed.hostname;
         port = parsed.port ? Number(parsed.port) : 5432;
         database = parsed.pathname.replace(/^\//, '') || 'neondb';
@@ -141,7 +143,7 @@ export const createPool = () => {
       }
 
       const isNeon = host.includes('neon.tech') || host.includes('neon.build');
-      const ssl = { rejectUnauthorized: false };
+      const ssl = requestedSslMode === 'disable' ? false : { rejectUnauthorized: false };
 
       console.log(`[Database Pool] Initializing target database (host=${host}, port=${port}, database=${database}, provider=${isNeon ? 'Neon' : 'PostgreSQL'})`);
 
