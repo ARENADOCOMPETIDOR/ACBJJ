@@ -218,7 +218,7 @@ app.get('/api/data', async (req, res) => {
     return res.status(503).json({
       success: false,
       code: 'MISSING_DATABASE_URL',
-      error: 'Banco de dados não configurado. Defina NEON_DATABASE_URL ou DATABASE_URL no ambiente.',
+      error: isD1Driver() ? 'Cloudflare D1 não configurado. Defina ACBJJ_D1_API_URL e ACBJJ_D1_API_TOKEN no ambiente privado do servidor.' : 'Banco de dados não configurado. Defina NEON_DATABASE_URL ou DATABASE_URL no ambiente.',
     });
   }
 
