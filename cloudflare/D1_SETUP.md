@@ -70,6 +70,7 @@ A retomada só é aceita quando as contagens de destino não excedem as da orige
 - Limpa somente caches JSON redundantes de presença, metas, conquistas, provas e alertas que já estão vazios na origem. Configurações de operação, layout do Terminal e demais preferências são mantidas.
 - Corrige vínculos legados de carteirinhas: quando `user_id` contém um ID de aluno, converte para o UID do usuário relacionado; quando não há usuário válido, mantém a carteirinha e deixa apenas o vínculo de usuário nulo.
 - Em quatro snapshots antigos de auditoria, remove somente cópias Base64 de foto acima de 500 KB que excedem o limite por linha do D1. As fotos atuais de usuários permanecem nas tabelas de perfil; os eventos e demais campos de auditoria são mantidos.
+- Preserva os metadados de `backup_records`, mas não importa snapshots embutidos de presença, justificativas, notificações e alunos afetados que poderiam reintroduzir dados do ciclo antigo.
 - Antes de gravar, reprova qualquer instrução que exceda o payload seguro de 400 KB. Depois da importação, compara contagens, quantidade de credenciais com senha, questões preservadas e tabelas históricas vazias.
 
 **Não configure `ACBJJ_DATABASE_DRIVER=d1` e não faça o corte de produção nesta fase.** Só depois da importação conferida, teste de login com contas reais e validação das rotas será planejada a troca do banco ativo. Neon permanece intacto como rollback.
