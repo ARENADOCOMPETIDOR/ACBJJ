@@ -958,3 +958,20 @@ export const campeonatoAdminLogs = sqliteTable('campeonato_admin_logs', {
   rawLog: text('raw_log', { mode: 'json' }),
   createdAt: timestamp('created_at').default(sql`(CURRENT_TIMESTAMP)`),
 });
+
+
+// 62. CONTROLE DE CONCORRÊNCIA DO XP NO D1
+export const gamificationWalletLocks = sqliteTable('gamification_wallet_locks', {
+  alunoId: text('aluno_id').primaryKey(),
+  version: integer('version').notNull().default(0),
+  lastOperationId: text('last_operation_id'),
+  updatedAt: text('updated_at').notNull(),
+});
+
+// 63. REGISTRO DE OPERAÇÕES ATÔMICAS DO D1
+export const gamificationOperations = sqliteTable('gamification_operations', {
+  operationId: text('operation_id').primaryKey(),
+  alunoId: text('aluno_id').notNull(),
+  operationType: text('operation_type').notNull(),
+  createdAt: text('created_at').notNull(),
+});
