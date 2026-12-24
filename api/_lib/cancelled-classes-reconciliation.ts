@@ -60,7 +60,7 @@ export async function runCancelledClassesReconciliation(
   await ensureSchema().catch(() => {});
 
   // 1. Fetch active cancelled classes
-  const allCancels = await db
+  const allCancels: any[] = await db
     .select()
     .from(schema.aulasCanceladas)
     .catch(() => []);
@@ -72,7 +72,7 @@ export async function runCancelledClassesReconciliation(
     ? activeCancels.filter((c: any) => options.dates!.includes(c.data))
     : activeCancels;
 
-  const targetDates = Array.from(new Set(targetCancels.map((c: any) => c.data)));
+  const targetDates: string[] = Array.from(new Set<string>(targetCancels.map((c: any) => String(c.data))));
 
   if (targetCancels.length === 0 || targetDates.length === 0) {
     return {
@@ -92,10 +92,10 @@ export async function runCancelledClassesReconciliation(
   }
 
   // 2. Fetch related data
-  const allAlunos = await db.select().from(schema.alunos).catch(() => []);
-  const allTurmas = await db.select().from(schema.turmas).catch(() => []);
-  const allSchedules = await db.select().from(schema.trainingSchedules).catch(() => []);
-  const allUsuarioTurmas = await db.select().from(schema.usuarioTurmas).catch(() => []);
+  const allAlunos: any[] = await db.select().from(schema.alunos).catch(() => []);
+  const allTurmas: any[] = await db.select().from(schema.turmas).catch(() => []);
+  const allSchedules: any[] = await db.select().from(schema.trainingSchedules).catch(() => []);
+  const allUsuarioTurmas: any[] = await db.select().from(schema.usuarioTurmas).catch(() => []);
 
   const studentMap = new Map<string, any>();
   for (const a of allAlunos) {
@@ -126,7 +126,7 @@ export async function runCancelledClassesReconciliation(
     if (dayCancels.length === 0) continue;
 
     // Fetch checkins for this date
-    const checkinsRows = await db
+    const checkinsRows: any[] = await db
       .select()
       .from(schema.checkins)
       .where(
@@ -205,7 +205,7 @@ export async function runCancelledClassesReconciliation(
     }
 
     // 4. Inspect justificativas for this date
-    const justsRows = await db
+    const justsRows: any[] = await db
       .select()
       .from(schema.justificativasFaltas)
       .where(eq(schema.justificativasFaltas.dataFalta, targetDate))
@@ -352,7 +352,7 @@ export async function runCancelledClassesReconciliation(
   }
 
   // 5. Inspect XP Ledger rows linked to the identified check-ins, justificativas, or cancelled class occurrences
-  const allXpRows = await db.select().from(schema.xpLedger).catch(() => []);
+  const allXpRows: any[] = await db.select().from(schema.xpLedger).catch(() => []);
   const affectedStudentIdSet = new Set<string>([
     ...itemsToRemove.map((it) => String(it.entityId)),
     ...Array.from(studentsToSanitize.keys()),
@@ -430,7 +430,7 @@ export async function runCancelledClassesReconciliation(
   // 6. Inspect absence notifications for the target dates
   for (const targetDate of targetDates) {
     const dBr = targetDate.split('-').reverse().join('/');
-    const notifs = await db
+    const notifs: any[] = await db
       .select()
       .from(schema.notificacoes)
       .where(
