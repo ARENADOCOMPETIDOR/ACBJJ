@@ -333,7 +333,11 @@ export async function ensureSchema(force = false) {
     if (isSchemaVerified) return;
     const health = await d1Health();
     if (!health?.ok || !health?.schemaAvailable) {
-      throw new Error('Cloudflare D1 indisponível ou com tabelas obrigatórias ausentes: ' + (health?.missingTables || []).join(', '));
+      const missing = [
+        ...(health?.missingTables || []),
+        ...(health?.missingColumns || []),
+      ];
+      throw new Error('Cloudflare D1 indisponível ou com estrutura obrigatória ausente: ' + missing.join(', '));
     }
     isSchemaVerified = true;
     lastSchemaErrorTime = 0;
