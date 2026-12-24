@@ -242,15 +242,38 @@ router.get('/d1-test-connection', async (_req: Request, res: Response) => {
     const missingTables = Array.isArray(diagnostics?.missingTables) ? diagnostics.missingTables : [];
     const missingColumns = Array.isArray(diagnostics?.missingColumns) ? diagnostics.missingColumns : [];
     const schemaAvailable = diagnostics?.schemaAvailable === true;
-    const ok = diagnostics?.ok === true && schemaAvailable;
+    if (diagnostics?.ok !== true || !schemaAvailable) {
+      return res.status(503).json({
+        ok: false,
+        driver: 'd1-probe',
+        database: 'Cloudflare D1',
+        schemaAvailable,
+        tableCount: Array.isArray(diagnostics?.tables) ? diagnostics.tables.length : 0,
+        missingTables,
+        missingColumns,
+      });
+    }
 
-    return res.status(ok ? 200 : 503).json({
-      ok,
+    // Execute a real read-only SQL query through the authenticated Worker path.
+    const query = await d1Call<any>('query', {
+      sql: 'SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM alunos) AS alunos',
+      params: [],
+      method: 'get',
+    });
+    const counts = query?.rowObjects?.[0] || query?.rows?.[0] || {};
+    const users = Number(counts.users);
+    const alunos = Number(counts.alunos);
+    const queryOk = Number.isFinite(users) && Number.isFinite(alunos);
+
+    return res.status(queryOk ? 200 : 503).json({
+      ok: queryOk,
       driver: 'd1-probe',
       database: 'Cloudflare D1',
       select_1: Number(diagnostics?.select_1) || 0,
       schemaAvailable,
       tableCount: Array.isArray(diagnostics?.tables) ? diagnostics.tables.length : 0,
+      query: queryOk ? 'success' : 'failed',
+      counts: queryOk ? { users, alunos } : null,
       missingTables,
       missingColumns,
     });
