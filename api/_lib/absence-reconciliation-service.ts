@@ -1,4 +1,4 @@
-import { db, isDatabaseUrlConfigured } from './db.js';
+import { db, isDatabaseUrlConfigured, isD1Driver } from './db.js';
 import * as schema from './schema.js';
 import { computeAbsenceDeadline } from './absence-countdown-service.js';
 import { calculateStudentCutoffDate, SYSTEM_LAUNCH_DATE } from './ghost-absences-service.js';
@@ -221,6 +221,16 @@ export async function runServerAbsenceReconciliation(
   durationMs: number;
 }> {
   const startTime = Date.now();
+
+  // D1 begins with an intentionally clean academic cycle. Avoid auto-generating
+  // expired absences from the preceding cycle unless explicitly enabled later.
+  if (isD1Driver() && process.env.ACBJJ_D1_ENABLE_AUTOMATIC_ABSENCE_RECONCILIATION !== 'true') {
+    return {
+      newOfficializedCount: 0,
+      officialized: [],
+      durationMs: Date.now() - startTime,
+    };
+  }
 
   // Throttling: se já rodou recentemente e não é forçado, encerra imediatamente (custo ~0ms)
   if (!options.force && startTime - lastAbsenceReconciliationMs < RECONCILIATION_THROTTLE_MS) {
