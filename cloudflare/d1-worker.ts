@@ -124,7 +124,7 @@ export default {
         const probe = await env.DB.prepare('SELECT 1 AS num').first<{ num: number }>();
         const tableRows = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name").all<{ name: string }>();
         const tables = (tableRows.results || []).map((row) => row.name);
-        const required = ['users', 'alunos', 'professores', 'system_configs', 'provas_enviadas', 'prova_tentativas'];
+        const required = ['users', 'alunos', 'professores', 'system_configs', 'provas_enviadas', 'prova_tentativas', 'gamification_wallet_locks', 'gamification_operations'];
         const missingTables = required.filter((name) => !tables.includes(name));
         const requiredColumns: Record<string, string[]> = {
           users: ['id', 'uid', 'cpf', 'email', 'tipo', 'raw_user'],
@@ -133,6 +133,8 @@ export default {
           system_configs: ['key', 'value'],
           provas_enviadas: ['id', 'aluno_id', 'raw_prova', 'data_liberacao_programada', 'status_liberacao'],
           prova_tentativas: ['id', 'exam_id', 'participant_id', 'respostas_json', 'status'],
+          gamification_wallet_locks: ['aluno_id', 'version', 'last_operation_id', 'updated_at'],
+          gamification_operations: ['operation_id', 'aluno_id', 'operation_type', 'created_at'],
           campeonato_inscricoes: ['id', 'campeonato_id', 'cpf', 'payment_intent_method', 'payment_analysis_expires_at'],
         };
         const missingColumns: string[] = [];
