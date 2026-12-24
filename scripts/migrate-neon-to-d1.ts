@@ -377,7 +377,8 @@ async function main() {
       baseUrl,
       token,
       "SELECT m.name AS child_table, fk.\"table\" AS parent_table FROM sqlite_master AS m JOIN pragma_foreign_key_list(m.name) AS fk WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_cf_%'"
-    );    const orderedTables = topologicalOrder(sourceTables, fkRows.rowObjects || []);
+    );
+    const orderedTables = topologicalOrder(sourceTables, fkRows.rowObjects || []);
     const importTables = orderedTables.filter((table) => !RESET_TABLES.has(table));
     const resetCounts = sourceTables
       .filter((table) => RESET_TABLES.has(table))
@@ -400,7 +401,7 @@ async function main() {
         const columns = [...(sourceColumns.get(table) || [])];
         const query = buildInsertQuery(table, sourceRow, columns, preflightContext);
         const queryBytes = Buffer.byteLength(JSON.stringify(query), 'utf8') + 1;
-        preflightMetrics.maxBatchStatementBytes = Math.max(preflightMetrics.maxSanitizedRowBytes, queryBytes);
+        preflightMetrics.maxBatchStatementBytes = Math.max(preflightMetrics.maxBatchStatementBytes, queryBytes);
         if (queryBytes > MAX_BATCH_BYTES) {
           throw new Error('Um registro sanitizado da tabela ' + table + ' excede o limite seguro de payload do Worker D1 (' + queryBytes + ' bytes). Nenhuma gravação foi iniciada.');
         }
@@ -424,6 +425,7 @@ async function main() {
       cardLinkPolicy: 'Normaliza carteirinhas.user_id para users.uid quando vier apontando para alunos.id; vínculos sem usuário válido ficam nulos, mantendo o registro da carteirinha.',
       duplicateHistoryPolicy: 'Zera caches JSON redundantes de presença/metas/conquistas/provas que já estão vazios na origem.',
       auditLogPolicy: 'Remove somente fotoPerfil/foto_perfil base64 acima de 500 KB de snapshots de auditoria; mantém os dados do evento e as fotos atuais nas tabelas de perfil.',
+      backupPolicy: 'Preserva metadados de backup; remove snapshots embutidos do ciclo anterior para impedir a restauração acidental do histórico limpo.',
       preflightMetrics,
     }, null, 2));
 
