@@ -25,6 +25,8 @@ function normalizeSql(input: string): string {
   if (!sql) throw new Error('SQL vazio.');
   if (/;\s*\S/.test(sql.replace(/;\s*$/, ''))) throw new Error('Somente uma instrução SQL por chamada é permitida.');
 
+  sql = sql.replace(/REGEXP_REPLACE\(\s*COALESCE\(\s*cpf\s*,\s*''\s*\)\s*,\s*'\[\^0-9\]'\s*,\s*''\s*,\s*'g'\s*\)/gi,
+    () => "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(cpf, ''), '.', ''), '-', ''), '/', ''), ' ', ''), '(', ''), ')', ''), 'INF-', ''), 'IIP-', '')");
   sql = sql.replace(/REGEXP_REPLACE\(([^,]+),\s*'\[\^0-9\]'\s*,\s*''\s*,\s*'g'\s*\)/gi,
     (_match, expression) => 'REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(' + expression + ", '.', ''), '-', ''), '/', ''), ' ', ''), '(', ''), ')', '')");
   sql = sql.replace(/::\s*(?:text|varchar|character varying|integer|bigint|smallint|numeric|boolean|regclass)\b/gi, '');
