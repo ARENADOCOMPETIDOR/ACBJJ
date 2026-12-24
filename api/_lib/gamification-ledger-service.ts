@@ -499,7 +499,7 @@ export async function processRedemptionRequest(params: {
     };
   }
   if (isD1Driver()) {
-    return processRedemptionRequestD1(params, calculateAlunoBalances);
+    return await processRedemptionRequestD1(params, calculateAlunoBalances) as ProcessRedemptionResult;
   }
 
   const { alunoId, recompensaId } = params;
@@ -785,7 +785,7 @@ export async function transitionRedemptionStatus(
     const params = typeof paramsOrId === 'string'
       ? { resgateId: paramsOrId, novoStatus: posNovoStatus as StatusResgate, autorId: posAutorId, autorNome: posAutorNome, motivo: posMotivo }
       : paramsOrId;
-    return transitionRedemptionStatusD1(params, calculateAlunoBalances);
+    return await transitionRedemptionStatusD1(params, calculateAlunoBalances) as TransitionRedemptionResult;
   }
 
   const params = typeof paramsOrId === 'string'
