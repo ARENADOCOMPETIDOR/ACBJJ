@@ -106,4 +106,32 @@ const alreadyLinkedCard = sanitizeMigrationRow('carteirinhas', {
 assert.equal(alreadyLinkedCard.user_id, 'uid-live-1');
 assert.deepEqual(cardFixes, { remapped: 1, cleared: 1 });
 
+
+const historyConfig = sanitizeMigrationRow('system_configs', {
+  key: 'studentAchievements',
+  value: [{ alunoId: 'old-student', conquista: 'old-achievement' }],
+});
+assert.deepEqual(historyConfig.value, []);
+const terminalLayout = sanitizeMigrationRow('system_configs', {
+  key: 'terminal_presenca_layout',
+  value: { columns: 3, showPhoto: true },
+});
+assert.deepEqual(terminalLayout.value, { columns: 3, showPhoto: true });
+
+const oversizedPhoto = 'data:image/jpeg;base64,' + 'x'.repeat(500_100);
+const compactPhoto = 'data:image/jpeg;base64,' + 'x'.repeat(100);
+const auditSource = {
+  raw_log: {
+    user349: { nome: 'Preserve audit identity', fotoPerfil: oversizedPhoto },
+    aluno1: { nome: 'Preserve student snapshot', fotoPerfil: compactPhoto },
+  },
+};
+const auditFixes = { oversizedProfilePhotosRemoved: 0 };
+const cleanAudit = sanitizeMigrationRow('audit_logs', auditSource, { auditFixes });
+assert.equal(cleanAudit.raw_log.user349.fotoPerfil, null);
+assert.equal(cleanAudit.raw_log.aluno1.fotoPerfil, compactPhoto);
+assert.equal(cleanAudit.raw_log.user349.nome, 'Preserve audit identity');
+assert.equal(auditSource.raw_log.user349.fotoPerfil, oversizedPhoto, 'source audit snapshot must not be mutated');
+assert.equal(auditFixes.oversizedProfilePhotosRemoved, 1);
+
 console.log('D1 migration sanitization tests passed.');
