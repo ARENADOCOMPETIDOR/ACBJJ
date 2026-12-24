@@ -134,4 +134,28 @@ assert.equal(cleanAudit.raw_log.user349.nome, 'Preserve audit identity');
 assert.equal(auditSource.raw_log.user349.fotoPerfil, oversizedPhoto, 'source audit snapshot must not be mutated');
 assert.equal(auditFixes.oversizedProfilePhotosRemoved, 1);
 
+
+const backupSource = {
+  raw_backup: {
+    id: 'backup-1',
+    backupType: 'reconciliation',
+    timestamp: '2026-08-01T12:00:00.000Z',
+    tablesIncluded: ['presencas', 'justificativas'],
+    snapshots: { presencas: [{ id: 'old-presence' }], justificativas: [{ id: 'old-justification' }] },
+    alunosAfetados: [{ id: 'student-1', rawStudent: { senha: 'not-to-copy-in-backup' } }],
+    notificacoesParaRemover: [{ id: 'notification-1' }],
+    justificativasParaRemover: [{ id: 'justification-1' }],
+    metadata: { reason: 'test backup metadata remains' },
+  },
+};
+const cleanBackup = sanitizeMigrationRow('backup_records', backupSource);
+assert.equal(cleanBackup.raw_backup.id, 'backup-1');
+assert.equal(cleanBackup.raw_backup.backupType, 'reconciliation');
+assert.deepEqual(cleanBackup.raw_backup.tablesIncluded, ['presencas', 'justificativas']);
+assert.deepEqual(cleanBackup.raw_backup.metadata, { reason: 'test backup metadata remains' });
+for (const key of ['snapshots','alunosAfetados','notificacoesParaRemover','justificativasParaRemover','presencasParaRemover','antiEvasionParaRemover']) {
+  assert.equal(Object.hasOwn(cleanBackup.raw_backup, key), false, 'old backup payload should be removed: ' + key);
+}
+assert.ok(backupSource.raw_backup.snapshots.presencas.length === 1, 'source backup must not be mutated');
+
 console.log('D1 migration sanitization tests passed.');
