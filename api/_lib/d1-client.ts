@@ -1,5 +1,5 @@
 type D1ProxyResponse = {
-  rows?: any[][];
+  rows?: any[];
   rowObjects?: Record<string, any>[];
   meta?: Record<string, any>;
   results?: D1ProxyResponse[];
