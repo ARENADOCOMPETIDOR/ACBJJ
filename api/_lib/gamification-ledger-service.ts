@@ -1,6 +1,6 @@
 import { eq, and, or, inArray, desc, sql, ilike, isNull, isNotNull } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured, isD1Driver } from './db.js';
-import { processRedemptionRequestD1, transitionRedemptionStatusD1 } from './gamification-d1-service.js';
+import { processRedemptionRequestD1, transitionRedemptionStatusD1, registerLedgerEntryD1 } from './gamification-d1-service.js';
 import * as schema from './schema.js';
 
 export type TipoEventoGamificacao =
@@ -121,6 +121,13 @@ export async function registerLedgerEntry(params: RegisterLedgerParams, dbClient
         createdAt: new Date(),
       },
     };
+  }
+
+  if (isD1Driver()) {
+    if (dbClient !== db) {
+      throw new Error('D1_LEDGER_CLIENT_UNSUPPORTED: lançamentos com transação externa devem usar o lote atômico do D1.');
+    }
+    return registerLedgerEntryD1(params);
   }
 
   try {
