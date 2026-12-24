@@ -23,7 +23,7 @@ const RESET_TABLES = new Set([
   'password_resets',
 ]);
 
-const RAW_STUDENT_HISTORY_KEYS = [
+const RAW_ACADEMIC_HISTORY_KEYS = [
   'checkins',
   'presencas',
   'historicoProvas',
@@ -70,10 +70,12 @@ export function sanitizeMigrationRow(
 ) {
   const row = { ...input };
 
-  if (tableName === 'alunos' && row.raw_student && typeof row.raw_student === 'object') {
-    const raw = { ...row.raw_student };
-    for (const key of RAW_STUDENT_HISTORY_KEYS) delete raw[key];
-    row.raw_student = raw;
+  if ((tableName === 'alunos' && row.raw_student && typeof row.raw_student === 'object') ||
+      (tableName === 'users' && row.raw_user && typeof row.raw_user === 'object')) {
+    const raw = { ...(tableName === 'alunos' ? row.raw_student : row.raw_user) };
+    for (const key of RAW_ACADEMIC_HISTORY_KEYS) delete raw[key];
+    if (tableName === 'alunos') row.raw_student = raw;
+    else row.raw_user = raw;
   }
 
   if (tableName === 'system_configs' && RESET_CONFIG_ARRAY_KEYS.has(String(row.key || ''))) {
