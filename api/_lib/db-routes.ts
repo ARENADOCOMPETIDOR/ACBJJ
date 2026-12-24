@@ -29,7 +29,7 @@ import {
   getCanonicalMasterAdmin,
   assertNotCorruptingMasterAdmin,
 } from './master-admin-guard.js';
-import { db, pool, ensureSchema, ensureProvasEnviadasSchema, ensureProvaTentativasSchema, isDatabaseUrlConfigured, isConnectionError } from './db.js';
+import { db, pool, ensureSchema, ensureProvasEnviadasSchema, ensureProvaTentativasSchema, isDatabaseUrlConfigured, isConnectionError, isD1Driver, getDatabaseDiagnostics } from './db.js';
 import * as schema from './schema.js';
 import { eq, or, and, like, sql, ne, inArray, desc, gte, lte, gt, lt, isNull, isNotNull } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
@@ -202,6 +202,10 @@ router.get('/test-connection', async (req: Request, res: Response) => {
   }
 
   try {
+    if (isD1Driver()) {
+      const diagnostics = await getDatabaseDiagnostics();
+      return res.status(diagnostics?.ok ? 200 : 503).json(diagnostics);
+    }
     const q1 = await db.execute(sql`SELECT 1 AS num;`);
     const q2 = await db.execute(sql`SELECT current_database() AS db;`);
     const q3 = await db.execute(sql`SELECT inet_server_addr()::text AS addr;`);
@@ -7609,6 +7613,10 @@ export async function resolveCanonicalUidForCarteirinha(
 // GET & POST /api/cloudsql/carteirinhas/diagnostic
 router.all('/carteirinhas/diagnostic', async (req: Request, res: Response) => {
   try {
+    if (isD1Driver()) {
+      const diagnostics = await getDatabaseDiagnostics();
+      return res.json({ success: Boolean(diagnostics?.ok), driver: 'd1', database: diagnostics?.database, schemaAvailable: diagnostics?.schemaAvailable, tables: diagnostics?.tables || [], note: 'Diagnóstico PostgreSQL/pg_constraint não é aplicável ao Cloudflare D1.' });
+    }
     try { await ensureSchema(); } catch {}
     const shouldHeal = req.query.heal === '1' || req.query.heal === 'true' || req.method === 'POST';
 
