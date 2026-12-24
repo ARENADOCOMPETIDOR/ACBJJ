@@ -6138,6 +6138,12 @@ let championshipPaymentSchemaPromise: Promise<void> | null = null;
 
 async function ensureChampionshipPaymentAnalysisColumns(): Promise<void> {
   if (!isDatabaseUrlConfigured) return;
+  if (isD1Driver()) {
+    // The D1 schema is provisioned ahead of time; never issue PostgreSQL ALTER TABLE
+    // statements from this request path. Verify the prepared schema through /health.
+    await ensureSchema();
+    return;
+  }
   if (championshipPaymentSchemaPromise) return championshipPaymentSchemaPromise;
 
   championshipPaymentSchemaPromise = (async () => {
