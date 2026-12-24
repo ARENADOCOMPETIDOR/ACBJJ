@@ -374,8 +374,8 @@ export async function ensureSchema(force = false) {
         }
 
         await ensureTablesCreated(pool, forceBootstrap);
-        await ensureProvasEnviadasSchema(pool, forceBootstrap);
-        await ensureProvaTentativasSchema(pool, forceBootstrap);
+        await ensurePgProvasEnviadasSchema(pool, forceBootstrap);
+        await ensurePgProvaTentativasSchema(pool, forceBootstrap);
         isSchemaVerified = true;
         lastSchemaErrorTime = 0;
       } catch (err: any) {
