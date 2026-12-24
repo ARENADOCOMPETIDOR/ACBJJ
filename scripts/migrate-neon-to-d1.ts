@@ -49,8 +49,6 @@ const EXAM_RESULT_KEYS = [
   'refazerLiberadoFlags',
 ];
 
-// D1 enforces a 2,000,000-byte maximum row size. Preflight leaves a safety margin.
-const MAX_D1_ROW_BYTES = 1_800_000;
 const MAX_BATCH_BYTES = 400_000;
 const MAX_BATCH_QUERIES = 75;
 
@@ -357,7 +355,7 @@ async function main() {
       throw new Error('Tabelas que deveriam iniciar zeradas já possuem dados no D1: ' + dirtyResetTables.map((entry) => entry.table + '=' + entry.destinationRows).join(', '));
     }
 
-    const preflightMetrics = { maxSanitizedRowBytes: 0, oversizedProfilePhotosRemoved: 0, cardLinksRemapped: 0, cardLinksCleared: 0 };
+    const preflightMetrics = { maxBatchStatementBytes: 0, oversizedProfilePhotosRemoved: 0, cardLinksRemapped: 0, cardLinksCleared: 0 };
     const preflightContext = {
       validUserUids,
       studentUserUidById,
@@ -370,7 +368,7 @@ async function main() {
         const columns = [...(sourceColumns.get(table) || [])];
         const query = buildInsertQuery(table, sourceRow, columns, preflightContext);
         const queryBytes = Buffer.byteLength(JSON.stringify(query), 'utf8') + 1;
-        preflightMetrics.maxSanitizedRowBytes = Math.max(preflightMetrics.maxSanitizedRowBytes, queryBytes);
+        preflightMetrics.maxBatchStatementBytes = Math.max(preflightMetrics.maxSanitizedRowBytes, queryBytes);
         if (queryBytes > MAX_BATCH_BYTES) {
           throw new Error('Um registro sanitizado da tabela ' + table + ' excede o limite seguro de payload do Worker D1 (' + queryBytes + ' bytes). Nenhuma gravação foi iniciada.');
         }
