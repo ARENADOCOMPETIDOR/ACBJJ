@@ -29,6 +29,7 @@ Depois que as variáveis privadas estiverem configuradas, o endpoint autenticado
 
 - Schema SQLite/Drizzle separado do schema PostgreSQL, mantendo o PostgreSQL como padrão.
 - Endpoint privado de consulta, lote e health check.
+- Rota de diagnóstico `/api/d1-test-connection`: valida o segredo no Worker, executa `SELECT 1` e uma consulta SQL real de contagem de usuários/alunos sem exibir dados pessoais ou alterar o driver ativo.
 - Prevenção de seed automático em D1 vazio.
 - Escritas comuns do ledger de XP e resgates com controle de concorrência e lote D1 atômico.
 - Transições de resgate com débito/estorno e ajuste de estoque em lote atômico.
