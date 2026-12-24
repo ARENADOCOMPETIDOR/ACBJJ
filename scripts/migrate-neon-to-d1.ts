@@ -1,4 +1,6 @@
 import pkg from 'pg';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const { Pool } = pkg;
 
@@ -268,6 +270,10 @@ async function main() {
     const resetCounts = sourceTables
       .filter((table) => RESET_TABLES.has(table))
       .map((table) => ({ table, sourceRows: sourceCountResults.get(table) || 0, destinationRows: targetCountResults.get(table) || 0 }));
+    const dirtyResetTables = resetCounts.filter((entry) => entry.destinationRows > 0);
+    if (dirtyResetTables.length) {
+      throw new Error('Tabelas que deveriam iniciar zeradas já possuem dados no D1: ' + dirtyResetTables.map((entry) => entry.table + '=' + entry.destinationRows).join(', '));
+    }
 
     console.log(JSON.stringify({
       mode: apply ? 'APPLY' : 'DRY_RUN',
@@ -345,7 +351,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main().catch((error) => {
     console.error('[Neon → Cloudflare D1]', error?.message || String(error));
     process.exitCode = 1;
