@@ -64,7 +64,7 @@ A retomada só é aceita quando as contagens de destino não excedem as da orige
 
 ### Política de dados
 
-- Preserva IDs, UIDs, vínculos, perfis e credenciais existentes em `users.raw_user` e `alunos.raw_student`; as senhas não são exibidas nem regravadas em texto separado.
+- Preserva IDs, UIDs, vínculos, perfis atuais e credenciais existentes em `users.raw_user` e `alunos.raw_student`; remove apenas as chaves redundantes do ciclo antigo desses dois JSONs. Senhas, faixa, graus, histórico de graduação e notificações são mantidos.
 - Mantém o conteúdo/configuração das provas e as 30 questões, mas remove respostas, notas, pontuação, flags antifraude e vínculo/nota individual antigos.
 - Não importa histórico do ciclo anterior: presença, check-ins, justificativas, XP, medalhas, conquistas, metas, tentativas/avaliações, ciclos antigos, sessões e tokens de redefinição ficam fora do D1.
 - Limpa somente caches JSON redundantes de presença, metas, conquistas, provas e alertas que já estão vazios na origem. Configurações de operação, layout do Terminal e demais preferências são mantidas.
