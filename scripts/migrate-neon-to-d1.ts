@@ -80,6 +80,19 @@ export function sanitizeMigrationRow(
     row.value = [];
   }
 
+  if (tableName === 'backup_records' && row.raw_backup && typeof row.raw_backup === 'object') {
+    const backup = { ...row.raw_backup };
+    for (const key of [
+      'snapshots',
+      'alunosAfetados',
+      'notificacoesParaRemover',
+      'justificativasParaRemover',
+      'presencasParaRemover',
+      'antiEvasionParaRemover',
+    ]) delete backup[key];
+    row.raw_backup = backup;
+  }
+
   if (tableName === 'audit_logs' && row.raw_log && typeof row.raw_log === 'object') {
     const stripOversizedPhotos = (value: any): any => {
       if (Array.isArray(value)) return value.map(stripOversizedPhotos);
