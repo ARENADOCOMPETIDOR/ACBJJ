@@ -1107,34 +1107,53 @@ export async function syncUsuarioTurmasServer(
     return exists;
   });
 
-  // ATOMIC DATABASE TRANSACTION: Delete old links, insert exact new links
+  // Atomic replacement of user/class links. D1 uses a single batch transaction.
+  const allKeysToDelete = Array.from(
+    new Set([
+      ...validUserKeys,
+      ...verifiedUserUids,
+      ...verifiedUserUids.map((uid) => 'aluno-' + uid),
+      ...existingUsers.map((u) => String(u.id)),
+      ...matchedAlunos.map((a) => String(a.id)),
+    ])
+  );
+
+  if (isD1Driver()) {
+    const statements: any[] = [];
+    if (allKeysToDelete.length > 0) {
+      statements.push(db.delete(schema.usuarioTurmas).where(
+        inArray(schema.usuarioTurmas.usuarioId, allKeysToDelete)
+      ));
+    }
+    if (finalTurmaIds.length > 0 && verifiedUserUids.length > 0) {
+      for (const uUid of verifiedUserUids) {
+        for (const tid of finalTurmaIds) {
+          statements.push(
+            db.insert(schema.usuarioTurmas)
+              .values({ usuarioId: uUid, turmaId: tid })
+              .onConflictDoNothing()
+          );
+        }
+      }
+    }
+    if (statements.length > 0) await db.batch(statements);
+    return;
+  }
+
+  // PostgreSQL retains its original interactive transaction.
   await db.transaction(async (tx) => {
-    // 1. Delete existing links for these user keys, verified user UIDs, legacy aluno- prefixes, and legacy numeric IDs
-    const allKeysToDelete = Array.from(
-      new Set([
-        ...validUserKeys,
-        ...verifiedUserUids,
-        ...verifiedUserUids.map((uid) => 'aluno-' + uid),
-        ...existingUsers.map((u) => String(u.id)),
-        ...matchedAlunos.map((a) => String(a.id)),
-      ])
-    );
     if (allKeysToDelete.length > 0) {
       await tx.delete(schema.usuarioTurmas).where(
         inArray(schema.usuarioTurmas.usuarioId, allKeysToDelete)
       );
     }
 
-    // 2. Insert new exact links ONLY using verified users.uid and verified turmas.id
     if (finalTurmaIds.length > 0 && verifiedUserUids.length > 0) {
       for (const uUid of verifiedUserUids) {
         for (const tid of finalTurmaIds) {
           await tx
             .insert(schema.usuarioTurmas)
-            .values({
-              usuarioId: uUid,
-              turmaId: tid,
-            })
+            .values({ usuarioId: uUid, turmaId: tid })
             .onConflictDoNothing();
         }
       }
@@ -2886,6 +2905,13 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
 
     if (isDatabaseUrlConfigured) {
       await ensureSchema().catch(() => {});
+      if (isD1Driver()) {
+        return res.status(501).json({
+          success: false,
+          code: 'D1_TRANSACTION_REFACTOR_REQUIRED',
+          error: 'A exclusão de conta ainda precisa ser convertida para um lote atômico do Cloudflare D1. Nenhum registro foi excluído.',
+        });
+      }
 
       let isAdminAttempt = false;
       let matchedBy: 'uid' | 'id' | 'raw_user' | 'aluno_link' | 'none' = 'none';
