@@ -37,6 +37,8 @@ const RAW_STUDENT_HISTORY_KEYS = [
   'xpTotal',
 ];
 
+const RESET_CONFIG_ARRAY_KEYS = new Set(['presencas', 'registroPresencas', 'studentAchievements', 'studentGoals', 'provasEnviadas', 'antiEvasionAlerts']);
+
 const EXAM_RESULT_KEYS = [
   'respostas',
   'notas',
@@ -47,6 +49,8 @@ const EXAM_RESULT_KEYS = [
   'refazerLiberadoFlags',
 ];
 
+// D1 enforces a 2,000,000-byte maximum row size. Preflight leaves a safety margin.
+const MAX_D1_ROW_BYTES = 1_800_000;
 const MAX_BATCH_BYTES = 400_000;
 const MAX_BATCH_QUERIES = 75;
 
@@ -58,6 +62,7 @@ export type MigrationSanitizerContext = {
   validUserUids?: Set<string>;
   studentUserUidById?: Map<string, string | null>;
   cardFixes?: { remapped: number; cleared: number };
+  auditFixes?: { oversizedProfilePhotosRemoved: number };
 };
 
 export function sanitizeMigrationRow(
@@ -71,6 +76,29 @@ export function sanitizeMigrationRow(
     const raw = { ...row.raw_student };
     for (const key of RAW_STUDENT_HISTORY_KEYS) delete raw[key];
     row.raw_student = raw;
+  }
+
+  if (tableName === 'system_configs' && RESET_CONFIG_ARRAY_KEYS.has(String(row.key || ''))) {
+    row.value = [];
+  }
+
+  if (tableName === 'audit_logs' && row.raw_log && typeof row.raw_log === 'object') {
+    const stripOversizedPhotos = (value: any): any => {
+      if (Array.isArray(value)) return value.map(stripOversizedPhotos);
+      if (!value || typeof value !== 'object') return value;
+      const result: Record<string, any> = {};
+      for (const [key, child] of Object.entries(value)) {
+        if ((key === 'fotoPerfil' || key === 'foto_perfil') &&
+            typeof child === 'string' && Buffer.byteLength(child, 'utf8') > 500_000) {
+          result[key] = null;
+          if (context.auditFixes) context.auditFixes.oversizedProfilePhotosRemoved += 1;
+        } else {
+          result[key] = stripOversizedPhotos(child);
+        }
+      }
+      return result;
+    };
+    row.raw_log = stripOversizedPhotos(row.raw_log);
   }
 
   if (tableName === 'carteirinhas' && row.user_id !== null && row.user_id !== undefined) {
@@ -242,7 +270,8 @@ async function main() {
       studentLinkRows.rows.map((r: any) => [String(r.id), r.user_id ? String(r.user_id) : null])
     );
     const cardFixes = { remapped: 0, cleared: 0 };
-    const sanitizerContext = { validUserUids, studentUserUidById, cardFixes };
+    const auditFixes = { oversizedProfilePhotosRemoved: 0 };
+    const sanitizerContext = { validUserUids, studentUserUidById, cardFixes, auditFixes };
 
     const health = await d1Request(baseUrl, token, 'health');
     if (health?.ok !== true || health?.schemaAvailable !== true) {
@@ -304,8 +333,7 @@ async function main() {
       baseUrl,
       token,
       "SELECT m.name AS child_table, fk.\"table\" AS parent_table FROM sqlite_master AS m JOIN pragma_foreign_key_list(m.name) AS fk WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_cf_%'"
-    );
-    const orderedTables = topologicalOrder(sourceTables, fkRows.rowObjects || []);
+    );    const orderedTables = topologicalOrder(sourceTables, fkRows.rowObjects || []);
     const importTables = orderedTables.filter((table) => !RESET_TABLES.has(table));
     const resetCounts = sourceTables
       .filter((table) => RESET_TABLES.has(table))
@@ -314,6 +342,28 @@ async function main() {
     if (dirtyResetTables.length) {
       throw new Error('Tabelas que deveriam iniciar zeradas já possuem dados no D1: ' + dirtyResetTables.map((entry) => entry.table + '=' + entry.destinationRows).join(', '));
     }
+
+    const preflightMetrics = { maxSanitizedRowBytes: 0, oversizedProfilePhotosRemoved: 0, cardLinksRemapped: 0, cardLinksCleared: 0 };
+    const preflightContext = {
+      validUserUids,
+      studentUserUidById,
+      cardFixes: { remapped: 0, cleared: 0 },
+      auditFixes: { oversizedProfilePhotosRemoved: 0 },
+    };
+    for (const table of importTables) {
+      const result = await pool.query('SELECT * FROM public.' + quoteIdentifier(table));
+      for (const sourceRow of result.rows) {
+        const clean = sanitizeMigrationRow(table, sourceRow, preflightContext);
+        const rowBytes = Buffer.byteLength(JSON.stringify(clean), 'utf8');
+        preflightMetrics.maxSanitizedRowBytes = Math.max(preflightMetrics.maxSanitizedRowBytes, rowBytes);
+        if (rowBytes > MAX_D1_ROW_BYTES) {
+          throw new Error('Registro da tabela ' + table + ' excede a margem segura de tamanho para D1 (' + rowBytes + ' bytes). Nenhuma gravação foi iniciada.');
+        }
+      }
+    }
+    preflightMetrics.oversizedProfilePhotosRemoved = preflightContext.auditFixes.oversizedProfilePhotosRemoved;
+    preflightMetrics.cardLinksRemapped = preflightContext.cardFixes.remapped;
+    preflightMetrics.cardLinksCleared = preflightContext.cardFixes.cleared;
 
     console.log(JSON.stringify({
       mode: apply ? 'APPLY' : 'DRY_RUN',
@@ -327,6 +377,9 @@ async function main() {
       credentialPolicy: 'Preserva users.raw_user e alunos.raw_student; nenhuma senha é exibida ou transformada.',
       examPolicy: 'Preserva questões e configuração; remove respostas, notas, pontuação, antifraude e vínculo/nota do aluno.',
       cardLinkPolicy: 'Normaliza carteirinhas.user_id para users.uid quando vier apontando para alunos.id; vínculos sem usuário válido ficam nulos, mantendo o registro da carteirinha.',
+      duplicateHistoryPolicy: 'Zera caches JSON redundantes de presença/metas/conquistas/provas que já estão vazios na origem.',
+      auditLogPolicy: 'Remove somente fotoPerfil/foto_perfil base64 acima de 500 KB de snapshots de auditoria; mantém os dados do evento e as fotos atuais nas tabelas de perfil.',
+      preflightMetrics,
     }, null, 2));
 
     if (!apply) {
@@ -386,6 +439,7 @@ async function main() {
       examAudit: examAudit.rowObjects?.[0] || null,
       resetTablesRemainEmpty: resetCounts.map((entry) => ({ table: entry.table, rows: 0 })),
       cardLinksNormalized: cardFixes,
+      oversizedAuditPhotosRemoved: auditFixes.oversizedProfilePhotosRemoved,
       sourceNeonModified: false,
     }, null, 2));
   } finally {
