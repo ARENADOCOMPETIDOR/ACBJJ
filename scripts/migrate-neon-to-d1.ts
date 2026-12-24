@@ -59,7 +59,7 @@ function quoteIdentifier(value: string): string {
 export type MigrationSanitizerContext = {
   validUserUids?: Set<string>;
   studentUserUidById?: Map<string, string | null>;
-  cardFixes?: { remapped: number; cleared: number };
+  cardFixes?: { remapped: number; unresolved: number };
   auditFixes?: { oversizedProfilePhotosRemoved: number };
 };
 
@@ -127,11 +127,11 @@ export function sanitizeMigrationRow(
         if (raw && String(raw.userId || '') === originalUserId) raw.userId = mappedUid;
         if (context.cardFixes) context.cardFixes.remapped += 1;
       } else {
-        row.user_id = null;
-        if (raw && String(raw.userId || '') === originalUserId) raw.userId = null;
-        if (context.cardFixes) context.cardFixes.cleared += 1;
+        // Keep this legacy orphan exactly as recorded. The source PostgreSQL
+        // FK is NOT VALID, so D1 intentionally does not enforce it for old rows.
+        if (context.cardFixes) context.cardFixes.unresolved += 1;
       }
-      if (raw) row.raw_carteirinha = raw;
+      if (raw && mappedUid) row.raw_carteirinha = raw;
     }
   }
 
@@ -396,7 +396,7 @@ async function main() {
     const preflightContext = {
       validUserUids,
       studentUserUidById,
-      cardFixes: { remapped: 0, cleared: 0 },
+      cardFixes: { remapped: 0, unresolved: 0 },
       auditFixes: { oversizedProfilePhotosRemoved: 0 },
     };
     for (const table of importTables) {
@@ -426,7 +426,7 @@ async function main() {
       sourceRowsPreservedInNeon: [...sourceCountResults.values()].reduce((sum, count) => sum + count, 0),
       credentialPolicy: 'Preserva users.raw_user e alunos.raw_student; nenhuma senha é exibida ou transformada.',
       examPolicy: 'Preserva questões e configuração; remove respostas, notas, pontuação, antifraude e vínculo/nota do aluno.',
-      cardLinkPolicy: 'Normaliza carteirinhas.user_id para users.uid quando vier apontando para alunos.id; vínculos sem usuário válido ficam nulos, mantendo o registro da carteirinha.',
+      cardLinkPolicy: 'Normaliza carteirinhas.user_id para users.uid quando vier apontando para alunos.id; preserva sem alteração os vínculos legados sem usuário válido, pois o FK original no PostgreSQL é NOT VALID.',
       duplicateHistoryPolicy: 'Zera caches JSON redundantes de presença/metas/conquistas/provas que já estão vazios na origem.',
       auditLogPolicy: 'Remove somente fotoPerfil/foto_perfil base64 acima de 500 KB de snapshots de auditoria; mantém os dados do evento e as fotos atuais nas tabelas de perfil.',
       backupPolicy: 'Preserva metadados de backup; remove snapshots embutidos do ciclo anterior para impedir a restauração acidental do histórico limpo.',
