@@ -2988,6 +2988,19 @@ async function deleteUserHandlerD1(req: AuthRequest, res: Response, cleanParam: 
     const canonicalStudentIds = new Set<string>();
     for (const student of targetStudents) {
       if (student.id !== null && student.id !== undefined) canonicalStudentIds.add(String(student.id));
+      if (student.userId) {
+        canonicalUserUids.add(String(student.userId));
+        const maybeUserId = Number(student.userId);
+        if (Number.isInteger(maybeUserId) && maybeUserId > 0) canonicalUserIds.add(maybeUserId);
+      }
+      const rawStudent = (student.rawStudent as any) || {};
+      for (const candidate of [rawStudent.userId, rawStudent.usuarioId, rawStudent.uid]) {
+        if (candidate !== null && candidate !== undefined && String(candidate).trim()) {
+          canonicalUserUids.add(String(candidate));
+          const maybeUserId = Number(candidate);
+          if (Number.isInteger(maybeUserId) && maybeUserId > 0) canonicalUserIds.add(maybeUserId);
+        }
+      }
       const cpfValue = String(student.cpf || '').replace(/\D/g, '');
       if (cpfValue.length === 11) canonicalCpfs.add(cpfValue);
     }
@@ -2997,6 +3010,14 @@ async function deleteUserHandlerD1(req: AuthRequest, res: Response, cleanParam: 
     }
 
     const userKeysList = Array.from(new Set([...Array.from(canonicalUserIds).map(String), ...Array.from(canonicalUserUids)]));
+    const professorConditions: any[] = [];
+    for (const key of userKeysList) {
+      professorConditions.push(eq(schema.professores.userId, key), eq(schema.professores.id, key));
+    }
+    const professorRows = professorConditions.length
+      ? await db.select().from(schema.professores).where(or(...professorConditions))
+      : [];
+    const professorIdsList = Array.from(new Set(professorRows.map((row: any) => String(row.id))));
     const studentIdsList = Array.from(canonicalStudentIds);
     const entityIdsList = Array.from(new Set([...studentIdsList, ...userKeysList]));
     const cpfsList = Array.from(canonicalCpfs);
@@ -3025,7 +3046,7 @@ async function deleteUserHandlerD1(req: AuthRequest, res: Response, cleanParam: 
        REPLACE(REPLACE(REPLACE(json_extract(raw_checkin, '$.cpf'), '.', ''), '-', ''), '/', '') IN (SELECT value FROM json_each(?))`,
       [s, u, p]);
     addDelete('justificativas_faltas', inJson('aluno_id'), [e]);
-    addDelete('justificativas_faltas_professor', `${inJson('professor_id')} OR ${inJson('professor_id')}`, [u, s]);
+    addDelete('justificativas_faltas_professor', `${inJson('professor_id')} OR ${inJson('professor_id')}`, [jsonParam(professorIdsList), s]);
     addDelete('usuario_turmas', inJson('usuario_id'), [u]);
     addDelete('student_documents', inJson('aluno_id'), [e]);
     addDelete('health_records', inJson('aluno_id'), [e]);
@@ -3034,8 +3055,8 @@ async function deleteUserHandlerD1(req: AuthRequest, res: Response, cleanParam: 
     addDelete('student_achievements', inJson('aluno_id'), [e]);
     addDelete('conquistas_alunos', inJson('aluno_id'), [e]);
     addDelete('crm_interactions', `${inJson('aluno_id')} OR ${inJson('user_id')}`, [e, u]);
-    addDelete('student_evaluations', `${inJson('aluno_id')} OR ${inJson('professor_id')}`, [e, u]);
-    addDelete('teacher_ai_analyses', `${inJson('aluno_id')} OR ${inJson('professor_id')}`, [e, u]);
+    addDelete('student_evaluations', `${inJson('aluno_id')} OR ${inJson('professor_id')}`, [e, jsonParam(professorIdsList)]);
+    addDelete('teacher_ai_analyses', `${inJson('aluno_id')} OR ${inJson('professor_id')}`, [e, jsonParam(professorIdsList)]);
     addDelete('mensalidades_alunos', inJson('aluno_id'), [e]);
     addDelete('concessoes_financeiras', inJson('aluno_id'), [e]);
     addDelete('pagamentos_registros', inJson('aluno_id'), [e]);
@@ -3047,8 +3068,8 @@ async function deleteUserHandlerD1(req: AuthRequest, res: Response, cleanParam: 
     addDelete('provas_enviadas', inJson('aluno_id'), [e]);
     addDelete('certificados', inJson('aluno_id'), [e]);
     addDelete('campeonato_inscricoes', inJson('atleta_id'), [e]);
-    addDelete('professores', `${inJson('id')} OR ${inJson('user_id')}`, [u, u]);
-    addDelete('turma_professores', inJson('professor_id'), [u]);
+    addDelete('professores', `${inJson('id')} OR ${inJson('user_id')}`, [jsonParam(professorIdsList), u]);
+    addDelete('turma_professores', inJson('professor_id'), [jsonParam(professorIdsList)]);
     addDelete('sessions', inJson('user_id'), [u]);
     addDelete('password_resets', inJson('user_id'), [u]);
     addDelete('timeline_events', inJson('user_id'), [u]);
@@ -3072,7 +3093,10 @@ async function deleteUserHandlerD1(req: AuthRequest, res: Response, cleanParam: 
     const auditRaw = {
       requestedIdentifier: cleanParam, matchedBy, deletedBy: req.user?.uid,
       canonicalUserIds: Array.from(canonicalUserIds), canonicalUserUids: Array.from(canonicalUserUids),
-      canonicalStudentIds: studentIdsList, deletedCount,
+      canonicalStudentIds: studentIdsList,
+      matchedUserCount: targetUsers.length,
+      matchedStudentCount: targetStudents.length,
+      matchedProfessorCount: professorRows.length,
     };
     queries.push({
       sql: 'INSERT INTO audit_logs (id, user_id, acao, detalhe, raw_log, created_at) VALUES (?, ?, ?, ?, ?, ?)',
