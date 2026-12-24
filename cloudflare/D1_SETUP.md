@@ -11,8 +11,8 @@
 Na raiz do projeto, publique com Wrangler:
 
 \`\`\`bash
-npx wrangler secret put ACBJJ_D1_API_TOKEN --config wrangler.toml
 npx wrangler deploy --config wrangler.toml
+npx wrangler secret put ACBJJ_D1_API_TOKEN --config wrangler.toml
 \`\`\`
 
 Use um segredo forte e aleatório. Não coloque o segredo no código, navegador ou variável pública.
