@@ -224,12 +224,15 @@ app.get('/api/data', async (req, res) => {
 
   try {
     const statePromise = fetchStateFromCloudSQL();
+    // Cloudflare D1 has a higher cold-start/read fan-out than the Neon pool.
+    // Give D1 reads more room while keeping the existing Neon timeout unchanged.
+    const dataTimeoutMs = isD1Driver() ? 15000 : 8500;
     const timeoutPromise = new Promise((_, reject) => {
       setTimeout(() => {
         const timeoutErr: any = new Error('Tempo limite de conexão ao banco de dados excedido.');
         timeoutErr.code = 'DATABASE_TIMEOUT';
         reject(timeoutErr);
-      }, 8500);
+      }, dataTimeoutMs);
     });
 
     const state: any = await Promise.race([statePromise, timeoutPromise]);
