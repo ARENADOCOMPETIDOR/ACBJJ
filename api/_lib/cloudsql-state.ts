@@ -64,11 +64,11 @@ export const defaultState: Record<string, any> = {
   aulasCanceladas: [],
 };
 
-async function safeQuery<T>(
-  queryPromise: Promise<T[]>,
+async function safeQuery(
+  queryPromise: Promise<any>,
   tableName: string,
   isCritical = false
-): Promise<T[]> {
+): Promise<any[]> {
   try {
     return await queryPromise;
   } catch (err: any) {
