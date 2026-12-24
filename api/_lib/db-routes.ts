@@ -31,6 +31,7 @@ import {
 } from './master-admin-guard.js';
 import { db, pool, ensureSchema, ensureProvasEnviadasSchema, ensureProvaTentativasSchema, isDatabaseUrlConfigured, isConnectionError, isD1Driver, getDatabaseDiagnostics } from './db.js';
 import * as schema from './schema.js';
+import { d1Call } from './d1-client.js';
 import { eq, or, and, like, sql, ne, inArray, desc, gte, lte, gt, lt, isNull, isNotNull } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
 import {
@@ -2883,6 +2884,220 @@ router.post('/users/photo/update', requireAuth, async (req: AuthRequest, res: Re
   }
 });
 
+
+/**
+ * Exclusão de usuário compatível com D1.
+ * Todas as remoções e o log de auditoria são executados em um único D1 batch
+ * (transação atômica); identificadores são lidos antes, sem alterar dados.
+ */
+async function deleteUserHandlerD1(req: AuthRequest, res: Response, cleanParam: string, isNum: boolean, numId: number) {
+  const deletedCount = { users: 0, alunos: 0, carteirinhas: 0 };
+  let matchedBy: 'uid' | 'id' | 'raw_user' | 'aluno_link' | 'none' = 'none';
+  try {
+    let targetUsers: any[] = [];
+    const byUid = await db.select().from(schema.users).where(eq(schema.users.uid, cleanParam));
+    if (byUid.length) { targetUsers = byUid; matchedBy = 'uid'; }
+    if (!targetUsers.length && isNum) {
+      const byId = await db.select().from(schema.users).where(eq(schema.users.id, numId));
+      if (byId.length) { targetUsers = byId; matchedBy = 'id'; }
+    }
+    if (!targetUsers.length) {
+      const byRaw = await db.select().from(schema.users).where(or(
+        sql`${schema.users.rawUser}->>'id' = ${cleanParam}`,
+        sql`${schema.users.rawUser}->>'rawId' = ${cleanParam}`,
+        sql`${schema.users.rawUser}->>'uid' = ${cleanParam}`,
+        sql`${schema.users.rawUser}->>'userId' = ${cleanParam}`,
+      ));
+      if (byRaw.length) { targetUsers = byRaw; matchedBy = 'raw_user'; }
+    }
+
+    let linkedStudents: any[] = [];
+    if (!targetUsers.length) {
+      linkedStudents = await db.select().from(schema.alunos).where(or(
+        eq(schema.alunos.id, cleanParam),
+        eq(schema.alunos.userId, cleanParam),
+        sql`${schema.alunos.rawStudent}->>'id' = ${cleanParam}`,
+        sql`${schema.alunos.rawStudent}->>'usuarioId' = ${cleanParam}`,
+        sql`${schema.alunos.rawStudent}->>'userId' = ${cleanParam}`,
+      ));
+      if (linkedStudents.length) matchedBy = 'aluno_link';
+      if (linkedStudents.length) {
+        const linkedUserConditions: any[] = [];
+        for (const student of linkedStudents) {
+          if (student.userId) {
+            linkedUserConditions.push(eq(schema.users.uid, String(student.userId)));
+            const possibleId = Number(student.userId);
+            if (Number.isInteger(possibleId) && possibleId > 0) linkedUserConditions.push(eq(schema.users.id, possibleId));
+          }
+          const linkedCpf = String(student.cpf || '').replace(/\D/g, '');
+          if (linkedCpf.length === 11) {
+            linkedUserConditions.push(sql`REPLACE(REPLACE(REPLACE(${schema.users.cpf}, '.', ''), '-', ''), '/', '') = ${linkedCpf}`);
+            linkedUserConditions.push(sql`REPLACE(REPLACE(REPLACE(${schema.users.rawUser}->>'cpf', '.', ''), '-', ''), '/', '') = ${linkedCpf}`);
+          }
+        }
+        if (linkedUserConditions.length) {
+          const foundUsers = await db.select().from(schema.users).where(or(...linkedUserConditions));
+          if (foundUsers.length) targetUsers = foundUsers;
+        }
+      }
+    }
+
+    for (const user of targetUsers) {
+      const raw = (user.rawUser as any) || {};
+      if (isProtectedMasterAdminUser(user) || Number(user.id) === MASTER_ADMIN_USER_ID ||
+        String(user.uid || '') === MASTER_ADMIN_UID || String(user.tipo || '').toLowerCase() === 'admin' ||
+        String(user.email || '').toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase() ||
+        String(raw.tipo || '').toLowerCase() === 'admin' ||
+        String(raw.email || '').toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase()) {
+        return res.status(403).json({ success: false, error: 'A conta administradora não pode ser excluída.', code: 'MASTER_ADMIN_DELETE_BLOCKED' });
+      }
+    }
+    if (cleanParam.toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase() || cleanParam.toLowerCase() === 'admin') {
+      return res.status(403).json({ success: false, error: 'A conta administradora não pode ser excluída.', code: 'MASTER_ADMIN_DELETE_BLOCKED' });
+    }
+
+    const canonicalUserIds = new Set<number>();
+    const canonicalUserUids = new Set<string>();
+    const canonicalCpfs = new Set<string>();
+    for (const user of targetUsers) {
+      if (user.id !== null && user.id !== undefined && Number.isFinite(Number(user.id))) canonicalUserIds.add(Number(user.id));
+      if (user.uid) canonicalUserUids.add(String(user.uid));
+      const raw = (user.rawUser as any) || {};
+      if (raw.uid) canonicalUserUids.add(String(raw.uid));
+      if (raw.id !== null && raw.id !== undefined && Number.isFinite(Number(raw.id))) canonicalUserIds.add(Number(raw.id));
+      for (const value of [user.cpf, raw.cpf]) {
+        const cpfValue = String(value || '').replace(/\D/g, '');
+        if (cpfValue.length === 11) canonicalCpfs.add(cpfValue);
+      }
+    }
+
+    const studentConditions: any[] = [];
+    for (const id of canonicalUserIds) studentConditions.push(eq(schema.alunos.userId, String(id)), eq(schema.alunos.id, String(id)));
+    for (const uid of canonicalUserUids) studentConditions.push(eq(schema.alunos.userId, uid), eq(schema.alunos.id, uid));
+    for (const cpfValue of canonicalCpfs) {
+      studentConditions.push(eq(schema.alunos.cpf, cpfValue));
+      studentConditions.push(sql`REPLACE(REPLACE(REPLACE(${schema.alunos.cpf}, '.', ''), '-', ''), '/', '') = ${cpfValue}`);
+    }
+
+    const targetStudents: any[] = [...linkedStudents];
+    if (studentConditions.length) {
+      const related = await db.select().from(schema.alunos).where(or(...studentConditions));
+      for (const item of related) if (!targetStudents.some((student) => String(student.id) === String(item.id))) targetStudents.push(item);
+    }
+
+    const canonicalStudentIds = new Set<string>();
+    for (const student of targetStudents) {
+      if (student.id !== null && student.id !== undefined) canonicalStudentIds.add(String(student.id));
+      const cpfValue = String(student.cpf || '').replace(/\D/g, '');
+      if (cpfValue.length === 11) canonicalCpfs.add(cpfValue);
+    }
+
+    if (!canonicalUserIds.size && !canonicalUserUids.size && !canonicalStudentIds.size) {
+      return res.status(404).json({ success: false, error: `Nenhum usuário correspondente foi encontrado para o identificador informado: "${cleanParam}".`, deletedCount });
+    }
+
+    const userKeysList = Array.from(new Set([...Array.from(canonicalUserIds).map(String), ...Array.from(canonicalUserUids)]));
+    const studentIdsList = Array.from(canonicalStudentIds);
+    const entityIdsList = Array.from(new Set([...studentIdsList, ...userKeysList]));
+    const cpfsList = Array.from(canonicalCpfs);
+    const numericStudentIdsList = studentIdsList.map(Number).filter((value) => Number.isInteger(value) && value > 0);
+    const jsonParam = (values: string[] | number[]) => JSON.stringify(values);
+    const inJson = (column: string) => `${column} IN (SELECT value FROM json_each(?))`;
+    const queries: any[] = [];
+    const addDelete = (table: string, condition: string, params: any[]) => {
+      queries.push({ sql: `DELETE FROM ${table} WHERE ${condition}`, params, method: 'run' });
+    };
+    const u = jsonParam(userKeysList), s = jsonParam(studentIdsList), e = jsonParam(entityIdsList), p = jsonParam(cpfsList);
+
+    addDelete('carteirinhas',
+      `(entity_type = 'user' AND ${inJson('entity_id')}) OR ${inJson('user_id')} OR
+       ${inJson("json_extract(raw_carteirinha, '$.userId')")} OR
+       (entity_type = 'student' AND ${inJson('entity_id')}) OR
+       ${inJson("json_extract(raw_carteirinha, '$.alunoId')")} OR
+       REPLACE(REPLACE(REPLACE(json_extract(raw_carteirinha, '$.cpf'), '.', ''), '-', ''), '/', '') IN (SELECT value FROM json_each(?))`,
+      [u, u, u, s, s, p]);
+    addDelete('presencas',
+      `${inJson('aluno_id')} OR ${inJson('user_id')} OR ${inJson('uid')} OR
+       REPLACE(REPLACE(REPLACE(cpf, '.', ''), '-', ''), '/', '') IN (SELECT value FROM json_each(?))`,
+      [s, u, u, p]);
+    addDelete('checkins',
+      `${inJson('aluno_id')} OR ${inJson('user_id')} OR
+       REPLACE(REPLACE(REPLACE(json_extract(raw_checkin, '$.cpf'), '.', ''), '-', ''), '/', '') IN (SELECT value FROM json_each(?))`,
+      [s, u, p]);
+    addDelete('justificativas_faltas', inJson('aluno_id'), [e]);
+    addDelete('justificativas_faltas_professor', `${inJson('professor_id')} OR ${inJson('professor_id')}`, [u, s]);
+    addDelete('usuario_turmas', inJson('usuario_id'), [u]);
+    addDelete('student_documents', inJson('aluno_id'), [e]);
+    addDelete('health_records', inJson('aluno_id'), [e]);
+    addDelete('anti_evasion_alerts', inJson('aluno_id'), [e]);
+    addDelete('student_goals', inJson('aluno_id'), [e]);
+    addDelete('student_achievements', inJson('aluno_id'), [e]);
+    addDelete('conquistas_alunos', inJson('aluno_id'), [e]);
+    addDelete('crm_interactions', `${inJson('aluno_id')} OR ${inJson('user_id')}`, [e, u]);
+    addDelete('student_evaluations', `${inJson('aluno_id')} OR ${inJson('professor_id')}`, [e, u]);
+    addDelete('teacher_ai_analyses', `${inJson('aluno_id')} OR ${inJson('professor_id')}`, [e, u]);
+    addDelete('mensalidades_alunos', inJson('aluno_id'), [e]);
+    addDelete('concessoes_financeiras', inJson('aluno_id'), [e]);
+    addDelete('pagamentos_registros', inJson('aluno_id'), [e]);
+    addDelete('resgates_recompensas', inJson('aluno_id'), [e]);
+    addDelete('xp_ledger', inJson('aluno_id'), [e]);
+    addDelete('historico_medalhas', inJson('aluno_id'), [jsonParam(numericStudentIdsList)]);
+    addDelete('metas_alunos', inJson('aluno_id'), [e]);
+    addDelete('prova_tentativas', `${inJson('aluno_id')} OR ${inJson('participant_id')} OR ${inJson('user_id')} OR ${inJson('user_uid')}`, [e, e, u, u]);
+    addDelete('provas_enviadas', inJson('aluno_id'), [e]);
+    addDelete('certificados', inJson('aluno_id'), [e]);
+    addDelete('campeonato_inscricoes', inJson('atleta_id'), [e]);
+    addDelete('professores', `${inJson('id')} OR ${inJson('user_id')}`, [u, u]);
+    addDelete('turma_professores', inJson('professor_id'), [u]);
+    addDelete('sessions', inJson('user_id'), [u]);
+    addDelete('password_resets', inJson('user_id'), [u]);
+    addDelete('timeline_events', inJson('user_id'), [u]);
+    addDelete('digital_contracts', inJson('user_id'), [u]);
+    addDelete('user_digital_documents', inJson('user_id'), [u]);
+    addDelete('calendar_events', inJson('user_id'), [u]);
+    addDelete('contacts', inJson('user_id'), [u]);
+    addDelete('carteirinha_logs', inJson('user_id'), [u]);
+
+    queries.push({
+      sql: `DELETE FROM alunos WHERE ${inJson('id')} OR ${inJson('user_id')} OR
+        REPLACE(REPLACE(REPLACE(cpf, '.', ''), '-', ''), '/', '') IN (SELECT value FROM json_each(?)) RETURNING id`,
+      params: [s, u, p], method: 'all',
+    });
+    queries.push({
+      sql: `DELETE FROM users WHERE ${inJson('id')} OR ${inJson('uid')} RETURNING id`,
+      params: [jsonParam(Array.from(canonicalUserIds)), jsonParam(Array.from(canonicalUserUids))], method: 'all',
+    });
+    const auditId = `audit-del-user-${cleanParam}-${Date.now()}`;
+    const auditDetail = `Usuário ${cleanParam} excluído (matched by ${matchedBy}). Alunos relacionados: ${studentIdsList.length}.`;
+    const auditRaw = {
+      requestedIdentifier: cleanParam, matchedBy, deletedBy: req.user?.uid,
+      canonicalUserIds: Array.from(canonicalUserIds), canonicalUserUids: Array.from(canonicalUserUids),
+      canonicalStudentIds: studentIdsList, deletedCount,
+    };
+    queries.push({
+      sql: 'INSERT INTO audit_logs (id, user_id, acao, detalhe, raw_log, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      params: [auditId, req.user?.uid || 'system', 'USUARIO_EXCLUIDO', auditDetail, JSON.stringify(auditRaw), new Date().toISOString()],
+      method: 'run',
+    });
+
+    const batch = await d1Call('batch', { queries });
+    const cardResult = batch.results?.[0];
+    const studentResult = batch.results?.[batch.results.length - 3];
+    const userResult = batch.results?.[batch.results.length - 2];
+    deletedCount.carteirinhas = Number(cardResult?.meta?.changes || cardResult?.meta?.rows_written || 0);
+    deletedCount.alunos = Number(studentResult?.rowObjects?.length || 0);
+    deletedCount.users = Number(userResult?.rowObjects?.length || 0);
+
+    if (!deletedCount.users && !deletedCount.alunos && !deletedCount.carteirinhas) {
+      return res.status(404).json({ success: false, error: `Nenhum usuário correspondente foi encontrado para o identificador informado: "${cleanParam}".`, deletedCount });
+    }
+    return res.json({ success: true, deletedCount });
+  } catch (error: any) {
+    console.error('[Cloudflare D1 Delete User Error]:', error);
+    return res.status(500).json({ success: false, error: 'Falha ao excluir usuário no Cloudflare D1.', details: error?.message || String(error) });
+  }
+}
+
 const deleteUserHandler = async (req: AuthRequest, res: Response) => {
   try {
     const rawParam = req.params.uid || req.params.id;
@@ -2919,11 +3134,7 @@ const deleteUserHandler = async (req: AuthRequest, res: Response) => {
     if (isDatabaseUrlConfigured) {
       await ensureSchema().catch(() => {});
       if (isD1Driver()) {
-        return res.status(501).json({
-          success: false,
-          code: 'D1_TRANSACTION_REFACTOR_REQUIRED',
-          error: 'A exclusão de conta ainda precisa ser convertida para um lote atômico do Cloudflare D1. Nenhum registro foi excluído.',
-        });
+        return await deleteUserHandlerD1(req, res, cleanParam, isNum, numId);
       }
 
       let isAdminAttempt = false;
