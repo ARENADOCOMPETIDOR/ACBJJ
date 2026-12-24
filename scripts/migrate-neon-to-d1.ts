@@ -479,6 +479,16 @@ async function main() {
       token,
       "SELECT COUNT(*) AS exams, COALESCE(SUM(CASE WHEN json_type(raw_prova, '$.questoes')='array' THEN json_array_length(json_extract(raw_prova, '$.questoes')) ELSE 0 END),0) AS questions, COALESCE(SUM(CASE WHEN json_type(raw_prova, '$.respostas') IS NULL AND json_type(raw_prova, '$.notas') IS NULL AND nota IS NULL AND aluno_id IS NULL THEN 1 ELSE 0 END),0) AS clean_exam_rows FROM provas_enviadas"
     );
+    const foreignKeyAudit = await d1Query(
+      baseUrl,
+      token,
+      'SELECT * FROM pragma_foreign_key_check'
+    );
+    const foreignKeyViolations = foreignKeyAudit.rowObjects || [];
+    if (foreignKeyViolations.length) {
+      throw new Error('O D1 contém violações de chave estrangeira após a importação: ' + JSON.stringify(foreignKeyViolations.slice(0, 20)));
+    }
+
     const resetCountQueries = resetCounts.map((entry) => ({
       sql: 'SELECT COUNT(*) AS total FROM ' + quoteIdentifier(entry.table),
       params: [],
@@ -518,6 +528,7 @@ async function main() {
       credentialAudit: { ...actualCredentials, matchesNeon: credentialsMatch },
       examAudit: { ...actualExams, matchesNeonQuestions: examsMatch },
       resetTablesRemainEmpty: resetTableViolations.length === 0,
+      foreignKeyViolations: foreignKeyViolations.length,
       cardLinksNormalized: cardFixes,
       oversizedAuditPhotosRemoved: auditFixes.oversizedProfilePhotosRemoved,
       sourceNeonModified: false,
