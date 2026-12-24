@@ -163,13 +163,11 @@ function buildInsertQuery(
   sourceRow: Record<string, any>,
   columns: string[],
   context: MigrationSanitizerContext,
-  replaceExisting = false,
 ) {
   const clean = sanitizeMigrationRow(table, sourceRow, context);
   const params = columns.map((column) => normalizeValue(clean[column]));
   const placeholders = columns.map((_, index) => '?' + (index + 1)).join(', ');
-  const conflictMode = replaceExisting ? 'INSERT OR REPLACE' : 'INSERT OR IGNORE';
-  const sql = conflictMode + ' INTO ' + quoteIdentifier(table) +
+  const sql = 'INSERT OR IGNORE INTO ' + quoteIdentifier(table) +
     ' (' + columns.map(quoteIdentifier).join(', ') + ') VALUES (' + placeholders + ')';
   return { sql, params, method: 'run' as const };
 }
@@ -403,7 +401,7 @@ async function main() {
       const result = await sourceClient.query('SELECT * FROM public.' + quoteIdentifier(table));
       for (const sourceRow of result.rows) {
         const columns = [...(sourceColumns.get(table) || [])];
-        const query = buildInsertQuery(table, sourceRow, columns, preflightContext, resume);
+        const query = buildInsertQuery(table, sourceRow, columns, preflightContext);
         const queryBytes = Buffer.byteLength(JSON.stringify(query), 'utf8') + 1;
         preflightMetrics.maxBatchStatementBytes = Math.max(preflightMetrics.maxBatchStatementBytes, queryBytes);
         if (queryBytes > MAX_BATCH_BYTES) {
@@ -445,7 +443,7 @@ async function main() {
 
       const columns = [...(sourceColumns.get(table) || [])];
       const statements = rows.map((sourceRow: any) =>
-        buildInsertQuery(table, sourceRow, columns, sanitizerContext, resume)
+        buildInsertQuery(table, sourceRow, columns, sanitizerContext)
       );
 
       await sendBatch(baseUrl, token, statements);
