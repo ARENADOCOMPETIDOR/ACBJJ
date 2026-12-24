@@ -261,12 +261,16 @@ async function main() {
     connectionTimeoutMillis: 15000,
   });
 
+  let sourceClient: any;
   try {
-    const sourceTablesResult = await pool.query(
+    sourceClient = await pool.connect();
+    await sourceClient.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+
+    const sourceTablesResult = await sourceClient.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name"
     );
     const sourceTables = sourceTablesResult.rows.map((r: any) => String(r.table_name));
-    const schemaRows = await pool.query(
+    const schemaRows = await sourceClient.query(
       "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name, ordinal_position"
     );
     const sourceColumns = new Map<string, Set<string>>();
@@ -275,7 +279,7 @@ async function main() {
       sourceColumns.get(row.table_name)!.add(row.column_name);
     }
 
-    const sourceCredentialAudit = await pool.query(`
+    const sourceCredentialAudit = await sourceClient.query(`
       SELECT
         COUNT(*)::bigint AS users,
         COUNT(*) FILTER (WHERE raw_user ? 'senha')::bigint AS users_with_password,
@@ -283,16 +287,16 @@ async function main() {
         (SELECT COUNT(*) FILTER (WHERE raw_student ? 'senha')::bigint FROM public.alunos) AS alunos_with_password
       FROM public.users
     `);
-    const sourceExamAudit = await pool.query(`
+    const sourceExamAudit = await sourceClient.query(`
       SELECT
         COUNT(*)::bigint AS exams,
         COALESCE(SUM(CASE WHEN jsonb_typeof(raw_prova->'questoes')='array' THEN jsonb_array_length(raw_prova->'questoes') ELSE 0 END),0)::bigint AS questions
       FROM public.provas_enviadas
     `);
 
-    const userUidRows = await pool.query("SELECT uid FROM public.users WHERE uid IS NOT NULL");
+    const userUidRows = await sourceClient.query("SELECT uid FROM public.users WHERE uid IS NOT NULL");
     const validUserUids = new Set<string>(userUidRows.rows.map((r: any) => String(r.uid)));
-    const studentLinkRows = await pool.query("SELECT id, user_id FROM public.alunos");
+    const studentLinkRows = await sourceClient.query("SELECT id, user_id FROM public.alunos");
     const studentUserUidById = new Map<string, string | null>(
       studentLinkRows.rows.map((r: any) => [String(r.id), r.user_id ? String(r.user_id) : null])
     );
@@ -336,7 +340,7 @@ async function main() {
     }));
     const sourceCountResults = new Map<string, number>();
     for (const table of sourceTables) {
-      const result = await pool.query('SELECT COUNT(*)::bigint AS total FROM public.' + quoteIdentifier(table));
+      const result = await sourceClient.query('SELECT COUNT(*)::bigint AS total FROM public.' + quoteIdentifier(table));
       sourceCountResults.set(table, Number(result.rows[0]?.total || 0));
     }
 
@@ -378,7 +382,7 @@ async function main() {
       auditFixes: { oversizedProfilePhotosRemoved: 0 },
     };
     for (const table of importTables) {
-      const result = await pool.query('SELECT * FROM public.' + quoteIdentifier(table));
+      const result = await sourceClient.query('SELECT * FROM public.' + quoteIdentifier(table));
       for (const sourceRow of result.rows) {
         const columns = [...(sourceColumns.get(table) || [])];
         const query = buildInsertQuery(table, sourceRow, columns, preflightContext);
@@ -416,7 +420,7 @@ async function main() {
     }
 
     for (const table of importTables) {
-      const result = await pool.query('SELECT * FROM public.' + quoteIdentifier(table));
+      const result = await sourceClient.query('SELECT * FROM public.' + quoteIdentifier(table));
       const rows = result.rows;
       if (!rows.length) continue;
 
@@ -500,6 +504,10 @@ async function main() {
       sourceNeonModified: false,
     }, null, 2));
   } finally {
+    if (sourceClient) {
+      await sourceClient.query('ROLLBACK').catch(() => undefined);
+      sourceClient.release();
+    }
     await pool.end().catch(() => undefined);
   }
 }
