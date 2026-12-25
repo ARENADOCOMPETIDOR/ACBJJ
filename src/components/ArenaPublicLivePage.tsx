@@ -55,7 +55,7 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
   }, [streamId, token]);
 
   useEffect(() => {
-    if (!state?.isLive || connected || error) return;
+    if (!state?.isLive || pcRef.current || error) return;
     let cancelled = false;
     let pc: RTCPeerConnection | null = null;
     let sessionId = '';
@@ -114,7 +114,7 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
       viewerRef.current = null;
       setConnected(false);
     };
-  }, [streamId, state?.isLive, token, error, connected]);
+  }, [streamId, state?.isLive, token, error]);
 
   const usage = state?.usage;
   const isQuotaWarning = Boolean(usage && usage.warning !== 'normal');
