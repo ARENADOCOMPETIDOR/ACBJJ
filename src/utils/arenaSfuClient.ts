@@ -17,7 +17,7 @@ type ApiOptions = {
 const API_ROOT = '/api/cloudsql/arena-sfu';
 
 function sessionToken(provided?: string | null): string {
-  if (provided) return provided;
+  if (provided !== undefined) return provided || '';
   if (typeof window === 'undefined') return '';
   try {
     return localStorage.getItem('arena_auth_token') || '';
