@@ -3855,7 +3855,12 @@ export default function App() {
           try {
             const calendarRes = await fetch('/api/cloudsql/aulas-canceladas', { cache: 'no-store' });
             const calendarJson = await calendarRes.json().catch(() => ({}));
-            const serverCalendar = Array.isArray(calendarJson.aulasCanceladas) ? calendarJson.aulasCanceladas : [];
+            const serverCalendar = Array.isArray(calendarJson.aulasCanceladas)
+              ? calendarJson.aulasCanceladas.filter((item: any) =>
+                  String(item?.turmaId || item?.turma_id || '').trim() === '*' ||
+                  String(item?.turmaNome || item?.turma_nome || '').trim().toLowerCase() === 'todas as turmas'
+                )
+              : [];
             const mergedById = new Map<string, AulaCancelada>();
             for (const item of aulasCanceladas) {
               if (item?.id) mergedById.set(String(item.id), item);
