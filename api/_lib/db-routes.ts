@@ -348,7 +348,7 @@ router.use(async (req: Request, res: Response, next) => {
   next();
 });
 
-router.post('/migrate', async (req: Request, res: Response) => {
+router.post('/migrate', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const sourceData = req.body || {};
     const result = await migrateDataToCloudSQL(sourceData);
@@ -359,7 +359,7 @@ router.post('/migrate', async (req: Request, res: Response) => {
 });
 
 // --- 0.05 RECONCILIATION & SANITATION ENDPOINTS (ETAPA 3 & ORPHAN SCAN ETAPA 1) ---
-router.get(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], async (req: Request, res: Response) => {
+router.get(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runGhostAbsencesScan('DRY_RUN');
     res.json({ success: true, report });
@@ -368,7 +368,7 @@ router.get(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'],
   }
 });
 
-router.post(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], async (req: Request, res: Response) => {
+router.post(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runGhostAbsencesScan('DRY_RUN');
     res.json({ success: true, report });
@@ -377,7 +377,7 @@ router.post(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run']
   }
 });
 
-router.post(['/audit/ghost-absences-execute', '/audit/faltas-fantasmas-execute'], async (req: Request, res: Response) => {
+router.post(['/audit/ghost-absences-execute', '/audit/faltas-fantasmas-execute'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runGhostAbsencesScan('EXECUTE');
     res.json({ success: true, report });
@@ -387,7 +387,7 @@ router.post(['/audit/ghost-absences-execute', '/audit/faltas-fantasmas-execute']
 });
 
 // --- AUDITORIA E DEDUP DE TURMAS EXISTENTES ---
-router.get(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: Request, res: Response) => {
+router.get(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runTurmasDedupScan('DRY_RUN');
     res.json({ success: true, report });
@@ -396,7 +396,7 @@ router.get(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: R
   }
 });
 
-router.post(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: Request, res: Response) => {
+router.post(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runTurmasDedupScan('DRY_RUN');
     res.json({ success: true, report });
@@ -405,7 +405,7 @@ router.post(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: 
   }
 });
 
-router.post('/audit/turmas-dedup-execute', requireAdmin, async (req: Request, res: Response) => {
+router.post('/audit/turmas-dedup-execute', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runTurmasDedupScan('EXECUTE');
     res.json({ success: true, report });
@@ -414,7 +414,7 @@ router.post('/audit/turmas-dedup-execute', requireAdmin, async (req: Request, re
   }
 });
 
-router.get('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
+router.get('/audit/reconcile-dry-run', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runReconciliationAudit('DRY_RUN');
     res.json({ success: true, report });
@@ -423,7 +423,7 @@ router.get('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
+router.post('/audit/reconcile-dry-run', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runReconciliationAudit('DRY_RUN');
     res.json({ success: true, report });
@@ -432,7 +432,7 @@ router.post('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/audit/reconcile-execute', async (req: Request, res: Response) => {
+router.post('/audit/reconcile-execute', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runReconciliationAudit('EXECUTE');
     res.json({ success: true, report });
@@ -441,7 +441,7 @@ router.post('/audit/reconcile-execute', async (req: Request, res: Response) => {
   }
 });
 
-router.all(['/audit/cancelled-classes-reconcile-dry-run', '/audit/reconcile-cancelled-classes-dry-run'], async (req: Request, res: Response) => {
+router.all(['/audit/cancelled-classes-reconcile-dry-run', '/audit/reconcile-cancelled-classes-dry-run'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const dates = req.body?.dates || (req.query?.dates ? String(req.query.dates).split(',') : undefined);
     const report = await runCancelledClassesReconciliation({
@@ -456,7 +456,7 @@ router.all(['/audit/cancelled-classes-reconcile-dry-run', '/audit/reconcile-canc
   }
 });
 
-router.post(['/audit/cancelled-classes-reconcile-execute', '/audit/reconcile-cancelled-classes-execute'], async (req: Request, res: Response) => {
+router.post(['/audit/cancelled-classes-reconcile-execute', '/audit/reconcile-cancelled-classes-execute'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const dates = req.body?.dates || (req.query?.dates ? String(req.query.dates).split(',') : undefined);
     const report = await runCancelledClassesReconciliation({
