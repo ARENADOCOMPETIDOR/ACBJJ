@@ -8,8 +8,8 @@ import { requireAuth, type AuthRequest } from './auth.js';
 const router = Router();
 const SFU_BASE_URL = 'https://rtc.live.cloudflare.com/v1';
 const VIEWER_LIMIT = 50;
-const MONTHLY_SAFETY_LIMIT_BYTES = 900 * 1024 * 1024 * 1024;
-const MONTHLY_ALLOWANCE_BYTES = 1000 * 1024 * 1024 * 1024;
+const MONTHLY_SAFETY_LIMIT_BYTES = 900 * 1_000_000_000;
+const MONTHLY_ALLOWANCE_BYTES = 1000 * 1_000_000_000;
 const USAGE_OVERHEAD_FACTOR = 1.10;
 
 type AnyUser = NonNullable<AuthRequest['user']>;
@@ -83,7 +83,7 @@ function isAdmin(user: AnyUser | null): boolean {
   return !!user && String(user.tipo || '').toLowerCase() === 'admin';
 }
 
-function audienceAllows(stream: LiveStream, user: AnyUser | null): boolean {
+async function audienceAllows(stream: LiveStream, user: AnyUser | null): Promise<boolean> {
   const audience = String(stream.publicoAlvo || 'todos');
   if (audience === 'todos') return true;
   if (!user) return false;
@@ -93,9 +93,16 @@ function audienceAllows(stream: LiveStream, user: AnyUser | null): boolean {
   if (audience === 'competidores') return role === 'aluno' || role === 'admin';
   if (audience === 'usuarios') return true;
   if (audience === 'turma') {
-    const ids = [user.id, (user as any).alunoId].filter(Boolean).map(String);
-    const memberships = Array.isArray((user as any).turmaIds) ? (user as any).turmaIds.map(String) : [];
-    return memberships.includes(String(stream.turmaTarget || '')) || ids.includes(String(stream.turmaTarget || ''));
+    const turmaId = String(stream.turmaTarget || '');
+    if (!turmaId) return false;
+    if (isAdmin(user)) return true;
+    const uid = String(user.uid || '');
+    if (!uid || !isDatabaseUrlConfigured) return false;
+    const memberships = await db.select({ turmaId: schema.usuarioTurmas.turmaId })
+      .from(schema.usuarioTurmas)
+      .where(eq(schema.usuarioTurmas.usuarioId, uid))
+      .limit(100);
+    return memberships.some((membership: any) => String(membership.turmaId) === turmaId);
   }
   return false;
 }
@@ -182,7 +189,7 @@ async function authorizeStreamAccess(stream: LiveStream, req: Request, res: Resp
     deny(res, 401, 'Esta transmissão é privada. Entre na Arena com sua conta para acessar.', 'PRIVATE_STREAM_LOGIN_REQUIRED');
     return false;
   }
-  if (!audienceAllows(stream, user)) {
+  if (!(await audienceAllows(stream, user))) {
     deny(res, 403, 'Sua conta não está autorizada a acessar esta transmissão.', 'STREAM_AUDIENCE_FORBIDDEN');
     return false;
   }
@@ -213,6 +220,37 @@ async function ensureRequiredAuth(req: Request, res: Response): Promise<boolean>
     });
   });
 }
+
+router.get('/:streamId/ice-servers', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
+    if (!(await authorizeStreamAccess(stream, req, res))) return;
+
+    const turnKeyId = String(process.env.ARENA_TURN_KEY_ID || '').trim();
+    const turnKeySecret = String(process.env.ARENA_TURN_KEY_SECRET || '').trim();
+    if (!turnKeyId || !turnKeySecret) {
+      return deny(res, 503, 'O serviço de conectividade TURN ainda não está configurado neste ambiente.', 'TURN_NOT_CONFIGURED');
+    }
+
+    const response = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(turnKeyId)}/credentials/generate-ice-servers`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${turnKeySecret}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ttl: 21600 }),
+      cache: 'no-store',
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !Array.isArray(payload?.iceServers)) {
+      return deny(res, 502, 'Não foi possível preparar a conectividade segura desta transmissão.', 'TURN_CREDENTIALS_FAILED');
+    }
+    return res.json({ success: true, iceServers: payload.iceServers, expiresInSeconds: 21600 });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível gerar os dados de conectividade da transmissão.', error.code || 'TURN_CREDENTIALS_FAILED');
+  }
+});
 
 router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response) => {
   try {
@@ -346,7 +384,7 @@ router.post('/:streamId/usage', optionalAuth, async (req: Request, res: Response
     if (!subscriber || !viewerKey || subscriber.viewerKey !== viewerKey) return deny(res, 403, 'Sessão de espectador inválida.', 'VIEWER_SESSION_FORBIDDEN');
     const previous = Math.max(0, Number(subscriber.lastBytes) || 0);
     const rawDelta = Math.max(0, cumulativeBytes - previous);
-    const delta = Math.min(rawDelta, 20 * 1024 * 1024);
+    const delta = rawDelta;
     const chargedDelta = Math.ceil(delta * USAGE_OVERHEAD_FACTOR);
     const usage = await getUsage();
     usage.totalBytes += chargedDelta;
@@ -433,8 +471,7 @@ router.post('/:streamId/end', async (req: Request, res: Response) => {
 
 router.get('/usage/month', async (req: Request, res: Response) => {
   try {
-    await new Promise<void>((resolve) => requireAuth(req as AuthRequest, res, () => resolve()));
-    if (res.headersSent) return;
+    if (!(await ensureRequiredAuth(req, res))) return;
     if (!isAdmin(getUser(req))) return deny(res, 403, 'Apenas o administrador pode consultar a franquia mensal.', 'USAGE_ADMIN_REQUIRED');
     const usage = await getUsage();
     return res.json({ success: true, usage: usageSnapshot(usage.totalBytes, usage.month) });
