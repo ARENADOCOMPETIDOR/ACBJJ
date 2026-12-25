@@ -76,6 +76,7 @@ function waitForPeerConnected(pc: RTCPeerConnection, timeoutMs = 20000): Promise
       pc.removeEventListener('connectionstatechange', onChange);
     };
     pc.addEventListener('connectionstatechange', onChange);
+    onChange();
   });
 }
 
