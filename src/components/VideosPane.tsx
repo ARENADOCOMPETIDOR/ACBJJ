@@ -131,7 +131,7 @@ export default function VideosPane({
   const [activeRoomViewMode, setActiveRoomViewMode] = useState<'studio'>('studio');
   const [isLiveSponsorsDrawerOpen, setIsLiveSponsorsDrawerOpen] = useState(false);
   const [activeRoomTab, setActiveRoomTab] = useState<'chat' | 'participants' | 'logs'>('chat');
-  const [streamQualityMode, setStreamQualityMode] = useState<'1080p' | '720p' | '480p'>('1080p');
+  const [streamQualityMode, setStreamQualityMode] = useState<'1080p' | '720p' | '480p'>('720p');
   const [isRecording, setIsRecording] = useState(false);
   const [isPublisher, setIsPublisher] = useState(false);
   const [isRemoteVideoActive, setIsRemoteVideoActive] = useState(false);
@@ -154,7 +154,7 @@ export default function VideosPane({
   const [liveChatMessages, setLiveChatMessages] = useState<
     { id: string; sender: string; text: string; time: string; isAdmin?: boolean }[]
   >([
-    { id: '1', sender: 'Sistema Arena', text: 'Bem-vindo ao Estúdio Arena (Modo Experimental — Pré-visualização local).', time: 'Agora', isAdmin: true },
+    { id: '1', sender: 'Sistema Arena', text: 'Bem-vindo ao Estúdio Arena — transmissão nativa da Arena.', time: 'Agora', isAdmin: true },
   ]);
   const [chatInputText, setChatInputText] = useState('');
 
@@ -339,7 +339,7 @@ export default function VideosPane({
       addTechnicalLog(`📡 Ambiente do Estúdio Arena aberto (${selectedActiveViewerStream.titulo}). Sala interna: ${arenaRoom}. Usuário local: ${userName} [${roleLabel}]`, 'info');
       addTechnicalLog(`🎥 Câmera local: ${user.tipo === 'admin' ? 'Ativada (Pré-visualização)' : 'Desativada (Modo Espectador)'}`, 'info');
       if (!ARENA_STUDIO_LIVEKIT_ENABLED) {
-        addTechnicalLog('ℹ️ Servidor WebRTC SFU (LiveKit) desativado — Operando em modo de pré-visualização local.', 'warn');
+        addTechnicalLog('ℹ️ Servidor de transmissão indisponível neste ambiente.', 'warn');
       }
     }
   }, [selectedActiveViewerStream?.id]);
@@ -420,7 +420,9 @@ export default function VideosPane({
         }
         previousVideoTrack?.stop();
         const currentTracks = localMediaRef.current?.getTracks().filter((track) => track.kind !== 'video') || [];
-        localMediaRef.current = new MediaStream([...currentTracks, ...stream.getTracks()]);
+        const nextAudioTrack = currentTracks.length === 0 ? stream.getAudioTracks()[0] : undefined;
+        stream.getAudioTracks().forEach((track) => { if (track !== nextAudioTrack) track.stop(); });
+        localMediaRef.current = new MediaStream([...currentTracks, nextVideoTrack, ...(nextAudioTrack ? [nextAudioTrack] : [])]);
         setIsCameraOn(true);
         if (videoMediaRef.current) {
           videoMediaRef.current.srcObject = localMediaRef.current;
@@ -2399,7 +2401,7 @@ export default function VideosPane({
                               </span>
                               <span className="bg-black/70 backdrop-blur-md text-neutral-300 font-bold text-[10px] py-1 px-2.5 rounded-full border border-neutral-800 flex items-center gap-1.5 shadow">
                                 <Users className="w-3.5 h-3.5 text-orange-400" />
-                                {activeParticipantsList.length} participantes • limite 50
+                                {arenaViewerCount ?? 0} espectadores • limite 50
                               </span>
                             </div>
 
@@ -2417,6 +2419,14 @@ export default function VideosPane({
                           </div>
 
                         {/* CONTROL BAR (CONTROLES INTERATIVOS CONFORME PERFIL) */}
+                        <div className="mt-3 rounded-xl border border-neutral-800 bg-neutral-950/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="flex items-center gap-2 text-neutral-300">
+                            <Activity className={`w-3.5 h-3.5 ${isPublisher ? 'text-red-400' : 'text-orange-400'}`} />
+                            {isPublisher ? 'Você está transmitindo pelo Estúdio Arena' : sfuConnectionStatus}
+                          </span>
+                          <span className="text-neutral-500">{arenaViewerCount ?? 0}/50 espectadores conectados</span>
+                        </div>
+
                         <div className="mt-4 p-4 bg-neutral-950 rounded-2xl border border-neutral-850 flex flex-wrap items-center justify-between gap-3 text-xs">
                           {/* LEFT CONTROLS: MEDIA CONTROL ACCORDING TO ROLE */}
                           <div className="flex flex-wrap items-center gap-2">
@@ -2658,7 +2668,7 @@ export default function VideosPane({
                   <div className="space-y-2 max-h-80 overflow-y-auto pr-1 text-xs">
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">
-                        Participantes (Modo Experimental)
+                        Participantes nesta sessão
                       </span>
                       {user.tipo === 'admin' && (
                         <button
