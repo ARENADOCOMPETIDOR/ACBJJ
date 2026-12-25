@@ -577,7 +577,8 @@ router.post('/login', async (req: Request, res: Response) => {
       return '***';
     };
 
-    // Query DB users with fallback to initial data if DB unavailable or empty
+    // Login validates exclusively against the active database whenever one is configured.
+    // Never fall back to seeded/default accounts when D1 is unreachable or empty.
     let dbUsers: any[] = [];
     let dbStudents: any[] = [];
 
@@ -594,11 +595,15 @@ router.post('/login', async (req: Request, res: Response) => {
         dbUsers = usersRes || [];
         dbStudents = studentsRes || [];
       } catch (dbErr) {
-        console.warn('[CloudSQL Login] Database query notice, using initial data fallback:', dbErr);
+        console.error('[CloudSQL Login] Database unavailable; refusing fallback authentication:', dbErr);
+        return res.status(503).json({
+          ok: false,
+          success: false,
+          error: 'Serviço de autenticação temporariamente indisponível.',
+          code: 'DATABASE_UNAVAILABLE',
+        });
       }
-    }
-
-    if (!dbUsers.length && !dbStudents.length) {
+    } else {
       const { INITIAL_USERS, INITIAL_STUDENTS } = await import('./initial-data.js').catch(() => ({ INITIAL_USERS: [], INITIAL_STUDENTS: [] }));
       const allMemUsers = [...(INITIAL_USERS || [])];
       for (const memU of inMemoryRegisteredUsers) {
