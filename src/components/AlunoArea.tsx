@@ -41,6 +41,7 @@ import {
   markNotificationAsReadRemotely,
 } from '../utils/notificationUtils';
 import { isAlunoOperacional, getStudentAssignedTurmas, normalizeText, getStudentEffectiveCutoffDate, SYSTEM_LAUNCH_DATE, findCanonicalStudentForUser } from '../utils/operationalEligibility';
+import { ACADEMIC_CYCLE_START_DATE } from '../utils/academicCycle';
 import { formatProfessorDisplayName, getTurmaOperationalResponsible, cleanProfessorBaseName } from '../utils/professorUtils';
 import {
   isExamExpired,
@@ -645,8 +646,9 @@ export default function AlunoArea({
       const dSpInfo = getSaoPauloDateInfo(d);
       const dateStr = dSpInfo.dateStr;
 
-      // Skip dates prior to effective account approval/creation date
-      if (dateStr < effectiveApprovalDate) {
+      // O ciclo acadêmico novo começa em 11/01/2027. Nenhuma data anterior
+      // pode virar falta, pendência ou penalidade no cadastro limpo de 2027.
+      if (dateStr < ACADEMIC_CYCLE_START_DATE || dateStr < effectiveApprovalDate) {
         continue;
       }
 
@@ -739,6 +741,8 @@ export default function AlunoArea({
 
     const processExpiredAbsences = async () => {
       for (const exp of expiredAbsences) {
+        // Proteção adicional para impedir que histórico encerrado seja oficializado no novo ciclo.
+        if (exp.dateStr < ACADEMIC_CYCLE_START_DATE) continue;
         if (autoOfficializingRef.current.has(exp.dateStr)) continue;
         autoOfficializingRef.current.add(exp.dateStr);
 

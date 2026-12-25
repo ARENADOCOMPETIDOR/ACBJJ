@@ -32,6 +32,7 @@ import {
 } from './master-admin-guard.js';
 import { db, pool, ensureSchema, ensureProvasEnviadasSchema, ensureProvaTentativasSchema, isDatabaseUrlConfigured, isConnectionError, isD1Driver, getDatabaseDiagnostics } from './db.js';
 import * as schema from './schema.js';
+import { ACADEMIC_CYCLE_START_DATE } from '../../src/utils/academicCycle.js';
 import { d1Call } from './d1-client.js';
 import { eq, or, and, like, sql, ne, inArray, desc, gte, lte, gt, lt, isNull, isNotNull } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
@@ -5735,6 +5736,18 @@ router.post('/justificativas/save', requireAuth, async (req: AuthRequest, res: R
     const id = String(j.id);
     const alunoId = j.alunoId ? String(j.alunoId) : null;
     const dataFalta = j.dataFalta || j.data || null;
+    const motivoNormalizado = String(j.motivo || '').trim().toLowerCase();
+    const isAutomaticExpiredAbsence = motivoNormalizado.includes('falta oficializada automaticamente');
+    const normalizedAbsenceDate = dataFalta ? String(dataFalta).slice(0, 10) : '';
+    if (isAutomaticExpiredAbsence && normalizedAbsenceDate && normalizedAbsenceDate < ACADEMIC_CYCLE_START_DATE) {
+      return res.status(409).json({
+        success: false,
+        code: 'ACADEMIC_CYCLE_RESET_CUTOFF',
+        error: `A frequência de 2027 começa em ${ACADEMIC_CYCLE_START_DATE.split('-').reverse().join('/')}. Datas anteriores pertencem ao ciclo encerrado e não geram faltas ou penalidades no novo ciclo.`,
+        message: 'Histórico acadêmico anterior ao ciclo atual ignorado.',
+        academicCycleStartDate: ACADEMIC_CYCLE_START_DATE,
+      });
+    }
     if (dataFalta) {
       const recessoAtivo = await findGlobalRecessoForDate(String(dataFalta).split('T')[0]);
       if (recessoAtivo) {
@@ -15628,15 +15641,7 @@ router.get('/gamificacao/aluno/:id', requireAuth, async (req: AuthRequest, res: 
 
         const idsList = Array.from(candidateIds).filter(Boolean);
 
-        // Avaliar progresso automático das metas do ciclo atual (idempotente)
-        try {
-          await evaluateStudentGoalsProgress(alunoIdStr, {
-            authorId: (req as any).user?.uid,
-            authorNome: (req as any).user?.nome,
-          });
-        } catch (evErr) {
-          console.warn('[Gamification] Goal progress eval notice:', evErr);
-        }
+        // GET é somente leitura: metas são avaliadas em eventos reais ou por ação administrativa.
 
         // Fonte oficial: metas_alunos (não arquivadas)
         const goalsRows = await db.select().from(schema.metasAlunos).where(
@@ -15651,15 +15656,7 @@ router.get('/gamificacao/aluno/:id', requireAuth, async (req: AuthRequest, res: 
           recompensaXP: g.recompensaXp,
         }));
 
-        // Avaliar progresso determinístico das conquistas automáticas (idempotente)
-        try {
-          await evaluateStudentAchievementsProgress(alunoIdStr, {
-            authorId: (req as any).user?.uid,
-            authorNome: (req as any).user?.nome,
-          });
-        } catch (achEvErr) {
-          console.warn('[Gamification] Achievements progress eval notice:', achEvErr);
-        }
+        // GET é somente leitura: conquistas são avaliadas em eventos reais ou por ação administrativa.
 
         // Fonte oficial: conquistas_alunos (com espelhamento e fallback para studentAchievements)
         const achRows = await db.select().from(schema.conquistasAlunos).where(

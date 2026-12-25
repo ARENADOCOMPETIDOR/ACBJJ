@@ -1,4 +1,5 @@
 import { db, isDatabaseUrlConfigured, isD1Driver } from './db.js';
+import { ACADEMIC_CYCLE_START_DATE } from '../../src/utils/academicCycle.js';
 import * as schema from './schema.js';
 import { computeAbsenceDeadline } from './absence-countdown-service.js';
 import { calculateStudentCutoffDate, SYSTEM_LAUNCH_DATE } from './ghost-absences-service.js';
@@ -269,6 +270,7 @@ export async function runServerAbsenceReconciliation(
     const d = new Date(baseToday);
     d.setDate(baseToday.getDate() - i);
     const dSp = getSaoPauloDateInfo(d);
+    if (dSp.dateStr < ACADEMIC_CYCLE_START_DATE) continue;
     const deadline = computeAbsenceDeadline(dSp.dateStr, startTime);
     if (deadline.isExpired) {
       candidateDates.push({
