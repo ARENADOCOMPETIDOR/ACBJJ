@@ -2044,11 +2044,11 @@ export default function VideosPane({
                       onChange={(e) => setStreamForm({ ...streamForm, visibilidade: e.target.value as 'publica' | 'privada' })}
                       className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none transition cursor-pointer font-medium"
                     >
-                      <option value="publica">🌐 Pública — qualquer pessoa com o link pode assistir</option>
+                      <option value="publica">🌐 Pública — acesso pelo link conforme o público-alvo</option>
                       <option value="privada">🔒 Privada — exige login e respeita o público-alvo</option>
                     </select>
                     <p className="text-[10px] text-neutral-500 leading-relaxed">
-                      A configuração vale para os dois provedores. O Google Meet continua abrindo no próprio Google; o Estúdio Arena aplica o controle de acesso pela Arena.
+                      A visibilidade define se o evento pode ser compartilhado pelo link. O público-alvo continua valendo; no Google Meet, a permissão final também depende das configurações do próprio Google.
                     </p>
                   </div>
 
