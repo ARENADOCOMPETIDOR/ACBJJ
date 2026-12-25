@@ -3657,11 +3657,20 @@ export default function App() {
       : alunosComCheckinsReais.filter((a) => isStudentAssignedToProfessor(a, usuarioLogado, turmas));
       
     const visibleStudentIds = new Set(visibleAlunos.map(a => Number(a.id)));
-    
-    // Filter checkins to be approved (only those belonging to visible students)
-    const toApprove = checkinsPendentes.filter(req => visibleStudentIds.has(Number(req.alunoId)));
-    const toKeep = checkinsPendentes.filter(req => !visibleStudentIds.has(Number(req.alunoId)));
-    
+
+    // Nunca aprovar check-ins de datas abrangidas pelo recesso global.
+    const visiblePending = checkinsPendentes.filter(req => visibleStudentIds.has(Number(req.alunoId)));
+    const blockedByRecess = visiblePending.filter(req => Boolean(recessoGlobalParaData(req.data)));
+    const blockedKeys = new Set(blockedByRecess.map(req => String(req.id || `${req.alunoId}-${req.data}`)));
+    const toApprove = visiblePending.filter(req => !recessoGlobalParaData(req.data));
+    const toKeep = checkinsPendentes.filter((req) =>
+      !visibleStudentIds.has(Number(req.alunoId)) ||
+      blockedKeys.has(String(req.id || `${req.alunoId}-${req.data}`))
+    );
+
+    if (blockedByRecess.length > 0) {
+      alert(`${blockedByRecess.length} registro(s) permanecem bloqueados porque pertencem a um período de recesso.`);
+    }
     if (toApprove.length === 0) return;
 
     const approvedList: CheckinRequest[] = toApprove.map(req => {
@@ -3729,6 +3738,9 @@ export default function App() {
     professorNome?: string,
     status: 'pendente' | 'aprovada' | 'rejeitada' = 'pendente'
   ): Promise<boolean> => {
+    // Não abrir justificativa para uma data que foi declarada como recesso geral.
+    if (bloquearRegistroDuranteRecesso(data, 'enviar justificativa de falta')) return false;
+
     // Trava preventiva e resolução do aluno canônico por ID
     const student = alunos.find(a => String(a.id) === String(alunoId) || (a.usuarioId && String(a.usuarioId) === String(alunoId)));
     const canonicalAlunoId = student ? student.id : (typeof alunoId === 'number' ? alunoId : Number(alunoId) || (alunoId as any));
@@ -3830,6 +3842,7 @@ export default function App() {
       console.error('[handleAprovarJustificativa] id não encontrado no estado atual:', id, 'ids disponíveis:', justificativasFaltas.map(j => j.id));
       return false;
     }
+    if (bloquearRegistroDuranteRecesso(targetJust.data || targetJust.dataFalta, 'analisar justificativa de falta')) return false;
 
     // REGRA PERMANENTE: Uma justificativa já aprovada ou rejeitada NÃO pode ser reprocessada
     if (targetJust.status !== 'pendente') {
