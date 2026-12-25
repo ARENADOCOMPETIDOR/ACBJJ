@@ -624,6 +624,7 @@ export interface LiveStreamItem {
   
   // Transmission Provider Architecture
   tipoProvedor?: 'google_meet' | 'estudio_arena' | 'zoom' | 'teams' | 'youtube' | 'vimeo';
+  visibilidade?: 'publica' | 'privada'; // Link público ou acesso restrito à conta autorizada
 
   // Arena Studio Internal Room Identifier (for native WebRTC / future LiveKit SFU)
   arenaRoomId?: string;
