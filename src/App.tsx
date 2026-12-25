@@ -9360,6 +9360,7 @@ export default function App() {
           checkinsPendentes={checkinsPendentes}
           checkinsConfirmados={checkinsConfirmados}
           professorCheckins={canonicalProfessorCheckins}
+          aulasCanceladas={aulasCanceladas}
           onCheckinCreated={(newCheckin) => {
             setCheckinsPendentes((prev) => {
               if (prev.some(c => c.id === newCheckin.id || (Number(c.alunoId) === Number(newCheckin.alunoId) && c.data === newCheckin.data))) {
