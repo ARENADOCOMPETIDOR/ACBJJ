@@ -34,6 +34,7 @@ const PUBLIC_STATE_KEYS = [
 const IDENTITY_FIELDS = [
   'id', 'uid', 'userId', 'usuarioId', 'alunoId', 'studentId', 'professorId',
   'ownerId', 'destinatarioId', 'createdById', 'userUid', 'cpf', 'email',
+  'user_id', 'aluno_id', 'atletaId', 'atleta_id', 'competidorId', 'competidor_id',
 ];
 
 function collectIdentityValues(row: any): Set<string> {
@@ -202,10 +203,17 @@ function scopeSystemStateForCaller(state: Record<string, any>, caller: SystemSta
     'studentDocuments', 'studentDocumentFiles', 'userDigitalDocuments',
     'digitalContracts', 'studentEvaluations', 'studentGoals', 'studentAchievements',
     'metasAlunos', 'conquistasAlunos', 'historicoMedalhas', 'xpLedger',
-    'resgatesRecompensas', 'aulasCanceladas', 'mensalidades',
+    'resgatesRecompensas', 'aulasCanceladas', 'confrontoInscricoes',
   ]) {
     scopedArray(key);
   }
+
+  // Dados financeiros individuais nunca são expostos ao corpo docente.
+  scoped.mensalidades = isStaff
+    ? []
+    : (Array.isArray(state.mensalidades) ? state.mensalidades : []).filter((row: any) =>
+        intersects(collectIdentityValues(row), relatedIds)
+      );
 
   scoped.notificacoes = (Array.isArray(state.notificacoes) ? state.notificacoes : []).filter((row: any) => {
     const para = String(row?.para || row?.destinatario || '').trim().toLowerCase();
