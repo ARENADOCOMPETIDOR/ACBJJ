@@ -349,12 +349,15 @@ export default function VideosPane({
           video: { facingMode: cameraFacingMode, width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 } },
           audio: isMicOn,
         });
+        localMediaRef.current?.getTracks().forEach((track) => track.stop());
+        localMediaRef.current = stream;
         setIsCameraOn(true);
+        setIsMicOn(stream.getAudioTracks().length > 0);
         setIsScreenSharing(false);
         if (videoMediaRef.current) {
           videoMediaRef.current.srcObject = stream;
         }
-        addTechnicalLog('🎥 Câmera local ativada (pré-visualização local).', 'info');
+        addTechnicalLog('🎥 Câmera pronta para a transmissão do Estúdio Arena.', 'info');
       }
     } catch (err) {
       addTechnicalLog(`⚠️ Falha na permissão da câmera: ${(err as Error).message}`, 'error');
@@ -372,6 +375,8 @@ export default function VideosPane({
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
         const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        localMediaRef.current?.getTracks().forEach((track) => track.stop());
+        localMediaRef.current = stream;
         setIsScreenSharing(true);
         setIsCameraOn(true);
         if (videoMediaRef.current) {
@@ -490,32 +495,130 @@ export default function VideosPane({
     });
   };
 
-  // Handle local camera & mic initialization inside Live Studio Room
-  useEffect(() => {
-    let activeStreamTracks: MediaStream | null = null;
-
-    if (selectedActiveViewerStream?.status === 'ao_vivo' && isCameraOn && !isScreenSharing) {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        navigator.mediaDevices
-          .getUserMedia({ video: true, audio: isMicOn })
-          .then((stream) => {
-            activeStreamTracks = stream;
-            if (videoMediaRef.current) {
-              videoMediaRef.current.srcObject = stream;
-            }
-          })
-          .catch((err) => {
-            console.log('Ambiente de transmissão ativo via Estúdio Digital Arena:', err);
-          });
-      }
+  const handleStartArenaTransmission = async () => {
+    if (!selectedActiveViewerStream) return;
+    if (!['admin', 'professor', 'instrutor'].includes(user.tipo)) {
+      alert('Apenas a equipe autorizada pode iniciar uma transmissão.');
+      return;
     }
 
-    return () => {
-      if (activeStreamTracks) {
-        activeStreamTracks.getTracks().forEach((track) => track.stop());
+    setSfuConnectionStatus('Preparando câmera, microfone e conexão...');
+    try {
+      let media = localMediaRef.current;
+      if (!media || media.getTracks().every((track) => track.readyState !== 'live')) {
+        media = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: cameraFacingMode, width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 }, frameRate: { ideal: 24, max: 30 } },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        localMediaRef.current = media;
+      }
+      if (videoMediaRef.current) videoMediaRef.current.srcObject = media;
+
+      const connection = await publishArenaMedia(selectedActiveViewerStream.id, media, user.token);
+      publisherPcRef.current?.close();
+      publisherPcRef.current = connection.pc;
+      setIsPublisher(true);
+      setIsCameraOn(media.getVideoTracks().length > 0);
+      setIsMicOn(media.getAudioTracks().length > 0);
+      setSfuConnectionStatus('Transmissão conectada');
+      handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');
+      addTechnicalLog('✅ Estúdio Arena conectado ao Cloudflare Realtime SFU. Áudio e vídeo publicados.', 'success');
+    } catch (error) {
+      setSfuConnectionStatus('Falha ao iniciar');
+      addTechnicalLog(`⚠️ Falha ao iniciar o Estúdio Arena: ${(error as Error).message}`, 'error');
+      alert((error as Error).message || 'Não foi possível iniciar a transmissão.');
+    }
+  };
+
+  // Conecta espectadores ao SFU e contabiliza o tráfego recebido para proteger a franquia mensal.
+  useEffect(() => {
+    const stream = selectedActiveViewerStream;
+    if (!stream || !isArenaStudio(stream) || stream.status !== 'ao_vivo' || isPublisher) return;
+
+    let cancelled = false;
+    let localPc: RTCPeerConnection | null = null;
+    let localSessionId = '';
+    let localViewerKey = '';
+
+    const connectViewer = async () => {
+      try {
+        setSfuConnectionStatus('Conectando à transmissão...');
+        const connection = await subscribeArenaMedia(stream.id, (remoteStream) => {
+          if (cancelled) return;
+          if (videoMediaRef.current) videoMediaRef.current.srcObject = remoteStream;
+          setIsRemoteVideoActive(remoteStream.getVideoTracks().length > 0);
+        }, user.token);
+        if (cancelled) {
+          connection.pc.close();
+          void leaveArenaMedia(stream.id, connection.sessionId, connection.viewerKey, user.token);
+          return;
+        }
+        localPc = connection.pc;
+        localSessionId = connection.sessionId;
+        localViewerKey = connection.viewerKey;
+        subscriberPcRef.current = connection.pc;
+        subscriberSessionRef.current = { streamId: stream.id, sessionId: connection.sessionId, viewerKey: connection.viewerKey };
+        setSfuConnectionStatus('Assistindo ao vivo');
+        addTechnicalLog('✅ Conectado à transmissão nativa do Estúdio Arena.', 'success');
+
+        usageIntervalRef.current = window.setInterval(async () => {
+          if (!localPc || cancelled) return;
+          try {
+            const cumulativeBytes = await getArenaReceivedBytes(localPc);
+            const result = await reportArenaUsage(stream.id, localSessionId, localViewerKey, cumulativeBytes, user.token);
+            setArenaUsage(result.usage);
+            if (result.shouldEndStream) {
+              setSfuConnectionStatus('Transmissão encerrada para proteger a franquia mensal');
+              alert('A transmissão foi encerrada automaticamente para proteger a franquia mensal do Estúdio Arena.');
+            }
+            if (result.usage.warning !== 'normal') {
+              setSfuConnectionStatus(`Consumo mensal: ${result.usage.percent.toFixed(1)}%`);
+            }
+          } catch (error) {
+            addTechnicalLog(`Aviso ao contabilizar tráfego do Estúdio Arena: ${(error as Error).message}`, 'warn');
+          }
+        }, 15000);
+      } catch (error) {
+        if (!cancelled) {
+          setSfuConnectionStatus('Não foi possível conectar');
+          addTechnicalLog(`⚠️ Falha ao entrar na transmissão: ${(error as Error).message}`, 'error');
+        }
       }
     };
-  }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, isCameraOn, isMicOn, isScreenSharing]);
+
+    void connectViewer();
+    return () => {
+      cancelled = true;
+      if (usageIntervalRef.current !== null) {
+        window.clearInterval(usageIntervalRef.current);
+        usageIntervalRef.current = null;
+      }
+      if (localPc) localPc.close();
+      if (subscriberPcRef.current === localPc) subscriberPcRef.current = null;
+      if (localSessionId && localViewerKey) {
+        void leaveArenaMedia(stream.id, localSessionId, localViewerKey, user.token);
+      }
+      subscriberSessionRef.current = null;
+      setIsRemoteVideoActive(false);
+    };
+  }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, isPublisher, user.token]);
+
+  useEffect(() => {
+    if (!selectedActiveViewerStream) {
+      publisherPcRef.current?.close();
+      publisherPcRef.current = null;
+      localMediaRef.current?.getTracks().forEach((track) => track.stop());
+      localMediaRef.current = null;
+      setIsPublisher(false);
+      setIsCameraOn(false);
+      setIsMicOn(false);
+      setIsRemoteVideoActive(false);
+      setSfuConnectionStatus('Aguardando conexão');
+      if (videoMediaRef.current) videoMediaRef.current.srcObject = null;
+    }
+  }, [selectedActiveViewerStream?.id]);
+
+  // Não abrir câmera automaticamente: quem transmite autoriza o dispositivo ao iniciar a live.
 
   const handleLocalVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
