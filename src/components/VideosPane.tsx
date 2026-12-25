@@ -2322,6 +2322,7 @@ export default function VideosPane({
                                 autoPlay
                                 playsInline
                                 muted={isPublisher}
+                                controls={!isPublisher}
                                 className={`w-full h-full object-cover ${isPublisher ? 'transform scale-x-[-1]' : ''}`}
                               />
                             ) : (
@@ -2668,7 +2669,7 @@ export default function VideosPane({
                   <div className="space-y-2 max-h-80 overflow-y-auto pr-1 text-xs">
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">
-                        Participantes nesta sessão
+                        Participantes nesta sessão • {arenaViewerCount ?? 0} espectadores conectados
                       </span>
                       {user.tipo === 'admin' && (
                         <button
