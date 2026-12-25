@@ -643,6 +643,12 @@ export default function AlunoArea({
         continue;
       }
 
+      // Recesso global elimina a pendência antes mesmo de consultar a grade da turma.
+      // Isso impede modal de justificativa e oficialização automática de falta no período.
+      if (isAulaCancelada('*', dateStr, undefined, aulasCanceladas)) {
+        continue;
+      }
+
       // Check if student had class on this day (scoped strictly to student's own turma)
       const classCheck = isStudentClassDay(d);
 
@@ -691,6 +697,7 @@ export default function AlunoArea({
     checkinsConfirmados,
     checkinsPendentes,
     justificativasFaltas,
+    aulasCanceladas,
   ]);
 
   // Separação oficial: acionáveis (dentro do prazo de 1 dia) vs expiradas (prazo encerrado)
@@ -705,7 +712,7 @@ export default function AlunoArea({
       }
     }
     return { actionableAbsences: actionable, expiredAbsences: expired };
-  }, [allUnconfirmedAbsenceDates]);
+  }, [allUnconfirmedAbsenceDates, aulasCanceladas]);
 
   // O modal bloqueante e contadores exibem estritamente as faltas ACIONÁVEIS
   const pendingAbsenceDates = actionableAbsences;

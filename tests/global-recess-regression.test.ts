@@ -42,6 +42,14 @@ assert(
   'O recesso por período também protege os dias intermediários',
 );
 
+assert(
+  isClassOccurrenceAttendanceRequired({
+    date: '2026-12-24',
+    aulasCanceladasList: [recesso],
+  }).attendanceRequired === false,
+  'Recesso global bloqueia a presença mesmo quando o registro não informa turma',
+);
+
 const suspensoesNoMeioDoRecesso = getCancelledClassesForStudent(
   { id: 'aluno-1', turma: 'turma-noite' },
   { id: 'aluno-1', turma: 'turma-noite' },

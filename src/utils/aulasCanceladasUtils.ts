@@ -363,6 +363,7 @@ export function isClassOccurrenceAttendanceRequired(params: {
   }
 
   const cancelInfo =
+    isAulaCancelada('*', date, undefined, aulasCanceladasList) ||
     (turmaId ? isAulaCancelada(turmaId, date, horario, aulasCanceladasList) : null) ||
     (turmaNome ? isAulaCancelada(turmaNome, date, horario, aulasCanceladasList) : null);
 

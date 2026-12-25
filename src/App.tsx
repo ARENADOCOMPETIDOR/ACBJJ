@@ -1912,7 +1912,18 @@ export default function App() {
 
   const recessoGlobalParaData = (dataStr?: string) => {
     if (!dataStr) return null;
-    return isAulaCancelada('*', dataStr, undefined, aulasCanceladas);
+    const dataAlvo = String(dataStr).slice(0, 10);
+    // A proteção do recesso é global: não depende da turma vinculada ao registro.
+    return aulasCanceladas.find((item) => {
+      if (item.status === 'revertida') return false;
+      const global = String(item.turmaId || '').trim() === '*' ||
+        String(item.turmaNome || '').trim().toLowerCase() === 'todas as turmas';
+      const motivo = String(item.motivo || '').toLowerCase();
+      const isRecesso = motivo.includes('recesso geral') || String(item.id || '').startsWith('recesso-geral');
+      const inicio = String(item.data || '').slice(0, 10);
+      const fim = String(item.dataFim || item.data || '').slice(0, 10);
+      return global && isRecesso && dataAlvo >= inicio && dataAlvo <= fim;
+    }) || null;
   };
 
   const bloquearRegistroDuranteRecesso = (dataStr: string | undefined, operacao: string) => {
