@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoItem, User, LiveStreamItem, LiveSponsor, Student, ClassUnit } from '../types';
 import { getSaoPauloDateTimeLocal } from '../utils/scheduleUtils';
+import { publishArenaMedia, subscribeArenaMedia, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, type ArenaSfuUsage } from '../utils/arenaSfuClient';
 import {
   isGoogleMeet,
   isArenaStudio,
@@ -98,6 +99,11 @@ export default function VideosPane({
   const sponsorFileInputRef = useRef<HTMLInputElement>(null);
   const liveRoomSponsorFileInputRef = useRef<HTMLInputElement>(null);
   const videoMediaRef = useRef<HTMLVideoElement>(null);
+  const localMediaRef = useRef<MediaStream | null>(null);
+  const publisherPcRef = useRef<RTCPeerConnection | null>(null);
+  const subscriberPcRef = useRef<RTCPeerConnection | null>(null);
+  const subscriberSessionRef = useRef<{ streamId: string; sessionId: string; viewerKey: string } | null>(null);
+  const usageIntervalRef = useRef<number | null>(null);
 
   const [selectedModuleTab, setSelectedModuleTab] = useState<'video_aulas' | 'ao_vivo'>('video_aulas');
 
@@ -127,6 +133,10 @@ export default function VideosPane({
   const [activeRoomTab, setActiveRoomTab] = useState<'chat' | 'participants' | 'logs'>('chat');
   const [streamQualityMode, setStreamQualityMode] = useState<'1080p' | '720p' | '480p'>('1080p');
   const [isRecording, setIsRecording] = useState(false);
+  const [isPublisher, setIsPublisher] = useState(false);
+  const [isRemoteVideoActive, setIsRemoteVideoActive] = useState(false);
+  const [sfuConnectionStatus, setSfuConnectionStatus] = useState('Aguardando conexão');
+  const [arenaUsage, setArenaUsage] = useState<ArenaSfuUsage | null>(null);
   const [activeParticipantsList, setActiveParticipantsList] = useState<string[]>([]);
   const [handRaisedUsers, setHandRaisedUsers] = useState<string[]>([]);
   const [mutedParticipants, setMutedParticipants] = useState<string[]>([]);
@@ -164,6 +174,7 @@ export default function VideosPane({
     duracaoMinutos: 60,
     professorNome: user.nome || 'Mestre Responsável',
     publicoAlvo: 'todos' as LiveStreamItem['publicoAlvo'],
+    visibilidade: 'publica' as 'publica' | 'privada',
     turmaTarget: '',
     categoriaTarget: '',
     usuariosTargetIds: [] as number[],
@@ -203,6 +214,7 @@ export default function VideosPane({
       duracaoMinutos: stream.duracaoMinutos || 60,
       professorNome: stream.professorNome || user.nome || 'Mestre Responsável',
       publicoAlvo: stream.publicoAlvo || 'todos',
+      visibilidade: stream.visibilidade || ((stream.publicoAlvo || 'todos') === 'todos' ? 'publica' : 'privada'),
       turmaTarget: stream.turmaTarget || '',
       categoriaTarget: stream.categoriaTarget || '',
       usuariosTargetIds: stream.usuariosTargetIds || [],
