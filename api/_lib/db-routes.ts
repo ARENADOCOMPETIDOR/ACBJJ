@@ -5563,7 +5563,7 @@ router.get('/publicidades', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/publicidades/save', async (req: Request, res: Response) => {
+router.post('/publicidades/save', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const p = req.body;
     if (!p || !p.id) {
@@ -5605,7 +5605,7 @@ router.post('/publicidades/save', async (req: Request, res: Response) => {
   }
 });
 
-router.delete('/publicidades/:id', async (req: Request, res: Response) => {
+router.delete('/publicidades/:id', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     await db.delete(schema.publicidades).where(eq(schema.publicidades.id, id));
@@ -5615,7 +5615,7 @@ router.delete('/publicidades/:id', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/publicidades/reset-metrics', async (req: Request, res: Response) => {
+router.post('/publicidades/reset-metrics', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const list = await db.select().from(schema.publicidades);
     for (const p of list) {
@@ -5973,7 +5973,7 @@ router.get('/justificativas-faltas-professor', async (req: Request, res: Respons
   }
 });
 
-router.post('/justificativas-faltas-professor/save', async (req: Request, res: Response) => {
+router.post('/justificativas-faltas-professor/save', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const j = req.body.justificativa || req.body;
     if (!j || !j.id) {
@@ -6025,7 +6025,7 @@ router.post('/justificativas-faltas-professor/save', async (req: Request, res: R
   }
 });
 
-router.delete('/justificativas-faltas-professor/:id', async (req: Request, res: Response) => {
+router.delete('/justificativas-faltas-professor/:id', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     if (!id) {
@@ -6042,7 +6042,7 @@ router.delete('/justificativas-faltas-professor/:id', async (req: Request, res: 
   }
 });
 
-router.post('/justificativas-faltas-professor/delete', async (req: Request, res: Response) => {
+router.post('/justificativas-faltas-professor/delete', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.body || {};
     if (!id) {
@@ -7581,7 +7581,7 @@ router.get('/carteirinhas/config', async (_req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/carteirinhas/config/save
-router.post('/carteirinhas/config/save', async (req: Request, res: Response) => {
+router.post('/carteirinhas/config/save', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const configData = req.body.config || req.body;
@@ -7657,7 +7657,7 @@ router.get('/aulas-canceladas', async (req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/aulas-canceladas/save
-router.post('/aulas-canceladas/save', async (req: Request, res: Response) => {
+router.post('/aulas-canceladas/save', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const body = req.body.aulaCancelada || req.body;
@@ -7757,7 +7757,7 @@ router.post('/aulas-canceladas/save', async (req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/aulas-canceladas/revert
-router.post('/aulas-canceladas/revert', async (req: Request, res: Response) => {
+router.post('/aulas-canceladas/revert', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const { id, revertidoPorId, revertidoPorNome } = req.body || {};
@@ -7802,7 +7802,7 @@ router.post('/aulas-canceladas/revert', async (req: Request, res: Response) => {
 });
 
 // DELETE /api/cloudsql/aulas-canceladas/:id
-router.delete('/aulas-canceladas/:id', async (req: Request, res: Response) => {
+router.delete('/aulas-canceladas/:id', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const { id } = req.params;
@@ -8034,7 +8034,7 @@ export async function resolveCanonicalUidForCarteirinha(
 }
 
 // GET & POST /api/cloudsql/carteirinhas/diagnostic
-router.all('/carteirinhas/diagnostic', async (req: Request, res: Response) => {
+router.all('/carteirinhas/diagnostic', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     if (isD1Driver()) {
       const diagnostics = await getDatabaseDiagnostics();
@@ -8148,7 +8148,7 @@ router.all('/carteirinhas/diagnostic', async (req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/carteirinhas/credentials/save
-router.post('/carteirinhas/credentials/save', async (req: Request, res: Response) => {
+router.post('/carteirinhas/credentials/save', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const cred = req.body.credential || req.body;
@@ -8329,7 +8329,7 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
 });
 
 // POST /api/cloudsql/carteirinhas/status/update
-router.post('/carteirinhas/status/update', async (req: Request, res: Response) => {
+router.post('/carteirinhas/status/update', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const { id, entityType, entityId, userId, status, validade, motivo, credentialId } = req.body;
@@ -8818,7 +8818,7 @@ router.post('/carteirinhas/reissue', requireAdmin, async (req: AuthRequest, res:
 });
 
 // POST /api/cloudsql/carteirinhas/audit-repair
-router.post('/carteirinhas/audit-repair', async (_req: Request, res: Response) => {
+router.post('/carteirinhas/audit-repair', requireStrictAdmin, async (_req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const report = await auditAndRepairCarteirinhasInDatabase();
@@ -8838,7 +8838,7 @@ router.post('/carteirinhas/audit-repair', async (_req: Request, res: Response) =
 });
 
 // GET /api/cloudsql/carteirinhas/logs
-router.get('/carteirinhas/logs', async (_req: Request, res: Response) => {
+router.get('/carteirinhas/logs', requireStrictAdmin, async (_req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const logs = await db.select().from(schema.carteirinhaLogs).limit(100);
@@ -8849,7 +8849,7 @@ router.get('/carteirinhas/logs', async (_req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/carteirinhas/logs/add
-router.post('/carteirinhas/logs/add', async (req: Request, res: Response) => {
+router.post('/carteirinhas/logs/add', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const logData = req.body.log || req.body;
     const logId = logData.id || `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
@@ -9570,7 +9570,7 @@ router.get('/presencas', async (req: Request, res: Response) => {
 });
 
 // Endpoint to explicitly clean up all orphaned presence and checkin records from non-existent accounts
-router.post(['/presencas/cleanup-orphans', '/cleanup-orphans'], async (req: Request, res: Response) => {
+router.post(['/presencas/cleanup-orphans', '/cleanup-orphans'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     if (!isDatabaseUrlConfigured) {
       return res.json({ success: true, deleted: 0, message: 'Cloud SQL database not active' });
@@ -13911,7 +13911,7 @@ router.get('/terminal-layout', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/terminal-layout/save', async (req: Request, res: Response) => {
+router.post('/terminal-layout/save', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const { config } = req.body || {};
     if (!config) {
@@ -14716,7 +14716,7 @@ router.get(['/notificacoes', '/notifications'], async (req: Request, res: Respon
   }
 });
 
-router.post(['/notificacoes/mark-read', '/notifications/mark-read'], async (req: AuthRequest, res: Response) => {
+router.post(['/notificacoes/mark-read', '/notifications/mark-read'], requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const notifId = String(req.body.id || req.body.notifId || req.body.notificationId || '').trim();
     if (!notifId) {
