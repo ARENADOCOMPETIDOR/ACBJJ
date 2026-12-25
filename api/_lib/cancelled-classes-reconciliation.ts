@@ -66,13 +66,38 @@ export async function runCancelledClassesReconciliation(
     .catch(() => []);
 
   const activeCancels = allCancels.filter((c: any) => (c.status || 'cancelada').toLowerCase() !== 'revertida');
+  const getCancelRange = (c: any) => {
+    const raw = c.rawAulaCancelada && typeof c.rawAulaCancelada === 'object' ? c.rawAulaCancelada : {};
+    const start = String(c.data || raw.data || '');
+    const end = String(raw.dataFim || raw.data_fim || c.data || raw.data || '');
+    return { start, end };
+  };
 
-  // Filter by requested dates if provided
-  const targetCancels = options.dates && options.dates.length > 0
-    ? activeCancels.filter((c: any) => options.dates!.includes(c.data))
+  // Recessos and cancelled periods are inclusive. Keep every requested day inside a range.
+  const requestedDates = options.dates && options.dates.length > 0
+    ? Array.from(new Set(options.dates.map((d) => String(d).trim()).filter(Boolean))).sort()
+    : null;
+  const targetCancels = requestedDates
+    ? activeCancels.filter((c: any) => {
+        const range = getCancelRange(c);
+        return requestedDates.some((date) => date >= range.start && date <= range.end);
+      })
     : activeCancels;
 
-  const targetDates: string[] = Array.from(new Set<string>(targetCancels.map((c: any) => String(c.data))));
+  const targetDates: string[] = requestedDates
+    ? requestedDates.filter((date) => targetCancels.some((c: any) => {
+        const range = getCancelRange(c);
+        return date >= range.start && date <= range.end;
+      }))
+    : Array.from(new Set<string>(targetCancels.flatMap((c: any) => {
+        const range = getCancelRange(c);
+        const dates: string[] = [];
+        if (!range.start || !range.end || range.end < range.start) return dates;
+        for (let day = new Date(`${range.start}T12:00:00Z`); day <= new Date(`${range.end}T12:00:00Z`); day.setUTCDate(day.getUTCDate() + 1)) {
+          dates.push(day.toISOString().slice(0, 10));
+        }
+        return dates;
+      }))).sort();
 
   if (targetCancels.length === 0 || targetDates.length === 0) {
     return {
@@ -102,12 +127,16 @@ export async function runCancelledClassesReconciliation(
     studentMap.set(String(a.id), a);
   }
 
-  // Build a map of dates to cancelled class signatures
+  // Build a map of each affected date to every cancelled class/period covering that day.
   const cancelsByDate = new Map<string, any[]>();
   for (const c of targetCancels) {
-    const list = cancelsByDate.get(c.data) || [];
-    list.push(c);
-    cancelsByDate.set(c.data, list);
+    const range = getCancelRange(c);
+    for (const targetDate of targetDates) {
+      if (targetDate < range.start || targetDate > range.end) continue;
+      const list = cancelsByDate.get(targetDate) || [];
+      list.push(c);
+      cancelsByDate.set(targetDate, list);
+    }
   }
 
   const itemsToRemove: CancelledClassReconciliationItem[] = [];
@@ -150,6 +179,15 @@ export async function runCancelledClassesReconciliation(
       for (const cr of dayCancels) {
         const crId = String(cr.turmaId || '').trim();
         const crNome = String(cr.turmaNome || '').trim();
+        const crMotivo = String(cr.motivo || '').toLowerCase();
+        const isGlobalRecesso =
+          (crId === '*' || norm(crNome) === 'todas as turmas') &&
+          (crMotivo.includes('recesso geral') || String(cr.id || '').startsWith('recesso-geral'));
+        if (isGlobalRecesso) {
+          isMatch = true;
+          matchedCancel = cr;
+          break;
+        }
 
         if (chTurmaId && crId && chTurmaId === crId) {
           isMatch = true;
@@ -221,6 +259,15 @@ export async function runCancelledClassesReconciliation(
       for (const cr of dayCancels) {
         const crId = String(cr.turmaId || '').trim();
         const crNome = String(cr.turmaNome || '').trim();
+        const crMotivo = String(cr.motivo || '').toLowerCase();
+        const isGlobalRecesso =
+          (crId === '*' || norm(crNome) === 'todas as turmas') &&
+          (crMotivo.includes('recesso geral') || String(cr.id || '').startsWith('recesso-geral'));
+        if (isGlobalRecesso) {
+          isInvalidJustificativa = true;
+          reasonMatch = cr.motivo || 'Recesso geral da academia';
+          break;
+        }
 
         if (aluno) {
           const rawSt = aluno.rawStudent || {};
