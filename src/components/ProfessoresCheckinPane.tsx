@@ -3,6 +3,7 @@ import { User, ProfessorCheckinRecord, TrainingSchedule, Turma, JustificativaFal
 import { getSaoPauloDateInfo, getProfessorClassesForToday } from '../utils/scheduleUtils';
 import { getUserCredential } from '../utils/carteirinhaUtils';
 import { normalizeText } from '../utils/operationalEligibility';
+import { getAuthHeaders } from '../utils/authHeaders';
 import { getCurrentUserPosition, validateLocationProximity, fetchActiveCheckinLocations } from '../utils/geoUtils';
 import {
   Clock,
@@ -119,7 +120,7 @@ export default function ProfessoresCheckinPane({
     const fetchJustificativas = async () => {
       try {
         const profId = currentUser?.id ? String(currentUser.id) : '';
-        const res = await fetch(`/api/cloudsql/justificativas-faltas-professor${profId ? `?professorId=${encodeURIComponent(profId)}` : ''}`);
+        const res = await fetch(`/api/cloudsql/justificativas-faltas-professor${profId ? `?professorId=${encodeURIComponent(profId)}` : ''}`, { headers: getAuthHeaders() });
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.justificativas)) {
@@ -140,7 +141,7 @@ export default function ProfessoresCheckinPane({
   useEffect(() => {
     const fetchPresencas = async () => {
       try {
-        const res = await fetch(`/api/cloudsql/presencas?limit=500`);
+        const res = await fetch(`/api/cloudsql/presencas?limit=500`, { headers: getAuthHeaders() });
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.presencas)) {
