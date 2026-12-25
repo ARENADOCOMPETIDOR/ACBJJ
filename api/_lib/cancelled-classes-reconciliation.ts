@@ -5,7 +5,7 @@ import { evaluateStudentGoalsProgress } from './metas-service.js';
 
 export interface CancelledClassReconciliationItem {
   id: string;
-  type: 'checkin' | 'xp_ledger' | 'justificativa' | 'notificacao' | 'student_presence_raw';
+  type: 'checkin' | 'presenca' | 'xp_ledger' | 'justificativa' | 'notificacao' | 'student_presence_raw';
   entityId: string; // alunoId or userId
   entityNome?: string;
   date: string;
@@ -20,6 +20,7 @@ export interface CancelledClassReconciliationReport {
   targetDates: string[];
   totalAulasCanceladasAnalisadas: number;
   totalCheckinsRemovidos: number;
+  totalPresencasRemovidas?: number;
   totalAlunosSaneados: number;
   totalXpRemovido: number;
   totalJustificativasRemovidas: number;
@@ -141,6 +142,7 @@ export async function runCancelledClassesReconciliation(
 
   const itemsToRemove: CancelledClassReconciliationItem[] = [];
   const checkinIdsToRemove: string[] = [];
+  const presencaIdsToRemove: string[] = [];
   const xpIdsToRemove: number[] = [];
   const justIdsToRemove: string[] = [];
   const notifIdsToRemove: string[] = [];
@@ -153,6 +155,65 @@ export async function runCancelledClassesReconciliation(
   for (const targetDate of targetDates) {
     const dayCancels = cancelsByDate.get(targetDate) || [];
     if (dayCancels.length === 0) continue;
+
+    // Fetch physical attendance records for this date as well as logical check-ins.
+    const presencasRows: any[] = await db
+      .select()
+      .from(schema.presencas)
+      .where(eq(schema.presencas.data, targetDate))
+      .catch(() => []);
+
+    for (const pres of presencasRows) {
+      const rawPres = (pres.rawPresenca as any) || {};
+      const relatedStudent = studentMap.get(String(pres.alunoId || rawPres.alunoId || ''));
+      const turmaId = String(rawPres.turmaId || '').trim();
+      const turmaNome = String(pres.turma || rawPres.turma || rawPres.turmaNome || '').trim();
+      let matchedCancel: any = null;
+
+      for (const cr of dayCancels) {
+        const crId = String(cr.turmaId || '').trim();
+        const crNome = String(cr.turmaNome || '').trim();
+        const globalRecess =
+          (crId === '*' || norm(crNome) === 'todas as turmas') &&
+          (String(cr.motivo || '').toLowerCase().includes('recesso geral') || String(cr.id || '').startsWith('recesso-geral'));
+        if (globalRecess) {
+          matchedCancel = cr;
+          break;
+        }
+        if ((turmaId && crId && turmaId === crId) || (turmaNome && crNome && norm(turmaNome) === norm(crNome))) {
+          matchedCancel = cr;
+          break;
+        }
+        if (relatedStudent) {
+          const rawStudent = relatedStudent.rawStudent || {};
+          const refs = [
+            rawStudent.turma,
+            ...(Array.isArray(rawStudent.turmas) ? rawStudent.turmas : []),
+            ...(Array.isArray(rawStudent.turmaIds) ? rawStudent.turmaIds : []),
+            rawStudent.turmaId,
+          ].map((value: any) => String(value || '').trim()).filter(Boolean);
+          if (refs.some((value: string) => (crId && value === crId) || (crNome && norm(value) === norm(crNome)))) {
+            matchedCancel = cr;
+            break;
+          }
+        }
+      }
+
+      if (matchedCancel) {
+        const id = String(pres.id);
+        presencaIdsToRemove.push(id);
+        itemsToRemove.push({
+          id,
+          type: 'presenca',
+          entityId: String(pres.alunoId || pres.userId || rawPres.userId || ''),
+          entityNome: pres.nome || rawPres.nome || '',
+          date: targetDate,
+          turmaInfo: matchedCancel.turmaNome || matchedCancel.turmaId,
+          motivo: `Registro físico de presença removido por pertencer a um período sem aula: ${matchedCancel.motivo}`,
+          details: pres,
+        });
+      }
+    }
 
     // Fetch checkins for this date
     const checkinsRows: any[] = await db
@@ -358,8 +419,11 @@ export async function runCancelledClassesReconciliation(
       for (const cr of dayCancels) {
         const crId = String(cr.turmaId || '').trim();
         const crNome = String(cr.turmaNome || '').trim();
+        const globalRecess =
+          (crId === '*' || norm(crNome) === 'todas as turmas') &&
+          (String(cr.motivo || '').toLowerCase().includes('recesso geral') || String(cr.id || '').startsWith('recesso-geral'));
 
-        const isMatch = combinedTurmaRefs.some((t) => {
+        const isMatch = globalRecess || combinedTurmaRefs.some((t) => {
           return (crId && t === crId) || (crNome && norm(t) === norm(crNome));
         });
 
@@ -514,6 +578,11 @@ export async function runCancelledClassesReconciliation(
         await tx.delete(schema.xpLedger).where(inArray(schema.xpLedger.id, xpIdsToRemove));
       }
 
+      // Delete physical presences that fall within the cancelled/recess interval.
+      if (presencaIdsToRemove.length > 0) {
+        await tx.delete(schema.presencas).where(inArray(schema.presencas.id, presencaIdsToRemove));
+      }
+
       // Delete Checkins
       if (checkinIdsToRemove.length > 0) {
         await tx.delete(schema.checkins).where(inArray(schema.checkins.id, checkinIdsToRemove));
@@ -614,6 +683,7 @@ export async function runCancelledClassesReconciliation(
     targetDates,
     totalAulasCanceladasAnalisadas: targetCancels.length,
     totalCheckinsRemovidos: checkinIdsToRemove.length,
+    totalPresencasRemovidas: presencaIdsToRemove.length,
     totalAlunosSaneados: studentsToSanitize.size,
     totalXpRemovido: xpIdsToRemove.length,
     totalJustificativasRemovidas: justIdsToRemove.length,
