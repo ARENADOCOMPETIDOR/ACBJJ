@@ -39,6 +39,38 @@ function normalizeVal(val?: string | number | null): string {
 /**
  * Checks if a specific class occurrence on a date is cancelled
  */
+/**
+ * Identifica um período de recesso geral ativo para uma data.
+ * Cancelamentos comuns (inclusive globais) continuam usando o aviso de aula cancelada.
+ */
+export function isGlobalAcademyRecessForDate(
+  dateStr: string | undefined,
+  list?: AulaCancelada[]
+): boolean {
+  if (!dateStr) return false;
+  const targetDate = String(dateStr).trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) return false;
+
+  const sourceList = Array.isArray(list) ? list : getAulasCanceladasStorage();
+  return sourceList.some((item) => {
+    if (!item || String(item.status || '').trim().toLowerCase() === 'revertida') return false;
+
+    const turmaId = String(item.turmaId ?? '').trim().toLowerCase();
+    const turmaNome = String(item.turmaNome ?? '').trim().toLowerCase();
+    const isGlobal = turmaId === '*' || turmaNome === 'todas as turmas';
+    if (!isGlobal) return false;
+
+    const reason = String(item.motivo || '').trim().toLowerCase();
+    const id = String(item.id || '').trim().toLowerCase();
+    const isRecess = reason.includes('recesso geral') || id.startsWith('recesso-geral');
+    if (!isRecess) return false;
+
+    const start = String(item.data || '').trim().slice(0, 10);
+    const end = String(item.dataFim || item.data || '').trim().slice(0, 10);
+    return Boolean(start && end && targetDate >= start && targetDate <= end);
+  });
+}
+
 export function isAulaCancelada(
   turmaIdOrNome: string | number | undefined,
   dataStr: string,

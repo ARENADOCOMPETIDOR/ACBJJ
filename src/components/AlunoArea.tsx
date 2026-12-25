@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote, AulaCancelada } from '../types';
-import { checkWeeklyClassCancellation, isAulaCancelada, isClassOccurrenceAttendanceRequired, getCancelledClassesForStudent, StudentCancelledClassItem } from '../utils/aulasCanceladasUtils';
+import { checkWeeklyClassCancellation, isAulaCancelada, isGlobalAcademyRecessForDate, isClassOccurrenceAttendanceRequired, getCancelledClassesForStudent, StudentCancelledClassItem } from '../utils/aulasCanceladasUtils';
 import { Home, ClipboardList, Trophy, Calendar, CalendarClock, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin, CalendarX, Camera, Lock, BookOpen, Play, Sparkles } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
@@ -315,6 +315,13 @@ export default function AlunoArea({
     );
 
     setActiveCancelledClassesToday(studentCancelled);
+
+    // O aviso administrativo de recesso já comunica que não haverá aula.
+    // Não abrir também o modal de aula cancelada para a mesma data.
+    if (isGlobalAcademyRecessForDate(todayStr, aulasCanceladas)) {
+      setShowAulaCanceladaModal(false);
+      return;
+    }
 
     if (studentCancelled.length > 0) {
       const studentKey = String(user?.id || currentStudent?.id || 'unknown');
@@ -1204,6 +1211,10 @@ export default function AlunoArea({
     const spInfo = getSaoPauloDateInfo();
     const hojeStr = spInfo.dateStr;
 
+    // Durante o recesso geral, nenhuma tentativa de check-in deve abrir
+    // outro modal de cancelamento ou de ausência de aula.
+    if (isGlobalAcademyRecessForDate(hojeStr, aulasCanceladas)) return;
+
     // Duplicate verification
     const isAlreadyConfirmed =
       (Array.isArray(currentStudent.checkins) && currentStudent.checkins.includes(hojeStr)) ||
@@ -1901,6 +1912,7 @@ export default function AlunoArea({
     const studentCancelledToday = activeCancelledClassesToday.length > 0
       ? activeCancelledClassesToday
       : getCancelledClassesForStudent(currentStudent, user, turmas, trainingSchedules, hojeStr, aulasCanceladas);
+    const globalRecessToday = isGlobalAcademyRecessForDate(hojeStr, aulasCanceladas);
 
     const hasOnlyCancelledToday =
       studentCancelledToday.length > 0 &&
@@ -1922,22 +1934,24 @@ export default function AlunoArea({
         <div className="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-xl space-y-2 text-left">
           <div className="flex items-center gap-2.5 text-xs font-bold text-amber-400">
             <CalendarX className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>Aula Cancelada Hoje ({spInfo.dayName})</span>
+            <span>{globalRecessToday ? 'Recesso da Academia Hoje' : `Aula Cancelada Hoje (${spInfo.dayName})`}</span>
           </div>
           <div className="pl-6 space-y-0.5 text-[11px] text-neutral-300">
             <div>• <strong className="text-white">{primaryCancel.turmaNome}</strong> ({primaryCancel.horario})</div>
             <div className="text-amber-300/90">• Motivo: {primaryCancel.motivo}</div>
             <div className="text-[10px] text-emerald-400 flex items-center gap-1 mt-1">
               <CheckCircle2 className="w-3 h-3 text-emerald-400 inline" />
-              <span>Presença não exigida. Seu streak e aproveitamento estão mantidos.</span>
+              <span>{globalRecessToday ? 'Presença não exigida durante o recesso geral.' : 'Presença não exigida. Seu streak e aproveitamento estão mantidos.'}</span>
             </div>
           </div>
-          <button
-            onClick={() => setShowAulaCanceladaModal(true)}
-            className="w-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg cursor-pointer active:scale-95 transition flex items-center justify-center gap-1.5"
-          >
-            <span>Ver Comunicado Oficial</span>
-          </button>
+          {!globalRecessToday && (
+            <button
+              onClick={() => setShowAulaCanceladaModal(true)}
+              className="w-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg cursor-pointer active:scale-95 transition flex items-center justify-center gap-1.5"
+            >
+              <span>Ver Comunicado Oficial</span>
+            </button>
+          )}
         </div>
       );
     }

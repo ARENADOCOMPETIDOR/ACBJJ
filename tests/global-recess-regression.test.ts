@@ -1,4 +1,4 @@
-import { getCancelledClassesForStudent, isAulaCancelada, isClassOccurrenceAttendanceRequired } from '../src/utils/aulasCanceladasUtils.js';
+import { getCancelledClassesForStudent, isAulaCancelada, isClassOccurrenceAttendanceRequired, isGlobalAcademyRecessForDate } from '../src/utils/aulasCanceladasUtils.js';
 import type { AulaCancelada } from '../src/types.js';
 import { filterGlobalCalendarCancellations } from '../api/_lib/global-calendar-scope.js';
 
@@ -62,6 +62,28 @@ const suspensoesNoMeioDoRecesso = getCancelledClassesForStudent(
 assert(
   suspensoesNoMeioDoRecesso.length === 1 && suspensoesNoMeioDoRecesso[0].dateStr === '2027-01-02',
   'A área do aluno reconhece o período de recesso também nos dias intermediários',
+);
+
+assert(
+  isGlobalAcademyRecessForDate('2027-01-02', [recesso]),
+  'O recesso geral ativo é reconhecido em qualquer data incluída no intervalo',
+);
+
+assert(
+  !isGlobalAcademyRecessForDate('2027-01-04', [recesso]),
+  'O recesso geral deixa de suprimir avisos depois da data final',
+);
+
+const globalSingleDayCancellation: AulaCancelada = {
+  ...recesso,
+  id: 'cancelamento-geral-2026-12-24',
+  data: '2026-12-24',
+  dataFim: '2026-12-24',
+  motivo: 'Manutenção extraordinária da academia',
+};
+assert(
+  !isGlobalAcademyRecessForDate('2026-12-24', [globalSingleDayCancellation]),
+  'Cancelamento global comum continua elegível ao aviso de aula cancelada',
 );
 
 assert(
