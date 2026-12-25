@@ -9,6 +9,7 @@ import {
   EvaluationCycle,
   EvaluationSettings,
   StudentEvaluationRecord,
+  AulaCancelada,
 } from '../../types';
 import {
   DEFAULT_EVALUATION_SETTINGS,
@@ -56,6 +57,8 @@ interface ProvasEAvaliacoesModuleProps {
   onLiberarRefazerProva?: (provaId: number, alunoId: number) => void;
   onRefreshExamOnRelease?: (examId: number) => Promise<SentExam | null | void> | void;
   initialTab?: 'provas' | 'avaliacoes' | 'dashboard' | 'historico' | 'resultadosProvas' | 'configuracoes' | 'minhasProvas' | 'avaliacoesEquipe';
+  aulasCanceladas?: AulaCancelada[];
+  onUpdateAulasCanceladas?: (items: AulaCancelada[]) => Promise<void>;
 }
 
 export default function ProvasEAvaliacoesModule({
@@ -72,6 +75,8 @@ export default function ProvasEAvaliacoesModule({
   onLiberarRefazerProva,
   onRefreshExamOnRelease,
   initialTab,
+  aulasCanceladas = [],
+  onUpdateAulasCanceladas,
 }: ProvasEAvaliacoesModuleProps) {
   // Filter EXCLUSIVELY approved students (REGRA 3 & REGRA 5)
   const approvedAlunos = useMemo(() => {
@@ -594,6 +599,8 @@ export default function ProvasEAvaliacoesModule({
           onUpdateSettings={handleUpdateSettings}
           onEncerrarCiclo={handleEncerrarCiclo}
           onReabrirCiclo={handleReabrirCiclo}
+          aulasCanceladas={aulasCanceladas}
+          onUpdateAulasCanceladas={onUpdateAulasCanceladas}
         />
       )}
     </div>

@@ -1,6 +1,6 @@
 /**
  * Suíte de Testes de Regressão: Aulas Canceladas e Proteções de Presença (ACBJJ)
- * Cobre 23 casos de teste das regras de negócio:
+ * Cobre 27 casos de teste das regras de negócio:
  * 1-8: Utilitários e cálculo de obrigatoriedade de presença
  * 9-13: Detecção de turmas e cancelamentos por aluno
  * 14-16: Cálculo de ausência e aproveitamento
@@ -29,7 +29,7 @@ function assert(condition: boolean, testName: string) {
   }
 }
 
-console.log('--- SUÍTE DE TESTES: AULAS CANCELADAS & PRESENÇA (23 CASOS) ---');
+console.log('--- SUÍTE DE TESTES: AULAS CANCELADAS & PRESENÇA (27 CASOS) ---');
 
 // Mock Data
 const sampleCancels: AulaCancelada[] = [
@@ -351,6 +351,64 @@ assert(
   'Data sem cancelamento não afeta nenhum registro do sistema'
 );
 
+
+// Caso 24: Recesso geral neutraliza presença em qualquer turma
+const globalRecess: AulaCancelada = {
+  id: 'recesso-geral-2026-12-24',
+  turmaId: '*',
+  turmaNome: 'TODAS AS TURMAS',
+  data: '2026-12-24',
+  motivo: 'Recesso geral da academia',
+  status: 'cancelada',
+  canceladoPorId: '349',
+  canceladoPorNome: 'Admin',
+  canceladoPorTipo: 'admin',
+  criadoEm: '2026-12-25T05:00:00.000Z',
+};
+assert(
+  isAulaCancelada('turma-noite', '2026-12-24', '20:00', [globalRecess]) !== null &&
+  isAulaCancelada('turma-outra', '2026-12-24', '07:00', [globalRecess]) !== null,
+  'Recesso geral por data alcança qualquer turma e horário'
+);
+
+// Caso 25: Recesso geral bloqueia a geração de falta
+assert(
+  isClassOccurrenceAttendanceRequired({
+    turmaId: 'turma-noite',
+    turmaNome: 'TREINO NOTURNO',
+    date: '2026-12-24',
+    horario: '20:00',
+    aulasCanceladasList: [globalRecess],
+  }).attendanceRequired === false,
+  'Dia em recesso geral não exige presença e não gera falta pendente'
+);
+
+// Caso 26: Recesso geral aparece como suspensão para a área do aluno
+const studentGlobalRecess = getCancelledClassesForStudent(
+  mockStudent,
+  null,
+  mockTurmas,
+  [],
+  '2026-12-24',
+  [globalRecess]
+);
+assert(
+  studentGlobalRecess.length === 1 && studentGlobalRecess[0].turmaId === '*',
+  'Área do aluno reconhece o recesso geral sem exigir vínculo com turma específica'
+);
+
+// Caso 27: Retirar recesso reativa a regra normal de presença
+const revertedGlobalRecess = { ...globalRecess, status: 'revertida' as const };
+assert(
+  isClassOccurrenceAttendanceRequired({
+    turmaId: 'turma-noite',
+    date: '2026-12-24',
+    horario: '20:00',
+    aulasCanceladasList: [revertedGlobalRecess],
+  }).attendanceRequired === true,
+  'Recesso retirado deixa de bloquear a presença e reativa a regra normal'
+);
+
 console.log(`\n========================================`);
 console.log(`RESULTADO FINAL: ${passed} PASSARAM | ${failed} FALHARAM`);
 console.log(`========================================`);
@@ -358,6 +416,6 @@ console.log(`========================================`);
 if (failed > 0) {
   process.exit(1);
 } else {
-  console.log('TODOS OS 23 CASOS DE TESTE PASSARAM COM SUCESSO!');
+  console.log('TODOS OS 27 CASOS DE TESTE PASSARAM COM SUCESSO!');
   process.exit(0);
 }

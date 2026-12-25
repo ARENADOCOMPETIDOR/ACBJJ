@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote, AulaCancelada } from '../types';
-import { checkWeeklyClassCancellation, isClassOccurrenceAttendanceRequired, getCancelledClassesForStudent, StudentCancelledClassItem } from '../utils/aulasCanceladasUtils';
+import { checkWeeklyClassCancellation, isAulaCancelada, isClassOccurrenceAttendanceRequired, getCancelledClassesForStudent, StudentCancelledClassItem } from '../utils/aulasCanceladasUtils';
 import { Home, ClipboardList, Trophy, Calendar, CalendarClock, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin, CalendarX, Camera, Lock, BookOpen, Play, Sparkles } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
@@ -1423,7 +1423,9 @@ export default function AlunoArea({
         const dSpInfo = getSaoPauloDateInfo(curr);
         const dateStr = dSpInfo.dateStr;
 
-        if (dateStr >= effectiveApprovalDate) {
+        // Um recesso geral exclui a data inteira da frequência, inclusive check-ins ou faltas antigas.
+        const isGlobalRecess = Boolean(isAulaCancelada('*', dateStr, undefined, aulasCanceladas));
+        if (dateStr >= effectiveApprovalDate && !isGlobalRecess) {
           const isPresent = allUniqueConfirmedDates.has(dateStr);
           const isJustified = approvedJustificationDates.has(dateStr);
           const isRejected = rejectedJustificationDates.has(dateStr);
@@ -1432,7 +1434,7 @@ export default function AlunoArea({
 
           if (isPresent) {
             presencasCount++;
-          } else if ((classCheck.hasClass && !classCheck.isCancelled) || isRejected) {
+          } else if (!classCheck.isCancelled && (classCheck.hasClass || isRejected)) {
             if (!isJustified && dateStr <= hojeStr) {
               faltasCount++;
             }
@@ -1464,6 +1466,7 @@ export default function AlunoArea({
       approvedJustificationDates,
       rejectedJustificationDates,
       isStudentClassDay,
+      aulasCanceladas,
       hojeStr,
     ]
   );

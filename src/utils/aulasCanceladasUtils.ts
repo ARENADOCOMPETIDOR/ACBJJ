@@ -60,7 +60,10 @@ export function isAulaCancelada(
     const acTurmaId = normalizeVal(ac.turmaId);
     const acTurmaNome = normalizeVal(ac.turmaNome);
 
+    // Recesso geral usa uma chave curinga e neutraliza a aula de qualquer turma.
+    const isGlobalRecess = acTurmaId === '*' || acTurmaNome === 'todas as turmas';
     const matchesTurma =
+      isGlobalRecess ||
       acTurmaId === targetKey ||
       acTurmaNome === targetKey ||
       (targetKey.length > 2 && (acTurmaNome.includes(targetKey) || targetKey.includes(acTurmaNome)));
@@ -483,7 +486,9 @@ export function getCancelledClassesForStudent(
     const cancelTurmaId = String(cancel.turmaId || '').trim().toLowerCase();
     const cancelTurmaNome = String(cancel.turmaNome || '').trim().toLowerCase();
 
+    const isGlobalRecess = cancelTurmaId === '*' || cancelTurmaNome === 'todas as turmas';
     const matches =
+      isGlobalRecess ||
       (cancelTurmaId && studentTurmaKeys.has(cancelTurmaId)) ||
       (cancelTurmaNome && studentTurmaKeys.has(cancelTurmaNome)) ||
       Array.from(studentTurmaKeys).some(

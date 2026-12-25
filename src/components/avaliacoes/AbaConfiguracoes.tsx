@@ -4,6 +4,7 @@ import {
   EvaluationCycle,
   EvaluationSettings,
   User,
+  AulaCancelada,
 } from '../../types';
 import {
   Settings,
@@ -34,6 +35,8 @@ interface AbaConfiguracoesProps {
   onUpdateSettings: (newSettings: EvaluationSettings) => void;
   onEncerrarCiclo: (nomeNovoCiclo: string) => void;
   onReabrirCiclo?: (cicloId: string) => void;
+  aulasCanceladas?: AulaCancelada[];
+  onUpdateAulasCanceladas?: (items: AulaCancelada[]) => Promise<void>;
 }
 
 export default function AbaConfiguracoes({
@@ -44,6 +47,8 @@ export default function AbaConfiguracoes({
   onUpdateSettings,
   onEncerrarCiclo,
   onReabrirCiclo,
+  aulasCanceladas = [],
+  onUpdateAulasCanceladas,
 }: AbaConfiguracoesProps) {
   const isAdmin = currentUser?.tipo === 'admin';
 
@@ -78,6 +83,87 @@ export default function AbaConfiguracoes({
   // Reopen Cycle Confirmation Modal state
   const [cicloToReopen, setCicloToReopen] = useState<EvaluationCycle | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
+  const [novaDataRecesso, setNovaDataRecesso] = useState('2026-12-24');
+  const [recessoSaving, setRecessoSaving] = useState(false);
+  const [recessoMessage, setRecessoMessage] = useState<string | null>(null);
+  const [recessoError, setRecessoError] = useState<string | null>(null);
+  const [recessoToRemove, setRecessoToRemove] = useState<AulaCancelada | null>(null);
+
+  const recessosAtivos = aulasCanceladas
+    .filter((item) =>
+      item.status !== 'revertida' &&
+      (String(item.turmaId) === '*' || String(item.turmaNome || '').trim().toLowerCase() === 'todas as turmas') &&
+      item.motivo?.toLowerCase().includes('recesso geral')
+    )
+    .sort((a, b) => a.data.localeCompare(b.data));
+
+  const handleAddRecesso = async () => {
+    if (!isAdmin || !onUpdateAulasCanceladas) return;
+    const [anoRecesso, mesRecesso, diaRecesso] = novaDataRecesso.split('-').map(Number);
+    const dataRecessoValida = novaDataRecesso.length === 10 &&
+      Number.isInteger(anoRecesso) && Number.isInteger(mesRecesso) && Number.isInteger(diaRecesso) &&
+      new Date(Date.UTC(anoRecesso, mesRecesso - 1, diaRecesso)).toISOString().slice(0, 10) === novaDataRecesso;
+    if (!dataRecessoValida) {
+      setRecessoError('Selecione uma data válida.');
+      return;
+    }
+    if (recessosAtivos.some((item) => item.data === novaDataRecesso)) {
+      setRecessoError('Essa data já está protegida pelo recesso.');
+      return;
+    }
+
+    const agora = new Date().toISOString();
+    const novoRecesso: AulaCancelada = {
+      id: `recesso-geral-${novaDataRecesso}`,
+      turmaId: '*',
+      turmaNome: 'TODAS AS TURMAS',
+      data: novaDataRecesso,
+      motivo: 'Recesso geral da academia',
+      canceladoPorId: String(currentUser.id),
+      canceladoPorNome: currentUser.nome || 'Administração',
+      canceladoPorTipo: 'admin',
+      criadoEm: agora,
+      status: 'cancelada',
+    };
+    const next = [novoRecesso, ...aulasCanceladas.filter((item) => item.id !== novoRecesso.id)];
+
+    setRecessoSaving(true);
+    setRecessoError(null);
+    setRecessoMessage(null);
+    try {
+      await onUpdateAulasCanceladas(next);
+      setRecessoMessage(`Recesso aplicado em ${new Date(`${novaDataRecesso}T12:00:00`).toLocaleDateString('pt-BR')}.`);
+    } catch (error) {
+      setRecessoError(error instanceof Error ? error.message : 'Não foi possível salvar o recesso.');
+    } finally {
+      setRecessoSaving(false);
+    }
+  };
+
+  const handleConfirmRemoveRecesso = async () => {
+    if (!recessoToRemove || !isAdmin || !onUpdateAulasCanceladas) return;
+    const removed = {
+      ...recessoToRemove,
+      status: 'revertida' as const,
+      revertidoEm: new Date().toISOString(),
+      revertidoPorId: String(currentUser.id),
+      revertidoPorNome: currentUser.nome || 'Administração',
+    };
+    const next = aulasCanceladas.map((item) => item.id === recessoToRemove.id ? removed : item);
+
+    setRecessoSaving(true);
+    setRecessoError(null);
+    setRecessoMessage(null);
+    try {
+      await onUpdateAulasCanceladas(next);
+      setRecessoMessage(`Recesso de ${new Date(`${recessoToRemove.data}T12:00:00`).toLocaleDateString('pt-BR')} retirado. A apuração normal foi reativada para essa data.`);
+      setRecessoToRemove(null);
+    } catch (error) {
+      setRecessoError(error instanceof Error ? error.message : 'Não foi possível retirar o recesso.');
+    } finally {
+      setRecessoSaving(false);
+    }
+  };
 
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault();
@@ -486,6 +572,107 @@ export default function AbaConfiguracoes({
           )}
         </div>
       </div>
+
+      {/* CALENDÁRIO DE RECESSO GERAL */}
+      <section className="bg-[#141414] border border-neutral-800 p-6 rounded-3xl space-y-5">
+        <div className="flex items-center gap-3 border-b border-neutral-850 pb-4">
+          <div className="p-3 bg-orange-500/10 border border-orange-500/20 rounded-2xl text-orange-400">
+            <Calendar className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-extrabold text-white uppercase tracking-wider">Calendário de Recesso</h3>
+            <p className="text-xs text-neutral-400 mt-1">Selecione os dias em que a academia não terá aulas. A regra vale para todas as turmas e alunos.</p>
+          </div>
+        </div>
+
+        <div className="p-4 bg-neutral-900 border border-neutral-800 rounded-2xl space-y-3">
+          <p className="text-xs text-neutral-300 leading-relaxed">
+            Nos dias ativos, o sistema não solicita justificativa, não oficializa falta automaticamente e não inclui a data no cálculo de frequência. As datas podem ser retiradas depois.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="flex-1 space-y-1">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Data do recesso</label>
+              <input
+                type="date"
+                value={novaDataRecesso}
+                onChange={(e) => setNovaDataRecesso(e.target.value)}
+                disabled={!isAdmin || recessoSaving}
+                className="w-full bg-black border border-neutral-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-orange-500 disabled:opacity-50"
+              />
+            </div>
+            <div className="sm:self-end">
+              <button
+                type="button"
+                onClick={() => void handleAddRecesso()}
+                disabled={!isAdmin || !onUpdateAulasCanceladas || recessoSaving}
+                className="w-full sm:w-auto px-5 py-3 bg-orange-600 hover:bg-orange-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition disabled:opacity-50 cursor-pointer"
+              >
+                {recessoSaving ? 'Salvando...' : 'Adicionar dia'}
+              </button>
+            </div>
+          </div>
+          {!isAdmin && <p className="text-[10px] text-amber-400">Somente o administrador pode alterar o calendário de recesso.</p>}
+          {recessoError && <p role="alert" className="text-xs text-red-400">{recessoError}</p>}
+          {recessoMessage && <p className="text-xs text-emerald-400">{recessoMessage}</p>}
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-extrabold text-white uppercase tracking-wider">Dias protegidos</h4>
+            <span className="text-[10px] text-neutral-500">{recessosAtivos.length} dia(s) ativo(s)</span>
+          </div>
+          {recessosAtivos.length === 0 ? (
+            <div className="text-xs text-neutral-500 bg-neutral-900/60 border border-neutral-800 rounded-xl p-4">
+              Nenhum dia de recesso cadastrado.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {recessosAtivos.map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-3 bg-[#181818] border border-neutral-800 rounded-xl p-3">
+                  <div className="min-w-0">
+                    <strong className="block text-sm text-white">{new Date(`${item.data}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}</strong>
+                    <span className="text-[10px] text-emerald-400">Todas as turmas • Recesso ativo</span>
+                  </div>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setRecessoToRemove(item)}
+                      disabled={recessoSaving}
+                      className="shrink-0 px-3 py-2 text-[10px] font-bold uppercase rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 transition disabled:opacity-50 cursor-pointer"
+                    >
+                      Retirar
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {recessoToRemove && createPortal(
+        <div className="fixed inset-0 z-[999999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#141414] border border-red-500/30 rounded-3xl w-full max-w-md p-6 space-y-5 shadow-2xl text-left">
+            <div className="flex items-center gap-3">
+              <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-400 rounded-2xl">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-white">Retirar dia de recesso?</h3>
+                <p className="text-xs text-neutral-400 mt-1">{new Date(`${recessoToRemove.data}T12:00:00`).toLocaleDateString('pt-BR')}</p>
+              </div>
+            </div>
+            <p className="text-xs text-neutral-300 leading-relaxed">
+              Ao retirar, a data volta a ser considerada pelo sistema de presença e poderá gerar pendência ou falta conforme as regras normais.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setRecessoToRemove(null)} disabled={recessoSaving} className="px-4 py-2.5 rounded-xl border border-neutral-700 text-neutral-300 text-xs font-bold hover:bg-neutral-800 transition cursor-pointer">Manter recesso</button>
+              <button type="button" onClick={() => void handleConfirmRemoveRecesso()} disabled={recessoSaving} className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold transition disabled:opacity-50 cursor-pointer">{recessoSaving ? 'Salvando...' : 'Confirmar retirada'}</button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* CONFIRMATION MODAL FOR ENCERRAMENTO DO CICLO */}
       {showEncerrarModal && createPortal(

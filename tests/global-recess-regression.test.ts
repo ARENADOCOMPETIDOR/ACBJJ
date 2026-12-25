@@ -1,0 +1,60 @@
+import { isAulaCancelada, isClassOccurrenceAttendanceRequired } from '../src/utils/aulasCanceladasUtils.js';
+import type { AulaCancelada } from '../src/types.js';
+
+const recesso: AulaCancelada = {
+  id: 'recesso-geral-2026-12-24',
+  turmaId: '*',
+  turmaNome: 'TODAS AS TURMAS',
+  data: '2026-12-24',
+  motivo: 'Recesso geral da academia',
+  status: 'cancelada',
+  canceladoPorId: 'admin',
+  canceladoPorNome: 'Administração',
+  canceladoPorTipo: 'admin',
+  criadoEm: '2026-12-25T05:00:00.000Z',
+};
+
+function assert(condition: boolean, message: string): void {
+  if (!condition) throw new Error(message);
+  console.log('PASS:', message);
+}
+
+assert(
+  isAulaCancelada('turma-manha', '2026-12-24', '07:00', [recesso]) !== null &&
+    isAulaCancelada('turma-noite', '2026-12-24', '20:00', [recesso]) !== null,
+  'Recesso geral bloqueia qualquer turma e horário na data selecionada',
+);
+
+assert(
+  isClassOccurrenceAttendanceRequired({
+    turmaId: 'turma-noite',
+    turmaNome: 'TREINO NOTURNO',
+    date: '2026-12-24',
+    horario: '20:00',
+    aulasCanceladasList: [recesso],
+  }).attendanceRequired === false,
+  'Dia de recesso não exige check-in nem pode gerar falta automática',
+);
+
+assert(
+  isAulaCancelada('turma-noite', '2026-12-25', '20:00', [recesso]) === null,
+  'O bloqueio não se estende para datas que não foram selecionadas',
+);
+
+const recessoRetirado: AulaCancelada = {
+  ...recesso,
+  status: 'revertida',
+  revertidoEm: '2026-12-25T06:00:00.000Z',
+};
+
+assert(
+  isClassOccurrenceAttendanceRequired({
+    turmaId: 'turma-noite',
+    date: '2026-12-24',
+    horario: '20:00',
+    aulasCanceladasList: [recessoRetirado],
+  }).attendanceRequired === true,
+  'Retirar o recesso reativa a exigência normal de presença',
+);
+
+console.log('Todos os testes do calendário de recesso passaram.');

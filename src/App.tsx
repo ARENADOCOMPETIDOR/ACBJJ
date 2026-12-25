@@ -1910,6 +1910,30 @@ export default function App() {
     );
   };
 
+  // Atualiza o calendário global somente depois da confirmação do backend.
+  const handleUpdateAulasCanceladas = async (next: AulaCancelada[]) => {
+    if (!usuarioLogado || usuarioLogado.tipo !== 'admin') {
+      throw new Error('Somente o administrador pode alterar o calendário de recesso.');
+    }
+
+    const cleanValue = JSON.parse(JSON.stringify(next)) as AulaCancelada[];
+    const response = await fetch('/api/update-state', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ key: 'aulasCanceladas', data: cleanValue }),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || result?.success === false) {
+      throw new Error(result?.error || result?.message || 'O servidor não confirmou a gravação do recesso.');
+    }
+
+    const valueStr = stableStringify(cleanValue);
+    lastSyncedValueRef.current.aulasCanceladas = valueStr;
+    lastLocalUpdateRef.current.aulasCanceladas = Date.now();
+    setAulasCanceladasStorage(cleanValue);
+    setAulasCanceladas(cleanValue);
+  };
+
   // Global Keyboard Shortcut: Ctrl+K or Cmd+K to open Global Search
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -7897,6 +7921,8 @@ export default function App() {
             onLancarNotaProva={handleLancarNotaProva}
             onLiberarRefazerProva={handleLiberarRefazerProva}
             onRefreshExamOnRelease={handleRefreshExamById}
+            aulasCanceladas={aulasCanceladas}
+            onUpdateAulasCanceladas={handleUpdateAulasCanceladas}
             initialTab={activeAdminTab === 'minhasProvas' ? 'minhasProvas' : undefined}
           />
         );
