@@ -4284,6 +4284,7 @@ export default function App() {
       console.error('[handleReverterFaltaParaPresenca] id não encontrado no estado atual:', id);
       return false;
     }
+    if (bloquearRegistroDuranteRecesso(targetJust.data || targetJust.dataFalta, 'reverter falta para presença')) return false;
 
     // REGRA: Esta função opera exclusivamente em faltas já finalizadas (não pendentes)
     if (targetJust.status === 'pendente') {
