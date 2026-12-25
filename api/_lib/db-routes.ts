@@ -1745,7 +1745,7 @@ router.post('/sync-user', requireAuth, async (req: AuthRequest, res: Response) =
   }
 });
 
-router.get('/users', async (req: Request, res: Response) => {
+router.get('/users', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const search = (req.query.search || req.query.q || '') as string;
     const page = parseInt((req.query.page as string) || '1', 10);
@@ -1795,17 +1795,29 @@ router.get('/users', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/users/:id', async (req: Request, res: Response) => {
+router.get('/users/:id', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const rawId = req.params.id;
     const numId = parseInt(rawId, 10);
     const conds = [eq(schema.users.uid, rawId)];
     if (!isNaN(numId)) conds.push(eq(schema.users.id, numId));
 
-    const found = await db.select().from(schema.users).where(or(...conds)).limit(1);
+    const found = await db.select({
+      id: schema.users.id,
+      uid: schema.users.uid,
+      cpf: schema.users.cpf,
+      email: schema.users.email,
+      name: schema.users.name,
+      tipo: schema.users.tipo,
+      perfilLabel: schema.users.perfilLabel,
+      status: schema.users.status,
+      createdAt: schema.users.createdAt,
+      updatedAt: schema.users.updatedAt,
+    }).from(schema.users).where(or(...conds)).limit(1);
     if (found.length === 0) {
       return res.status(404).json({ success: false, error: 'User not found' });
     }
+    // Never expose rawUser, password material, or session credentials through this lookup.
     res.json({ success: true, user: found[0] });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch user', details: err instanceof Error ? err.message : String(err) });
@@ -3614,7 +3626,7 @@ router.delete('/users/:uid', requireStrictAdmin, deleteUserHandler);
 router.delete('/usuarios/:uid', requireStrictAdmin, deleteUserHandler);
 
 // --- 2. STUDENTS (ALUNOS) ENDPOINTS ---
-router.get('/students', async (req: Request, res: Response) => {
+router.get('/students', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const search = (req.query.search || req.query.q || '') as string;
     const page = parseInt((req.query.page as string) || '1', 10);
@@ -3670,7 +3682,7 @@ router.get('/students', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/students/:id', async (req: Request, res: Response) => {
+router.get('/students/:id', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const rawId = req.params.id;
     const conds = [eq(schema.alunos.id, rawId), eq(schema.alunos.userId, rawId)];
@@ -4358,7 +4370,7 @@ router.delete('/students/:id', requireStrictAdmin, deleteStudentHandler);
 router.delete('/alunos/:id', requireStrictAdmin, deleteStudentHandler);
 
 // --- 3. PROFESSORS (PROFESSORES) ENDPOINTS ---
-router.get('/professors', async (req: Request, res: Response) => {
+router.get('/professors', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const list = await db.select().from(schema.professores);
     res.json({ success: true, professors: list });
@@ -4500,7 +4512,7 @@ router.post('/professors/save', requireAuth, async (req: AuthRequest, res: Respo
 });
 
 // --- 4. CHECKINS ENDPOINTS ---
-router.get(['/terminal/sync', '/terminal-sync'], async (req: Request, res: Response) => {
+router.get(['/terminal/sync', '/terminal-sync'], requireProfessorOrAdmin, async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
@@ -5717,7 +5729,7 @@ router.post('/publicidades/reset-metrics', requireStrictAdmin, async (req: Reque
 });
 
 // --- 4.1.1 JUSTIFICATIVAS DE FALTAS ENDPOINTS ---
-router.get('/justificativas', async (_req: Request, res: Response) => {
+router.get('/justificativas', requireProfessorOrAdmin, async (_req: Request, res: Response) => {
   try {
     const list = await db.select().from(schema.justificativasFaltas);
     const mapped = list.map((j) => (j.rawJustificativa as any) || j);
@@ -7539,7 +7551,7 @@ router.delete('/mensalidades/:id', requireAdmin, async (req: AuthRequest, res: R
   }
 });
 
-router.get('/mensalidades/:id/historico', async (req: Request, res: Response) => {
+router.get('/mensalidades/:id/historico', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const logs = await db.select().from(schema.auditLogs);
@@ -7978,7 +7990,7 @@ router.delete('/aulas-canceladas/:id', requireProfessorOrAdmin, async (req: Requ
 });
 
 // GET /api/cloudsql/carteirinhas/credentials
-router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => {
+router.get('/carteirinhas/credentials', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const carteirinhasDto = {
@@ -8016,7 +8028,26 @@ router.get('/carteirinhas/credentials', async (_req: Request, res: Response) => 
       rawStudent: schema.alunos.rawStudent,
     }).from(schema.alunos).catch(() => []);
 
-    const enrichedList = deduplicatedList.map((item) => {
+    const caller = req.user || null;
+    const callerRole = String(caller?.tipo || '').toLowerCase();
+    const isStaffCaller = isStrictAdmin(caller) || ['admin', 'professor', 'instrutor'].includes(callerRole);
+    const ownUserIds = [caller?.uid, caller?.id]
+      .filter((value) => value !== undefined && value !== null && String(value).trim())
+      .map((value) => String(value).trim());
+    const ownStudentIds = alunosList
+      .filter((student: any) => student.userId && ownUserIds.includes(String(student.userId)))
+      .map((student: any) => String(student.id));
+    const visibleCarteirinhas = isStaffCaller
+      ? deduplicatedList
+      : deduplicatedList.filter((item: any) => {
+          const entityType = String(item.entityType || (item.id?.startsWith('student-') ? 'student' : 'user'));
+          const entityId = String(item.entityId || item.userId || item.id.replace(/^(user-|student-)/, ''));
+          return ownUserIds.includes(String(item.userId || '')) ||
+            ownUserIds.includes(entityId) ||
+            (entityType === 'student' && ownStudentIds.includes(entityId));
+        });
+
+    const enrichedList = visibleCarteirinhas.map((item) => {
       const eType = item.entityType || (item.id?.startsWith('student-') ? 'student' : 'user');
       const eId = String(item.entityId || item.userId || item.id.replace(/^(user-|student-)/, ''));
       let status = item.status || 'ativo';
@@ -13085,7 +13116,7 @@ router.delete('/exams/:id', requireProfessorOrAdmin, async (req: AuthRequest, re
 });
 
 // --- AVALIAÇÕES PERIÓDICAS (EVALUATIONS) ENDPOINTS ---
-router.get('/evaluations', async (req: Request, res: Response) => {
+router.get('/evaluations', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const records = await db.select().from(schema.studentEvaluations);
     const evaluations = records.map((r) => {
@@ -13108,7 +13139,7 @@ router.get('/evaluations', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/evaluations/:id', async (req: Request, res: Response) => {
+router.get('/evaluations/:id', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const records = await db.select().from(schema.studentEvaluations).where(eq(schema.studentEvaluations.id, String(id)));
@@ -14687,7 +14718,7 @@ router.post('/turmas/save', requireAdmin, async (req: AuthRequest, res: Response
   }
 });
 
-router.get('/turma-professores', async (req: Request, res: Response) => {
+router.get('/turma-professores', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     if (isDatabaseUrlConfigured) {
       const turmaId = req.query.turmaId as string;
@@ -14763,7 +14794,7 @@ router.delete(['/turmas/delete', '/turmas/:id'], requireAdmin, handleDeleteTurma
 
 // --- USUARIO_TURMAS ENDPOINTS (N:M MULTI-TURMAS) ---
 
-router.get(['/usuario-turmas', '/usuario_turmas'], async (req: Request, res: Response) => {
+router.get(['/usuario-turmas', '/usuario_turmas'], requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     if (isDatabaseUrlConfigured) {
       const list = await db.select().from(schema.usuarioTurmas);
@@ -14902,7 +14933,7 @@ export function isNotificationOwnedByUser(notifRecord: any, user: any): boolean 
   return false;
 }
 
-router.get(['/notificacoes', '/notifications'], async (req: Request, res: Response) => {
+router.get(['/notificacoes', '/notifications'], requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     if (isDatabaseUrlConfigured) {
       const records = await db.select().from(schema.notificacoes);
