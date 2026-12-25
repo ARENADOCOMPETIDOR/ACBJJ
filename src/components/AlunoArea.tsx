@@ -10,6 +10,7 @@ import CertificadosPane from './CertificadosPane';
 import GamificacaoPane from './GamificacaoPane';
 import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
 import CalendarioCompletoPane from './CalendarioCompletoPane';
+import ModalAulaCancelada from './ModalAulaCancelada';
 import ModalEditarFotoPerfil from './ModalEditarFotoPerfil';
 import { ModalJustificativaPendente, PendingAbsenceItem } from './ModalJustificativaPendente';
 import { calculateGamificationProfile, OfficialLedgerBalances } from '../utils/gamificationEngine';
@@ -297,8 +298,8 @@ export default function AlunoArea({
         };
   }, [user, alunos]);
 
-  // Cancelamentos e recesso são comunicados no próprio card de status do dia.
-  // Não abrir modal automático: dias sem treino não oferecem ação de check-in.
+  // Modal próprio para cancelamento individual, nunca exibido durante o recesso geral.
+  const [showAulaCanceladaModal, setShowAulaCanceladaModal] = useState(false);
   const [activeCancelledClassesToday, setActiveCancelledClassesToday] = useState<StudentCancelledClassItem[]>([]);
 
   useEffect(() => {
@@ -312,8 +313,42 @@ export default function AlunoArea({
       todayStr,
       aulasCanceladas
     );
+
     setActiveCancelledClassesToday(studentCancelled);
+
+    // O comunicado administrativo de recesso tem prioridade absoluta.
+    // Não exibir o modal de cancelamento individual na mesma data.
+    if (isGlobalAcademyRecessForDate(todayStr, aulasCanceladas)) {
+      setShowAulaCanceladaModal(false);
+      return;
+    }
+
+    if (studentCancelled.length > 0) {
+      const studentKey = String(user?.id || currentStudent?.id || 'unknown');
+      const sessionKey = `acbjj_cancel_modal_seen_${studentKey}_${todayStr}`;
+      try {
+        if (!sessionStorage.getItem(sessionKey)) {
+          setShowAulaCanceladaModal(true);
+        }
+      } catch {
+        setShowAulaCanceladaModal(true);
+      }
+    } else {
+      setShowAulaCanceladaModal(false);
+    }
   }, [currentStudent, user, turmas, trainingSchedules, aulasCanceladas]);
+
+  const handleCloseAulaCanceladaModal = () => {
+    setShowAulaCanceladaModal(false);
+    const todayStr = getSaoPauloDateInfo().dateStr;
+    const studentKey = String(user?.id || currentStudent?.id || 'unknown');
+    const sessionKey = `acbjj_cancel_modal_seen_${studentKey}_${todayStr}`;
+    try {
+      sessionStorage.setItem(sessionKey, '1');
+    } catch (e) {
+      console.warn('Erro ao salvar flag de modal de aula cancelada na sessão:', e);
+    }
+  };
 
   useEffect(() => {
     const fetchMinhasPresencas = async () => {
@@ -5619,6 +5654,16 @@ export default function AlunoArea({
           </div>
         </div>,
         document.body
+      )}
+
+      {/* Modal de aula cancelada: somente fora do recesso geral. */}
+      {showAulaCanceladaModal && activeCancelledClassesToday.length > 0 && (
+        <ModalAulaCancelada
+          isOpen={showAulaCanceladaModal}
+          onClose={handleCloseAulaCanceladaModal}
+          cancelledClasses={activeCancelledClassesToday}
+          studentName={currentStudent?.nome || user?.nome || 'Aluno'}
+        />
       )}
 
       {/* MODAL EDITAR FOTO DE PERFIL - DASHBOARD (Salva diretamente e atualiza em tempo real) */}
