@@ -9467,15 +9467,19 @@ router.post('/verify/card/:code', handleVerification);
 router.get('/verify/card/:code', handleVerification);
 
 // --- 5.1 REGISTRO DE PRESENÇAS ENDPOINTS (ENTRADA FÍSICA DAF ACADEMIA) ---
-router.get('/presencas', async (req: Request, res: Response) => {
+router.get('/presencas', requireAuth, async (req: Request, res: Response) => {
   try {
-    const userId = req.query.userId as string;
-    const alunoId = req.query.alunoId as string;
-    const uid = req.query.uid as string;
-    const cpf = req.query.cpf as string;
-    const tipo = req.query.tipo as string;
+    const caller = (req as any).user || null;
+    const role = String(caller?.tipo || '').toLowerCase();
+    const staffOrAdmin = isStrictAdmin(caller) || role === 'admin' || role === 'professor' || role === 'instrutor';
+    const userId = staffOrAdmin ? (req.query.userId as string) : String(caller?.id || '');
+    const alunoId = staffOrAdmin ? (req.query.alunoId as string) : String(caller?.alunoId || '');
+    const uid = staffOrAdmin ? (req.query.uid as string) : String(caller?.uid || '');
+    const cpf = staffOrAdmin ? (req.query.cpf as string) : '';
+    const tipo = staffOrAdmin ? (req.query.tipo as string) : 'aluno';
     const data = req.query.data as string;
-    const limit = parseInt((req.query.limit as string) || '500', 10);
+    const requestedLimit = parseInt((req.query.limit as string) || '500', 10);
+    const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(500, requestedLimit)) : 500;
 
     let list: any[] = [];
     if (isDatabaseUrlConfigured) {
@@ -12587,9 +12591,23 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
   }
 });
 
-router.post('/exams/submit', async (req: Request, res: Response) => {
+router.post('/exams/submit', requireAuth, async (req: Request, res: Response) => {
   try {
     const { examId, alunoId, respostas, isAntifraude } = req.body;
+    const caller = (req as any).user || null;
+    const callerRole = String(caller?.tipo || '').toLowerCase();
+    const callerIsAdmin = isStrictAdmin(caller) || callerRole === 'admin';
+    if (!callerIsAdmin && (
+      callerRole !== 'aluno' ||
+      !caller?.alunoId ||
+      String(caller.alunoId) !== String(alunoId || '')
+    )) {
+      return res.status(403).json({
+        success: false,
+        code: 'EXAM_SUBMISSION_IDENTITY_MISMATCH',
+        error: 'A prova só pode ser enviada pelo aluno autenticado correspondente.',
+      });
+    }
     if (!examId || !alunoId || !respostas) {
       return res.status(400).json({ error: 'examId, alunoId, and respostas are required' });
     }
@@ -14723,11 +14741,13 @@ router.post(['/notificacoes/mark-read', '/notifications/mark-read'], requireAuth
       return res.status(400).json({ error: 'Notification ID is required' });
     }
 
-    const user = req.user || req.body.user;
-    const userKey = String(req.body.userId || user?.id || user?.uid || user?.email || 'user').trim();
-    const userNome = String(req.body.userNome || user?.nome || user?.name || (user as any)?.displayName || 'Usuário').trim();
-    const userEmail = String(req.body.userEmail || user?.email || '').trim().toLowerCase();
-    const status = (req.body.status === 'dispensado' ? 'dispensado' : 'lido') as 'lido' | 'dispensado';
+    const user = req.user || null;
+    const userKey = String(user?.uid || user?.id || '').trim();
+    if (!userKey) return res.status(401).json({ error: 'Sessão inválida', code: 'UNAUTHORIZED' });
+    const userNome = String(user?.name || 'Usuário').trim();
+    const userEmail = String(user?.email || '').trim().toLowerCase();
+    const mayDispense = isStrictAdmin(user) || String(user?.tipo || '').toLowerCase() === 'admin';
+    const status = (mayDispense && req.body.status === 'dispensado' ? 'dispensado' : 'lido') as 'lido' | 'dispensado';
     const nowIso = new Date().toISOString();
 
     if (isDatabaseUrlConfigured) {
@@ -18659,14 +18679,14 @@ const handleToggleCheckinLocationAtivo = async (req: Request, res: Response) => 
 
 router.get('/checkin-locations', handleGetCheckinLocations);
 router.get('/checkin/locations', handleGetCheckinLocations);
-router.post('/checkin-locations', handleSaveCheckinLocation);
-router.post('/checkin-locations/save', handleSaveCheckinLocation);
-router.put('/checkin-locations/:id', handleSaveCheckinLocation);
-router.post('/checkin-locations/:id/toggle-ativo', handleToggleCheckinLocationAtivo);
-router.patch('/checkin-locations/:id/toggle-ativo', handleToggleCheckinLocationAtivo);
-router.delete('/checkin-locations/:id', handleDeleteCheckinLocation);
-router.post('/checkin-locations/:id/delete', handleDeleteCheckinLocation);
-router.post('/checkin-locations/delete', handleDeleteCheckinLocation);
+router.post('/checkin-locations', requireStrictAdmin, handleSaveCheckinLocation);
+router.post('/checkin-locations/save', requireStrictAdmin, handleSaveCheckinLocation);
+router.put('/checkin-locations/:id', requireStrictAdmin, handleSaveCheckinLocation);
+router.post('/checkin-locations/:id/toggle-ativo', requireStrictAdmin, handleToggleCheckinLocationAtivo);
+router.patch('/checkin-locations/:id/toggle-ativo', requireStrictAdmin, handleToggleCheckinLocationAtivo);
+router.delete('/checkin-locations/:id', requireStrictAdmin, handleDeleteCheckinLocation);
+router.post('/checkin-locations/:id/delete', requireStrictAdmin, handleDeleteCheckinLocation);
+router.post('/checkin-locations/delete', requireStrictAdmin, handleDeleteCheckinLocation);
 
 // --- 7. CONTAMINATED STUDENTS SCAN & CLEANUP AUDIT ---
 router.get('/audit/contaminated-students-scan', requireStrictAdmin, async (req: Request, res: Response) => {
