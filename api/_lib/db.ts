@@ -8,7 +8,8 @@ import tls from 'tls';
 import * as schema from './schema.js';
 import { ensureTablesCreated, ensureProvasEnviadasSchema as ensurePgProvasEnviadasSchema, ensureProvaTentativasSchema as ensurePgProvaTentativasSchema } from './ensure-schema.js';
 
-const USE_D1 = process.env.ACBJJ_DATABASE_DRIVER === 'd1';
+// Production is permanently D1-only. PostgreSQL remains available solely for local/test tooling.
+const USE_D1 = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production' || process.env.ACBJJ_DATABASE_DRIVER === 'd1';
 
 // Clean up PGHOST if default env contains localhost or 127.0.0.1
 if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || process.env.PGHOST === '::1') {
@@ -17,19 +18,8 @@ if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || 
 
 export function getConnectionString(): string {
   if (USE_D1) return String(process.env.ACBJJ_D1_API_URL || '').trim();
-  const neonUrl = process.env.NEON_DATABASE_URL ? process.env.NEON_DATABASE_URL.trim() : '';
-  if (neonUrl) {
-    return neonUrl;
-  }
-  const dbUrl = process.env.DATABASE_URL ? process.env.DATABASE_URL.trim() : '';
-  if (dbUrl) {
-    return dbUrl;
-  }
-  const postgresUrl = process.env.POSTGRES_URL ? process.env.POSTGRES_URL.trim() : '';
-  if (postgresUrl) {
-    return postgresUrl;
-  }
-  return '';
+  // DATABASE_URL is only a local PostgreSQL test/development override. It is never read in production.
+  return String(process.env.DATABASE_URL || '').trim();
 }
 
 export function isConnectionError(err: any): boolean {
@@ -121,7 +111,7 @@ export const createPool = () => {
         requestedSslMode = String(parsed.searchParams.get('sslmode') || '').toLowerCase();
         host = parsed.hostname;
         port = parsed.port ? Number(parsed.port) : 5432;
-        database = parsed.pathname.replace(/^\//, '') || 'neondb';
+        database = parsed.pathname.replace(/^\//, '') || 'postgres';
         user = parsed.username ? decodeURIComponent(parsed.username) : undefined;
         password = parsed.password ? decodeURIComponent(parsed.password) : undefined;
 
@@ -142,10 +132,9 @@ export const createPool = () => {
         return createDummyPool('DATABASE_URL points to localhost/127.0.0.1');
       }
 
-      const isNeon = host.includes('neon.tech') || host.includes('neon.build');
       const ssl = requestedSslMode === 'disable' ? false : { rejectUnauthorized: false };
 
-      console.log(`[Database Pool] Initializing target database (host=${host}, port=${port}, database=${database}, provider=${isNeon ? 'Neon' : 'PostgreSQL'})`);
+      console.log(`[Database Pool] Initializing local/development PostgreSQL compatibility pool (host=${host}, port=${port}, database=${database}).`);
 
       const newPool = new Pool({
         host: host || undefined,

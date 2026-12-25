@@ -3,9 +3,8 @@ import * as dotenv from "dotenv";
 
 dotenv.config();
 
-const databaseUrl = (process.env.DATABASE_URL && process.env.DATABASE_URL.includes('neon.tech'))
-  ? process.env.DATABASE_URL
-  : (process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || "");
+// Optional local PostgreSQL connection for Drizzle tooling. Production app data uses Cloudflare D1.
+const databaseUrl = process.env.DATABASE_URL || "";
 
 export default defineConfig({
   schema: "./src/db/schema.ts",
