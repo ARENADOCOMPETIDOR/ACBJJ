@@ -4585,7 +4585,7 @@ router.get(['/terminal/sync', '/terminal-sync'], async (req: Request, res: Respo
   }
 });
 
-router.get('/checkins', async (req: Request, res: Response) => {
+router.get('/checkins', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const userId = req.query.userId as string;
     const alunoId = req.query.alunoId as string;
@@ -6073,12 +6073,43 @@ router.delete('/justificativas/:id', requireAuth, handleDeleteJustificativaWithP
 router.post('/justificativas/delete', requireAuth, handleDeleteJustificativaWithPermissions);
 
 // --- 4.1.2 JUSTIFICATIVAS DE FALTAS PROFESSOR ENDPOINTS ---
-router.get('/justificativas-faltas-professor', async (req: Request, res: Response) => {
+router.get('/justificativas-faltas-professor', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
-    const { professorId } = req.query;
+    const caller = (req as AuthRequest).user || null;
+    const callerRole = String(caller?.tipo || '').toLowerCase();
+    const hasGlobalAccess = isStrictAdmin(caller) || callerRole === 'admin';
+    const requestedProfessorId = String(req.query.professorId || '').trim();
+    let effectiveProfessorId = requestedProfessorId;
+
+    // Professors may only read their own absence justifications. Admins can
+    // inspect all records or filter by a specific professor.
+    if (!hasGlobalAccess) {
+      const ownProfessorIds = [caller?.id, caller?.uid]
+        .filter((value) => value !== undefined && value !== null && String(value).trim())
+        .map((value) => String(value).trim());
+
+      if (effectiveProfessorId && !ownProfessorIds.includes(effectiveProfessorId)) {
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'Acesso restrito às próprias justificativas.',
+        });
+      }
+
+      effectiveProfessorId = effectiveProfessorId || ownProfessorIds[0] || '';
+      if (!effectiveProfessorId || !ownProfessorIds.includes(effectiveProfessorId)) {
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'Não foi possível validar o vínculo do professor.',
+        });
+      }
+    }
+
     let list;
-    if (professorId) {
-      list = await db.select().from(schema.justificativasFaltasProfessor).where(eq(schema.justificativasFaltasProfessor.professorId, String(professorId)));
+    if (effectiveProfessorId) {
+      list = await db.select().from(schema.justificativasFaltasProfessor)
+        .where(eq(schema.justificativasFaltasProfessor.professorId, effectiveProfessorId));
     } else {
       list = await db.select().from(schema.justificativasFaltasProfessor);
     }
