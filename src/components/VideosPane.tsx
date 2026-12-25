@@ -327,9 +327,9 @@ export default function VideosPane({
         const set = new Set([
           userName,
           selectedActiveViewerStream.professorNome || 'Mestre Responsável',
-          'Mestre Carlos (Coordenador) — Simulado',
-          'Prof. Felipe (Instrutor) — Simulado',
-          'Atleta Gabriel (Competidor) — Simulado',
+          '',
+          '',
+          '',
           ...prev,
         ]);
         return Array.from(set).filter(Boolean);
@@ -412,9 +412,18 @@ export default function VideosPane({
           video: { facingMode: nextFacingMode, width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 } },
           audio: isMicOn,
         });
+        const nextVideoTrack = stream.getVideoTracks()[0];
+        const previousVideoTrack = localMediaRef.current?.getVideoTracks()[0];
+        if (publisherPcRef.current && nextVideoTrack) {
+          const sender = publisherPcRef.current.getSenders().find((item) => item.track?.kind === 'video');
+          if (sender) await sender.replaceTrack(nextVideoTrack);
+        }
+        previousVideoTrack?.stop();
+        const currentTracks = localMediaRef.current?.getTracks().filter((track) => track.kind !== 'video') || [];
+        localMediaRef.current = new MediaStream([...currentTracks, ...stream.getTracks()]);
         setIsCameraOn(true);
         if (videoMediaRef.current) {
-          videoMediaRef.current.srcObject = stream;
+          videoMediaRef.current.srcObject = localMediaRef.current;
         }
         addTechnicalLog(`✅ Câmera alternada para ${nextFacingMode === 'user' ? 'Frontal' : 'Traseira'} com sucesso`, 'success');
       } catch (err) {
@@ -730,6 +739,11 @@ export default function VideosPane({
       if (videoMediaRef.current) videoMediaRef.current.srcObject = null;
     }
   }, [selectedActiveViewerStream?.id]);
+
+  useEffect(() => {
+    localMediaRef.current?.getAudioTracks().forEach((track) => { track.enabled = isMicOn; });
+    localMediaRef.current?.getVideoTracks().forEach((track) => { track.enabled = isCameraOn; });
+  }, [isMicOn, isCameraOn]);
 
   // Não abrir câmera automaticamente: quem transmite autoriza o dispositivo ao iniciar a live.
 
@@ -1173,6 +1187,50 @@ export default function VideosPane({
           </div>
         </div>
       </div>
+
+      {user.tipo === 'admin' && selectedModuleTab === 'ao_vivo' && (
+        <div className="rounded-2xl border border-neutral-800 bg-[#111315] p-4 sm:p-5 space-y-3 text-left">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Activity className="w-5 h-5 text-orange-400" />
+              <div>
+                <p className="text-xs font-black uppercase tracking-wider text-white">Consumo mensal do Estúdio Arena</p>
+                <p className="text-[10px] text-neutral-500">Estimativa de tráfego recebido pelos espectadores • franquia de 1.000 GB</p>
+              </div>
+            </div>
+            {arenaUsage && (
+              <span className={`rounded-full px-3 py-1 text-[10px] font-black ${arenaUsage.warning === 'critical' ? 'bg-red-500/10 text-red-300' : arenaUsage.warning === 'normal' ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>
+                {arenaUsage.percent.toFixed(1)}% utilizado
+              </span>
+            )}
+          </div>
+          {arenaUsage ? (
+            <>
+              <div className="flex items-end justify-between gap-3 text-xs">
+                <strong className="text-white tabular-nums">{(arenaUsage.usedBytes / 1_000_000_000).toFixed(1)} GB</strong>
+                <span className="text-neutral-500">Bloqueio preventivo em 900 GB</span>
+              </div>
+              <div className="h-2.5 rounded-full bg-neutral-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${arenaUsage.warning === 'critical' ? 'bg-red-500' : arenaUsage.warning === 'normal' ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                  style={{ width: `${Math.min(100, arenaUsage.percent)}%` }}
+                />
+              </div>
+              <p className={`text-[11px] leading-relaxed ${arenaUsage.warning === 'critical' ? 'text-red-300' : arenaUsage.warning === 'normal' ? 'text-neutral-400' : 'text-amber-300'}`}>
+                {arenaUsage.warning === 'critical'
+                  ? 'A franquia está no limite preventivo. Novas transmissões serão bloqueadas e uma live em andamento será encerrada ao atingir 900 GB.'
+                  : arenaUsage.warning === 'high'
+                  ? 'Atenção: o consumo já passou de 85%. Acompanhe a utilização antes de iniciar outra transmissão.'
+                  : arenaUsage.warning === 'attention'
+                  ? 'Aviso: o consumo já passou de 70% da franquia mensal.'
+                  : 'Consumo abaixo da faixa de alerta. O Google Meet continua disponível e não utiliza esta franquia.'}
+              </p>
+            </>
+          ) : (
+            <p className="text-[11px] text-neutral-500">Carregando o medidor mensal...</p>
+          )}
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* SUB-TAB 1: VÍDEO AULAS GRAVADAS                                           */}
@@ -2137,7 +2195,7 @@ export default function VideosPane({
             <div className="flex items-center gap-2">
               <div className="flex items-center bg-orange-500/10 px-3 py-1.5 rounded-xl border border-orange-500/30 text-orange-400 font-black text-xs gap-2">
                 <Video className="w-4 h-4 text-orange-400" />
-                <span>Estúdio Arena — Experimental</span>
+                <span>Estúdio Arena — Nativo</span>
                 <span className="text-[10px] text-neutral-400 font-mono hidden sm:inline border-l border-orange-500/20 pl-2">
                   {getArenaRoomId(selectedActiveViewerStream)}
                 </span>
