@@ -73,6 +73,8 @@ function checkIsDbConfigured(): boolean {
 }
 
 export const isDatabaseConfigured = checkIsDbConfigured();
+// Legacy symbol compatibility for internal services; this does not read any legacy URL.
+export const isDatabaseUrlConfigured = isDatabaseConfigured;
 
 function createDummyPool(reason: string) {
   const dummy: any = {
