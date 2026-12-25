@@ -85,8 +85,6 @@ assert(
   'Retirar o recesso reativa a exigência normal de presença',
 );
 
-console.log('Todos os testes do calendário de recesso passaram.');
-
 const otherTurmaCancellation = {
   id: 'cancelamento-turma-alheia',
   turmaId: 'turma-outra',
@@ -111,3 +109,5 @@ assert(
   professorCalendar.length === 2,
   'Professor recebe o recesso global e também cancelamento das turmas autorizadas',
 );
+
+console.log('Todos os testes do calendário de recesso passaram.');
