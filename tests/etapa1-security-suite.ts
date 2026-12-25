@@ -1,5 +1,6 @@
 process.env.GEMINI_TIMEOUT_MS = '800';
 import handler from '../api/ai-chat.js';
+import { createSessionToken } from '../api/_lib/session-token.js';
 import { buildCanonicalContextFromToken } from '../api/_lib/canonical-context-service.js';
 
 interface MockResponse {
@@ -47,6 +48,13 @@ async function runTest(name: string, fn: () => Promise<void>) {
 }
 
 async function main() {
+  process.env.ACBJJ_SESSION_SECRET ||= 'stage4-security-suite-secret-value-should-never-be-used-in-production';
+  const testTokens = {
+    admin: createSessionToken({ uid: '1', id: 349, email: 'admin@admin.com', name: 'YURI CRUZ', tipo: 'admin' }),
+    mariano: createSessionToken({ uid: 'usr-1788203346598-619720', id: 398, name: 'MARIANO NETO', tipo: 'aluno' }),
+    giovanna: createSessionToken({ uid: 'usr-1788403013464-913565', name: 'GIOVANNA COUTO', tipo: 'professor' }),
+    paula: createSessionToken({ uid: 'usr-1787687348110-744419', name: 'PAULA MARINE', tipo: 'instrutor' }),
+  };
   console.log('====================================================');
   console.log('ARENA DO COMPETIDOR - ETAPA 1 SUITE DE TESTES');
   console.log('====================================================\n');
@@ -81,15 +89,15 @@ async function main() {
 
   // Test 3: Token válido -> Contexto criado
   await runTest('3. Token válido -> Contexto criado com sucesso', async () => {
-    const ctx = await buildCanonicalContextFromToken('Bearer token-1');
+    const ctx = await buildCanonicalContextFromToken('Bearer ' + testTokens.admin);
     if (!ctx.context.metadata.isAuthenticated) throw new Error('Expected authenticated true');
     if (ctx.context.userId !== '349') throw new Error(`Expected userId 349, got ${ctx.context.userId}`);
   });
 
   // Test 4: Aluno -> Identidade correta
   await runTest('4. Aluno -> Identidade correta e escopo próprio', async () => {
-    // Mariano Neto: token-usr-1788203346598-619720
-    const ctx = await buildCanonicalContextFromToken('Bearer token-usr-1788203346598-619720');
+    // Mariano Neto: session HMAC de teste
+    const ctx = await buildCanonicalContextFromToken('Bearer ' + testTokens.mariano);
     if (ctx.context.role !== 'aluno') throw new Error(`Expected role 'aluno', got ${ctx.context.role}`);
     if (!ctx.context.displayName.includes('MARIANO')) {
       throw new Error(`Expected displayName to contain MARIANO, got ${ctx.context.displayName}`);
@@ -103,7 +111,7 @@ async function main() {
   await runTest('5. Competidor -> Identidade e perfil suportados', async () => {
     const req: any = {
       method: 'POST',
-      headers: { authorization: 'Bearer token-usr-1788203346598-619720' },
+      headers: { authorization: 'Bearer ' + testTokens.mariano },
       body: { message: 'Quero ver informações do campeonato' },
     };
     const res = createMockRes();
@@ -113,8 +121,8 @@ async function main() {
 
   // Test 6: Professor -> Identidade + turmas vinculadas identificadas
   await runTest('6. Professor -> Identidade e turmas vinculadas identificadas', async () => {
-    // Giovanna Couto: token-usr-1788403013464-913565
-    const ctx = await buildCanonicalContextFromToken('Bearer token-usr-1788403013464-913565');
+    // Giovanna Couto: session HMAC de teste
+    const ctx = await buildCanonicalContextFromToken('Bearer ' + testTokens.giovanna);
     if (ctx.context.role !== 'professor') throw new Error(`Expected professor, got ${ctx.context.role}`);
     if (ctx.context.scope.type !== 'turmas_vinculadas') {
       throw new Error(`Expected turmas_vinculadas scope, got ${ctx.context.scope.type}`);
@@ -126,8 +134,8 @@ async function main() {
 
   // Test 7: Instrutor -> Identidade + turmas vinculadas identificadas
   await runTest('7. Instrutor -> Identidade e turmas vinculadas identificadas', async () => {
-    // Paula Marine: token-usr-1787687348110-744419
-    const ctx = await buildCanonicalContextFromToken('Bearer token-usr-1787687348110-744419');
+    // Paula Marine: session HMAC de teste
+    const ctx = await buildCanonicalContextFromToken('Bearer ' + testTokens.paula);
     if (ctx.context.role !== 'instrutor') throw new Error(`Expected instrutor, got ${ctx.context.role}`);
     if (ctx.context.scope.type !== 'turmas_vinculadas') {
       throw new Error(`Expected turmas_vinculadas scope, got ${ctx.context.scope.type}`);
