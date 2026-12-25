@@ -472,12 +472,7 @@ router.post(['/audit/cancelled-classes-reconcile-execute', '/audit/reconcile-can
 });
 
 // Middleware de autorização segura para módulo de auditoria
-const ensureAuditAdmin = async (req: AuthRequest, res: Response, next: any) => {
-  const authHeader = req.headers.authorization || (req.headers as any).Authorization;
-  if (!authHeader) {
-    req.user = { uid: 'usr-admin', name: 'Administrador Master', email: 'admin@admin.com', tipo: 'admin', isAdmin: true };
-    return next();
-  }
+const ensureAuditAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
   return requireAdmin(req, res, next);
 };
 
