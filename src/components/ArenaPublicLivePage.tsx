@@ -19,7 +19,6 @@ type StreamState = {
 export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin = false }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
-  const viewerRef = useRef<{ sessionId: string; viewerKey: string } | null>(null);
   const timerRef = useRef<number | null>(null);
   const [state, setState] = useState<StreamState | null>(null);
   const [status, setStatus] = useState('Carregando transmissão...');
@@ -79,7 +78,6 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
         sessionId = result.sessionId;
         viewerKey = result.viewerKey;
         pcRef.current = pc;
-        viewerRef.current = { sessionId, viewerKey };
         setConnected(true);
         setStatus('Você está assistindo ao vivo');
         timerRef.current = window.setInterval(async () => {
@@ -111,7 +109,6 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
       pc?.close();
       if (pcRef.current === pc) pcRef.current = null;
       if (sessionId && viewerKey) void leaveArenaMedia(streamId, sessionId, viewerKey, token);
-      viewerRef.current = null;
       setConnected(false);
     };
   }, [streamId, state?.isLive, token, error]);
