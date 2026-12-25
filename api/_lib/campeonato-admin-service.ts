@@ -5,6 +5,7 @@ import { db, pool, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq, and, or, sql } from 'drizzle-orm';
 import { isStrictAdmin } from './auth.js';
+import { verifySessionToken } from './session-token.js';
 
 export interface CampeonatoAdminRecord {
   id: string;
@@ -209,18 +210,24 @@ export async function resolveRequestAuth(req: Request): Promise<{
   campeonatoAdminId?: string;
   isThirdPartyAdmin: boolean;
 }> {
-  const token = extractRequestToken(req);
-  if (!token) {
-    return { isGeneralAdmin: false, isThirdPartyAdmin: false };
+  const requestUser = (req as any).user;
+  if (requestUser?.uid) {
+    const tipo = String(requestUser.tipo || '').toLowerCase();
+    return {
+      isGeneralAdmin: isStrictAdmin(requestUser) || tipo === 'admin',
+      isThirdPartyAdmin: false,
+    };
   }
 
-  // 1. Se for token com prefixo canônico de organizador terceiro
+  const token = extractRequestToken(req);
+  if (!token) return { isGeneralAdmin: false, isThirdPartyAdmin: false };
+
+  // Tokens de organizadores externos permanecem vinculados a um registro aprovado no banco.
   if (token.startsWith('token-campadmin-')) {
     const parts = token.replace('token-campadmin-', '').split('-');
     const adminId = parts[0];
     if (adminId) {
       const match = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.id, adminId)).limit(1);
-      // SEGURANÇA CRÍTICA: Confere se o token bate rigorosamente com o token salvo e se está aprovado
       if (match.length > 0 && match[0].token && match[0].token === token && match[0].status === 'aprovado') {
         return {
           isGeneralAdmin: false,
@@ -232,7 +239,6 @@ export async function resolveRequestAuth(req: Request): Promise<{
     }
   }
 
-  // 2. Token exato persistido na tabela campeonatoAdmins
   const directMatches = await db.select().from(schema.campeonatoAdmins).where(eq(schema.campeonatoAdmins.token, token)).limit(1);
   if (directMatches.length > 0 && directMatches[0].status === 'aprovado') {
     return {
@@ -243,19 +249,16 @@ export async function resolveRequestAuth(req: Request): Promise<{
     };
   }
 
-  // 3. Testa se é Administrador Geral (via tabela users)
-  const tokenUid = token.startsWith('token-') && !token.startsWith('token-campadmin-')
-    ? token.replace('token-', '').trim()
-    : token.trim();
-  if (tokenUid) {
-    const userMatches = await db.select().from(schema.users).where(eq(schema.users.uid, tokenUid)).limit(1);
-    if (userMatches.length > 0) {
-      const u = userMatches[0];
-      const isGenAdmin = u.tipo === 'admin' || isStrictAdmin(u) || (u.rawUser as any)?.tipo === 'admin';
-      if (isGenAdmin) {
-        return { isGeneralAdmin: true, isThirdPartyAdmin: false };
-      }
-    }
+  const claims = verifySessionToken(token);
+  if (!claims || !isDatabaseUrlConfigured) {
+    return { isGeneralAdmin: false, isThirdPartyAdmin: false };
+  }
+
+  const userMatches = await db.select().from(schema.users).where(eq(schema.users.uid, claims.uid)).limit(1);
+  if (userMatches.length > 0) {
+    const user = userMatches[0];
+    const isGenAdmin = user.tipo === 'admin' || isStrictAdmin(user) || (user.rawUser as any)?.tipo === 'admin';
+    if (isGenAdmin) return { isGeneralAdmin: true, isThirdPartyAdmin: false };
   }
 
   return { isGeneralAdmin: false, isThirdPartyAdmin: false };
