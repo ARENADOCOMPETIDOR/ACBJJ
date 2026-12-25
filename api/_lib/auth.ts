@@ -65,11 +65,24 @@ export const requireAuth = async (
           return res.status(403).json({ error: 'Conta pendente de aprovação.', code: 'ACCOUNT_PENDING_APPROVAL' });
         }
 
+        let alunoId: string | undefined;
+        if (tipo === 'aluno') {
+          const identifiers = [userRow.uid, String(userRow.id)].filter(Boolean).map(String);
+          const alunoRows = await db.select().from(schema.alunos).where(
+            or(
+              ...identifiers.map((value) => eq(schema.alunos.userId, value)),
+              ...identifiers.map((value) => eq(schema.alunos.id, value))
+            )
+          ).limit(1);
+          if (alunoRows.length > 0) alunoId = String(alunoRows[0].id);
+        }
+
         decodedToken = {
           uid: userRow.uid || String(userRow.id),
           id: userRow.id,
           userNumericId: userRow.id,
           userUid: userRow.uid || undefined,
+          ...(alunoId ? { alunoId } : {}),
           email: userRow.email || rawUser.email,
           name: userRow.name || rawUser.nome || rawUser.name,
           tipo,
