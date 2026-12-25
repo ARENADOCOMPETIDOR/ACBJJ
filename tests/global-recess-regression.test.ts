@@ -1,4 +1,4 @@
-import { isAulaCancelada, isClassOccurrenceAttendanceRequired } from '../src/utils/aulasCanceladasUtils.js';
+import { getCancelledClassesForStudent, isAulaCancelada, isClassOccurrenceAttendanceRequired } from '../src/utils/aulasCanceladasUtils.js';
 import type { AulaCancelada } from '../src/types.js';
 
 const recesso: AulaCancelada = {
@@ -40,6 +40,19 @@ assert(
 assert(
   isAulaCancelada('turma-noite', '2027-01-02', '20:00', [recesso]) !== null,
   'O recesso por período também protege os dias intermediários',
+);
+
+const suspensoesNoMeioDoRecesso = getCancelledClassesForStudent(
+  { id: 'aluno-1', turma: 'turma-noite' },
+  { id: 'aluno-1', turma: 'turma-noite' },
+  [],
+  [],
+  '2027-01-02',
+  [recesso],
+);
+assert(
+  suspensoesNoMeioDoRecesso.length === 1 && suspensoesNoMeioDoRecesso[0].dateStr === '2027-01-02',
+  'A área do aluno reconhece o período de recesso também nos dias intermediários',
 );
 
 assert(
