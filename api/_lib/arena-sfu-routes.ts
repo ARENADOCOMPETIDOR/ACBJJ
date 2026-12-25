@@ -1,7 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import crypto from 'crypto';
 import { eq } from 'drizzle-orm';
-import { db, isDatabaseUrlConfigured } from './db.js';
+import { db, pool, isDatabaseUrlConfigured, isD1Driver } from './db.js';
 import * as schema from './schema.js';
 import { requireAuth, type AuthRequest } from './auth.js';
 
@@ -168,6 +168,32 @@ async function saveUsage(usage: { month: string; totalBytes: number }) {
     target: schema.systemConfigs.key,
     set: { value, updatedAt: new Date() },
   });
+}
+
+async function addUsageBytes(month: string, deltaBytes: number) {
+  const key = `arena_sfu_usage_${month}`;
+  const now = new Date().toISOString();
+  const delta = Math.max(0, Math.floor(deltaBytes));
+  if (isD1Driver()) {
+    // D1 aplica o incremento em uma única instrução SQL para evitar perda de contagem
+    // quando vários espectadores reportam tráfego no mesmo intervalo.
+    await pool.query(
+      `INSERT INTO system_configs (key, value, updated_at)
+       VALUES (?, json_object('totalBytes', ?, 'updatedAt', ?), ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = json_object(
+           'totalBytes', CAST(COALESCE(json_extract(system_configs.value, '$.totalBytes'), 0) AS REAL) + ?,
+           'updatedAt', ?
+         ),
+         updated_at = ?`,
+      [key, delta, now, now, delta, now, now]
+    );
+    return getUsage(month);
+  }
+  const current = await getUsage(month);
+  current.totalBytes += delta;
+  await saveUsage(current);
+  return getUsage(month);
 }
 
 function usageSnapshot(totalBytes: number, month = monthKey()) {
@@ -386,14 +412,12 @@ router.post('/:streamId/usage', optionalAuth, async (req: Request, res: Response
     const rawDelta = Math.max(0, cumulativeBytes - previous);
     const delta = rawDelta;
     const chargedDelta = Math.ceil(delta * USAGE_OVERHEAD_FACTOR);
-    const usage = await getUsage();
-    usage.totalBytes += chargedDelta;
     subscriber.lastBytes = Math.max(previous, cumulativeBytes);
     subscriber.lastSeenAt = Date.now();
     room.subscribers[sessionId] = subscriber;
     stream.arenaSfuRoom = room;
     await saveStream(stream);
-    await saveUsage(usage);
+    const usage = await addUsageBytes(monthKey(), chargedDelta);
     const snapshot = usageSnapshot(usage.totalBytes, usage.month);
     if (!snapshot.canStart && room.publisherSessionId) {
       try {
