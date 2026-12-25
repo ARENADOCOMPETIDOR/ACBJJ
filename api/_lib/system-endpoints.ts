@@ -10,6 +10,7 @@ import {
   filterInscricoesForOrganizer,
 } from './campeonato-isolation-shield.js';
 import { resolveExamCaller, sanitizeExamsForCaller } from './exam-schedule-service.js';
+import { isStrictAdmin } from './auth.js';
 
 type SystemStateCaller = Awaited<ReturnType<typeof resolveExamCaller>>;
 
@@ -593,15 +594,47 @@ export async function handleUpdateStateRoute(req: Request, res: Response) {
       });
     }
 
-    // Protection check for protected/sensitive keys
-    if (PROTECTED_KEYS.has(String(key))) {
-      const authHeader = (req.headers.authorization || req.headers.Authorization) as string | undefined;
-      if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        return res.status(401).json({
-          error: 'Unauthorized: Missing or invalid token for protected state key',
-          code: 'UNAUTHORIZED',
-        });
-      }
+    // Collection-level authorization is evaluated from the server-validated session,
+    // never from the presence of a client-supplied Authorization header alone.
+    const caller = (req as any).user || null;
+    const isAdmin = isStrictAdmin(caller) || String(caller?.tipo || '').toLowerCase() === 'admin';
+    const role = String(caller?.tipo || '').toLowerCase();
+
+    const adminOnlyKeys = new Set([
+      'usuarios', 'alunos', 'professores', 'noticias', 'videos',
+      'liveStreams', 'auditLogs', 'contratosOficiais',
+    ]);
+    if (adminOnlyKeys.has(String(key)) && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'A coleção solicitada só pode ser alterada pelo administrador.',
+        code: 'ADMIN_REQUIRED_FOR_STATE_KEY',
+      });
+    }
+
+    if (key === 'mensalidades' && !isAdmin && role !== 'financeiro') {
+      return res.status(403).json({
+        success: false,
+        error: 'A alteração de mensalidades exige permissão financeira.',
+        code: 'FINANCIAL_ROLE_REQUIRED',
+      });
+    }
+
+    if (key === 'notificacoes' && !isAdmin && role !== 'professor' && role !== 'instrutor') {
+      return res.status(403).json({
+        success: false,
+        error: 'A alteração global de notificações não está autorizada para este perfil.',
+        code: 'NOTIFICATION_ROLE_REQUIRED',
+      });
+    }
+
+    if ((key === 'turmas' || key === 'trainingSchedules') &&
+        !isAdmin && role !== 'professor' && role !== 'instrutor') {
+      return res.status(403).json({
+        success: false,
+        error: 'A alteração de turmas e horários exige perfil de equipe autorizado.',
+        code: 'CLASS_ROLE_REQUIRED',
+      });
     }
 
     const result = await migrateDataToCloudSQL({ [key]: data });
