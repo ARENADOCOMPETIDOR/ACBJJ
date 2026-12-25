@@ -31,127 +31,93 @@ export const requireAuth = async (
   res: Response,
   next: NextFunction
 ) => {
-  let token = '';
   const authHeader = req.headers.authorization || (req.headers as any).Authorization;
-  if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    token = authHeader.split('Bearer ')[1]?.trim();
-  } else if (req.query?.token && typeof req.query.token === 'string') {
-    token = (req.query.token as string).trim();
-  }
+  const token = authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
 
   if (!token) {
     return res.status(401).json({ error: 'Unauthorized: Missing or invalid authorization token', code: 'UNAUTHORIZED' });
   }
 
+  const claims = verifySessionToken(token);
+  if (!claims) {
+    return res.status(401).json({ error: 'Unauthorized: Invalid or expired session token', code: 'UNAUTHORIZED' });
+  }
+
   try {
     let decodedToken: DecodedIdToken | null = null;
 
-    // Backend session token issued by /api/cloudsql/login (e.g. token-<uid> or raw token)
-    const tokenUid = token.startsWith('token-') ? token.replace('token-', '').trim() : token.trim();
-    if (tokenUid) {
-      try {
-        // Look up user in Cloud SQL users table
-        const dbUsers = await db.select().from(schema.users).where(eq(schema.users.uid, tokenUid)).limit(1);
-        if (dbUsers.length > 0) {
-          const userRow = dbUsers[0];
-          const rawUser = (userRow.rawUser as any) || {};
-          const isApproved = userRow.status === 'ativo' || userRow.status === 'aprovado' || userRow.tipo === 'admin' || rawUser.tipo === 'admin';
-          if (isApproved) {
-            decodedToken = {
-              uid: userRow.uid || String(userRow.id),
-              userNumericId: userRow.id,
-              userUid: userRow.uid || undefined,
-              email: userRow.email,
-              name: userRow.name,
-              tipo: userRow.tipo || 'aluno',
-              isAdmin: ['admin', 'professor', 'organizador'].includes(userRow.tipo || '') || isStrictAdmin(userRow),
-            };
-          }
-        } else {
-          // Also attempt matching by numeric user ID if token is numeric
-          const numId = Number(tokenUid);
-          if (!isNaN(numId) && numId > 0) {
-            const dbUsersById = await db.select().from(schema.users).where(eq(schema.users.id, numId)).limit(1);
-            if (dbUsersById.length > 0) {
-              const userRow = dbUsersById[0];
-              decodedToken = {
-                uid: userRow.uid || String(userRow.id),
-                userNumericId: userRow.id,
-                userUid: userRow.uid || undefined,
-                email: userRow.email,
-                name: userRow.name,
-                tipo: userRow.tipo || 'aluno',
-                isAdmin: ['admin', 'professor', 'organizador'].includes(userRow.tipo || '') || isStrictAdmin(userRow),
-              };
-            }
-          }
-        }
-      } catch (dbErr) {
-        console.warn('[requireAuth] Notice checking session token in DB:', dbErr);
-      }
+    if (isDatabaseUrlConfigured) {
+      const dbUsers = await db.select().from(schema.users).where(eq(schema.users.uid, claims.uid)).limit(1);
+      if (dbUsers.length > 0) {
+        const userRow = dbUsers[0];
+        const rawUser = (userRow.rawUser as any) || {};
+        const tipo = String(userRow.tipo || rawUser.tipo || 'aluno').toLowerCase();
+        const isApproved =
+          userRow.status === 'ativo' ||
+          userRow.status === 'aprovado' ||
+          tipo === 'admin' ||
+          isStrictAdmin(userRow);
 
-      if (!decodedToken && isDatabaseUrlConfigured) {
-        try {
-          const dbAlunos = await db.select().from(schema.alunos).where(
-            or(
-              eq(schema.alunos.id, tokenUid),
-              eq(schema.alunos.userId, tokenUid)
-            )
-          ).limit(1);
-          if (dbAlunos.length > 0) {
-            const alunoRow = dbAlunos[0];
-            decodedToken = {
-              uid: alunoRow.userId || String(alunoRow.id),
-              id: alunoRow.id,
-              alunoId: alunoRow.id,
-              email: alunoRow.email,
-              name: alunoRow.nome,
-              tipo: 'aluno',
-              isAdmin: false,
-            };
-          }
-        } catch (alunoErr) {
-          console.warn('[requireAuth] Notice checking aluno session token in DB:', alunoErr);
+        if (!isApproved) {
+          return res.status(403).json({ error: 'Conta pendente de aprovação.', code: 'ACCOUNT_PENDING_APPROVAL' });
         }
-      }
 
-      if (!decodedToken && (tokenUid === '1' || tokenUid === 'usr-admin' || tokenUid === 'admin' || !isDatabaseUrlConfigured)) {
         decodedToken = {
-          uid: tokenUid,
-          email: 'admin@admin.com',
-          name: 'Admin User',
-          tipo: 'admin',
-          isAdmin: true,
+          uid: userRow.uid || String(userRow.id),
+          id: userRow.id,
+          userNumericId: userRow.id,
+          userUid: userRow.uid || undefined,
+          email: userRow.email || rawUser.email,
+          name: userRow.name || rawUser.nome || rawUser.name,
+          tipo,
+          isAdmin: tipo === 'admin' || isStrictAdmin(userRow),
         };
-      }
-    }
+      } else {
+        const dbAlunos = await db.select().from(schema.alunos).where(
+          or(
+            eq(schema.alunos.id, claims.uid),
+            eq(schema.alunos.userId, claims.uid)
+          )
+        ).limit(1);
 
-    if (!decodedToken) {
-      return res.status(401).json({ error: 'Unauthorized: Invalid or expired session token', code: 'UNAUTHORIZED' });
+        if (dbAlunos.length > 0) {
+          const alunoRow = dbAlunos[0];
+          const status = String(alunoRow.status || 'ativo').toLowerCase();
+          if (!['ativo', 'aprovado'].includes(status)) {
+            return res.status(403).json({ error: 'Conta pendente de aprovação.', code: 'ACCOUNT_PENDING_APPROVAL' });
+          }
+          decodedToken = {
+            uid: alunoRow.userId || String(alunoRow.id),
+            id: alunoRow.id,
+            alunoId: alunoRow.id,
+            email: alunoRow.email || undefined,
+            name: alunoRow.nome || undefined,
+            tipo: 'aluno',
+            isAdmin: false,
+          };
+        }
+      }
+
+      if (!decodedToken) {
+        return res.status(401).json({ error: 'Unauthorized: Session user no longer exists', code: 'UNAUTHORIZED' });
+      }
+    } else {
+      decodedToken = {
+        uid: claims.uid,
+        id: claims.id,
+        email: claims.email,
+        name: claims.name,
+        tipo: claims.tipo || 'aluno',
+        isAdmin: claims.tipo === 'admin',
+      };
     }
 
     req.user = decodedToken as any;
-
-    // Check DB user for role/tipo if available in Cloud SQL
-    if (req.user && req.user.uid && !req.user.tipo) {
-      try {
-        const dbUsers = await db.select().from(schema.users).where(eq(schema.users.uid, req.user.uid)).limit(1);
-        if (dbUsers.length > 0) {
-          const userRow = dbUsers[0];
-          req.user.tipo = userRow.tipo || 'aluno';
-          req.user.isAdmin = isStrictAdmin(userRow) || Boolean((decodedToken as any).admin);
-        } else {
-          req.user.tipo = (decodedToken as any).tipo || 'aluno';
-          req.user.isAdmin = isStrictAdmin(req.user) || Boolean((decodedToken as any).admin);
-        }
-      } catch (dbErr) {
-        req.user.tipo = (decodedToken as any).tipo || 'aluno';
-        req.user.isAdmin = isStrictAdmin(req.user) || Boolean((decodedToken as any).admin);
-      }
-    }
-
     next();
-  } catch (error) {
+  } catch (error: any) {
+    console.error('[requireAuth] Session validation failed:', error?.message || String(error));
     return res.status(401).json({ error: 'Unauthorized: Invalid session token', code: 'UNAUTHORIZED' });
   }
 };
