@@ -1,7 +1,7 @@
 // [ACBJJ Oficial] App Principal: Eliminação de Fallback Otimista de Aceites e Estado Server-Owned
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Zap, MapPin } from 'lucide-react';
+import { Zap, MapPin, CalendarDays } from 'lucide-react';
 import {
   User,
   Student,
@@ -1895,6 +1895,36 @@ export default function App() {
   const [aulasCanceladas, setAulasCanceladas] = useState<AulaCancelada[]>(() =>
     getAulasCanceladasStorage()
   );
+
+  const recessoGlobalAtivoHoje = useMemo(() => {
+    const hoje = getSaoPauloDateInfo().dateStr;
+    return aulasCanceladas.find((item) => {
+      if (item.status === 'revertida') return false;
+      const global = String(item.turmaId || '').trim() === '*' ||
+        String(item.turmaNome || '').trim().toLowerCase() === 'todas as turmas';
+      const motivo = String(item.motivo || '').toLowerCase();
+      const isRecesso = motivo.includes('recesso geral') || String(item.id || '').startsWith('recesso-geral');
+      const inicio = String(item.data || '');
+      const fim = String(item.dataFim || item.data || '');
+      return global && isRecesso && hoje >= inicio && hoje <= fim;
+    }) || null;
+  }, [aulasCanceladas]);
+
+  const recessoGlobalParaData = (dataStr?: string) => {
+    if (!dataStr) return null;
+    return isAulaCancelada('*', dataStr, undefined, aulasCanceladas);
+  };
+
+  const bloquearRegistroDuranteRecesso = (dataStr: string | undefined, operacao: string) => {
+    const recesso = recessoGlobalParaData(dataStr);
+    if (!recesso) return false;
+    const formato = (data: string) => new Date(`${data}T12:00:00`).toLocaleDateString('pt-BR');
+    const fim = String(recesso.dataFim || recesso.data || '');
+    alert(
+      `A Arena do Competidor está em recesso de ${formato(String(recesso.data))} até ${formato(fim)}. Durante esse período, ${operacao} não é permitido e não será contabilizado.`
+    );
+    return true;
+  };
   useEffect(() => {
     setAulasCanceladasStorage(aulasCanceladas);
     syncState('aulasCanceladas', aulasCanceladas);
@@ -2723,11 +2753,31 @@ export default function App() {
   const [professoresSubTab, setProfessoresSubTab] = useState<'solicitacoes' | 'professores' | 'turmas' | 'cadastrados' | 'reset-requests'>('solicitacoes');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showAdminBellNotificationsModal, setShowAdminBellNotificationsModal] = useState(false);
+  const [recessoAvisoConfirmadoKey, setRecessoAvisoConfirmadoKey] = useState<string | null>(null);
+
   const [showInternalAiCentral, setShowInternalAiCentral] = useState(false);
   const [notifStateVersion, setNotifStateVersion] = useState(0);
   const [confirmDeleteNotifId, setConfirmDeleteNotifId] = useState<string | null>(null);
   const [showConfirmDeleteAllNotifs, setShowConfirmDeleteAllNotifs] = useState(false);
   const [showConfirmMarkAllRead, setShowConfirmMarkAllRead] = useState(false);
+  useEffect(() => {
+    setRecessoAvisoConfirmadoKey(null);
+  }, [usuarioLogado?.id, usuarioLogado?.tipo]);
+
+  const recessoAvisoKey = recessoGlobalAtivoHoje
+    ? `${recessoGlobalAtivoHoje.id}:${recessoGlobalAtivoHoje.data}:${recessoGlobalAtivoHoje.dataFim || recessoGlobalAtivoHoje.data}`
+    : '';
+  const usuarioRecebeAvisoRecesso = ['aluno', 'professor', 'instrutor'].includes(
+    String(usuarioLogado?.tipo || '').toLowerCase()
+  );
+  const mostrarAvisoRecesso = Boolean(
+    isHydrated &&
+    usuarioLogado &&
+    usuarioRecebeAvisoRecesso &&
+    recessoGlobalAtivoHoje &&
+    recessoAvisoConfirmadoKey !== recessoAvisoKey
+  );
+
 
   const adminUserKey = getUserKey(usuarioLogado);
   const scopedAdminNotifs = getUserScopedNotifications(notificacoes, usuarioLogado);
@@ -3398,6 +3448,7 @@ export default function App() {
     });
     if (matchIdx !== -1) {
       const matched = checkinsPendentes[matchIdx];
+      if (bloquearRegistroDuranteRecesso(matched.data, 'aprovar presença')) return;
       const checkinId = matched.id || `chk-aluno-${alunoId}-${matched.data}${matched.turmaId ? '-' + matched.turmaId : ''}${matched.horario ? '-' + matched.horario.replace(':', '') : ''}`;
       const confirmedCheckin: CheckinRequest = {
         ...matched,
@@ -3478,6 +3529,8 @@ export default function App() {
       alert('Acesso restrito: Apenas administradores podem registrar presença manual.');
       return;
     }
+
+    if (bloquearRegistroDuranteRecesso(dataStr, 'registrar presença manual')) return;
 
     const targetStudent = alunos.find((a) => Number(a.id) === Number(alunoId));
     if (!targetStudent) {
@@ -4362,6 +4415,7 @@ export default function App() {
     }
 
     const hojeStr = getSaoPauloDateInfo().dateStr;
+    if (bloquearRegistroDuranteRecesso(hojeStr, 'solicitar presença')) return;
     const checkinId = `chk-aluno-${currentStudent.id}-${hojeStr}`;
 
     const jaConfirmado =
@@ -6077,6 +6131,7 @@ export default function App() {
 
   // Professores & Instrutores Checkin Handlers
   const handleAddProfessorCheckin = (record: ProfessorCheckinRecord) => {
+    if (bloquearRegistroDuranteRecesso(record.data, 'registrar presença de professor/instrutor')) return;
     // REGRA 1 DO PROJETO ACBJJ: Validar contra tabela/estado de usuários
     const targetUser = usuarios.find(
       (u) => Number(u.id) === Number(record.usuarioId) || String(u.uid) === String(record.usuarioId)
@@ -6113,6 +6168,7 @@ export default function App() {
   const handleAprovarProfessorCheckin = (id: string, adminNome: string, adminId: number) => {
     // REGRA 1: Validar se o registro pertence a um usuário real do tipo professor/instrutor
     const targetCheckin = professorCheckins.find((c) => c.id === id);
+    if (targetCheckin && bloquearRegistroDuranteRecesso(targetCheckin.data, 'aprovar presença de professor/instrutor')) return;
     if (targetCheckin) {
       const targetUser = usuarios.find(
         (u) => Number(u.id) === Number(targetCheckin.usuarioId) || String(u.uid) === String(targetCheckin.usuarioId)
@@ -10935,6 +10991,60 @@ export default function App() {
         title="Foto de Perfil - Cadastro"
         mode="form"
       />
+      {mostrarAvisoRecesso && recessoGlobalAtivoHoje && createPortal(
+        <div className="fixed inset-0 z-[1000000] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 sm:p-6 animate-fade-in">
+          <div className="relative w-full max-w-xl overflow-hidden rounded-3xl border border-orange-500/30 bg-[#111315] shadow-[0_25px_100px_rgba(0,0,0,0.75)]">
+            <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-orange-500 via-amber-400 to-orange-600" />
+            <div className="p-6 sm:p-8 space-y-6">
+              <div className="flex items-center gap-4">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-orange-500/30 bg-orange-500/10 text-orange-400">
+                  <CalendarDays className="h-7 w-7" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-black uppercase tracking-[0.22em] text-orange-400">Comunicado oficial da administração</p>
+                  <p className="mt-1 text-sm font-bold text-neutral-300">ARENA DO COMPETIDOR</p>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h2 className="text-2xl sm:text-3xl font-black leading-tight text-white">Estamos em período de recesso</h2>
+                <div className="rounded-2xl border border-orange-500/20 bg-orange-500/[0.07] px-4 py-3">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-neutral-400">Período do recesso</p>
+                  <p className="mt-1 text-lg sm:text-xl font-extrabold text-orange-300">
+                    {new Date(`${recessoGlobalAtivoHoje.data}T12:00:00`).toLocaleDateString('pt-BR')}
+                    {' '}até{' '}
+                    {new Date(`${String(recessoGlobalAtivoHoje.dataFim || recessoGlobalAtivoHoje.data)}T12:00:00`).toLocaleDateString('pt-BR')}
+                  </p>
+                </div>
+                <p className="text-sm leading-relaxed text-neutral-300">
+                  Durante esse período, a Arena do Competidor continuará disponível para consulta, mas as atividades acadêmicas ficarão temporariamente suspensas.
+                </p>
+                <div className="rounded-2xl border border-neutral-800 bg-neutral-900/80 p-4">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-white">O que fica suspenso?</p>
+                  <ul className="mt-2 space-y-2 text-xs leading-relaxed text-neutral-300">
+                    <li>• Registros de presença e check-in de alunos, professores e instrutores.</li>
+                    <li>• Geração e contabilização automática de faltas e justificativas.</li>
+                    <li>• Percentuais de frequência e indicadores acadêmicos ligados às aulas.</li>
+                    <li>• Pontuação e demais atualizações que dependam da presença durante o recesso.</li>
+                  </ul>
+                </div>
+                <p className="text-xs leading-relaxed text-neutral-400">
+                  Nenhuma presença ou falta será computada nas datas acima. A rotina normal será retomada após o último dia do recesso.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setRecessoAvisoConfirmadoKey(recessoAvisoKey)}
+                className="w-full rounded-2xl border border-orange-400/40 bg-gradient-to-r from-orange-600 to-orange-500 px-6 py-4 text-sm font-black uppercase tracking-wider text-white shadow-lg shadow-orange-950/40 transition hover:brightness-110 active:scale-[0.99] cursor-pointer"
+              >
+                Entendido, compreendido
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }
