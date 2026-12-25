@@ -118,6 +118,7 @@ import { generateAuditFixPrompt } from './audit-prompt-service.js';
 import { getTurmaBusinessSignature } from './turma-dedup.js';
 import { runCancelledClassesReconciliation } from './cancelled-classes-reconciliation.js';
 import campeonatoAdminRoutes from './campeonato-admin-routes.js';
+import arenaSfuRouter from './arena-sfu-routes.js';
 import {
   requireCampeonatoAdmin,
   requireCampeonatoAdminOrGeneralAdmin,
@@ -149,6 +150,7 @@ import {
 
 const router = Router();
 router.use(campeonatoAdminRoutes);
+router.use('/arena-sfu', arenaSfuRouter);
 
 async function getAuthenticatedAlunoIds(user: any): Promise<Set<string>> {
   const allowed = new Set<string>();
