@@ -402,9 +402,25 @@ export async function handleDataRoute(req: Request, res: Response) {
       state.provasEnviadas = sanitizeExamsForCaller(state.provasEnviadas, examCaller);
     }
 
-    const scopedState = scopeSystemStateForCaller(state, examCaller);
-    for (const key of Object.keys(state)) delete state[key];
-    Object.assign(state, scopedState);
+    if (auth.isThirdPartyAdmin) {
+      const publicKeys = [
+        'noticias', 'videos', 'carouselFotos', 'publicidades',
+        'confrontoCampeonatos', 'confrontoInscricoes',
+        'confrontoModalidades', 'confrontoManutencao',
+      ];
+      const publicScoped: Record<string, any> = {};
+      for (const key of publicKeys) {
+        if (state[key] !== undefined) publicScoped[key] = state[key];
+      }
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state, publicScoped);
+    } else {
+      const scopedState = scopeSystemStateForCaller(state, examCaller);
+      // A lista já foi filtrada pelo ciclo, turma e identidade em sanitizeExamsForCaller.
+      if (Array.isArray(state.provasEnviadas)) scopedState.provasEnviadas = state.provasEnviadas;
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state, scopedState);
+    }
 
     const bodyStr = JSON.stringify(state);
     const callerKey = `${examCaller.isStrictAdmin ? 'adm' : examCaller.isProfessorOrAdmin ? 'prof' : examCaller.tipo || 'pub'}:${examCaller.userId || 'anon'}`;
