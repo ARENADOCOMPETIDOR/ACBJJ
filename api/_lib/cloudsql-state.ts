@@ -1573,7 +1573,8 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
     }
 
     if (aulasCanceladasRows && aulasCanceladasRows.length > 0) {
-      state.aulasCanceladas = aulasCanceladasRows.map((r: any) => {
+      const configuredAulasCanceladas = Array.isArray(state.aulasCanceladas) ? state.aulasCanceladas : [];
+      const tableAulasCanceladas = aulasCanceladasRows.map((r: any) => {
         const raw = (r.rawAulaCancelada as any) || {};
         return {
           ...raw,
@@ -1581,6 +1582,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           turmaId: r.turmaId || raw.turmaId,
           turmaNome: r.turmaNome || raw.turmaNome || '',
           data: r.data || raw.data,
+          dataFim: raw.dataFim || raw.data_fim || undefined,
           horario: r.horario || raw.horario || '',
           motivo: r.motivo || raw.motivo || '',
           canceladoPorId: r.canceladoPorId || raw.canceladoPorId || '',
@@ -1593,6 +1595,17 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           criadoEm: r.createdAt ? new Date(r.createdAt).toISOString() : raw.criadoEm || new Date().toISOString(),
         };
       });
+
+      // system_configs is the canonical bulk calendar; merge table-backed legacy
+      // cancellations by ID instead of replacing the complete calendar.
+      const mergedById = new Map<string, any>();
+      for (const item of configuredAulasCanceladas) {
+        if (item?.id) mergedById.set(String(item.id), item);
+      }
+      for (const item of tableAulasCanceladas) {
+        if (item?.id) mergedById.set(String(item.id), item);
+      }
+      state.aulasCanceladas = Array.from(mergedById.values());
     }
 
     // 7. Reconciliação server-side de faltas expiradas (prazo de 24h sem justificativa) para todos os alunos
