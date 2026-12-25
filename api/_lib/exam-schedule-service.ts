@@ -3,6 +3,7 @@ import { eq, or } from 'drizzle-orm';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { isStrictAdmin } from './auth.js';
+import { verifySessionToken } from './session-token.js';
 
 export type ExamReleaseStatus = 'PROGRAMADA' | 'LIBERADA' | 'ENCERRADA';
 export type ExamPresentationFormatServer = 'sequencial' | 'lista';
@@ -792,26 +793,33 @@ export function sanitizeExamsForCaller(
  * Instructors ('instrutor') and students ('aluno') NEVER receive privileged teacher access.
  */
 export async function resolveExamCaller(req: Request): Promise<ExamCallerContext> {
-  let token = '';
-  const authHeader = req.headers.authorization || (req.headers as any).Authorization;
-  if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    token = authHeader.split('Bearer ')[1]?.trim();
-  } else if (req.query?.token && typeof req.query.token === 'string') {
-    token = String(req.query.token).trim();
-  }
-
-  if (!token) {
+  const requestUser = (req as any).user;
+  if (requestUser?.uid) {
+    const tipo = String(requestUser.tipo || 'aluno').toLowerCase();
+    const adminFlag = isStrictAdmin(requestUser) || tipo === 'admin';
     return {
-      authenticated: false,
-      isStrictAdmin: false,
-      isProfessorOrAdmin: false,
-      isInstrutor: false,
-      isStudent: false,
+      authenticated: true,
+      isStrictAdmin: adminFlag,
+      isProfessorOrAdmin: adminFlag || tipo === 'professor',
+      isInstrutor: tipo === 'instrutor' && !adminFlag,
+      isStudent: tipo === 'aluno' && !adminFlag,
+      userNumericId: Number.isFinite(Number(requestUser.userNumericId ?? requestUser.id))
+        ? Number(requestUser.userNumericId ?? requestUser.id)
+        : undefined,
+      userUid: requestUser.userUid || requestUser.uid,
+      userId: requestUser.uid || String(requestUser.id || ''),
+      alunoId: requestUser.alunoId ? String(requestUser.alunoId) : undefined,
+      tipo,
+      name: requestUser.name,
     };
   }
 
-  const tokenUid = token.startsWith('token-') ? token.replace('token-', '').trim() : token.trim();
-  if (!tokenUid) {
+  const authHeader = req.headers.authorization || (req.headers as any).Authorization;
+  const token = authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  const claims = verifySessionToken(token);
+  if (!claims) {
     return {
       authenticated: false,
       isStrictAdmin: false,
@@ -823,19 +831,9 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
 
   if (isDatabaseUrlConfigured) {
     try {
-      let userRow: any = null;
-      const byUid = await db.select().from(schema.users).where(eq(schema.users.uid, tokenUid)).limit(1);
+      const byUid = await db.select().from(schema.users).where(eq(schema.users.uid, claims.uid)).limit(1);
       if (byUid.length > 0) {
-        userRow = byUid[0];
-      } else {
-        const numId = Number(tokenUid);
-        if (!isNaN(numId) && numId > 0) {
-          const byId = await db.select().from(schema.users).where(eq(schema.users.id, numId)).limit(1);
-          if (byId.length > 0) userRow = byId[0];
-        }
-      }
-
-      if (userRow) {
+        const userRow = byUid[0];
         const rawUser = (userRow.rawUser as any) || {};
         const tipo = String(userRow.tipo || rawUser.tipo || 'aluno').toLowerCase();
         const isApproved =
@@ -843,41 +841,27 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
           userRow.status === 'aprovado' ||
           tipo === 'admin' ||
           isStrictAdmin(userRow);
-
         if (!isApproved) {
-          return {
-            authenticated: false,
-            isStrictAdmin: false,
-            isProfessorOrAdmin: false,
-            isInstrutor: false,
-            isStudent: false,
-          };
+          return { authenticated: false, isStrictAdmin: false, isProfessorOrAdmin: false, isInstrutor: false, isStudent: false };
         }
 
         const adminFlag = isStrictAdmin(userRow) || tipo === 'admin';
-        const isProfOrAdmin = adminFlag || tipo === 'professor';
-        let resolvedAlunoId: string | undefined = undefined;
+        let resolvedAlunoId: string | undefined;
         if (tipo === 'aluno' && !adminFlag) {
           const userIdentifiers = [userRow.uid, String(userRow.id)].filter(Boolean).map(String);
-          const stuRows = await db
-            .select()
-            .from(schema.alunos)
-            .where(
-              or(
-                ...userIdentifiers.map((uidVal) => eq(schema.alunos.userId, uidVal)),
-                ...userIdentifiers.map((uidVal) => eq(schema.alunos.id, uidVal))
-              )
+          const stuRows = await db.select().from(schema.alunos).where(
+            or(
+              ...userIdentifiers.map((uidVal) => eq(schema.alunos.userId, uidVal)),
+              ...userIdentifiers.map((uidVal) => eq(schema.alunos.id, uidVal))
             )
-            .limit(1);
-          if (stuRows.length > 0) {
-            resolvedAlunoId = String(stuRows[0].id);
-          }
+          ).limit(1);
+          if (stuRows.length > 0) resolvedAlunoId = String(stuRows[0].id);
         }
 
         return {
           authenticated: true,
           isStrictAdmin: adminFlag,
-          isProfessorOrAdmin: isProfOrAdmin,
+          isProfessorOrAdmin: adminFlag || tipo === 'professor',
           isInstrutor: tipo === 'instrutor' && !adminFlag,
           isStudent: tipo === 'aluno' && !adminFlag,
           userNumericId: userRow.id,
@@ -889,42 +873,26 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
         };
       }
 
-      const byAluno = await db
-        .select()
-        .from(schema.alunos)
-        .where(or(eq(schema.alunos.id, tokenUid), eq(schema.alunos.userId, tokenUid)))
-        .limit(1);
+      const byAluno = await db.select().from(schema.alunos).where(
+        or(eq(schema.alunos.id, claims.uid), eq(schema.alunos.userId, claims.uid))
+      ).limit(1);
       if (byAluno.length > 0) {
+        const aluno = byAluno[0];
         return {
           authenticated: true,
           isStrictAdmin: false,
           isProfessorOrAdmin: false,
           isInstrutor: false,
           isStudent: true,
-          alunoId: String(byAluno[0].id),
-          userId: byAluno[0].userId || String(byAluno[0].id),
+          alunoId: String(aluno.id),
+          userId: aluno.userId || String(aluno.id),
           tipo: 'aluno',
-          name: byAluno[0].nome,
+          name: aluno.nome,
         };
       }
     } catch (err) {
       console.warn('[resolveExamCaller] DB lookup warning:', err);
     }
-  }
-
-  if (tokenUid === '1' || tokenUid === 'usr-admin' || tokenUid === 'admin') {
-    return {
-      authenticated: true,
-      isStrictAdmin: true,
-      isProfessorOrAdmin: true,
-      isInstrutor: false,
-      isStudent: false,
-      userNumericId: 1,
-      userUid: tokenUid,
-      userId: tokenUid,
-      tipo: 'admin',
-      name: 'Admin User',
-    };
   }
 
   return {
@@ -939,7 +907,7 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
 /**
  * Normalizes DB exam rows and idempotently persists any automatic PROGRAMADA -> LIBERADA/ENCERRADA transitions.
  */
-export async function syncAndNormalizeExamRows(
+(
   rows: any[],
   nowMs: number = Date.now(),
   persistTransitions: boolean = true
