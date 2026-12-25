@@ -4617,7 +4617,7 @@ router.get('/checkins', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/checkins/save', async (req: Request, res: Response) => {
+router.post('/checkins/save', requireAuth, async (req: Request, res: Response) => {
   try {
     const ch = req.body;
     if (!ch) {
@@ -4693,6 +4693,62 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
       ch.rawCheckin?.isOverride ||
       ch.rawCheckin?.override
     );
+
+    // Bind the check-in target to the signed-in identity or to a class the staff member owns.
+    const caller = (req as any).user || null;
+    const callerRole = String(caller?.tipo || '').toLowerCase();
+    const callerIsAdmin = isStrictAdmin(caller) || callerRole === 'admin';
+    if (!callerIsAdmin && callerRole === 'aluno') {
+      const ownAlunoId = String(caller?.alunoId || '').trim();
+      if (!targetStudent || !ownAlunoId || String(targetStudent.id) !== ownAlunoId) {
+        return res.status(403).json({ success: false, code: 'CHECKIN_OWN_IDENTITY_REQUIRED', error: 'O aluno só pode registrar o próprio check-in.' });
+      }
+      if (!['pendente', 'pending'].includes(statusVal.toLowerCase()) || isCheckinOverride) {
+        return res.status(403).json({ success: false, code: 'CHECKIN_STUDENT_PENDING_ONLY', error: 'O aluno pode apenas solicitar o próprio check-in; a confirmação é feita pela equipe.' });
+      }
+    } else if (!callerIsAdmin && (callerRole === 'professor' || callerRole === 'instrutor')) {
+      if (targetUser && String(targetUser.uid || targetUser.id) === String(caller.uid || caller.id)) {
+        // Staff may record their own attendance.
+      } else {
+        if (!targetStudent) {
+          return res.status(403).json({ success: false, code: 'CHECKIN_TARGET_REQUIRED', error: 'A equipe só pode registrar alunos vinculados às suas turmas.' });
+        }
+        const rawStudent = (targetStudent.rawStudent as any) || {};
+        const classIds = new Set<string>();
+        const addClass = (value: any) => {
+          if (Array.isArray(value)) return value.forEach(addClass);
+          if (value !== undefined && value !== null && String(value).trim()) classIds.add(String(value).trim().toLowerCase());
+        };
+        addClass(targetStudent.turmaId);
+        addClass(rawStudent.turmaId);
+        addClass(rawStudent.turmaIds);
+        addClass(rawStudent.turma);
+        addClass(rawStudent.turmas);
+        if (targetStudent.userId) {
+          const links = await db.select().from(schema.usuarioTurmas).where(eq(schema.usuarioTurmas.usuarioId, String(targetStudent.userId))).catch(() => []);
+          links.forEach((link: any) => addClass(link.turmaId));
+        }
+        const classRows = classIds.size > 0
+          ? await db.select().from(schema.turmas)
+          : [];
+        const allowedClass = classRows.some((turma: any) => {
+          const match = classIds.has(String(turma.id || '').trim().toLowerCase()) ||
+            classIds.has(String(turma.nome || '').trim().toLowerCase());
+          if (!match) return false;
+          return callerRole === 'instrutor'
+            ? isTurmaOwnedByInstructorServer(turma, caller)
+            : isTurmaOwnedByProfessorServer(turma, caller);
+        });
+        if (!allowedClass) {
+          return res.status(403).json({ success: false, code: 'CHECKIN_CLASS_SCOPE_REQUIRED', error: 'O aluno não pertence a uma turma sob responsabilidade deste profissional.' });
+        }
+      }
+      if (isCheckinOverride && !callerIsAdmin) {
+        return res.status(403).json({ success: false, code: 'CHECKIN_OVERRIDE_ADMIN_ONLY', error: 'A substituição manual de check-in é exclusiva do administrador.' });
+      }
+    } else if (!callerIsAdmin) {
+      return res.status(403).json({ success: false, code: 'CHECKIN_ROLE_REQUIRED', error: 'Perfil sem permissão para registrar check-ins.' });
+    }
 
     const isStudentInitiated = tipoCheckinVal === 'aluno' && statusVal !== 'confirmado' && statusVal !== 'confirmada' && statusVal !== 'rejeitado' && statusVal !== 'falta';
     const isProfInitiated = isProfOrInstr && (statusVal === 'PENDENTE' || statusVal === 'pendente');
@@ -5151,7 +5207,7 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/checkins/add', async (req: Request, res: Response) => {
+router.post('/checkins/add', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   // Alias for /checkins/save
   try {
     const ch = req.body;
@@ -5303,7 +5359,7 @@ router.post('/checkins/add', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/checkins/status', async (req: Request, res: Response) => {
+router.post('/checkins/status', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { id, status } = req.body;
     if (!id || !status) {
@@ -5448,7 +5504,7 @@ router.post('/checkins/status', async (req: Request, res: Response) => {
   }
 });
 
-router.delete('/checkins/:id', async (req: Request, res: Response) => {
+router.delete('/checkins/:id', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     if (!id) {
