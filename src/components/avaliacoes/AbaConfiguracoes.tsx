@@ -101,33 +101,39 @@ export default function AbaConfiguracoes({
       .filter((item) =>
         item.status !== 'revertida' &&
         (String(item.turmaId) === '*' || String(item.turmaNome || '').trim().toLowerCase() === 'todas as turmas') &&
-        item.motivo?.toLowerCase().includes('recesso geral')
+        (item.motivo?.toLowerCase().includes('recesso geral') || String(item.id || '').startsWith('recesso-geral'))
       )
       .sort((a, b) => a.data.localeCompare(b.data));
 
+    // Unifica períodos antigos de um dia, intervalos novos e eventuais sobreposições
+    // em um único ciclo visual, mantendo todos os IDs de origem para editar/remover em lote.
     const periodos: RecessoPeriodoUI[] = [];
-    const avulsos = ativos.filter((item) => !item.dataFim);
-    const intervalos = ativos
-      .filter((item) => Boolean(item.dataFim))
-      .map((item) => ({ ...item, legacyIds: [item.id] }));
-
-    for (const item of avulsos) {
+    for (const item of ativos) {
+      const inicioItem = String(item.data);
+      const fimItem = String(item.dataFim || item.data);
       const ultimo = periodos[periodos.length - 1];
-      const proximoDia = ultimo
-        ? new Date(`${ultimo.dataFim || ultimo.data}T12:00:00Z`)
-        : null;
-      if (proximoDia) proximoDia.setUTCDate(proximoDia.getUTCDate() + 1);
-      const dataSeguinte = proximoDia?.toISOString().slice(0, 10);
 
-      if (ultimo && !ultimo.dataFim && dataSeguinte === item.data) {
-        ultimo.dataFim = item.data;
-        ultimo.legacyIds.push(item.id);
-      } else {
-        periodos.push({ ...item, dataFim: item.data, legacyIds: [item.id] });
+      if (ultimo) {
+        const fimUltimo = String(ultimo.dataFim || ultimo.data);
+        const proximoDia = new Date(`${fimUltimo}T12:00:00Z`);
+        proximoDia.setUTCDate(proximoDia.getUTCDate() + 1);
+        const limiteInclusivo = proximoDia.toISOString().slice(0, 10);
+
+        if (inicioItem <= limiteInclusivo) {
+          if (fimItem > fimUltimo) ultimo.dataFim = fimItem;
+          if (!ultimo.legacyIds.includes(item.id)) ultimo.legacyIds.push(item.id);
+          continue;
+        }
       }
+
+      periodos.push({
+        ...item,
+        dataFim: fimItem,
+        legacyIds: [item.id],
+      });
     }
 
-    return [...periodos, ...intervalos].sort((a, b) => a.data.localeCompare(b.data));
+    return periodos;
   })();
 
   const formatarPeriodoRecesso = (inicio: string, fim: string) => {
