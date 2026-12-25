@@ -52,6 +52,7 @@ import { sanitizeDocumentsForStorage, migrateLegacyDocuments, deleteDocumentFrom
 import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
 import { mergeOfficialContracts } from './utils/officialDocumentRequirements';
 import { stableStringify, getStableNumericId } from './utils/stableStringify';
+import { mergeCanonicalSessionUser } from './utils/sessionProfile';
 import { getAuthHeaders, getFreshAuthHeaders } from './utils/authHeaders';
 import { formatOfficialDateTime, getExamReleaseStatus, getExamTargetAudienceLabel, isStaffOnlyExam } from './utils/examUtils';
 import { syncServerClock } from './hooks/useServerClock';
@@ -892,9 +893,11 @@ export default function App() {
               (prev.tipo === 'admin' && (Number(u.id) === 349 || String(u.id) === '349' || u.uid === '1' || u.uid === '349'))
             );
             if (freshUser) {
-              const canonicalFoto = freshUser.fotoPerfil || (prev.tipo === 'admin' ? '/api/avatar/349' : (freshUser.id ? `/api/avatar/${freshUser.id}` : ''));
-              if (canonicalFoto && prev.fotoPerfil !== canonicalFoto) {
-                const updated = { ...prev, ...freshUser, fotoPerfil: canonicalFoto };
+              // O perfil remoto é a fonte canônica de identidade e permissões.
+              // Atualizar sempre, não apenas quando a URL da foto mudar: uma sessão antiga
+              // pode carregar papel/ID obsoleto e ocultar os módulos administrativos.
+              const updated = mergeCanonicalSessionUser(prev, freshUser);
+              if (stableStringify(updated) !== stableStringify(prev)) {
                 persistSessionUser(updated);
                 return updated;
               }
