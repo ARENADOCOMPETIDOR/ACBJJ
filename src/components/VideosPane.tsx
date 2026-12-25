@@ -596,6 +596,7 @@ export default function VideosPane({
             duracaoMinutos: Number(streamForm.duracaoMinutos) || 60,
             professorNome: streamForm.professorNome,
             publicoAlvo: streamForm.publicoAlvo,
+            visibilidade: streamForm.visibilidade,
             turmaTarget: streamForm.turmaTarget,
             categoriaTarget: streamForm.categoriaTarget,
             usuariosTargetIds: streamForm.usuariosTargetIds,
@@ -622,6 +623,7 @@ export default function VideosPane({
         professorNome: streamForm.professorNome,
         status: 'agendada',
         publicoAlvo: streamForm.publicoAlvo,
+        visibilidade: streamForm.visibilidade,
         turmaTarget: streamForm.turmaTarget,
         categoriaTarget: streamForm.categoriaTarget,
         usuariosTargetIds: streamForm.usuariosTargetIds,
@@ -667,6 +669,7 @@ export default function VideosPane({
       duracaoMinutos: 60,
       professorNome: user.nome || 'Mestre Responsável',
       publicoAlvo: 'todos',
+      visibilidade: 'publica',
       turmaTarget: '',
       categoriaTarget: '',
       usuariosTargetIds: [],
@@ -1579,7 +1582,7 @@ export default function VideosPane({
                     </p>
                   </div>
 
-                  {/* CARD 2: ESTÚDIO ARENA (EXPERIMENTAL) */}
+                  {/* CARD 2: ESTÚDIO ARENA (NATIVO) */}
                   <div
                     onClick={() => setStreamForm({ ...streamForm, tipoProvedor: 'estudio_arena' })}
                     className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
@@ -1598,7 +1601,7 @@ export default function VideosPane({
                       </span>
                     </div>
                     <p className="text-xs text-neutral-300 leading-relaxed">
-                      Videoconferência nativa WebRTC interna em fase de testes e evolução futura.
+                      Transmissão WebRTC própria, com limite de 50 espectadores e controle de consumo mensal. O Google Meet permanece disponível como alternativa.
                     </p>
                   </div>
                 </div>
@@ -1675,7 +1678,7 @@ export default function VideosPane({
                     <div className="flex items-center justify-between">
                       <p className="text-xs text-orange-300 font-bold flex items-center gap-2">
                         <Radio className="w-4 h-4 text-orange-400 shrink-0" />
-                        Modo Estúdio Arena Selecionado (Estúdio Arena — Experimental)
+                        Estúdio Arena selecionado — transmissão nativa
                       </p>
                       <span className="text-[10px] bg-orange-500/20 text-orange-300 font-bold px-2 py-0.5 rounded border border-orange-500/30">
                         Sala Exclusiva
@@ -1748,6 +1751,25 @@ export default function VideosPane({
 
                 {/* RIGHT COLUMN: ACCESS RULES & CAMPEONATO */}
                 <div className="space-y-4">
+                  {/* VISIBILIDADE DO EVENTO */}
+                  <div className="p-4 bg-neutral-950/60 rounded-2xl border border-neutral-850 space-y-2">
+                    <span className="text-[11px] font-black text-orange-400 uppercase tracking-wider block flex items-center gap-1.5">
+                      <Shield className="w-4 h-4 shrink-0" />
+                      Visibilidade da transmissão
+                    </span>
+                    <select
+                      value={streamForm.visibilidade}
+                      onChange={(e) => setStreamForm({ ...streamForm, visibilidade: e.target.value as 'publica' | 'privada' })}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none transition cursor-pointer font-medium"
+                    >
+                      <option value="publica">🌐 Pública — qualquer pessoa com o link pode assistir</option>
+                      <option value="privada">🔒 Privada — exige login e respeita o público-alvo</option>
+                    </select>
+                    <p className="text-[10px] text-neutral-500 leading-relaxed">
+                      A configuração vale para os dois provedores. O Google Meet continua abrindo no próprio Google; o Estúdio Arena aplica o controle de acesso pela Arena.
+                    </p>
+                  </div>
+
                   {/* LIBERAÇÃO INTELIGENTE DE PARTICIPANTES */}
                   <div className="p-4 bg-neutral-950/60 rounded-2xl border border-neutral-850 space-y-2.5">
                     <span className="text-[11px] font-black text-orange-400 uppercase tracking-wider block flex items-center gap-1.5">
