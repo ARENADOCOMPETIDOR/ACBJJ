@@ -1946,22 +1946,69 @@ export default function App() {
       throw new Error('Somente o administrador pode alterar o calendário de recesso.');
     }
 
+    const isGlobalRecesso = (item: AulaCancelada) => {
+      const global = String(item.turmaId || '').trim() === '*' ||
+        String(item.turmaNome || '').trim().toLowerCase() === 'todas as turmas';
+      const motivo = String(item.motivo || '').toLowerCase();
+      return global && (motivo.includes('recesso geral') || String(item.id || '').startsWith('recesso-geral'));
+    };
+
     const cleanValue = JSON.parse(JSON.stringify(next)) as AulaCancelada[];
+    const nextIds = new Set(cleanValue.map((item) => String(item.id)));
+    const now = new Date().toISOString();
+
+    // Registros legados removidos da lista visual ficam preservados como histórico revertido.
+    const legacyItemsReverted = aulasCanceladas
+      .filter((item) => isGlobalRecesso(item) && !nextIds.has(String(item.id)))
+      .map((item) => ({
+        ...item,
+        status: 'revertida' as const,
+        revertidoEm: now,
+        revertidoPorId: String(usuarioLogado.id),
+        revertidoPorNome: usuarioLogado.nome || 'Administração',
+      }));
+
+    const mergedValue = [
+      ...cleanValue,
+      ...legacyItemsReverted,
+    ];
+    const serialized = JSON.parse(JSON.stringify(mergedValue)) as AulaCancelada[];
+
     const response = await fetch('/api/update-state', {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ key: 'aulasCanceladas', data: cleanValue }),
+      body: JSON.stringify({ key: 'aulasCanceladas', data: serialized }),
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.success === false) {
       throw new Error(result?.error || result?.message || 'O servidor não confirmou a gravação do recesso.');
     }
 
-    const valueStr = stableStringify(cleanValue);
+    // Espelhar somente ciclos globais de recesso na tabela própria, que também alimenta o estado server-side.
+    const oldById = new Map(aulasCanceladas.map((item) => [String(item.id), item]));
+    const changedGlobalRecesses = serialized.filter((item) => {
+      if (!isGlobalRecesso(item)) return false;
+      const old = oldById.get(String(item.id));
+      return !old || stableStringify(old) !== stableStringify(item);
+    });
+
+    for (const item of changedGlobalRecesses) {
+      const saveResponse = await fetch('/api/cloudsql/aulas-canceladas/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(item),
+      });
+      const saveResult = await saveResponse.json().catch(() => null);
+      if (!saveResponse.ok || saveResult?.success === false) {
+        throw new Error(saveResult?.error || saveResult?.message || 'Não foi possível sincronizar o ciclo de recesso na tabela de aulas canceladas.');
+      }
+    }
+
+    const valueStr = stableStringify(serialized);
     lastSyncedValueRef.current.aulasCanceladas = valueStr;
     lastLocalUpdateRef.current.aulasCanceladas = Date.now();
-    setAulasCanceladasStorage(cleanValue);
-    setAulasCanceladas(cleanValue);
+    setAulasCanceladasStorage(serialized);
+    setAulasCanceladas(serialized);
   };
 
   // Global Keyboard Shortcut: Ctrl+K or Cmd+K to open Global Search
