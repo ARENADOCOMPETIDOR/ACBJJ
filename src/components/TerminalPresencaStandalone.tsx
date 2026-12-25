@@ -1202,7 +1202,7 @@ export default function TerminalPresencaStandalone({
       try {
         const response = await fetch('/api/cloudsql/aulas-experimentais/terminal-checkin', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
           body: JSON.stringify({ code: cleanScanCode }),
         });
 
