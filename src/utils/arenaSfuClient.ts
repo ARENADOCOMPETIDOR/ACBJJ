@@ -15,7 +15,6 @@ type ApiOptions = {
 };
 
 const API_ROOT = '/api/cloudsql/arena-sfu';
-const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 
 function sessionToken(provided?: string | null): string {
   if (provided) return provided;
@@ -48,6 +47,38 @@ async function api<T>(streamId: string, suffix: string, options: ApiOptions = {}
   return payload as T;
 }
 
+async function getIceServers(streamId: string, token?: string | null): Promise<RTCIceServer[]> {
+  const result = await api<{ iceServers?: RTCIceServer[] }>(streamId, 'ice-servers', { token });
+  if (!Array.isArray(result.iceServers) || result.iceServers.length === 0) {
+    throw new Error('A Cloudflare não retornou servidores de conectividade para esta transmissão.');
+  }
+  return result.iceServers;
+}
+
+function waitForPeerConnected(pc: RTCPeerConnection, timeoutMs = 20000): Promise<void> {
+  if (pc.connectionState === 'connected') return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Não foi possível estabelecer a conexão de mídia. Verifique a rede e tente novamente.'));
+    }, timeoutMs);
+    const onChange = () => {
+      if (pc.connectionState === 'connected') {
+        cleanup();
+        resolve();
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        cleanup();
+        reject(new Error('A rede não conseguiu estabelecer a conexão de mídia.'));
+      }
+    };
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      pc.removeEventListener('connectionstatechange', onChange);
+    };
+    pc.addEventListener('connectionstatechange', onChange);
+  });
+}
+
 function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 12000): Promise<void> {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -74,7 +105,7 @@ export async function publishArenaMedia(
   media: MediaStream,
   token?: string | null,
 ): Promise<{ pc: RTCPeerConnection; sessionId: string }> {
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  const pc = new RTCPeerConnection({ iceServers: await getIceServers(streamId, token) });
   try {
     const videoTrack = media.getVideoTracks()[0];
     const audioTrack = media.getAudioTracks()[0];
@@ -106,6 +137,7 @@ export async function publishArenaMedia(
     });
     if (!result.sessionDescription) throw new Error('O servidor não concluiu a negociação de vídeo.');
     await pc.setRemoteDescription(result.sessionDescription);
+    await waitForPeerConnected(pc);
     return { pc, sessionId: result.sessionId };
   } catch (error) {
     pc.close();
@@ -118,7 +150,7 @@ export async function subscribeArenaMedia(
   onRemoteStream: (stream: MediaStream) => void,
   token?: string | null,
 ): Promise<{ pc: RTCPeerConnection; sessionId: string; viewerKey: string }> {
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  const pc = new RTCPeerConnection({ iceServers: await getIceServers(streamId, token) });
   const remoteStream = new MediaStream();
   pc.ontrack = (event) => {
     if (!remoteStream.getTracks().some((track) => track.id === event.track.id)) {
@@ -139,6 +171,7 @@ export async function subscribeArenaMedia(
       token,
       body: { sessionId: result.sessionId, sessionDescription: pc.localDescription },
     });
+    await waitForPeerConnected(pc);
     return { pc, sessionId: result.sessionId, viewerKey: result.viewerKey };
   } catch (error) {
     pc.close();
@@ -194,4 +227,16 @@ export async function endArenaStream(streamId: string, token?: string | null): P
 
 export async function getArenaStreamState(streamId: string, token?: string | null): Promise<any> {
   return api(streamId, 'state', { token });
+}
+
+export async function getArenaMonthlyUsage(token?: string | null): Promise<ArenaSfuUsage> {
+  const headers: Record<string, string> = {};
+  const authToken = sessionToken(token);
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  const response = await fetch(`${API_ROOT}/usage/month`, { headers, cache: 'no-store' });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload?.success === false || !payload?.usage) {
+    throw new Error(payload?.error || `Falha ao consultar a franquia mensal (HTTP ${response.status}).`);
+  }
+  return payload.usage as ArenaSfuUsage;
 }
