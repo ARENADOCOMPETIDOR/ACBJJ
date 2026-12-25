@@ -6,6 +6,7 @@ const recesso: AulaCancelada = {
   turmaId: '*',
   turmaNome: 'TODAS AS TURMAS',
   data: '2026-12-24',
+  dataFim: '2027-01-03',
   motivo: 'Recesso geral da academia',
   status: 'cancelada',
   canceladoPorId: 'admin',
@@ -37,8 +38,13 @@ assert(
 );
 
 assert(
-  isAulaCancelada('turma-noite', '2026-12-25', '20:00', [recesso]) === null,
-  'O bloqueio não se estende para datas que não foram selecionadas',
+  isAulaCancelada('turma-noite', '2027-01-02', '20:00', [recesso]) !== null,
+  'O recesso por período também protege os dias intermediários',
+);
+
+assert(
+  isAulaCancelada('turma-noite', '2027-01-04', '20:00', [recesso]) === null,
+  'O bloqueio termina após a data final do período',
 );
 
 const recessoRetirado: AulaCancelada = {
