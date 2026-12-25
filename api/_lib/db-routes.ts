@@ -7760,6 +7760,7 @@ router.post('/aulas-canceladas/save', requireProfessorOrAdmin, async (req: Reque
     const turmaId = String(body.turmaId || '');
     const turmaNome = body.turmaNome || null;
     const data = String(body.data || '');
+    const dataFim = String(body.dataFim || body.data_fim || body.data || '');
     const horario = body.horario || null;
     const motivo = String(body.motivo || '').trim();
     const canceladoPorId = body.canceladoPorId ? String(body.canceladoPorId) : null;
@@ -7770,8 +7771,15 @@ router.post('/aulas-canceladas/save', requireProfessorOrAdmin, async (req: Reque
     const revertidoPorId = body.revertidoPorId ? String(body.revertidoPorId) : null;
     const revertidoPorNome = body.revertidoPorNome || null;
 
-    if (!turmaId || !data || !motivo) {
-      return res.status(400).json({ error: 'turmaId, data e motivo são obrigatórios' });
+    if (!turmaId || !data || !dataFim || !motivo) {
+      return res.status(400).json({ error: 'turmaId, data, dataFim e motivo são obrigatórios' });
+    }
+    if (dataFim < data) {
+      return res.status(400).json({ error: 'A data final não pode ser anterior à data inicial.' });
+    }
+    const intervalDays = Math.round((new Date(`${dataFim}T12:00:00Z`).getTime() - new Date(`${data}T12:00:00Z`).getTime()) / 86400000) + 1;
+    if (!Number.isFinite(intervalDays) || intervalDays > 366) {
+      return res.status(400).json({ error: 'O intervalo de cancelamento não pode ultrapassar 366 dias.' });
     }
 
     const payloadToStore = {
@@ -7780,6 +7788,7 @@ router.post('/aulas-canceladas/save', requireProfessorOrAdmin, async (req: Reque
       turmaId,
       turmaNome,
       data,
+      dataFim,
       horario,
       motivo,
       canceladoPorId,
@@ -7831,10 +7840,14 @@ router.post('/aulas-canceladas/save', requireProfessorOrAdmin, async (req: Reque
       })
       .returning();
 
-    // Auto-reconciliação canônica de presenças/check-ins/XP para a aula cancelada
+    // Auto-reconciliação de presença, check-ins, faltas e XP em todo o intervalo inclusivo.
     if (status !== 'revertida' && data) {
+      const targetDates: string[] = [];
+      for (let day = new Date(`${data}T12:00:00Z`); day <= new Date(`${dataFim}T12:00:00Z`); day.setUTCDate(day.getUTCDate() + 1)) {
+        targetDates.push(day.toISOString().slice(0, 10));
+      }
       runCancelledClassesReconciliation({
-        dates: [data],
+        dates: targetDates,
         mode: 'EXECUTE',
         autorNome: canceladoPorNome || 'Sistema',
         autorId: canceladoPorId || '349',
