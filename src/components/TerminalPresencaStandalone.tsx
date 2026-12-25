@@ -35,11 +35,12 @@ import {
   TerminalCalibrationToolbar,
   RESOLUTION_PRESETS,
 } from './TerminalCalibrationOverlay';
-import { PresencaRecord, User as UserType, Student, Turma, TrainingSchedule, CheckinRequest, ProfessorCheckinRecord } from '../types';
+import { PresencaRecord, User as UserType, Student, Turma, TrainingSchedule, CheckinRequest, ProfessorCheckinRecord, AulaCancelada } from '../types';
 import { verifyCredentialQuery, formatFaixaDisplay } from '../utils/carteirinhaUtils';
 import { isMasterAdminCanonicalCredentialScan, MASTER_ADMIN_USER_ID, MASTER_ADMIN_UID, MASTER_ADMIN_NAME } from '../utils/masterAdminConstants';
 import { TerminalAdminAttendanceMonitor } from './TerminalAdminAttendanceMonitor';
 import { getAuthHeaders } from '../utils/authHeaders';
+import { isAulaCancelada } from '../utils/aulasCanceladasUtils';
 import { getContractLogoConfig } from '../utils/contractLogoUtils';
 import { getSaoPauloDateInfo, getStudentClassesForToday, validateStudentCheckinWindow, validateProfessorCheckinWindow } from '../utils/scheduleUtils';
 import {
@@ -66,6 +67,7 @@ interface TerminalPresencaStandaloneProps {
   checkinsPendentes?: CheckinRequest[];
   checkinsConfirmados?: CheckinRequest[];
   professorCheckins?: ProfessorCheckinRecord[];
+  aulasCanceladas?: AulaCancelada[];
   onCheckinCreated?: (checkin: CheckinRequest) => void;
   onUpdateProfessorCheckins?: (records: ProfessorCheckinRecord[]) => void;
   onClose?: () => void;
@@ -195,6 +197,7 @@ export default function TerminalPresencaStandalone({
   checkinsPendentes = [],
   checkinsConfirmados = [],
   professorCheckins = [],
+  aulasCanceladas = [],
   onCheckinCreated,
   onUpdateProfessorCheckins,
   onClose,
@@ -1324,6 +1327,30 @@ export default function TerminalPresencaStandalone({
     const dataStr = spInfo.dateStr;
     const horarioStr = spInfo.timeStr;
     const formattedDataPtBr = spInfo.dateStr.split('-').reverse().join('/');
+
+    const recessoAtivoHoje = isAulaCancelada('*', dataStr, undefined, aulasCanceladas);
+    if (recessoAtivoHoje) {
+      if (settings.soundEnabled) playAudioFeedback('warning');
+      const inicio = String(recessoAtivoHoje.data || dataStr);
+      const fim = String(recessoAtivoHoje.dataFim || recessoAtivoHoje.data || dataStr);
+      setScanResult({
+        status: 'NO_CLASS' as any,
+        message: 'ACADEMIA EM RECESSO — PRESENÇA SUSPENSA',
+        details: {
+          nome: 'PERÍODO DE RECESSO',
+          tipo: 'COMUNICADO OFICIAL',
+          cpf: 'REGISTROS SUSPENSOS',
+          data: formattedDataPtBr,
+          horario: horarioStr,
+          statusConta: `A Arena do Competidor está em recesso de ${inicio.split('-').reverse().join('/')} até ${fim.split('-').reverse().join('/')}. Nenhuma presença ou check-in será registrado.`,
+        },
+      });
+      setBarcodeInput('');
+      setManualCardValue('');
+      setManualCardError(null);
+      isProcessingScanRef.current = false;
+      return;
+    }
 
     // STATE 1: IDENTIFICANDO CARTEIRINHA...
     setScanResult({
