@@ -13798,12 +13798,65 @@ router.delete('/videos/:id', requireAdmin, async (req: AuthRequest, res: Respons
 // --- LIVE STREAMS ENDPOINTS ---
 router.get('/live-streams', async (req: Request, res: Response) => {
   try {
+    let caller: any = (req as AuthRequest).user || null;
+    if (!caller && req.headers.authorization) {
+      const authenticated = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve(false);
+        };
+        res.once('finish', finish);
+        res.once('close', finish);
+        requireAuth(req as AuthRequest, res, () => {
+          if (settled) return;
+          settled = true;
+          res.removeListener('finish', finish);
+          res.removeListener('close', finish);
+          caller = (req as AuthRequest).user || null;
+          resolve(Boolean(caller));
+        });
+      });
+      if (!authenticated || res.headersSent) return;
+    }
+
     if (isDatabaseUrlConfigured) {
       const records = await db.select().from(schema.liveStreams);
-      const list = records.map(r => (r.rawLive as any) || r);
+      const rawList = records.map((r) => ({ ...((r.rawLive as any) || r), id: String(r.id) }));
+      const role = String(caller?.tipo || '').toLowerCase();
+      const admin = !!caller && (role === 'admin' || isStrictAdmin(caller));
+      const list: any[] = [];
+
+      for (const stream of rawList) {
+        const audience = String(stream.publicoAlvo || 'todos');
+        const visibility = stream.visibilidade || (audience === 'todos' ? 'publica' : 'privada');
+
+        if (visibility === 'privada' && !caller) continue;
+
+        let allowed = audience === 'todos';
+        if (audience === 'professores') allowed = admin || role === 'professor';
+        else if (audience === 'instrutores') allowed = admin || role === 'instrutor';
+        else if (audience === 'competidores') allowed = admin || role === 'aluno';
+        else if (audience === 'usuarios') allowed = Boolean(caller);
+        else if (audience === 'turma') {
+          allowed = admin;
+          if (!allowed && caller?.uid && stream.turmaTarget && isDatabaseUrlConfigured) {
+            const memberships = await db.select({ turmaId: schema.usuarioTurmas.turmaId })
+              .from(schema.usuarioTurmas)
+              .where(eq(schema.usuarioTurmas.usuarioId, String(caller.uid)))
+              .limit(100);
+            allowed = memberships.some((membership: any) => String(membership.turmaId) === String(stream.turmaTarget));
+          }
+        } else if (audience !== 'todos') {
+          allowed = admin;
+        }
+
+        if (allowed) list.push(stream);
+      }
       return res.json({ success: true, liveStreams: list });
     }
-    res.json({ success: true, liveStreams: [] });
+    return res.json({ success: true, liveStreams: [] });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch live streams', details: error instanceof Error ? error.message : String(error) });
   }
