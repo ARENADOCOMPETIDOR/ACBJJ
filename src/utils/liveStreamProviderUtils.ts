@@ -21,7 +21,7 @@ export const KNOWN_STREAM_PROVIDERS: readonly LiveStreamProviderType[] = [
  * Indica que o transporte nativo Cloudflare Realtime SFU está habilitado no app.
  * As credenciais permanecem exclusivamente no backend.
  */
-export const ARENA_STUDIO_LIVEKIT_ENABLED = true;
+export const ARENA_STUDIO_SFU_ENABLED = true;
 
 /**
  * Indica se a gravação automatizada no Estúdio Arena está disponível.
