@@ -99,7 +99,11 @@ export default function AbaConfiguracoes({
 
   const handleAddRecesso = async () => {
     if (!isAdmin || !onUpdateAulasCanceladas) return;
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(novaDataRecesso)) {
+    const [anoRecesso, mesRecesso, diaRecesso] = novaDataRecesso.split('-').map(Number);
+    const dataRecessoValida = novaDataRecesso.length === 10 &&
+      Number.isInteger(anoRecesso) && Number.isInteger(mesRecesso) && Number.isInteger(diaRecesso) &&
+      new Date(Date.UTC(anoRecesso, mesRecesso - 1, diaRecesso)).toISOString().slice(0, 10) === novaDataRecesso;
+    if (!dataRecessoValida) {
       setRecessoError('Selecione uma data válida.');
       return;
     }
