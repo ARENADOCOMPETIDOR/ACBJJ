@@ -773,6 +773,7 @@ export interface JustificativaFalta {
   horario?: string;
   professorNome?: string;
   data: string; // YYYY-MM-DD (data da aula)
+  dataFalta?: string; // Compatibilidade com registros legados
   dataEnvio?: string;
   motivo: string;
   status: 'pendente' | 'aprovada' | 'rejeitada'; // pendente | aprovada (Presença Justificada) | rejeitada (Falta)
