@@ -12308,7 +12308,7 @@ function sendExamDbError(res: Response, action: string, fallbackError: string, e
   });
 }
 
-router.get('/exams', async (req: Request, res: Response) => {
+router.get('/exams', requireAuth, async (req: Request, res: Response) => {
   try {
     const nowMs = Date.now();
     const records = await runWithExamSchemaHeal(() => db.select().from(schema.provasEnviadas));
@@ -12683,7 +12683,7 @@ router.get('/exams/:examId/results-report', requireProfessorOrAdmin, async (req:
   }
 });
 
-router.get('/exams/:id', async (req: Request, res: Response) => {
+router.get('/exams/:id', requireAuth, async (req: Request, res: Response) => {
   try {
     const idStr = String(req.params.id || '').trim();
     if (!idStr) {
@@ -13887,7 +13887,7 @@ import {
   getCompetidoresExperimentais,
 } from './aulas-experimentais-service.js';
 
-router.get(['/aulas-experimentais', '/aulas_experimentais'], async (req: Request, res: Response) => {
+router.get(['/aulas-experimentais', '/aulas_experimentais'], requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     if (isDatabaseUrlConfigured) {
       await reconcileAulasExperimentaisState();
@@ -14015,7 +14015,7 @@ router.post(['/aulas-experimentais/desbanir', '/aulas_experimentais/desbanir'], 
 });
 
 // Consulta das 5 carteirinhas coringa
-router.get(['/aulas-experimentais/carteirinhas-coringa', '/aulas_experimentais/carteirinhas-coringa'], async (req: Request, res: Response) => {
+router.get(['/aulas-experimentais/carteirinhas-coringa', '/aulas_experimentais/carteirinhas-coringa'], requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const coringas = await getCarteirinhasCoringaStatus();
     return res.json({ success: true, carteirinhasCoringa: coringas });
@@ -14035,7 +14035,7 @@ router.get(['/aulas-experimentais/competidores', '/aulas_experimentais/competido
 });
 
 // Check-in físico no terminal portaria via carteirinha coringa
-router.post(['/aulas-experimentais/terminal-checkin', '/aulas_experimentais/terminal-checkin'], async (req: Request, res: Response) => {
+router.post(['/aulas-experimentais/terminal-checkin', '/aulas_experimentais/terminal-checkin'], requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { code } = req.body || {};
     if (!code) {
