@@ -5735,6 +5735,18 @@ router.post('/justificativas/save', requireAuth, async (req: AuthRequest, res: R
     const id = String(j.id);
     const alunoId = j.alunoId ? String(j.alunoId) : null;
     const dataFalta = j.dataFalta || j.data || null;
+    if (dataFalta) {
+      const recessoAtivo = await findGlobalRecessoForDate(String(dataFalta).split('T')[0]);
+      if (recessoAtivo) {
+        return res.status(423).json({
+          success: false,
+          code: 'ACADEMY_RECESS_ACTIVE',
+          error: `A Arena do Competidor está em recesso de ${recessoAtivo.startDate} até ${recessoAtivo.endDate}. Justificativas de falta não são geradas nem analisadas nesse período.`,
+          message: 'Período de recesso ativo.',
+          recesso: recessoAtivo,
+        });
+      }
+    }
     const motivo = j.motivo || null;
     const newStatus = j.status || 'pendente';
     const fotoComprovante = j.fotoComprovante || null;
@@ -11393,6 +11405,24 @@ router.post('/presencas/status', requireAuth, async (req: AuthRequest, res: Resp
     }
 
     const rawStatus = String(status).trim().toLowerCase();
+    let statusDate = String(data || '').split('T')[0];
+    if (!statusDate && id) {
+      const existingForStatus = await db.select().from(schema.presencas)
+        .where(eq(schema.presencas.id, String(id))).limit(1);
+      statusDate = String(existingForStatus[0]?.data || '').split('T')[0];
+    }
+    if (statusDate) {
+      const recessoAtivo = await findGlobalRecessoForDate(statusDate);
+      if (recessoAtivo) {
+        return res.status(423).json({
+          success: false,
+          code: 'ACADEMY_RECESS_ACTIVE',
+          error: `A Arena do Competidor está em recesso de ${recessoAtivo.startDate} até ${recessoAtivo.endDate}. Presenças e faltas não podem ser atualizadas nesse período.`,
+          message: 'Período de recesso ativo.',
+          recesso: recessoAtivo,
+        });
+      }
+    }
     const isApproved = ['confirmada', 'confirmado', 'aprovada', 'aprovado', 'presente'].includes(rawStatus);
     const isFalta = ['falta', 'rejeitada', 'rejeitado', 'ausente', 'recusada', 'recusado'].includes(rawStatus);
     const isPendente = ['pendente', 'aguardando', 'em_analise'].includes(rawStatus);
