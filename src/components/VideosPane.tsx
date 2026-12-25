@@ -17,7 +17,7 @@ import {
   getExternalStreamUrl,
   formatExternalUrl,
   hasStreamAvailableRecording,
-  ARENA_STUDIO_LIVEKIT_ENABLED,
+  ARENA_STUDIO_SFU_ENABLED,
   ARENA_STUDIO_RECORDING_ENABLED,
 } from '../utils/liveStreamProviderUtils';
 import {
@@ -327,9 +327,6 @@ export default function VideosPane({
         const set = new Set([
           userName,
           selectedActiveViewerStream.professorNome || 'Mestre Responsável',
-          '',
-          '',
-          '',
           ...prev,
         ]);
         return Array.from(set).filter(Boolean);
@@ -337,8 +334,8 @@ export default function VideosPane({
 
       const arenaRoom = getArenaRoomId(selectedActiveViewerStream);
       addTechnicalLog(`📡 Ambiente do Estúdio Arena aberto (${selectedActiveViewerStream.titulo}). Sala interna: ${arenaRoom}. Usuário local: ${userName} [${roleLabel}]`, 'info');
-      addTechnicalLog(`🎥 Câmera local: ${user.tipo === 'admin' ? 'Ativada (Pré-visualização)' : 'Desativada (Modo Espectador)'}`, 'info');
-      if (!ARENA_STUDIO_LIVEKIT_ENABLED) {
+      addTechnicalLog(`🎥 Câmera local: ${user.tipo === 'admin' ? 'Pronta para transmissão' : 'Desativada (Modo Espectador)'}`, 'info');
+      if (!ARENA_STUDIO_SFU_ENABLED) {
         addTechnicalLog('ℹ️ Servidor de transmissão indisponível neste ambiente.', 'warn');
       }
     }
@@ -1885,7 +1882,7 @@ export default function VideosPane({
                         Estúdio Arena
                       </div>
                       <span className="bg-orange-500/20 text-orange-300 font-extrabold text-[9px] uppercase px-2 py-0.5 rounded border border-orange-500/30">
-                        Experimental
+                        WebRTC
                       </span>
                     </div>
                     <p className="text-xs text-neutral-300 leading-relaxed">
@@ -2606,7 +2603,7 @@ export default function VideosPane({
 
                   <div className="p-6 bg-neutral-950 rounded-2xl border border-neutral-850 space-y-3 text-xs text-neutral-300 max-w-lg mx-auto">
                     <p className="text-base font-bold text-white leading-relaxed">
-                      "Esta sessão foi encerrada. O ambiente experimental do Estúdio Arena está fechado."
+                      "Esta sessão foi encerrada. A transmissão nativa do Estúdio Arena está encerrada."
                     </p>
                     <p className="text-neutral-400">Arena do Competidor — Tradição & Competitividade</p>
                     {hasStreamAvailableRecording(selectedActiveViewerStream) && (
@@ -2804,7 +2801,7 @@ export default function VideosPane({
                     </button>
                   </form>
                   <p className="text-[9px] text-neutral-500 italic text-center">
-                    💬 Chat experimental (estado local da sessão).
+                    💬 Este chat ainda é local nesta tela; não é sincronizado entre espectadores.
                   </p>
                 </div>
               )}
