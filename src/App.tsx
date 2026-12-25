@@ -139,6 +139,7 @@ import {
 } from './types';
 import {
   isAulaCancelada,
+  getGlobalAcademyRecessForDate,
   getAulasCanceladasStorage,
   setAulasCanceladasStorage,
   saveAulaCanceladaCloudSQL,
@@ -9087,6 +9088,32 @@ export default function App() {
 
   const renderAdminTodayTrainingStatus = () => {
     const spInfo = getSaoPauloDateInfo();
+    const globalRecess = getGlobalAcademyRecessForDate(spInfo.dateStr, aulasCanceladas);
+
+    if (globalRecess) {
+      const startDate = String(globalRecess.data || spInfo.dateStr).slice(0, 10);
+      const endDate = String(globalRecess.dataFim || globalRecess.data || spInfo.dateStr).slice(0, 10);
+      const formatRecessDate = (value: string) =>
+        new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR');
+
+      return (
+        <div className="bg-red-500/10 border border-red-500/30 p-3.5 rounded-xl space-y-1.5 text-left">
+          <div className="flex items-center gap-2.5 text-xs font-bold text-red-400">
+            <CalendarDays className="w-4 h-4 text-red-400 shrink-0" />
+            <span>Período de recesso da academia</span>
+          </div>
+          <div className="pl-6 space-y-1 text-[11px] text-neutral-300">
+            <div className="font-bold text-red-300">
+              {formatRecessDate(startDate)} até {formatRecessDate(endDate)}
+            </div>
+            <div>
+              Durante esse período, as atividades de treino e os registros de presença/check-in ficam suspensos.
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const currentDayOfWeek = spInfo.dayOfWeek;
     const classesToday = (trainingSchedules || []).filter(
       (s) => s && isDayMatching(s.diaSemana, currentDayOfWeek)

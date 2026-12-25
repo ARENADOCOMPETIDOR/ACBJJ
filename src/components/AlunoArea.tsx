@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Student, User, SentExam, NewsItem, VideoItem, CertificateItem, Notification, TrainingSchedule, CheckinRequest, PublicidadeItem, JustificativaFalta, LiveStreamItem, ClassUnit, isAdultPerson, OfficialContract, ContractAcceptanceRecord, StudentDocumentItem, CategoriaDocumentoAluno, getRandomHonorQuote, AulaCancelada } from '../types';
-import { checkWeeklyClassCancellation, isAulaCancelada, isGlobalAcademyRecessForDate, isClassOccurrenceAttendanceRequired, getCancelledClassesForStudent, StudentCancelledClassItem } from '../utils/aulasCanceladasUtils';
+import { checkWeeklyClassCancellation, isAulaCancelada, isGlobalAcademyRecessForDate, getGlobalAcademyRecessForDate, isClassOccurrenceAttendanceRequired, getCancelledClassesForStudent, StudentCancelledClassItem } from '../utils/aulasCanceladasUtils';
 import { Home, ClipboardList, Trophy, Calendar, CalendarClock, Gift, Newspaper, PlayCircle, FileText, Bell, Award, Flame, Download, ArrowRight, CheckCircle, CheckCircle2, CheckCheck, XCircle, Menu, X, Shield, ShieldCheck, ShieldAlert, ChevronLeft, ChevronRight, Image as ImageIcon, Eye, EyeOff, AlertTriangle, User as UserIcon, Wallet, Ticket, Trash2, ScanLine, Clock, Zap, RotateCcw, Filter, UserCheck, BadgeCheck, Loader2, MapPin, CalendarX, Camera, Lock, BookOpen, Play, Sparkles } from 'lucide-react';
 import PublicidadeCarousel from './PublicidadeCarousel';
 import CarteirinhaCard from './CarteirinhaCard';
@@ -10,7 +10,6 @@ import CertificadosPane from './CertificadosPane';
 import GamificacaoPane from './GamificacaoPane';
 import MeusDocumentosAlunoPane from './MeusDocumentosAlunoPane';
 import CalendarioCompletoPane from './CalendarioCompletoPane';
-import ModalAulaCancelada from './ModalAulaCancelada';
 import ModalEditarFotoPerfil from './ModalEditarFotoPerfil';
 import { ModalJustificativaPendente, PendingAbsenceItem } from './ModalJustificativaPendente';
 import { calculateGamificationProfile, OfficialLedgerBalances } from '../utils/gamificationEngine';
@@ -298,14 +297,13 @@ export default function AlunoArea({
         };
   }, [user, alunos]);
 
-  // Cancelled classes modal for today's classes
-  const [showAulaCanceladaModal, setShowAulaCanceladaModal] = useState(false);
+  // Cancelamentos e recesso são comunicados no próprio card de status do dia.
+  // Não abrir modal automático: dias sem treino não oferecem ação de check-in.
   const [activeCancelledClassesToday, setActiveCancelledClassesToday] = useState<StudentCancelledClassItem[]>([]);
 
   useEffect(() => {
     if (!currentStudent && !user) return;
-    const spInfo = getSaoPauloDateInfo();
-    const todayStr = spInfo.dateStr;
+    const todayStr = getSaoPauloDateInfo().dateStr;
     const studentCancelled = getCancelledClassesForStudent(
       currentStudent,
       user,
@@ -314,42 +312,8 @@ export default function AlunoArea({
       todayStr,
       aulasCanceladas
     );
-
     setActiveCancelledClassesToday(studentCancelled);
-
-    // O aviso administrativo de recesso já comunica que não haverá aula.
-    // Não abrir também o modal de aula cancelada para a mesma data.
-    if (isGlobalAcademyRecessForDate(todayStr, aulasCanceladas)) {
-      setShowAulaCanceladaModal(false);
-      return;
-    }
-
-    if (studentCancelled.length > 0) {
-      const studentKey = String(user?.id || currentStudent?.id || 'unknown');
-      const sessionKey = `acbjj_cancel_modal_seen_${studentKey}_${todayStr}`;
-      try {
-        const alreadySeenThisSession = sessionStorage.getItem(sessionKey);
-        if (!alreadySeenThisSession) {
-          setShowAulaCanceladaModal(true);
-        }
-      } catch {
-        setShowAulaCanceladaModal(true);
-      }
-    }
   }, [currentStudent, user, turmas, trainingSchedules, aulasCanceladas]);
-
-  const handleCloseAulaCanceladaModal = () => {
-    setShowAulaCanceladaModal(false);
-    const spInfo = getSaoPauloDateInfo();
-    const todayStr = spInfo.dateStr;
-    const studentKey = String(user?.id || currentStudent?.id || 'unknown');
-    const sessionKey = `acbjj_cancel_modal_seen_${studentKey}_${todayStr}`;
-    try {
-      sessionStorage.setItem(sessionKey, '1');
-    } catch (e) {
-      console.warn('Erro ao salvar flag de modal de aula cancelada na sessão:', e);
-    }
-  };
 
   useEffect(() => {
     const fetchMinhasPresencas = async () => {
@@ -1273,18 +1237,7 @@ export default function AlunoArea({
 
     if (!windowValidation.allowed) {
       if (windowValidation.status === 'CANCELADA') {
-        const studentCancelled = getCancelledClassesForStudent(
-          currentStudent,
-          user,
-          turmas,
-          trainingSchedules,
-          hojeStr,
-          aulasCanceladas
-        );
-        if (studentCancelled.length > 0) {
-          setActiveCancelledClassesToday(studentCancelled);
-        }
-        setShowAulaCanceladaModal(true);
+        // A interface já mostra o bloqueio no card vermelho; não abrir modal de tentativa.
         return;
       }
       if (windowValidation.status === 'BEFORE_WINDOW') {
@@ -1804,6 +1757,40 @@ export default function AlunoArea({
     if (!currentStudent) return null;
     const spInfo = getSaoPauloDateInfo();
     const hojeStr = spInfo.dateStr;
+    const globalRecess = getGlobalAcademyRecessForDate(hojeStr, aulasCanceladas);
+
+    if (globalRecess) {
+      const startDate = String(globalRecess.data || hojeStr).slice(0, 10);
+      const endDate = String(globalRecess.dataFim || globalRecess.data || hojeStr).slice(0, 10);
+      const formatRecessDate = (value: string) =>
+        new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR');
+
+      return (
+        <div className="bg-red-500/10 border border-red-500/30 p-3.5 rounded-xl space-y-2 text-left">
+          <div className="flex items-center gap-2.5 text-xs font-bold text-red-400">
+            <CalendarX className="w-4 h-4 text-red-400 shrink-0" />
+            <span>Período de recesso da academia</span>
+          </div>
+          <div className="pl-6 space-y-1 text-[11px] text-neutral-300">
+            <div className="font-bold text-red-300">
+              {formatRecessDate(startDate)} até {formatRecessDate(endDate)}
+            </div>
+            <div className="text-red-200/90">
+              As atividades de treino estão suspensas. Nenhuma presença ou falta será registrada durante o recesso.
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            title="Check-in bloqueado durante o período de recesso"
+            className="w-full bg-red-500/10 border border-red-500/30 text-red-300 font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg cursor-not-allowed opacity-90"
+          >
+            Check-in indisponível durante o recesso
+          </button>
+        </div>
+      );
+    }
 
     const isCheckinConfirmadoHoje =
       (Array.isArray(currentStudent.checkins) && currentStudent.checkins.includes(hojeStr)) ||
@@ -1916,8 +1903,6 @@ export default function AlunoArea({
     const studentCancelledToday = activeCancelledClassesToday.length > 0
       ? activeCancelledClassesToday
       : getCancelledClassesForStudent(currentStudent, user, turmas, trainingSchedules, hojeStr, aulasCanceladas);
-    const globalRecessToday = isGlobalAcademyRecessForDate(hojeStr, aulasCanceladas);
-
     const hasOnlyCancelledToday =
       studentCancelledToday.length > 0 &&
       (!scheduleResult.hasClassToday ||
@@ -1935,27 +1920,28 @@ export default function AlunoArea({
     if (hasOnlyCancelledToday) {
       const primaryCancel = studentCancelledToday[0];
       return (
-        <div className="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-xl space-y-2 text-left">
-          <div className="flex items-center gap-2.5 text-xs font-bold text-amber-400">
-            <CalendarX className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>{globalRecessToday ? 'Recesso da Academia Hoje' : `Aula Cancelada Hoje (${spInfo.dayName})`}</span>
+        <div className="bg-red-500/10 border border-red-500/30 p-3.5 rounded-xl space-y-2 text-left">
+          <div className="flex items-center gap-2.5 text-xs font-bold text-red-400">
+            <CalendarX className="w-4 h-4 text-red-400 shrink-0" />
+            <span>Aula cancelada hoje ({spInfo.dayName})</span>
           </div>
           <div className="pl-6 space-y-0.5 text-[11px] text-neutral-300">
             <div>• <strong className="text-white">{primaryCancel.turmaNome}</strong> ({primaryCancel.horario})</div>
-            <div className="text-amber-300/90">• Motivo: {primaryCancel.motivo}</div>
-            <div className="text-[10px] text-emerald-400 flex items-center gap-1 mt-1">
-              <CheckCircle2 className="w-3 h-3 text-emerald-400 inline" />
-              <span>{globalRecessToday ? 'Presença não exigida durante o recesso geral.' : 'Presença não exigida. Seu streak e aproveitamento estão mantidos.'}</span>
+            <div className="text-red-300/90">• Motivo: {primaryCancel.motivo}</div>
+            <div className="text-[10px] text-red-300 flex items-center gap-1 mt-1">
+              <CheckCircle2 className="w-3 h-3 text-red-300 inline" />
+              <span>Presença não exigida. O check-in desta aula está bloqueado.</span>
             </div>
           </div>
-          {!globalRecessToday && (
-            <button
-              onClick={() => setShowAulaCanceladaModal(true)}
-              className="w-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg cursor-pointer active:scale-95 transition flex items-center justify-center gap-1.5"
-            >
-              <span>Ver Comunicado Oficial</span>
-            </button>
-          )}
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            title="Check-in bloqueado porque a aula foi cancelada"
+            className="w-full bg-red-500/10 border border-red-500/30 text-red-300 font-black text-[10px] uppercase tracking-wider py-1.5 px-3 rounded-lg cursor-not-allowed opacity-90"
+          >
+            Check-in bloqueado — aula cancelada
+          </button>
         </div>
       );
     }
@@ -5633,16 +5619,6 @@ export default function AlunoArea({
           </div>
         </div>,
         document.body
-      )}
-
-      {/* Modal de Aula Cancelada no Login */}
-      {showAulaCanceladaModal && activeCancelledClassesToday.length > 0 && (
-        <ModalAulaCancelada
-          isOpen={showAulaCanceladaModal}
-          onClose={handleCloseAulaCanceladaModal}
-          cancelledClasses={activeCancelledClassesToday}
-          studentName={currentStudent?.nome || user?.nome || 'Aluno'}
-        />
       )}
 
       {/* MODAL EDITAR FOTO DE PERFIL - DASHBOARD (Salva diretamente e atualiza em tempo real) */}
