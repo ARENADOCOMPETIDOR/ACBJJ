@@ -5886,6 +5886,18 @@ router.post('/justificativas/reverter', requireStrictAdmin, async (req: AuthRequ
     }
 
     const existing = existingRows[0];
+    if (existing.dataFalta) {
+      const recessoAtivo = await findGlobalRecessoForDate(String(existing.dataFalta).split('T')[0]);
+      if (recessoAtivo) {
+        return res.status(423).json({
+          success: false,
+          code: 'ACADEMY_RECESS_ACTIVE',
+          error: `A Arena do Competidor está em recesso de ${recessoAtivo.startDate} até ${recessoAtivo.endDate}. Faltas e presenças não podem ser revertidas ou computadas nesse período.`,
+          message: 'Período de recesso ativo.',
+          recesso: recessoAtivo,
+        });
+      }
+    }
     if (existing.status === 'pendente') {
       return res.status(400).json({
         error: 'Justificativas pendentes devem ser analisadas pelo fluxo padrão de aprovação.',
