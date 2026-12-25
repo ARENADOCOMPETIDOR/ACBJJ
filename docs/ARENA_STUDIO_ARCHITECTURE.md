@@ -67,7 +67,7 @@ Para desacoplar definitivamente o Estúdio Arena do campo `meetUrl`, foi introdu
   - Durante edições posteriores (alteração de data, professor, descrição ou público-alvo), a função `ensureArenaRoomId(stream)` garante que o `arenaRoomId` original seja mantido inalterado.
 * **Persistência no Banco de Dados:**
   - O campo `arenaRoomId?: string` faz parte do tipo `LiveStreamItem` em `src/types.ts`.
-  - É persistido de forma transparente no PostgreSQL através da coluna `raw_live` na tabela de persistência de transmissões (`api/cloudsql-state.ts`).
+  - É persistido de forma transparente no Cloudflare D1 através da coluna `raw_live` na tabela de persistência de transmissões (`api/cloudsql-state.ts`).
 
 ---
 

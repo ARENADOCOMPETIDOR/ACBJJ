@@ -1,5 +1,5 @@
 // [ACBJJ Oficial] Migração e Sincronização Segura de Dados (Isolamento de Contratos e Aceites)
-import { db, ensureSchema, isDatabaseUrlConfigured } from './db.js';
+import { db, ensureSchema, isDatabaseConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq, not, inArray, like } from 'drizzle-orm';
 import { getTurmaBusinessSignature } from './turma-dedup.js';
@@ -16,9 +16,9 @@ function normalizeList(val: any): any[] {
 export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
   const stats: Record<string, number> = {};
 
-  if (!isDatabaseUrlConfigured) {
-    console.warn('[Cloud SQL] DATABASE_URL is not configured — skipping DB migration');
-    return { success: true, stats, note: 'DATABASE_URL is not configured' };
+  if (!isDatabaseConfigured) {
+    console.warn('[Cloud SQL] Cloudflare D1 não está configurado — skipping DB migration');
+    return { success: true, stats, note: 'Cloudflare D1 não está configurado' };
   }
 
   try {
@@ -1298,7 +1298,7 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
  * sem transformar registro legado em aceite novo e sem ser invocada por syncState().
  */
 export async function importLegacyContractAcceptances(records: any[]): Promise<number> {
-  if (!isDatabaseUrlConfigured || !Array.isArray(records) || records.length === 0) return 0;
+  if (!isDatabaseConfigured || !Array.isArray(records) || records.length === 0) return 0;
   let count = 0;
   for (const a of records) {
     if (!a || typeof a !== 'object') continue;

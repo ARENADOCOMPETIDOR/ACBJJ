@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import dbRouter, { handleAvatarRequest } from './src/server/db-routes';
 import { migrateDataToCloudSQL } from './src/server/migration';
-import { db, ensureSchema, isDatabaseUrlConfigured, checkSchemaExists, pool, isD1Driver } from './src/db/index';
+import { db, ensureSchema, isDatabaseConfigured, checkSchemaExists, pool, isD1Driver } from './src/db/index';
 import * as schema from './src/db/schema';
 import { eq } from 'drizzle-orm';
 import championshipOgHandler from './api/championship-og/[id].js';
@@ -78,10 +78,10 @@ app.use('/api', (req, res, next) => {
 app.get(['/api/health', '/healthz'], async (req, res) => {
   const environment = process.env.VERCEL_ENV || process.env.NODE_ENV || 'development';
 
-  if (!isDatabaseUrlConfigured) {
+  if (!isDatabaseConfigured) {
     return res.status(503).json({
       ok: false,
-      code: 'MISSING_DATABASE_URL',
+      code: 'MISSING_D1_CONFIGURATION',
       environment,
       databaseConfigured: false,
       databaseReachable: false,
@@ -183,8 +183,8 @@ import crypto from 'crypto';
       console.warn('[Startup] Turmas dedup check notice:', dedupErr);
     }
 
-    // Neon retains its existing startup reconciliation. D1 starts with a deliberately
-    // clean academic cycle, so do not recreate historical absence penalties at boot.
+    // The migrated D1 environment starts with a deliberately clean academic cycle;
+    // do not recreate historical absence penalties at boot.
     if (!isD1Driver()) {
       try {
         const { syncUnpenalizedAbsencesToLedger } = await import('./api/_lib/gamification-ledger-service.js');
@@ -219,19 +219,18 @@ import crypto from 'crypto';
 })();
 
 app.get('/api/data', async (req, res) => {
-  if (!isDatabaseUrlConfigured) {
+  if (!isDatabaseConfigured) {
     return res.status(503).json({
       success: false,
-      code: 'MISSING_DATABASE_URL',
-      error: isD1Driver() ? 'Cloudflare D1 não configurado. Defina ACBJJ_D1_API_URL e ACBJJ_D1_API_TOKEN no ambiente privado do servidor.' : 'Banco de dados não configurado. Defina NEON_DATABASE_URL ou DATABASE_URL no ambiente.',
+      code: 'MISSING_D1_CONFIGURATION',
+      error: isD1Driver() ? 'Cloudflare D1 não configurado. Configure ACBJJ_D1_API_URL e ACBJJ_D1_API_TOKEN no ambiente privado do servidor.' : 'Banco de dados não configurado. Configure ACBJJ_D1_API_URL e ACBJJ_D1_API_TOKEN no ambiente privado.',
     });
   }
 
   try {
     const statePromise = fetchStateFromCloudSQL();
-    // Cloudflare D1 has a higher cold-start/read fan-out than the Neon pool.
-    // Give D1 reads more room while keeping the existing Neon timeout unchanged.
-    const dataTimeoutMs = isD1Driver() ? 15000 : 8500;
+    // A D1 request may fan out to multiple authenticated Worker reads.
+    const dataTimeoutMs = 15000;
     const timeoutPromise = new Promise((_, reject) => {
       setTimeout(() => {
         const timeoutErr: any = new Error('Tempo limite de conexão ao banco de dados excedido.');
@@ -401,7 +400,7 @@ app.get(['/campeonato/:id', '/evento/:id'], async (req, res, next) => {
     );
 
     let records: any[] = [];
-    if (isDatabaseUrlConfigured) {
+    if (isDatabaseConfigured) {
       records = await db.select().from(schema.campeonatos);
     }
     const c = findChampionshipByUrlKey(champId, records);

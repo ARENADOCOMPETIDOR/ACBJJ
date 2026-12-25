@@ -20,7 +20,7 @@ O sistema utiliza uma tabela `checkins` compartilhada (`tipo_checkin = 'aluno' |
 - Em qualquer rota de `save` (`POST /students/save`, `POST /users/save`, etc.) que faça checagem de duplicidade (CPF, e-mail, UID):
 - NUNCA usar comparação de `nome` para decidir que dois registros são "a mesma pessoa" e pular a checagem de duplicidade.
 - A unicidade deve ser validada estritamente por ID numérico, UID, CPF e E-mail.
-- Tratamento de erro: capturar violações de constraints únicas do PostgreSQL (`23505`) e retornar status 409 com código e mensagem amigável específica em vez de erro 500 genérico.
+- Tratamento de erro: capturar violações de constraints únicas do Cloudflare D1/SQLite (por exemplo `SQLITE_CONSTRAINT_UNIQUE`) e retornar status 409 com código e mensagem amigável específica em vez de erro 500 genérico.
 
 ## 4. TERMINAL FÍSICO (CATRACA/PORTARIA)
 - Em `TerminalPresencaStandalone.tsx`, a detecção de aluno vs professor/instrutor deve cruzar múltiplas fontes (`entityType` do crachá E tipo do usuário no banco).

@@ -8,8 +8,9 @@ import tls from 'tls';
 import * as schema from './schema.js';
 import { ensureTablesCreated, ensureProvasEnviadasSchema as ensurePgProvasEnviadasSchema, ensureProvaTentativasSchema as ensurePgProvaTentativasSchema } from './ensure-schema.js';
 
-// Production is permanently D1-only. PostgreSQL remains available solely for local/test tooling.
-const USE_D1 = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production' || process.env.ACBJJ_DATABASE_DRIVER === 'd1';
+// Every application runtime (development and production) uses Cloudflare D1.
+// PostgreSQL is permitted only for the isolated automated-test environment.
+const USE_D1 = process.env.NODE_ENV !== 'test' || process.env.VERCEL_ENV === 'production' || process.env.ACBJJ_DATABASE_DRIVER === 'd1';
 
 // Clean up PGHOST if default env contains localhost or 127.0.0.1
 if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || process.env.PGHOST === '::1') {
@@ -17,9 +18,9 @@ if (process.env.PGHOST === '127.0.0.1' || process.env.PGHOST === 'localhost' || 
 }
 
 export function getConnectionString(): string {
-  if (USE_D1) return String(process.env.ACBJJ_D1_API_URL || '').trim();
-  // DATABASE_URL is only a local PostgreSQL test/development override. It is never read in production.
-  return String(process.env.DATABASE_URL || '').trim();
+  if (USE_D1 || process.env.NODE_ENV !== 'test') return String(process.env.ACBJJ_D1_API_URL || '').trim();
+  // Only CI may connect to its disposable local PostgreSQL service.
+  return String(process.env.ACBJJ_TEST_DATABASE_URL || '').trim();
 }
 
 export function isConnectionError(err: any): boolean {
@@ -71,7 +72,7 @@ function checkIsDbConfigured(): boolean {
   }
 }
 
-export const isDatabaseUrlConfigured = checkIsDbConfigured();
+export const isDatabaseConfigured = checkIsDbConfigured();
 
 function createDummyPool(reason: string) {
   const dummy: any = {
@@ -128,8 +129,8 @@ export const createPool = () => {
       } catch {}
 
       if (host === '127.0.0.1' || host === 'localhost' || host === '::1') {
-        console.warn('[Database Notice] DATABASE_URL points to localhost/127.0.0.1. Using fallback pool.');
-        return createDummyPool('DATABASE_URL points to localhost/127.0.0.1');
+        console.warn('[Database Notice] ACBJJ_TEST_DATABASE_URL points to localhost/127.0.0.1. Using fallback pool.');
+        return createDummyPool('ACBJJ_TEST_DATABASE_URL points to localhost/127.0.0.1');
       }
 
       const ssl = requestedSslMode === 'disable' ? false : { rejectUnauthorized: false };
@@ -159,8 +160,8 @@ export const createPool = () => {
     return createDummyPool(err?.message || 'Database initialization error');
   }
 
-  console.log('[Database Pool] DATABASE_URL is not configured.');
-  return createDummyPool('DATABASE_URL is not configured');
+  console.log('[Database Pool] ACBJJ_TEST_DATABASE_URL is not configured.');
+  return createDummyPool('ACBJJ_TEST_DATABASE_URL is not configured');
 };
 
 function createD1PoolShim() {
@@ -319,7 +320,7 @@ export async function checkSchemaExists(clientOrPool: any): Promise<boolean> {
 
 export async function ensureSchema(force = false) {
   if (USE_D1) {
-    if (!isDatabaseUrlConfigured) throw new Error('Cloudflare D1 não configurado.');
+    if (!isDatabaseConfigured) throw new Error('Cloudflare D1 não configurado.');
     if (force) resetSchemaVerification();
     if (isSchemaVerified) return;
     const health = await d1Health();
@@ -334,9 +335,9 @@ export async function ensureSchema(force = false) {
     lastSchemaErrorTime = 0;
     return;
   }
-  if (!isDatabaseUrlConfigured) {
-    const err: any = new Error('DATABASE_URL is not configured');
-    err.code = 'MISSING_DATABASE_URL';
+  if (!isDatabaseConfigured) {
+    const err: any = new Error('ACBJJ_TEST_DATABASE_URL is not configured');
+    err.code = 'MISSING_D1_CONFIGURATION';
     throw err;
   }
 

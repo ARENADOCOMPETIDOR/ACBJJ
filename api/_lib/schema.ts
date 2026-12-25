@@ -3,7 +3,7 @@ import * as pgSchema from './schema.pg.js';
 import * as d1Schema from './schema.d1.js';
 
 // Keep production schema selection aligned with the D1-only runtime guard.
-const USE_D1_SCHEMA = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production' || process.env.ACBJJ_DATABASE_DRIVER === 'd1';
+const USE_D1_SCHEMA = process.env.NODE_ENV !== 'test' || process.env.VERCEL_ENV === 'production' || process.env.ACBJJ_DATABASE_DRIVER === 'd1';
 const activeSchema = USE_D1_SCHEMA ? d1Schema : pgSchema;
 
 export const users = activeSchema.users as typeof pgSchema.users;

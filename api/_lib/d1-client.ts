@@ -59,6 +59,6 @@ export async function d1Health(): Promise<any> {
 }
 
 export async function getDatabaseDiagnostics(): Promise<any> {
-  if (process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production' || process.env.ACBJJ_DATABASE_DRIVER === 'd1') return d1Health();
+  if (process.env.NODE_ENV !== 'test' || process.env.VERCEL_ENV === 'production' || process.env.ACBJJ_DATABASE_DRIVER === 'd1') return d1Health();
   return { ok: true, database: 'PostgreSQL', driver: 'postgres' };
 }

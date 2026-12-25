@@ -1,4 +1,4 @@
-// [ACBJJ Oficial] Schema, Índices e Constraints de Unicidade no Neon/PostgreSQL
+// Schema DDL usado exclusivamente pelo banco PostgreSQL descartável do ambiente de testes automatizados.
 import pkg from 'pg';
 const { Pool } = pkg;
 

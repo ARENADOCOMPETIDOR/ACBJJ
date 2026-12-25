@@ -20,7 +20,7 @@ Na hospedagem da aplicação, mantenha somente estas variáveis de banco para pr
 - `ACBJJ_D1_API_URL=https://acbjj-d1-api.arenadocompetidor.workers.dev`
 - `ACBJJ_D1_API_TOKEN` (Secret, igual ao segredo do Worker)
 
-Não configure `NEON_DATABASE_URL`, `POSTGRES_URL` ou `DATABASE_URL` na produção. `DATABASE_URL` pode ser usada exclusivamente em ambiente local para testes/inspeção PostgreSQL; o backend de produção ignora esse caminho.
+Não configure credenciais PostgreSQL na aplicação. Desenvolvimento e produção usam exclusivamente Cloudflare D1. A única exceção é o banco descartável do GitHub Actions durante os testes automatizados, por meio de `ACBJJ_TEST_DATABASE_URL`; ele não é acessível pela aplicação publicada e não aponta para o antigo banco.
 
 ## Verificação operacional
 
@@ -32,4 +32,4 @@ Essas verificações devem retornar HTTP 200, `schemaAvailable: true` e nenhuma 
 
 ## Desenvolvimento e testes
 
-O suporte PostgreSQL permanece somente como compatibilidade local para a suíte de testes e ferramentas de desenvolvimento. Ele não é uma opção de banco de produção. A ferramenta de importação Neon → D1 foi removida do fluxo de execução após a migração concluída.
+A integração Neon foi removida da aplicação. O driver PostgreSQL só é ativado quando `NODE_ENV=test`, para o banco temporário do GitHub Actions; todos os ambientes de execução da aplicação usam D1 sem fallback. A ferramenta de importação foi removida após a migração.

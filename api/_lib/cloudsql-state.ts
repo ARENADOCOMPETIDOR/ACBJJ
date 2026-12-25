@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { getTurmaBusinessSignature } from './turma-dedup.js';
-import { db, pool, ensureSchema, ensureProvasEnviadasSchema, isDatabaseUrlConfigured, isConnectionError } from './db.js';
+import { db, pool, ensureSchema, ensureProvasEnviadasSchema, isDatabaseConfigured, isConnectionError } from './db.js';
 import * as schema from './schema.js';
 import {
   INITIAL_USERS,
@@ -157,8 +157,8 @@ function cleanRawEntity(rawInput: any): Record<string, any> {
 }
 
 export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
-  if (!isDatabaseUrlConfigured) {
-    const err: any = new Error('DATABASE_URL is not configured');
+  if (!isDatabaseConfigured) {
+    const err: any = new Error('Cloudflare D1 não está configurado');
     err.code = 'MISSING_DATABASE_URL';
     throw err;
   }
@@ -1104,7 +1104,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           if (matched && matched.id) {
             effectiveAlunoId = String(matched.id);
             raw.alunoId = effectiveAlunoId;
-            if (isDatabaseUrlConfigured) {
+            if (isDatabaseConfigured) {
               db.update(schema.justificativasFaltas)
                 .set({ alunoId: effectiveAlunoId, rawJustificativa: raw })
                 .where(eq(schema.justificativasFaltas.id, r.id))
@@ -1123,7 +1123,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
       const fromBlob = (Array.isArray(state.justificativasFaltas) ? state.justificativasFaltas : [])
         .filter((j: any) => j && j.id && !tableIds.has(String(j.id)));
 
-      if (fromBlob.length > 0 && isDatabaseUrlConfigured) {
+      if (fromBlob.length > 0 && isDatabaseConfigured) {
         for (const j of fromBlob) {
           let resolvedAlunoId = j.alunoId ? String(j.alunoId) : null;
           if (!resolvedAlunoId && j.alunoNome) {
@@ -1308,7 +1308,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           if (matched && matched.id) {
             effectiveAlunoId = String(matched.id);
             raw.alunoId = effectiveAlunoId;
-            if (isDatabaseUrlConfigured) {
+            if (isDatabaseConfigured) {
               db.update(schema.certificados)
                 .set({ alunoId: effectiveAlunoId, rawCertificado: raw })
                 .where(eq(schema.certificados.id, r.id))
@@ -1446,7 +1446,7 @@ export async function fetchStateFromCloudSQL(): Promise<Record<string, any>> {
           if (matched && matched.id) {
             effectiveAlunoId = String(matched.id);
             raw.alunoId = effectiveAlunoId;
-            if (isDatabaseUrlConfigured) {
+            if (isDatabaseConfigured) {
               db.update(schema.studentDocuments)
                 .set({ alunoId: effectiveAlunoId, rawDocument: raw })
                 .where(eq(schema.studentDocuments.id, r.id))
