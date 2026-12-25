@@ -4617,6 +4617,64 @@ router.get('/checkins', async (req: Request, res: Response) => {
   }
 });
 
+async function findGlobalRecessoForDate(dateStr: string): Promise<{ startDate: string; endDate: string } | null> {
+  if (!dateStr) return null;
+
+  const [stateRows, tableRows] = await Promise.all([
+    db.select().from(schema.systemConfigs)
+      .where(eq(schema.systemConfigs.key, 'aulasCanceladas'))
+      .limit(1),
+    db.select().from(schema.aulasCanceladas)
+      .where(eq(schema.aulasCanceladas.turmaId, '*')),
+  ]);
+
+  const stateValue = stateRows[0]?.value as any;
+  let stateItems: any[] = [];
+  if (Array.isArray(stateValue)) {
+    stateItems = stateValue;
+  } else if (typeof stateValue === 'string') {
+    try {
+      const parsed = JSON.parse(stateValue);
+      if (Array.isArray(parsed)) stateItems = parsed;
+    } catch {
+      stateItems = [];
+    }
+  }
+
+  const tableItems = tableRows.map((row: any) => {
+    const raw = row.rawAulaCancelada && typeof row.rawAulaCancelada === 'object'
+      ? row.rawAulaCancelada
+      : {};
+    return {
+      ...raw,
+      id: String(row.id),
+      turmaId: row.turmaId || raw.turmaId,
+      turmaNome: row.turmaNome || raw.turmaNome || '',
+      data: row.data || raw.data,
+      motivo: row.motivo || raw.motivo || '',
+      status: row.status || raw.status || 'cancelada',
+    };
+  });
+
+  const candidates = [...stateItems, ...tableItems];
+  const active = candidates.find((item: any) => {
+    if (!item || String(item.status || 'cancelada').toLowerCase() === 'revertida') return false;
+    const global = String(item.turmaId || '').trim() === '*' ||
+      String(item.turmaNome || '').trim().toLowerCase() === 'todas as turmas';
+    const reason = String(item.motivo || '').toLowerCase();
+    const isRecesso = reason.includes('recesso geral') || String(item.id || '').startsWith('recesso-geral');
+    const start = String(item.data || '');
+    const end = String(item.dataFim || item.data || '');
+    return global && isRecesso && start && end && dateStr >= start && dateStr <= end;
+  });
+
+  if (!active) return null;
+  return {
+    startDate: String(active.data),
+    endDate: String(active.dataFim || active.data),
+  };
+}
+
 router.post('/checkins/save', requireAuth, async (req: Request, res: Response) => {
   try {
     const ch = req.body;
@@ -4625,6 +4683,16 @@ router.post('/checkins/save', requireAuth, async (req: Request, res: Response) =
     }
     const dataHora = ch.dataHora || ch.data || new Date().toISOString();
     const dateOnly = (ch.data || (dataHora.includes('T') ? dataHora.split('T')[0] : dataHora.split(' ')[0])).trim();
+    const recessoAtivo = await findGlobalRecessoForDate(dateOnly);
+    if (recessoAtivo) {
+      return res.status(423).json({
+        success: false,
+        code: 'ACADEMY_RECESS_ACTIVE',
+        error: `A Arena do Competidor está em recesso de ${recessoAtivo.startDate} até ${recessoAtivo.endDate}. Nenhum check-in pode ser registrado ou aprovado nesse período.`,
+        message: 'Período de recesso ativo.',
+        recesso: recessoAtivo,
+      });
+    }
     const statusVal = String(ch.status || 'confirmado');
 
     // REGRA CANÔNICA DE CLASSIFICAÇÃO:
@@ -5222,6 +5290,17 @@ router.post('/checkins/add', requireProfessorOrAdmin, async (req: Request, res: 
     );
     const userId = String(ch.userId || ch.alunoId || ch.usuarioId || ch.professorId || '0');
     const dataHora = ch.dataHora || ch.data || new Date().toISOString();
+    const dateOnly = String(ch.data || (String(dataHora).includes('T') ? String(dataHora).split('T')[0] : String(dataHora).split(' ')[0])).trim();
+    const recessoAtivo = await findGlobalRecessoForDate(dateOnly);
+    if (recessoAtivo) {
+      return res.status(423).json({
+        success: false,
+        code: 'ACADEMY_RECESS_ACTIVE',
+        error: `A Arena do Competidor está em recesso de ${recessoAtivo.startDate} até ${recessoAtivo.endDate}. Nenhum check-in pode ser registrado ou aprovado nesse período.`,
+        message: 'Período de recesso ativo.',
+        recesso: recessoAtivo,
+      });
+    }
     const statusVal = String(ch.status || 'confirmado');
     const tipoCheckinVal = String(ch.tipoCheckin || (ch.usuarioId ? 'professor' : 'aluno'));
 
@@ -10794,6 +10873,16 @@ router.post('/presencas/save', requireAuth, async (req: AuthRequest, res: Respon
     // Timezone America/Sao_Paulo info
     const spInfo = getSaoPauloDayInfo(item.data ? new Date(item.data + 'T12:00:00') : new Date());
     let dataVal = String(item.data || spInfo.dateStr).trim();
+    const recessoAtivo = await findGlobalRecessoForDate(dataVal);
+    if (recessoAtivo) {
+      return res.status(423).json({
+        success: false,
+        code: 'ACADEMY_RECESS_ACTIVE',
+        error: `A Arena do Competidor está em recesso de ${recessoAtivo.startDate} até ${recessoAtivo.endDate}. Nenhuma presença pode ser registrada nesse período.`,
+        message: 'Período de recesso ativo.',
+        recesso: recessoAtivo,
+      });
+    }
     const horarioVal = String(item.horario || spInfo.timeStr).trim();
     const timestampVal = String(item.timestamp || nowMs).trim();
 
