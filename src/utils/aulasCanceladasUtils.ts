@@ -55,7 +55,10 @@ export function isAulaCancelada(
 
   const match = sourceList.find((ac) => {
     if (ac.status === 'revertida') return false;
-    if (String(ac.data).trim() !== targetData) return false;
+    const dataInicio = String(ac.data).trim();
+    const dataFim = String(ac.dataFim || ac.data).trim();
+    // Intervalos de recesso são inclusivos: todas as datas entre início e fim ficam protegidas.
+    if (targetData < dataInicio || targetData > dataFim) return false;
 
     const acTurmaId = normalizeVal(ac.turmaId);
     const acTurmaNome = normalizeVal(ac.turmaNome);
@@ -406,9 +409,12 @@ export function getCancelledClassesForStudent(
     ? aulasCanceladasList
     : getAulasCanceladasStorage();
 
-  const activeCancels = sourceList.filter(
-    (a) => a.status !== 'revertida' && String(a.data).trim() === String(targetDate).trim()
-  );
+  const activeCancels = sourceList.filter((a) => {
+    if (a.status === 'revertida') return false;
+    const start = String(a.data).trim();
+    const end = String(a.dataFim || a.data).trim();
+    return String(targetDate).trim() >= start && String(targetDate).trim() <= end;
+  });
 
   if (activeCancels.length === 0) return [];
 
