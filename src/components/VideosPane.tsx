@@ -102,7 +102,6 @@ export default function VideosPane({
   const localMediaRef = useRef<MediaStream | null>(null);
   const publisherPcRef = useRef<RTCPeerConnection | null>(null);
   const subscriberPcRef = useRef<RTCPeerConnection | null>(null);
-  const subscriberSessionRef = useRef<{ streamId: string; sessionId: string; viewerKey: string } | null>(null);
   const usageIntervalRef = useRef<number | null>(null);
 
   const [selectedModuleTab, setSelectedModuleTab] = useState<'video_aulas' | 'ao_vivo'>('video_aulas');
@@ -678,7 +677,6 @@ export default function VideosPane({
         localSessionId = connection.sessionId;
         localViewerKey = connection.viewerKey;
         subscriberPcRef.current = connection.pc;
-        subscriberSessionRef.current = { streamId: stream.id, sessionId: connection.sessionId, viewerKey: connection.viewerKey };
         setSfuConnectionStatus('Assistindo ao vivo');
         addTechnicalLog('✅ Conectado à transmissão nativa do Estúdio Arena.', 'success');
 
@@ -719,7 +717,6 @@ export default function VideosPane({
       if (localSessionId && localViewerKey) {
         void leaveArenaMedia(stream.id, localSessionId, localViewerKey, user.token);
       }
-      subscriberSessionRef.current = null;
       setIsRemoteVideoActive(false);
     };
   }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, isPublisher, user.token]);
