@@ -184,6 +184,37 @@ export default function VideosPane({
     customMeetUrl: '',
   });
 
+  // Compartilha uma URL direta somente quando a transmissão estiver configurada como pública.
+  const handleCopyPublicArenaLink = async (stream: LiveStreamItem) => {
+    const visibility = stream.visibilidade || (stream.publicoAlvo === 'todos' ? 'publica' : 'privada');
+    if (visibility !== 'publica') {
+      alert('Esta transmissão é privada e não possui link público.');
+      return;
+    }
+    const shareUrl = `${window.location.origin}/?arenaLive=${encodeURIComponent(stream.id)}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      alert('Link público da transmissão copiado!');
+    } catch {
+      alert(shareUrl);
+    }
+  };
+
+  const handleEndArenaFromCard = async (stream: LiveStreamItem) => {
+    try {
+      await endArenaStream(stream.id, user.token);
+    } catch (error) {
+      alert(`Não foi possível encerrar a transmissão no servidor: ${(error as Error).message}`);
+      return;
+    }
+    publisherPcRef.current?.close();
+    publisherPcRef.current = null;
+    localMediaRef.current?.getTracks().forEach((track) => track.stop());
+    localMediaRef.current = null;
+    setIsPublisher(false);
+    handleChangeStreamStatus(stream.id, 'encerrada');
+  };
+
   // Handler for Participants to Enter Stream
   const handleEnterStream = (stream: LiveStreamItem) => {
     if (isArenaStudio(stream)) {
@@ -1466,9 +1497,21 @@ export default function VideosPane({
                                   Sala Interna: <strong className="text-orange-400">{getArenaRoomId(stream)}</strong>
                                 </span>
                               </div>
-                              <span className="text-[10px] font-extrabold uppercase tracking-wider bg-orange-500/10 text-orange-400 px-2 py-0.5 rounded border border-orange-500/20 shrink-0">
-                                Experimental
-                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-[10px] font-extrabold uppercase tracking-wider bg-orange-500/10 text-orange-400 px-2 py-0.5 rounded border border-orange-500/20">
+                                  WebRTC
+                                </span>
+                                {(stream.visibilidade || (stream.publicoAlvo === 'todos' ? 'publica' : 'privada')) === 'publica' && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); void handleCopyPublicArenaLink(stream); }}
+                                    className="text-[10px] font-bold text-neutral-200 bg-neutral-900 hover:bg-neutral-800 px-2 py-1 rounded border border-neutral-700"
+                                    title="Copiar link público"
+                                  >
+                                    <Copy className="w-3 h-3 inline mr-1" /> Link público
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           )}
 
@@ -1533,7 +1576,7 @@ export default function VideosPane({
                             className="flex-1 font-black text-xs py-3 px-4 rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-lg bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white shadow-orange-500/20"
                           >
                             <Radio className="w-4 h-4" />
-                            <span>{isLive ? 'ENTRAR NO ESTÚDIO ARENA (EXPERIMENTAL)' : 'ACESSAR ESTÚDIO ARENA'}</span>
+                            <span>{isLive ? 'ASSISTIR NO ESTÚDIO ARENA' : 'ACESSAR ESTÚDIO ARENA'}</span>
                           </button>
                         ) : (
                           <button
@@ -1562,7 +1605,7 @@ export default function VideosPane({
                             {isScheduled && (
                               <button
                                 type="button"
-                                onClick={() => handleChangeStreamStatus(stream.id, 'ao_vivo')}
+                                onClick={() => isArenaStudio(stream) ? handleEnterStream(stream) : handleChangeStreamStatus(stream.id, 'ao_vivo')}
                                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[10px] py-2 px-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 text-center"
                               >
                                 <Play className="w-3 h-3 shrink-0" />
