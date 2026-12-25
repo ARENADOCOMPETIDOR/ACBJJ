@@ -40,7 +40,7 @@ import { verifyCredentialQuery, formatFaixaDisplay } from '../utils/carteirinhaU
 import { isMasterAdminCanonicalCredentialScan, MASTER_ADMIN_USER_ID, MASTER_ADMIN_UID, MASTER_ADMIN_NAME } from '../utils/masterAdminConstants';
 import { TerminalAdminAttendanceMonitor } from './TerminalAdminAttendanceMonitor';
 import { getAuthHeaders } from '../utils/authHeaders';
-import { isAulaCancelada } from '../utils/aulasCanceladasUtils';
+import { getGlobalAcademyRecessForDate, isAulaCancelada } from '../utils/aulasCanceladasUtils';
 import { getContractLogoConfig } from '../utils/contractLogoUtils';
 import { getSaoPauloDateInfo, getStudentClassesForToday, validateStudentCheckinWindow, validateProfessorCheckinWindow } from '../utils/scheduleUtils';
 import {
@@ -1082,6 +1082,7 @@ export default function TerminalPresencaStandalone({
           else if (errJson.error) errMsg = errJson.error;
           if (errJson.code) errCode = errJson.code;
           if (errJson.reason) errCode = errJson.reason;
+          if (errJson.recesso) (customErr as any).recesso = errJson.recesso;
         }
       } catch (e) {
         const errText = await response.text().catch(() => '');
@@ -1097,6 +1098,7 @@ export default function TerminalPresencaStandalone({
     if (!result || !result.success) {
       const err = new Error(result?.message || result?.error || 'Não foi possível registrar a presença no banco de dados.');
       if (result?.code) (err as any).code = result.code;
+      if (result?.recesso) (err as any).recesso = result.recesso;
       throw err;
     }
 
@@ -1111,6 +1113,32 @@ export default function TerminalPresencaStandalone({
     } catch (e) {}
 
     return savedRecord;
+  };
+
+  const showAcademyRecessBlockedResult = (startDate?: string, endDate?: string) => {
+    const spInfo = getSaoPauloDateInfo();
+    const start = String(startDate || spInfo.dateStr).slice(0, 10);
+    const end = String(endDate || start).slice(0, 10);
+    const formatDate = (value: string) => {
+      const parts = value.split('-');
+      return parts.length === 3 ? parts.reverse().join('/') : value;
+    };
+    const startDisplay = formatDate(start);
+    const endDisplay = formatDate(end);
+
+    setScanResult({
+      status: 'NO_CLASS',
+      message: 'PRESENÇA NÃO REGISTRADA — RECESSO DA ACADEMIA',
+      details: {
+        nome: 'PERÍODO DE RECESSO',
+        tipo: 'COMUNICADO OFICIAL',
+        cpf: 'REGISTROS SUSPENSOS',
+        data: spInfo.dateStr.split('-').reverse().join('/'),
+        horario: spInfo.timeStr,
+        customSubMessage: `Não foi possível registrar a presença porque a Arena do Competidor está em período de recesso de ${startDisplay} até ${endDisplay}.`,
+        statusConta: `RECESSO DA ACADEMIA: ${startDisplay} até ${endDisplay}. Nenhuma presença ou check-in será registrado nesse período.`,
+      },
+    });
   };
 
   // Process Barcode Scan Input (HID Emulation / Enter Key)
@@ -1139,6 +1167,22 @@ export default function TerminalPresencaStandalone({
       /^ACBJJ-0[1-5]-AUTH$/.test(upperScanCode);
 
     if (isCoringaScan) {
+      const recessToday = getGlobalAcademyRecessForDate(getSaoPauloDateInfo().dateStr, aulasCanceladas);
+      if (recessToday) {
+        if (autoResetTimeoutRef.current) clearTimeout(autoResetTimeoutRef.current);
+        if (settings.soundEnabled) playAudioFeedback('warning');
+        showAcademyRecessBlockedResult(recessToday.data, recessToday.dataFim || recessToday.data);
+        setBarcodeInput('');
+        setManualCardValue('');
+        setManualCardError(null);
+        isProcessingScanRef.current = false;
+        autoResetTimeoutRef.current = setTimeout(() => {
+          setScanResult({ status: 'WAITING' });
+          inputRef.current?.focus();
+        }, settings.autoResetSeconds * 1000);
+        return;
+      }
+
       if (autoResetTimeoutRef.current) {
         clearTimeout(autoResetTimeoutRef.current);
       }
@@ -1164,7 +1208,10 @@ export default function TerminalPresencaStandalone({
 
         const data = await response.json().catch(() => ({}));
 
-        if (data.success) {
+        if (data.code === 'ACADEMY_RECESS_ACTIVE') {
+          if (settings.soundEnabled) playAudioFeedback('warning');
+          showAcademyRecessBlockedResult(data.recesso?.startDate, data.recesso?.endDate);
+        } else if (data.success) {
           if (settings.soundEnabled) playAudioFeedback('success');
 
           setScanResult({
@@ -1328,23 +1375,10 @@ export default function TerminalPresencaStandalone({
     const horarioStr = spInfo.timeStr;
     const formattedDataPtBr = spInfo.dateStr.split('-').reverse().join('/');
 
-    const recessoAtivoHoje = isAulaCancelada('*', dataStr, undefined, aulasCanceladas);
+    const recessoAtivoHoje = getGlobalAcademyRecessForDate(dataStr, aulasCanceladas);
     if (recessoAtivoHoje) {
       if (settings.soundEnabled) playAudioFeedback('warning');
-      const inicio = String(recessoAtivoHoje.data || dataStr);
-      const fim = String(recessoAtivoHoje.dataFim || recessoAtivoHoje.data || dataStr);
-      setScanResult({
-        status: 'NO_CLASS' as any,
-        message: 'ACADEMIA EM RECESSO — PRESENÇA SUSPENSA',
-        details: {
-          nome: 'PERÍODO DE RECESSO',
-          tipo: 'COMUNICADO OFICIAL',
-          cpf: 'REGISTROS SUSPENSOS',
-          data: formattedDataPtBr,
-          horario: horarioStr,
-          statusConta: `A Arena do Competidor está em recesso de ${inicio.split('-').reverse().join('/')} até ${fim.split('-').reverse().join('/')}. Nenhuma presença ou check-in será registrado.`,
-        },
-      });
+      showAcademyRecessBlockedResult(recessoAtivoHoje.data, recessoAtivoHoje.dataFim || recessoAtivoHoje.data);
       setBarcodeInput('');
       setManualCardValue('');
       setManualCardError(null);
@@ -2299,7 +2333,14 @@ export default function TerminalPresencaStandalone({
       const perfilLabel = isInstrutor ? 'Instrutor' : (isStudent ? 'Aluno / Atleta' : 'Professor');
       const tentativaTime = spInfo.timeStr.substring(0, 5);
 
-      if (errCode === 'CHECKIN_WINDOW_BEFORE') {
+      if (errCode === 'ACADEMY_RECESS_ACTIVE') {
+        if (settings.soundEnabled) playAudioFeedback('warning');
+        const localRecess = getGlobalAcademyRecessForDate(spInfo.dateStr, aulasCanceladas);
+        showAcademyRecessBlockedResult(
+          err?.recesso?.startDate || localRecess?.data || spInfo.dateStr,
+          err?.recesso?.endDate || localRecess?.dataFim || localRecess?.data || spInfo.dateStr
+        );
+      } else if (errCode === 'CHECKIN_WINDOW_BEFORE') {
         if (settings.soundEnabled) playAudioFeedback('warning');
 
         setScanResult({

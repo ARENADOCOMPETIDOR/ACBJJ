@@ -13966,6 +13966,20 @@ router.post(['/aulas-experimentais/terminal-checkin', '/aulas_experimentais/term
     if (!code) {
       return res.status(400).json({ error: 'Código de leitura é obrigatório' });
     }
+
+    // Bloqueio também no servidor: o check-in experimental não pode contornar o recesso.
+    const todayDate = getSaoPauloDayInfo().dateStr;
+    const recessoAtivo = await findGlobalRecessoForDate(todayDate);
+    if (recessoAtivo) {
+      return res.status(423).json({
+        success: false,
+        code: 'ACADEMY_RECESS_ACTIVE',
+        error: `A Arena do Competidor está em recesso de ${recessoAtivo.startDate} até ${recessoAtivo.endDate}. Nenhuma presença pode ser registrada nesse período.`,
+        message: 'Período de recesso ativo.',
+        recesso: recessoAtivo,
+      });
+    }
+
     const result = await processarCheckinTerminalCoringa(code);
     return res.json(result);
   } catch (error: any) {

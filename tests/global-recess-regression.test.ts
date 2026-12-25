@@ -1,4 +1,4 @@
-import { getCancelledClassesForStudent, isAulaCancelada, isClassOccurrenceAttendanceRequired, isGlobalAcademyRecessForDate } from '../src/utils/aulasCanceladasUtils.js';
+import { getCancelledClassesForStudent, getGlobalAcademyRecessForDate, isAulaCancelada, isClassOccurrenceAttendanceRequired, isGlobalAcademyRecessForDate } from '../src/utils/aulasCanceladasUtils.js';
 import type { AulaCancelada } from '../src/types.js';
 import { filterGlobalCalendarCancellations } from '../api/_lib/global-calendar-scope.js';
 
@@ -62,6 +62,14 @@ const suspensoesNoMeioDoRecesso = getCancelledClassesForStudent(
 assert(
   suspensoesNoMeioDoRecesso.length === 1 && suspensoesNoMeioDoRecesso[0].dateStr === '2027-01-02',
   'A área do aluno reconhece o período de recesso também nos dias intermediários',
+);
+
+const recessoTerminal = getGlobalAcademyRecessForDate('2027-01-02', [recesso]);
+assert(
+  Boolean(recessoTerminal) &&
+    recessoTerminal?.data === '2026-12-24' &&
+    recessoTerminal?.dataFim === '2027-01-03',
+  'O terminal consegue obter as datas inicial e final do recesso ativo',
 );
 
 assert(
