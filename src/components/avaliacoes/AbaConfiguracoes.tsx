@@ -524,6 +524,82 @@ export default function AbaConfiguracoes({
                 ℹ️ Ao encerrar o ciclo, todas as avaliações atuais serão arquivadas no histórico permanente e um novo ciclo zerado será iniciado para os alunos.
               </div>
             </div>
+            {/* CALENDÁRIO DE RECESSO GERAL */}
+            <section className="bg-[#141414] border border-neutral-800 p-6 rounded-3xl space-y-5">
+              <div className="flex items-center gap-3 border-b border-neutral-850 pb-4">
+                <div className="p-3 bg-orange-500/10 border border-orange-500/20 rounded-2xl text-orange-400">
+                  <Calendar className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-white uppercase tracking-wider">Calendário de Recesso</h3>
+                  <p className="text-xs text-neutral-400 mt-1">Selecione os dias em que a academia não terá aulas. A regra vale para todas as turmas e alunos.</p>
+                </div>
+              </div>
+
+              <div className="p-4 bg-neutral-900 border border-neutral-800 rounded-2xl space-y-3">
+                <p className="text-xs text-neutral-300 leading-relaxed">
+                  Nos dias ativos, o sistema não solicita justificativa, não oficializa falta automaticamente e não inclui a data no cálculo de frequência. As datas podem ser retiradas depois.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="flex-1 space-y-1">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Data do recesso</label>
+                    <input
+                      type="date"
+                      value={novaDataRecesso}
+                      onChange={(e) => setNovaDataRecesso(e.target.value)}
+                      disabled={!isAdmin || recessoSaving}
+                      className="w-full bg-black border border-neutral-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-orange-500 disabled:opacity-50"
+                    />
+                  </div>
+                  <div className="sm:self-end">
+                    <button
+                      type="button"
+                      onClick={() => void handleAddRecesso()}
+                      disabled={!isAdmin || !onUpdateAulasCanceladas || recessoSaving}
+                      className="w-full sm:w-auto px-5 py-3 bg-orange-600 hover:bg-orange-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition disabled:opacity-50 cursor-pointer"
+                    >
+                      {recessoSaving ? 'Salvando...' : 'Adicionar dia'}
+                    </button>
+                  </div>
+                </div>
+                {!isAdmin && <p className="text-[10px] text-amber-400">Somente o administrador pode alterar o calendário de recesso.</p>}
+                {recessoError && <p role="alert" className="text-xs text-red-400">{recessoError}</p>}
+                {recessoMessage && <p className="text-xs text-emerald-400">{recessoMessage}</p>}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-extrabold text-white uppercase tracking-wider">Dias protegidos</h4>
+                  <span className="text-[10px] text-neutral-500">{recessosAtivos.length} dia(s) ativo(s)</span>
+                </div>
+                {recessosAtivos.length === 0 ? (
+                  <div className="text-xs text-neutral-500 bg-neutral-900/60 border border-neutral-800 rounded-xl p-4">
+                    Nenhum dia de recesso cadastrado.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {recessosAtivos.map((item) => (
+                      <div key={item.id} className="flex items-center justify-between gap-3 bg-[#181818] border border-neutral-800 rounded-xl p-3">
+                        <div className="min-w-0">
+                          <strong className="block text-sm text-white">{new Date(`${item.data}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}</strong>
+                          <span className="text-[10px] text-emerald-400">Todas as turmas • Recesso ativo</span>
+                        </div>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setRecessoToRemove(item)}
+                            disabled={recessoSaving}
+                            className="shrink-0 px-3 py-2 text-[10px] font-bold uppercase rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 transition disabled:opacity-50 cursor-pointer"
+                          >
+                            Retirar
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
           </div>
 
           {isAdmin && (
@@ -573,82 +649,7 @@ export default function AbaConfiguracoes({
         </div>
       </div>
 
-      {/* CALENDÁRIO DE RECESSO GERAL */}
-      <section className="bg-[#141414] border border-neutral-800 p-6 rounded-3xl space-y-5">
-        <div className="flex items-center gap-3 border-b border-neutral-850 pb-4">
-          <div className="p-3 bg-orange-500/10 border border-orange-500/20 rounded-2xl text-orange-400">
-            <Calendar className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="text-base font-extrabold text-white uppercase tracking-wider">Calendário de Recesso</h3>
-            <p className="text-xs text-neutral-400 mt-1">Selecione os dias em que a academia não terá aulas. A regra vale para todas as turmas e alunos.</p>
-          </div>
-        </div>
 
-        <div className="p-4 bg-neutral-900 border border-neutral-800 rounded-2xl space-y-3">
-          <p className="text-xs text-neutral-300 leading-relaxed">
-            Nos dias ativos, o sistema não solicita justificativa, não oficializa falta automaticamente e não inclui a data no cálculo de frequência. As datas podem ser retiradas depois.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <div className="flex-1 space-y-1">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Data do recesso</label>
-              <input
-                type="date"
-                value={novaDataRecesso}
-                onChange={(e) => setNovaDataRecesso(e.target.value)}
-                disabled={!isAdmin || recessoSaving}
-                className="w-full bg-black border border-neutral-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-orange-500 disabled:opacity-50"
-              />
-            </div>
-            <div className="sm:self-end">
-              <button
-                type="button"
-                onClick={() => void handleAddRecesso()}
-                disabled={!isAdmin || !onUpdateAulasCanceladas || recessoSaving}
-                className="w-full sm:w-auto px-5 py-3 bg-orange-600 hover:bg-orange-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition disabled:opacity-50 cursor-pointer"
-              >
-                {recessoSaving ? 'Salvando...' : 'Adicionar dia'}
-              </button>
-            </div>
-          </div>
-          {!isAdmin && <p className="text-[10px] text-amber-400">Somente o administrador pode alterar o calendário de recesso.</p>}
-          {recessoError && <p role="alert" className="text-xs text-red-400">{recessoError}</p>}
-          {recessoMessage && <p className="text-xs text-emerald-400">{recessoMessage}</p>}
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-extrabold text-white uppercase tracking-wider">Dias protegidos</h4>
-            <span className="text-[10px] text-neutral-500">{recessosAtivos.length} dia(s) ativo(s)</span>
-          </div>
-          {recessosAtivos.length === 0 ? (
-            <div className="text-xs text-neutral-500 bg-neutral-900/60 border border-neutral-800 rounded-xl p-4">
-              Nenhum dia de recesso cadastrado.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {recessosAtivos.map((item) => (
-                <div key={item.id} className="flex items-center justify-between gap-3 bg-[#181818] border border-neutral-800 rounded-xl p-3">
-                  <div className="min-w-0">
-                    <strong className="block text-sm text-white">{new Date(`${item.data}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}</strong>
-                    <span className="text-[10px] text-emerald-400">Todas as turmas • Recesso ativo</span>
-                  </div>
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setRecessoToRemove(item)}
-                      disabled={recessoSaving}
-                      className="shrink-0 px-3 py-2 text-[10px] font-bold uppercase rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 transition disabled:opacity-50 cursor-pointer"
-                    >
-                      Retirar
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
 
       {recessoToRemove && createPortal(
         <div className="fixed inset-0 z-[999999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
