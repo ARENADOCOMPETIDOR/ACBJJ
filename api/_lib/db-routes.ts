@@ -2,6 +2,7 @@ import { Router, Response, Request, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { createSessionToken } from './session-token.js';
 import { requireAuth, requireAdmin, requireStrictAdmin, requireProfessorOrAdmin, isStrictAdmin, AuthRequest } from './auth.js';
 import {
   isValidCredentialId,
@@ -996,7 +997,13 @@ router.post('/login', async (req: Request, res: Response) => {
 
     const requiresReset = (storedSenha === '1234567');
     const userUidVal = String(matchedUserRow?.uid || matchedRawUser?.uid || matchedUserRow?.id || 'usr-' + Date.now());
-    const token = `token-${userUidVal}`;
+    const token = createSessionToken({
+      uid: userUidVal,
+      id: matchedUserRow?.id,
+      email: matchedUserRow?.email || matchedRawUser?.email,
+      name: matchedUserRow?.name || matchedRawUser?.nome || matchedRawUser?.name,
+      tipo: matchedUserRow?.tipo || matchedRawUser?.tipo || 'aluno',
+    });
 
     // Sanitize user object (STRICTLY REMOVE SENHA/PASSWORD/SECRETS AND BASE64 PHOTOS per Rule 13)
     const rawToSanitize = (matchedRawUser && typeof matchedRawUser === 'object') ? matchedRawUser : {};
@@ -18633,9 +18640,10 @@ import { handleHealthRoute, handleDataRoute, handleResetRoute, handleUpdateState
 router.get(['/absence/deadline-status', '/absence-deadline'], handleAbsenceDeadlineStatus);
 router.get('/absence/countdown-stream', handleAbsenceCountdownStream);
 router.get(['/health', '/healthz'], handleHealthRoute);
-router.all('/data', handleDataRoute);
-router.all('/reset', handleResetRoute);
-router.all('/update-state', handleUpdateStateRoute);
+router.options('/data', handleDataRoute);
+router.all('/data', requireAuth, handleDataRoute);
+router.all('/reset', requireAuth, requireStrictAdmin, handleResetRoute);
+router.all('/update-state', requireAuth, handleUpdateStateRoute);
 
 export default router;
 export { router as dbRoutesRouter };
