@@ -55,6 +55,7 @@ import { isProtectedMasterAdminUser, normalizeAuthText } from '../utils/authoriz
 import { isExamExpired, getExamDateRange, getExamReleaseStatus, isExamAssignedToStudent } from '../utils/examUtils';
 import {
   isAulaCancelada,
+  isGlobalAcademyRecessCancellation,
   getAulasCanceladasStorage,
   saveAulaCanceladaCloudSQL,
   revertAulaCanceladaCloudSQL,
@@ -975,6 +976,10 @@ export default function CalendarioCompletoPane({
   };
 
   const handleInitiateRevert = (cancelInfo: AulaCancelada) => {
+    if (isGlobalAcademyRecessCancellation(cancelInfo)) {
+      alert('O recesso geral da academia não pode ser revertido pelo calendário.');
+      return;
+    }
     if (!canManageCancelRevert(cancelInfo)) {
       alert('Acesso restrito: Você só possui permissão para reverter o cancelamento de aulas das turmas pelas quais é responsável.');
       return;
@@ -984,6 +989,11 @@ export default function CalendarioCompletoPane({
 
   const handleConfirmRevert = async () => {
     if (!revertingTarget) return;
+    if (isGlobalAcademyRecessCancellation(revertingTarget)) {
+      alert('O recesso geral da academia não pode ser revertido pelo calendário.');
+      setRevertingTarget(null);
+      return;
+    }
     if (!canManageCancelRevert(revertingTarget)) {
       alert('Acesso restrito: Você só possui permissão para reverter o cancelamento de aulas das turmas pelas quais é responsável.');
       return;
@@ -1309,8 +1319,11 @@ export default function CalendarioCompletoPane({
                           canManageCancelRevert(ev.cancelamentoInfo) && (
                             <button
                               onClick={() => handleInitiateRevert(ev.cancelamentoInfo!)}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
-                              title="Reverter Cancelamento"
+                              disabled={isGlobalAcademyRecessCancellation(ev.cancelamentoInfo)}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                              title={isGlobalAcademyRecessCancellation(ev.cancelamentoInfo)
+                                ? 'O recesso geral não pode ser revertido pelo calendário'
+                                : 'Reverter Cancelamento'}
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               <span className="hidden sm:inline">Restaurar</span>
@@ -1454,7 +1467,11 @@ export default function CalendarioCompletoPane({
                           <div className="pt-2 flex justify-end">
                             <button
                               onClick={() => handleInitiateRevert(ev.cancelamentoInfo!)}
-                              className="px-3 py-1.5 bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 text-emerald-300 font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+                              disabled={isGlobalAcademyRecessCancellation(ev.cancelamentoInfo)}
+                              title={isGlobalAcademyRecessCancellation(ev.cancelamentoInfo)
+                                ? 'O recesso geral não pode ser revertido pelo calendário'
+                                : 'Reverter Cancelamento'}
+                              className="px-3 py-1.5 bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 disabled:opacity-40 disabled:cursor-not-allowed text-emerald-300 font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               Reverter Cancelamento (Restaurar Aula)

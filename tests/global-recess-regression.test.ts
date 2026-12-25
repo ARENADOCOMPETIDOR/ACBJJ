@@ -1,4 +1,4 @@
-import { getCancelledClassesForStudent, getGlobalAcademyRecessForDate, isAulaCancelada, isClassOccurrenceAttendanceRequired, isGlobalAcademyRecessForDate } from '../src/utils/aulasCanceladasUtils.js';
+import { getCancelledClassesForStudent, getGlobalAcademyRecessForDate, isAulaCancelada, isClassOccurrenceAttendanceRequired, isGlobalAcademyRecessForDate, isGlobalAcademyRecessCancellation } from '../src/utils/aulasCanceladasUtils.js';
 import type { AulaCancelada } from '../src/types.js';
 import { filterGlobalCalendarCancellations } from '../api/_lib/global-calendar-scope.js';
 
@@ -78,6 +78,12 @@ assert(
 );
 
 assert(
+  isGlobalAcademyRecessCancellation(recesso),
+  'O registro de recesso geral é identificado como não reversível pelo calendário',
+);
+
+
+assert(
   !isGlobalAcademyRecessForDate('2027-01-04', [recesso]),
   'O recesso geral deixa de suprimir avisos depois da data final',
 );
@@ -93,6 +99,24 @@ assert(
   !isGlobalAcademyRecessForDate('2026-12-24', [globalSingleDayCancellation]),
   'Cancelamento global comum continua elegível ao aviso de aula cancelada',
 );
+
+assert(
+  !isGlobalAcademyRecessCancellation(globalSingleDayCancellation),
+  'Cancelamento global comum não é confundido com recesso e continua reversível',
+);
+
+const normalClassCancellation: AulaCancelada = {
+  ...globalSingleDayCancellation,
+  id: 'cancelamento-turma-2026-12-24',
+  turmaId: 'turma-noite',
+  turmaNome: 'TREINO NOTURNO',
+  motivo: 'Aula cancelada por manutenção',
+};
+assert(
+  !isGlobalAcademyRecessCancellation(normalClassCancellation),
+  'Cancelamentos comuns de turma continuam elegíveis à reversão',
+);
+
 
 assert(
   isAulaCancelada('turma-noite', '2027-01-04', '20:00', [recesso]) === null,
@@ -114,6 +138,12 @@ assert(
   }).attendanceRequired === true,
   'Retirar o recesso reativa a exigência normal de presença',
 );
+
+assert(
+  !isGlobalAcademyRecessCancellation(recessoRetirado),
+  'Um registro de recesso já revertido não é tratado como bloqueio ativo',
+);
+
 
 const otherTurmaCancellation = {
   id: 'cancelamento-turma-alheia',

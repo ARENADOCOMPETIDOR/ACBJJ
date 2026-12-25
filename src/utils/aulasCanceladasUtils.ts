@@ -78,6 +78,18 @@ export function isGlobalAcademyRecessForDate(
   return Boolean(getGlobalAcademyRecessForDate(dateStr, list));
 }
 
+/**
+ * Identifica se um registro de cancelamento é o próprio recesso geral da academia.
+ * Cancelamentos globais comuns e cancelamentos de turmas continuam reversíveis.
+ */
+export function isGlobalAcademyRecessCancellation(
+  cancelInfo?: AulaCancelada | null
+): boolean {
+  if (!cancelInfo) return false;
+  return Boolean(getGlobalAcademyRecessForDate(cancelInfo.data, [cancelInfo]));
+}
+
+
 /** Checks if a specific class occurrence on a date is cancelled. */
 export function isAulaCancelada(
   turmaIdOrNome: string | number | undefined,
