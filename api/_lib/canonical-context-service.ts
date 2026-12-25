@@ -7,6 +7,7 @@ import {
   MASTER_ADMIN_EMAIL,
   isProtectedMasterAdminUser,
 } from './master-admin-guard.js';
+import { verifySessionToken } from './session-token.js';
 
 export type CanonicalRole =
   | 'visitante'
@@ -179,14 +180,15 @@ export async function buildCanonicalContextFromToken(
     };
   }
 
-  const tokenUid = token.startsWith('token-') ? token.replace(/^token-/, '').trim() : token.trim();
-  if (!tokenUid) {
+  const claims = verifySessionToken(token);
+  if (!claims) {
     return {
       context: createVisitorContext(),
-      error: 'Identificador de sessão inválido',
+      error: 'Sessão inválida ou expirada',
       statusCode: 401,
     };
   }
+  const tokenUid = claims.uid;
 
   if (!isDatabaseUrlConfigured) {
     return {
