@@ -78,6 +78,7 @@ import ProvasEAvaliacoesModule from './components/avaliacoes/ProvasEAvaliacoesMo
 import TurmasPane from './components/TurmasPane';
 import NoticiasPane from './components/NoticiasPane';
 import VideosPane from './components/VideosPane';
+import ArenaPublicLivePage from './components/ArenaPublicLivePage';
 import CertificadosPane from './components/CertificadosPane';
 import ChatPane from './components/ChatPane';
 import NotificacoesCentralPane from './components/NotificacoesCentralPane';
@@ -761,6 +762,11 @@ export default function App() {
       return params.get('code')!.trim();
     }
     return null;
+  });
+
+  const [arenaPublicStreamId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('arenaLive')?.trim() || null;
   });
 
   // --- REAL-TIME SYNC ENGINE ---
@@ -11206,6 +11212,14 @@ export default function App() {
           </div>
         </div>,
         document.body
+      )}
+      {arenaPublicStreamId && (
+        <ArenaPublicLivePage
+          streamId={arenaPublicStreamId}
+          token={usuarioLogado?.token || null}
+          userName={usuarioLogado?.nome}
+          isAdmin={usuarioLogado?.tipo === 'admin'}
+        />
       )}
     </div>
   );
