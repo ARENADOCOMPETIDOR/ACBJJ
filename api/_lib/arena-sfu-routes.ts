@@ -13,7 +13,21 @@ const MONTHLY_ALLOWANCE_BYTES = 1000 * 1_000_000_000;
 const USAGE_OVERHEAD_FACTOR = 1.10;
 
 type AnyUser = NonNullable<AuthRequest['user']>;
-type LiveStream = Record<string, any> & { id: string; status?: string; tipoProvedor?: string };
+type LiveStream = {
+  id: string;
+  titulo?: string;
+  descricao?: string;
+  status?: string;
+  tipoProvedor?: string;
+  streamUrl?: string;
+  meetUrl?: string;
+  professorNome?: string;
+  publicoAlvo?: string;
+  turmaTarget?: string;
+  visibilidade?: 'publica' | 'privada' | string;
+  arenaSfuRoom?: any;
+  [key: string]: any;
+};
 
 function optionalAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
