@@ -18640,8 +18640,19 @@ import { handleHealthRoute, handleDataRoute, handleResetRoute, handleUpdateState
 router.get(['/absence/deadline-status', '/absence-deadline'], handleAbsenceDeadlineStatus);
 router.get('/absence/countdown-stream', handleAbsenceCountdownStream);
 router.get(['/health', '/healthz'], handleHealthRoute);
+const requireDataAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization || (req.headers as any).Authorization;
+  const token = authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  if (token.startsWith('token-campadmin-')) {
+    return requireCampeonatoAdminOrGeneralAdmin(req as any, res, next);
+  }
+  return requireAuth(req, res, next);
+};
+
 router.options('/data', handleDataRoute);
-router.all('/data', requireAuth, handleDataRoute);
+router.all('/data', requireDataAuth, handleDataRoute);
 router.all('/reset', requireAuth, requireStrictAdmin, handleResetRoute);
 router.all('/update-state', requireAuth, handleUpdateStateRoute);
 
