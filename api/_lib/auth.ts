@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { db, isDatabaseUrlConfigured } from './db.js';
 import * as schema from './schema.js';
 import { eq, or } from 'drizzle-orm';
+import { verifySessionToken } from './session-token.js';
 import {
   MASTER_ADMIN_USER_ID,
   MASTER_ADMIN_UID,
