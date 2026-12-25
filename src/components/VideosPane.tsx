@@ -2067,13 +2067,13 @@ export default function VideosPane({
                     </p>
                   </div>
 
-                  {user.tipo === 'admin' ? (
+                  {['admin', 'professor', 'instrutor'].includes(user.tipo) ? (
                     <button
-                      onClick={() => handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo')}
+                      onClick={() => void handleStartArenaTransmission()}
                       className="inline-flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:brightness-110 text-white font-black text-sm py-4 px-8 rounded-2xl transition shadow-xl shadow-emerald-500/20 cursor-pointer"
                     >
                       <Play className="w-5 h-5" />
-                      INICIAR TRANSMISSÃO AO VIVO AGORA (COMO ADMIN)
+                      INICIAR TRANSMISSÃO AO VIVO
                     </button>
                   ) : (
                     <div className="inline-flex items-center gap-2 bg-neutral-900 border border-neutral-800 text-orange-400 font-black text-xs py-3.5 px-6 rounded-xl">
@@ -2125,8 +2125,8 @@ export default function VideosPane({
 
                         {/* STUDIO SCREEN */}
                         <div className="aspect-video w-full bg-neutral-950 rounded-2xl overflow-hidden relative border border-neutral-850 flex items-center justify-center shadow-2xl">
-                            {/* WEBCAM VIDEO OR LIVE STUDIO ANIMATED CANVAS */}
-                            {isCameraOn || isScreenSharing ? (
+                            {/* PUBLICAÇÃO LOCAL OU VÍDEO RECEBIDO DO SFU */}
+                            {isCameraOn || isScreenSharing || isRemoteVideoActive ? (
                               <video
                                 ref={(el) => {
                                   videoMediaRef.current = el;
@@ -2136,8 +2136,8 @@ export default function VideosPane({
                                 }}
                                 autoPlay
                                 playsInline
-                                muted={user.tipo !== 'admin' && !isMicOn}
-                                className="w-full h-full object-cover transform scale-x-[-1]"
+                                muted={isPublisher}
+                                className={`w-full h-full object-cover ${isPublisher ? 'transform scale-x-[-1]' : ''}`}
                               />
                             ) : (
                               <div className="w-full h-full bg-gradient-to-br from-[#0d0d0d] via-[#161618] to-[#0a0a0c] flex flex-col items-center justify-center p-6 text-center space-y-4 relative overflow-hidden">
@@ -2154,7 +2154,7 @@ export default function VideosPane({
 
                                 <div className="z-10 max-w-lg space-y-1">
                                   <span className="text-[10px] font-black text-orange-400 uppercase tracking-widest bg-orange-500/10 px-3 py-1 rounded-full border border-orange-500/30 inline-block mb-1">
-                                    ESTÚDIO ARENA — PRÉ-VISUALIZAÇÃO LOCAL ({streamQualityMode})
+                                    ESTÚDIO ARENA — TRANSMISSÃO NATIVA ({streamQualityMode})
                                   </span>
                                   <h4 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
                                     {selectedActiveViewerStream.titulo}
@@ -2216,7 +2216,7 @@ export default function VideosPane({
                               </span>
                               <span className="bg-black/70 backdrop-blur-md text-neutral-300 font-bold text-[10px] py-1 px-2.5 rounded-full border border-neutral-800 flex items-center gap-1.5 shadow">
                                 <Users className="w-3.5 h-3.5 text-orange-400" />
-                                {activeParticipantsList.length} participantes (modo experimental)
+                                {activeParticipantsList.length} participantes • limite 50
                               </span>
                             </div>
 
