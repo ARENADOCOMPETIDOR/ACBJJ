@@ -1,0 +1,428 @@
+import { Router, type Request, type Response, type NextFunction } from 'express';
+import crypto from 'crypto';
+import { eq } from 'drizzle-orm';
+import { db, isDatabaseUrlConfigured } from './db.js';
+import * as schema from './schema.js';
+import { requireAuth, type AuthRequest } from './auth.js';
+
+const router = Router();
+const SFU_BASE_URL = 'https://rtc.live.cloudflare.com/v1';
+const VIEWER_LIMIT = 50;
+const MONTHLY_SAFETY_LIMIT_BYTES = 900 * 1024 * 1024 * 1024;
+const MONTHLY_ALLOWANCE_BYTES = 1000 * 1024 * 1024 * 1024;
+const USAGE_OVERHEAD_FACTOR = 1.10;
+
+type AnyUser = NonNullable<AuthRequest['user']>;
+type LiveStream = Record<string, any> & { id: string; status?: string; tipoProvedor?: string };
+
+function optionalAuth(req: Request, res: Response, next: NextFunction) {
+  const header = req.headers.authorization;
+  if (!header) return next();
+  return requireAuth(req as AuthRequest, res, next);
+}
+
+function getSfuConfig() {
+  const appId = String(process.env.ARENA_SFU_APP_ID || '').trim();
+  const secret = String(process.env.ARENA_SFU_APP_SECRET || '').trim();
+  if (!appId || !secret) {
+    const error: any = new Error('O Estúdio Arena ainda não está configurado neste ambiente.');
+    error.status = 503;
+    throw error;
+  }
+  return { appId, secret };
+}
+
+async function sfuRequest(path: string, method: 'POST' | 'PUT', body?: any) {
+  const { appId, secret } = getSfuConfig();
+  const response = await fetch(`${SFU_BASE_URL}/apps/${encodeURIComponent(appId)}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      'Content-Type': 'application/json',
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    cache: 'no-store',
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data?.errorCode || data?.errorDescription) {
+    const error: any = new Error(
+      response.ok
+        ? String(data?.errorDescription || 'A Cloudflare recusou a operação da transmissão.')
+        : 'Não foi possível conectar ao serviço de transmissão. Tente novamente.'
+    );
+    error.status = response.status >= 400 && response.status < 500 ? response.status : 502;
+    error.code = data?.errorCode || 'ARENA_SFU_REQUEST_FAILED';
+    throw error;
+  }
+  if (Array.isArray(data?.tracks)) {
+    const failed = data.tracks.find((item: any) => item?.errorCode || item?.errorDescription);
+    if (failed) {
+      const error: any = new Error(String(failed.errorDescription || 'Falha ao preparar uma faixa de áudio/vídeo.'));
+      error.status = 502;
+      error.code = failed.errorCode || 'ARENA_SFU_TRACK_FAILED';
+      throw error;
+    }
+  }
+  return data;
+}
+
+function safeVisibility(stream: LiveStream): 'publica' | 'privada' {
+  if (stream.visibilidade === 'publica' || stream.visibilidade === 'privada') return stream.visibilidade;
+  return stream.publicoAlvo === 'todos' ? 'publica' : 'privada';
+}
+
+function getUser(req: Request): AnyUser | null {
+  return ((req as AuthRequest).user as AnyUser) || null;
+}
+
+function isStaff(user: AnyUser | null): boolean {
+  return !!user && ['admin', 'professor', 'instrutor'].includes(String(user.tipo || '').toLowerCase());
+}
+
+function isAdmin(user: AnyUser | null): boolean {
+  return !!user && String(user.tipo || '').toLowerCase() === 'admin';
+}
+
+function audienceAllows(stream: LiveStream, user: AnyUser | null): boolean {
+  const audience = String(stream.publicoAlvo || 'todos');
+  if (audience === 'todos') return true;
+  if (!user) return false;
+  const role = String(user.tipo || '').toLowerCase();
+  if (audience === 'professores') return role === 'professor' || role === 'admin';
+  if (audience === 'instrutores') return role === 'instrutor' || role === 'admin';
+  if (audience === 'competidores') return role === 'aluno' || role === 'admin';
+  if (audience === 'usuarios') return true;
+  if (audience === 'turma') {
+    const ids = [user.id, (user as any).alunoId].filter(Boolean).map(String);
+    const memberships = Array.isArray((user as any).turmaIds) ? (user as any).turmaIds.map(String) : [];
+    return memberships.includes(String(stream.turmaTarget || '')) || ids.includes(String(stream.turmaTarget || ''));
+  }
+  return false;
+}
+
+function deny(res: Response, status: number, error: string, code: string) {
+  return res.status(status).json({ success: false, error, code });
+}
+
+async function getStream(streamId: string): Promise<LiveStream | null> {
+  if (!isDatabaseUrlConfigured) return null;
+  const rows = await db.select().from(schema.liveStreams).where(eq(schema.liveStreams.id, String(streamId))).limit(1);
+  if (!rows.length) return null;
+  const row = rows[0] as any;
+  return { ...((row.rawLive as any) || {}), id: String(row.id), titulo: row.titulo || '', status: row.status || 'agendada' };
+}
+
+async function saveStream(stream: LiveStream) {
+  const full = { ...stream, id: String(stream.id) };
+  await db.insert(schema.liveStreams).values({
+    id: String(full.id),
+    titulo: String(full.titulo || ''),
+    descricao: String(full.descricao || ''),
+    streamUrl: String(full.streamUrl || full.meetUrl || ''),
+    status: String(full.status || 'agendada'),
+    rawLive: full,
+  }).onConflictDoUpdate({
+    target: schema.liveStreams.id,
+    set: {
+      titulo: String(full.titulo || ''),
+      descricao: String(full.descricao || ''),
+      streamUrl: String(full.streamUrl || full.meetUrl || ''),
+      status: String(full.status || 'agendada'),
+      rawLive: full,
+    },
+  });
+}
+
+async function getRoom(stream: LiveStream) {
+  const existing = stream.arenaSfuRoom;
+  if (existing && typeof existing === 'object') return existing;
+  return { publisherSessionId: null, publisherTracks: [], subscribers: {}, startedAt: null, endedAt: null };
+}
+
+function monthKey(date = new Date()) {
+  return date.toISOString().slice(0, 7);
+}
+
+async function getUsage(month = monthKey()) {
+  const key = `arena_sfu_usage_${month}`;
+  const rows = await db.select().from(schema.systemConfigs).where(eq(schema.systemConfigs.key, key)).limit(1);
+  const value: any = rows[0]?.value || {};
+  return {
+    month,
+    totalBytes: Math.max(0, Number(value.totalBytes) || 0),
+    updatedAt: value.updatedAt || null,
+  };
+}
+
+async function saveUsage(usage: { month: string; totalBytes: number }) {
+  const key = `arena_sfu_usage_${usage.month}`;
+  const value = { totalBytes: Math.max(0, usage.totalBytes), updatedAt: new Date().toISOString() };
+  await db.insert(schema.systemConfigs).values({ key, value }).onConflictDoUpdate({
+    target: schema.systemConfigs.key,
+    set: { value, updatedAt: new Date() },
+  });
+}
+
+function usageSnapshot(totalBytes: number, month = monthKey()) {
+  const percent = Math.min(100, (Math.max(0, totalBytes) / MONTHLY_ALLOWANCE_BYTES) * 100);
+  return {
+    month,
+    usedBytes: Math.max(0, totalBytes),
+    allowanceBytes: MONTHLY_ALLOWANCE_BYTES,
+    safetyLimitBytes: MONTHLY_SAFETY_LIMIT_BYTES,
+    percent: Number(percent.toFixed(2)),
+    warning: percent >= 90 ? 'critical' : percent >= 85 ? 'high' : percent >= 70 ? 'attention' : 'normal',
+    canStart: totalBytes < MONTHLY_SAFETY_LIMIT_BYTES,
+  };
+}
+
+async function authorizeStreamAccess(stream: LiveStream, req: Request, res: Response): Promise<boolean> {
+  const user = getUser(req);
+  if (safeVisibility(stream) === 'privada' && !user) {
+    deny(res, 401, 'Esta transmissão é privada. Entre na Arena com sua conta para acessar.', 'PRIVATE_STREAM_LOGIN_REQUIRED');
+    return false;
+  }
+  if (!audienceAllows(stream, user)) {
+    deny(res, 403, 'Sua conta não está autorizada a acessar esta transmissão.', 'STREAM_AUDIENCE_FORBIDDEN');
+    return false;
+  }
+  return true;
+}
+
+async function ensureOptionalAuth(req: Request, res: Response): Promise<boolean> {
+  if (getUser(req)) return true;
+  if (!req.headers.authorization) return false;
+  return await new Promise<boolean>((resolve) => {
+    requireAuth(req as AuthRequest, res, () => resolve(true));
+    if (res.headersSent) resolve(false);
+  });
+}
+
+router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
+    if (!(await authorizeStreamAccess(stream, req, res))) return;
+    const room = await getRoom(stream);
+    const now = Date.now();
+    const subscribers = Object.values(room.subscribers || {}).filter((item: any) => now - Number(item.lastSeenAt || 0) < 90_000);
+    const usage = await getUsage();
+    return res.json({
+      success: true,
+      stream: { id: stream.id, titulo: stream.titulo, descricao: stream.descricao, professorNome: stream.professorNome, status: stream.status, visibilidade: safeVisibility(stream) },
+      isLive: stream.status === 'ao_vivo' && !!room.publisherSessionId,
+      viewers: subscribers.length,
+      usage: usageSnapshot(usage.totalBytes, usage.month),
+    });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Falha ao consultar o estado da transmissão.', error.code || 'ARENA_SFU_STATE_FAILED');
+  }
+});
+
+router.post('/:streamId/publish', async (req: Request, res: Response) => {
+  try {
+    await new Promise<void>((resolve, reject) => requireAuth(req as AuthRequest, res, () => resolve()));
+    if (res.headersSent) return;
+    const user = getUser(req);
+    if (!isStaff(user)) return deny(res, 403, 'Somente professores, instrutores e administradores podem transmitir.', 'PUBLISH_FORBIDDEN');
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
+    if (stream.status === 'encerrada' || stream.status === 'cancelada') return deny(res, 409, 'Esta transmissão já foi encerrada.', 'STREAM_CLOSED');
+    const offer = req.body?.sessionDescription;
+    const tracks = Array.isArray(req.body?.tracks) ? req.body.tracks : [];
+    if (!offer?.sdp || offer.type !== 'offer' || !tracks.length || tracks.length > 3) return deny(res, 400, 'Oferta WebRTC inválida.', 'INVALID_PUBLISH_OFFER');
+
+    const currentRoom = await getRoom(stream);
+    if (currentRoom.publisherSessionId && stream.status === 'ao_vivo') return deny(res, 409, 'Já existe uma transmissão ativa nesta sala.', 'PUBLISHER_ALREADY_ACTIVE');
+
+    const usage = await getUsage();
+    if (usage.totalBytes >= MONTHLY_SAFETY_LIMIT_BYTES) return deny(res, 429, 'A franquia segura mensal do Estúdio Arena foi atingida. Use o Google Meet para esta aula.', 'ARENA_SFU_MONTHLY_LIMIT');
+
+    const session = await sfuRequest('/sessions/new', 'POST');
+    const sessionId = String(session.sessionId || '');
+    if (!sessionId) throw new Error('O serviço não retornou uma sessão válida.');
+    const result = await sfuRequest(`/sessions/${encodeURIComponent(sessionId)}/tracks/new`, 'POST', {
+      sessionDescription: offer,
+      tracks: tracks.map((track: any) => ({
+        location: 'local',
+        mid: String(track.mid),
+        trackName: String(track.trackName || track.kind),
+      })),
+    });
+    const newRoom = {
+      ...currentRoom,
+      publisherSessionId: sessionId,
+      publisherTracks: (result.tracks || []).filter((t: any) => !t.errorCode).map((t: any) => ({ mid: String(t.mid), trackName: String(t.trackName || '') })),
+      subscribers: {},
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      publisherUserId: user?.uid || String(user?.id || ''),
+    };
+    stream.arenaSfuRoom = newRoom;
+    stream.status = 'ao_vivo';
+    await saveStream(stream);
+    return res.json({ success: true, sessionId, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível iniciar a transmissão.', error.code || 'ARENA_SFU_PUBLISH_FAILED');
+  }
+});
+
+router.post('/:streamId/subscribe', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
+    if (!(await authorizeStreamAccess(stream, req, res))) return;
+    const room = await getRoom(stream);
+    if (stream.status !== 'ao_vivo' || !room.publisherSessionId) return deny(res, 409, 'A transmissão ainda não está ao vivo.', 'STREAM_NOT_LIVE');
+    const now = Date.now();
+    const activeSubscribers = Object.values(room.subscribers || {}).filter((item: any) => now - Number(item.lastSeenAt || 0) < 90_000) as any[];
+    if (activeSubscribers.length >= VIEWER_LIMIT) return deny(res, 429, 'Esta transmissão atingiu o limite de 50 espectadores.', 'VIEWER_LIMIT_REACHED');
+    const usage = await getUsage();
+    if (usage.totalBytes >= MONTHLY_SAFETY_LIMIT_BYTES) return deny(res, 429, 'A franquia segura mensal do Estúdio Arena foi atingida. A transmissão foi bloqueada para proteger a conta.', 'ARENA_SFU_MONTHLY_LIMIT');
+
+    const session = await sfuRequest('/sessions/new', 'POST');
+    const sessionId = String(session.sessionId || '');
+    if (!sessionId) throw new Error('O serviço não retornou uma sessão de espectador válida.');
+    const requestedTracks = (room.publisherTracks || []).map((track: any) => ({
+      location: 'remote',
+      sessionId: room.publisherSessionId,
+      trackName: String(track.trackName),
+    }));
+    if (!requestedTracks.length) return deny(res, 409, 'O professor ainda não publicou áudio ou vídeo.', 'NO_PUBLISHED_TRACKS');
+    const result = await sfuRequest(`/sessions/${encodeURIComponent(sessionId)}/tracks/new`, 'POST', { tracks: requestedTracks });
+    const viewerKey = crypto.randomBytes(18).toString('hex');
+    const subscribers = { ...(room.subscribers || {}) };
+    subscribers[sessionId] = { viewerKey, lastSeenAt: now, lastBytes: 0, userId: getUser(req)?.uid || null, tracks: (result.tracks || []).filter((t: any) => !t.errorCode).map((t: any) => ({ mid: String(t.mid), trackName: String(t.trackName || '') })) };
+    stream.arenaSfuRoom = { ...room, subscribers };
+    await saveStream(stream);
+    return res.json({ success: true, sessionId, viewerKey, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível conectar à transmissão.', error.code || 'ARENA_SFU_SUBSCRIBE_FAILED');
+  }
+});
+
+router.put('/:streamId/renegotiate', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão não encontrada.', 'STREAM_NOT_FOUND');
+    if (!(await authorizeStreamAccess(stream, req, res))) return;
+    const sessionId = String(req.body?.sessionId || '');
+    const answer = req.body?.sessionDescription;
+    if (!sessionId || answer?.type !== 'answer' || !answer?.sdp) return deny(res, 400, 'Resposta WebRTC inválida.', 'INVALID_RENEGOTIATION');
+    const room = await getRoom(stream);
+    if (!room.subscribers?.[sessionId]) return deny(res, 403, 'Esta sessão não pertence a um espectador autorizado desta sala.', 'VIEWER_SESSION_FORBIDDEN');
+    await sfuRequest(`/sessions/${encodeURIComponent(sessionId)}/renegotiate`, 'PUT', { sessionDescription: answer });
+    return res.json({ success: true });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível concluir a conexão da transmissão.', error.code || 'ARENA_SFU_RENEGOTIATE_FAILED');
+  }
+});
+
+router.post('/:streamId/usage', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão não encontrada.', 'STREAM_NOT_FOUND');
+    if (!(await authorizeStreamAccess(stream, req, res))) return;
+    const sessionId = String(req.body?.sessionId || '');
+    const viewerKey = String(req.body?.viewerKey || '');
+    const cumulativeBytes = Math.max(0, Math.floor(Number(req.body?.cumulativeBytes) || 0));
+    const room = await getRoom(stream);
+    const subscriber = room.subscribers?.[sessionId];
+    if (!subscriber || !viewerKey || subscriber.viewerKey !== viewerKey) return deny(res, 403, 'Sessão de espectador inválida.', 'VIEWER_SESSION_FORBIDDEN');
+    const previous = Math.max(0, Number(subscriber.lastBytes) || 0);
+    const rawDelta = Math.max(0, cumulativeBytes - previous);
+    const delta = Math.min(rawDelta, 20 * 1024 * 1024);
+    const chargedDelta = Math.ceil(delta * USAGE_OVERHEAD_FACTOR);
+    const usage = await getUsage();
+    usage.totalBytes += chargedDelta;
+    subscriber.lastBytes = Math.max(previous, cumulativeBytes);
+    subscriber.lastSeenAt = Date.now();
+    room.subscribers[sessionId] = subscriber;
+    stream.arenaSfuRoom = room;
+    await saveStream(stream);
+    await saveUsage(usage);
+    const snapshot = usageSnapshot(usage.totalBytes, usage.month);
+    if (!snapshot.canStart && room.publisherSessionId) {
+      try {
+        await sfuRequest(`/sessions/${encodeURIComponent(room.publisherSessionId)}/tracks/close`, 'PUT', {
+          force: true,
+          tracks: (room.publisherTracks || []).map((track: any) => ({ mid: String(track.mid) })),
+        });
+      } catch {}
+      stream.status = 'encerrada';
+      room.endedAt = new Date().toISOString();
+      room.publisherSessionId = null;
+      room.publisherTracks = [];
+      stream.arenaSfuRoom = room;
+      await saveStream(stream);
+    }
+    return res.json({ success: true, usage: snapshot, shouldEndStream: !snapshot.canStart });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível registrar o consumo da transmissão.', error.code || 'ARENA_SFU_USAGE_FAILED');
+  }
+});
+
+router.post('/:streamId/leave', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão não encontrada.', 'STREAM_NOT_FOUND');
+    const sessionId = String(req.body?.sessionId || '');
+    const room = await getRoom(stream);
+    const subscriber = room.subscribers?.[sessionId];
+    if (subscriber) {
+      if (req.body?.viewerKey && subscriber.viewerKey !== String(req.body.viewerKey)) return deny(res, 403, 'Sessão de espectador inválida.', 'VIEWER_SESSION_FORBIDDEN');
+      try {
+        await sfuRequest(`/sessions/${encodeURIComponent(sessionId)}/tracks/close`, 'PUT', { force: true, tracks: (subscriber.tracks || []).map((track: any) => ({ mid: String(track.mid) })) });
+      } catch {}
+      const subscribers = { ...(room.subscribers || {}) };
+      delete subscribers[sessionId];
+      stream.arenaSfuRoom = { ...room, subscribers };
+      await saveStream(stream);
+    }
+    return res.json({ success: true });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível desconectar o espectador.', error.code || 'ARENA_SFU_LEAVE_FAILED');
+  }
+});
+
+router.post('/:streamId/end', async (req: Request, res: Response) => {
+  try {
+    await new Promise<void>((resolve) => requireAuth(req as AuthRequest, res, () => resolve()));
+    if (res.headersSent) return;
+    if (!isStaff(getUser(req))) return deny(res, 403, 'Somente a equipe pode encerrar a transmissão.', 'END_STREAM_FORBIDDEN');
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão não encontrada.', 'STREAM_NOT_FOUND');
+    const room = await getRoom(stream);
+    if (room.publisherSessionId && Array.isArray(room.publisherTracks) && room.publisherTracks.length) {
+      try {
+        await sfuRequest(`/sessions/${encodeURIComponent(room.publisherSessionId)}/tracks/close`, 'PUT', {
+          force: true,
+          tracks: room.publisherTracks.map((track: any) => ({ mid: String(track.mid) })),
+        });
+      } catch {}
+    }
+    room.endedAt = new Date().toISOString();
+    room.publisherSessionId = null;
+    room.publisherTracks = [];
+    stream.arenaSfuRoom = room;
+    stream.status = 'encerrada';
+    await saveStream(stream);
+    return res.json({ success: true });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível encerrar a transmissão.', error.code || 'ARENA_SFU_END_FAILED');
+  }
+});
+
+router.get('/usage/month', async (req: Request, res: Response) => {
+  try {
+    await new Promise<void>((resolve) => requireAuth(req as AuthRequest, res, () => resolve()));
+    if (res.headersSent) return;
+    if (!isAdmin(getUser(req))) return deny(res, 403, 'Apenas o administrador pode consultar a franquia mensal.', 'USAGE_ADMIN_REQUIRED');
+    const usage = await getUsage();
+    return res.json({ success: true, usage: usageSnapshot(usage.totalBytes, usage.month) });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível consultar a franquia mensal.', error.code || 'ARENA_SFU_USAGE_QUERY_FAILED');
+  }
+});
+
+export default router;
