@@ -83,7 +83,8 @@ export default function AbaConfiguracoes({
   // Reopen Cycle Confirmation Modal state
   const [cicloToReopen, setCicloToReopen] = useState<EvaluationCycle | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
-  const [novaDataRecesso, setNovaDataRecesso] = useState('2026-12-24');
+  const [novaDataInicioRecesso, setNovaDataInicioRecesso] = useState('2026-12-24');
+  const [novaDataFimRecesso, setNovaDataFimRecesso] = useState('2027-01-03');
   const [recessoSaving, setRecessoSaving] = useState(false);
   const [recessoMessage, setRecessoMessage] = useState<string | null>(null);
   const [recessoError, setRecessoError] = useState<string | null>(null);
@@ -99,40 +100,98 @@ export default function AbaConfiguracoes({
 
   const handleAddRecesso = async () => {
     if (!isAdmin || !onUpdateAulasCanceladas) return;
-    const [anoRecesso, mesRecesso, diaRecesso] = novaDataRecesso.split('-').map(Number);
-    const dataRecessoValida = novaDataRecesso.length === 10 &&
-      Number.isInteger(anoRecesso) && Number.isInteger(mesRecesso) && Number.isInteger(diaRecesso) &&
-      new Date(Date.UTC(anoRecesso, mesRecesso - 1, diaRecesso)).toISOString().slice(0, 10) === novaDataRecesso;
-    if (!dataRecessoValida) {
-      setRecessoError('Selecione uma data válida.');
-      return;
-    }
-    if (recessosAtivos.some((item) => item.data === novaDataRecesso)) {
-      setRecessoError('Essa data já está protegida pelo recesso.');
+
+    const validarData = (valor: string) => {
+      const [ano, mes, dia] = valor.split('-').map(Number);
+      return valor.length === 10 &&
+        Number.isInteger(ano) && Number.isInteger(mes) && Number.isInteger(dia) &&
+        new Date(Date.UTC(ano, mes - 1, dia)).toISOString().slice(0, 10) === valor;
+    };
+
+    if (!validarData(novaDataInicioRecesso) || !validarData(novaDataFimRecesso)) {
+      setRecessoError('Informe uma data de início e uma data de fim válidas.');
       return;
     }
 
+    if (novaDataFimRecesso < novaDataInicioRecesso) {
+      setRecessoError('A data de fim não pode ser anterior à data de início.');
+      return;
+    }
+
+    const inicio = new Date(`${novaDataInicioRecesso}T12:00:00Z`);
+    const fim = new Date(`${novaDataFimRecesso}T12:00:00Z`);
+    const totalDias = Math.round((fim.getTime() - inicio.getTime()) / 86400000) + 1;
+
+    if (totalDias > 366) {
+      setRecessoError('O período de recesso não pode ultrapassar 366 dias.');
+      return;
+    }
+
+    const datas: string[] = [];
+    for (let dia = new Date(inicio); dia <= fim; dia.setUTCDate(dia.getUTCDate() + 1)) {
+      datas.push(dia.toISOString().slice(0, 10));
+    }
+
     const agora = new Date().toISOString();
-    const novoRecesso: AulaCancelada = {
-      id: `recesso-geral-${novaDataRecesso}`,
-      turmaId: '*',
-      turmaNome: 'TODAS AS TURMAS',
-      data: novaDataRecesso,
-      motivo: 'Recesso geral da academia',
-      canceladoPorId: String(currentUser.id),
-      canceladoPorNome: currentUser.nome || 'Administração',
-      canceladoPorTipo: 'admin',
-      criadoEm: agora,
-      status: 'cancelada',
-    };
-    const next = [novoRecesso, ...aulasCanceladas.filter((item) => item.id !== novoRecesso.id)];
+    const registrosPorData = new Map(
+      aulasCanceladas
+        .filter((item) =>
+          item.turmaId === '*' &&
+          item.motivo?.toLowerCase().includes('recesso geral')
+        )
+        .map((item) => [item.data, item])
+    );
+
+    const novosRegistros: AulaCancelada[] = [];
+    let jaProtegidos = 0;
+
+    for (const data of datas) {
+      const existente = registrosPorData.get(data);
+      if (existente?.status !== 'revertida') {
+        if (existente) {
+          jaProtegidos++;
+          continue;
+        }
+      }
+
+      const novoRegistro: AulaCancelada = {
+        ...(existente || {}),
+        id: existente?.id || `recesso-geral-${data}`,
+        turmaId: '*',
+        turmaNome: 'TODAS AS TURMAS',
+        data,
+        motivo: 'Recesso geral da academia',
+        canceladoPorId: String(currentUser.id),
+        canceladoPorNome: currentUser.nome || 'Administração',
+        canceladoPorTipo: 'admin',
+        criadoEm: existente?.criadoEm || agora,
+        status: 'cancelada',
+      };
+      novosRegistros.push(novoRegistro);
+    }
+
+    if (novosRegistros.length === 0) {
+      setRecessoError('Todas as datas desse período já estão protegidas pelo recesso.');
+      return;
+    }
+
+    const idsAtualizados = new Set(novosRegistros.map((item) => item.id));
+    const next = [
+      ...novosRegistros,
+      ...aulasCanceladas.filter((item) => !idsAtualizados.has(item.id)),
+    ];
 
     setRecessoSaving(true);
     setRecessoError(null);
     setRecessoMessage(null);
     try {
       await onUpdateAulasCanceladas(next);
-      setRecessoMessage(`Recesso aplicado em ${new Date(`${novaDataRecesso}T12:00:00`).toLocaleDateString('pt-BR')}.`);
+      const dataInicioFormatada = new Date(`${novaDataInicioRecesso}T12:00:00`).toLocaleDateString('pt-BR');
+      const dataFimFormatada = new Date(`${novaDataFimRecesso}T12:00:00`).toLocaleDateString('pt-BR');
+      const totalProtegidas = novosRegistros.length + jaProtegidos;
+      setRecessoMessage(
+        `Recesso aplicado de ${dataInicioFormatada} até ${dataFimFormatada}: ${totalProtegidas} dia(s) protegido(s).`
+      );
     } catch (error) {
       setRecessoError(error instanceof Error ? error.message : 'Não foi possível salvar o recesso.');
     } finally {
@@ -532,35 +591,44 @@ export default function AbaConfiguracoes({
                 </div>
                 <div>
                   <h3 className="text-base font-extrabold text-white uppercase tracking-wider">Calendário de Recesso</h3>
-                  <p className="text-xs text-neutral-400 mt-1">Selecione os dias em que a academia não terá aulas. A regra vale para todas as turmas e alunos.</p>
+                  <p className="text-xs text-neutral-400 mt-1">Informe a data de início e a data de fim. Todos os dias do intervalo, inclusive as duas pontas, serão protegidos para todas as turmas.</p>
                 </div>
               </div>
 
               <div className="p-4 bg-neutral-900 border border-neutral-800 rounded-2xl space-y-3">
                 <p className="text-xs text-neutral-300 leading-relaxed">
-                  Nos dias ativos, o sistema não solicita justificativa, não oficializa falta automaticamente e não inclui a data no cálculo de frequência. As datas podem ser retiradas depois.
+                  Todos os dias entre o início e o fim ficam sem cobrança de presença, justificativas de ausência e faltas automáticas. Você pode retirar qualquer data individualmente na lista abaixo.
                 </p>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <div className="flex-1 space-y-1">
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Data do recesso</label>
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Data de início</label>
                     <input
                       type="date"
-                      value={novaDataRecesso}
-                      onChange={(e) => setNovaDataRecesso(e.target.value)}
+                      value={novaDataInicioRecesso}
+                      onChange={(e) => setNovaDataInicioRecesso(e.target.value)}
                       disabled={!isAdmin || recessoSaving}
                       className="w-full bg-black border border-neutral-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-orange-500 disabled:opacity-50"
                     />
                   </div>
-                  <div className="sm:self-end">
-                    <button
-                      type="button"
-                      onClick={() => void handleAddRecesso()}
-                      disabled={!isAdmin || !onUpdateAulasCanceladas || recessoSaving}
-                      className="w-full sm:w-auto px-5 py-3 bg-orange-600 hover:bg-orange-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition disabled:opacity-50 cursor-pointer"
-                    >
-                      {recessoSaving ? 'Salvando...' : 'Adicionar dia'}
-                    </button>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Data de fim</label>
+                    <input
+                      type="date"
+                      value={novaDataFimRecesso}
+                      min={novaDataInicioRecesso}
+                      onChange={(e) => setNovaDataFimRecesso(e.target.value)}
+                      disabled={!isAdmin || recessoSaving}
+                      className="w-full bg-black border border-neutral-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-orange-500 disabled:opacity-50"
+                    />
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleAddRecesso()}
+                    disabled={!isAdmin || !onUpdateAulasCanceladas || recessoSaving}
+                    className="w-full sm:w-auto px-5 py-3 bg-orange-600 hover:bg-orange-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition disabled:opacity-50 cursor-pointer"
+                  >
+                    {recessoSaving ? 'Salvando...' : 'Aplicar período'}
+                  </button>
                 </div>
                 {!isAdmin && <p className="text-[10px] text-amber-400">Somente o administrador pode alterar o calendário de recesso.</p>}
                 {recessoError && <p role="alert" className="text-xs text-red-400">{recessoError}</p>}
