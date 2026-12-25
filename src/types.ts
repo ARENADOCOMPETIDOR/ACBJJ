@@ -1825,7 +1825,8 @@ export interface AulaCancelada {
   id: string;
   turmaId: string | number;
   turmaNome?: string;
-  data: string; // formato YYYY-MM-DD
+  data: string; // início (YYYY-MM-DD)
+  dataFim?: string; // fim inclusivo para recessos por período
   horario?: string; // opcional para turmas com horários múltiplos
   motivo: string; // justificativa obrigatória (mín. 10 chars)
   canceladoPorId: string | number;
