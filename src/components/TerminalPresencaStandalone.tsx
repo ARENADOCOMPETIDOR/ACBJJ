@@ -1075,6 +1075,7 @@ export default function TerminalPresencaStandalone({
     if (!response.ok) {
       let errMsg = `Erro na requisição: HTTP ${response.status}`;
       let errCode = '';
+      let errRecesso: unknown;
       try {
         const errJson = await response.json();
         if (errJson) {
@@ -1082,7 +1083,7 @@ export default function TerminalPresencaStandalone({
           else if (errJson.error) errMsg = errJson.error;
           if (errJson.code) errCode = errJson.code;
           if (errJson.reason) errCode = errJson.reason;
-          if (errJson.recesso) (customErr as any).recesso = errJson.recesso;
+          if (errJson.recesso) errRecesso = errJson.recesso;
         }
       } catch (e) {
         const errText = await response.text().catch(() => '');
@@ -1090,6 +1091,7 @@ export default function TerminalPresencaStandalone({
       }
       const customErr = new Error(errMsg);
       (customErr as any).code = errCode;
+      if (errRecesso !== undefined) (customErr as any).recesso = errRecesso;
       throw customErr;
     }
 
