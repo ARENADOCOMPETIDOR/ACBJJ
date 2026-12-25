@@ -2,6 +2,7 @@ import { Router, Response, Request, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { createSessionToken } from './session-token.js';
 import { requireAuth, requireAdmin, requireStrictAdmin, requireProfessorOrAdmin, isStrictAdmin, AuthRequest } from './auth.js';
 import {
   isValidCredentialId,
@@ -347,7 +348,7 @@ router.use(async (req: Request, res: Response, next) => {
   next();
 });
 
-router.post('/migrate', async (req: Request, res: Response) => {
+router.post('/migrate', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const sourceData = req.body || {};
     const result = await migrateDataToCloudSQL(sourceData);
@@ -358,7 +359,7 @@ router.post('/migrate', async (req: Request, res: Response) => {
 });
 
 // --- 0.05 RECONCILIATION & SANITATION ENDPOINTS (ETAPA 3 & ORPHAN SCAN ETAPA 1) ---
-router.get(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], async (req: Request, res: Response) => {
+router.get(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runGhostAbsencesScan('DRY_RUN');
     res.json({ success: true, report });
@@ -367,7 +368,7 @@ router.get(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'],
   }
 });
 
-router.post(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], async (req: Request, res: Response) => {
+router.post(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runGhostAbsencesScan('DRY_RUN');
     res.json({ success: true, report });
@@ -376,7 +377,7 @@ router.post(['/audit/ghost-absences-dry-run', '/audit/faltas-fantasmas-dry-run']
   }
 });
 
-router.post(['/audit/ghost-absences-execute', '/audit/faltas-fantasmas-execute'], async (req: Request, res: Response) => {
+router.post(['/audit/ghost-absences-execute', '/audit/faltas-fantasmas-execute'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runGhostAbsencesScan('EXECUTE');
     res.json({ success: true, report });
@@ -386,7 +387,7 @@ router.post(['/audit/ghost-absences-execute', '/audit/faltas-fantasmas-execute']
 });
 
 // --- AUDITORIA E DEDUP DE TURMAS EXISTENTES ---
-router.get(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: Request, res: Response) => {
+router.get(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runTurmasDedupScan('DRY_RUN');
     res.json({ success: true, report });
@@ -395,7 +396,7 @@ router.get(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: R
   }
 });
 
-router.post(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: Request, res: Response) => {
+router.post(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runTurmasDedupScan('DRY_RUN');
     res.json({ success: true, report });
@@ -404,7 +405,7 @@ router.post(['/audit/turmas-dedup-dry-run', '/audit/turmas-dedup'], async (req: 
   }
 });
 
-router.post('/audit/turmas-dedup-execute', requireAdmin, async (req: Request, res: Response) => {
+router.post('/audit/turmas-dedup-execute', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runTurmasDedupScan('EXECUTE');
     res.json({ success: true, report });
@@ -413,7 +414,7 @@ router.post('/audit/turmas-dedup-execute', requireAdmin, async (req: Request, re
   }
 });
 
-router.get('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
+router.get('/audit/reconcile-dry-run', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runReconciliationAudit('DRY_RUN');
     res.json({ success: true, report });
@@ -422,7 +423,7 @@ router.get('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
+router.post('/audit/reconcile-dry-run', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runReconciliationAudit('DRY_RUN');
     res.json({ success: true, report });
@@ -431,7 +432,7 @@ router.post('/audit/reconcile-dry-run', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/audit/reconcile-execute', async (req: Request, res: Response) => {
+router.post('/audit/reconcile-execute', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const report = await runReconciliationAudit('EXECUTE');
     res.json({ success: true, report });
@@ -440,7 +441,7 @@ router.post('/audit/reconcile-execute', async (req: Request, res: Response) => {
   }
 });
 
-router.all(['/audit/cancelled-classes-reconcile-dry-run', '/audit/reconcile-cancelled-classes-dry-run'], async (req: Request, res: Response) => {
+router.all(['/audit/cancelled-classes-reconcile-dry-run', '/audit/reconcile-cancelled-classes-dry-run'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const dates = req.body?.dates || (req.query?.dates ? String(req.query.dates).split(',') : undefined);
     const report = await runCancelledClassesReconciliation({
@@ -455,7 +456,7 @@ router.all(['/audit/cancelled-classes-reconcile-dry-run', '/audit/reconcile-canc
   }
 });
 
-router.post(['/audit/cancelled-classes-reconcile-execute', '/audit/reconcile-cancelled-classes-execute'], async (req: Request, res: Response) => {
+router.post(['/audit/cancelled-classes-reconcile-execute', '/audit/reconcile-cancelled-classes-execute'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const dates = req.body?.dates || (req.query?.dates ? String(req.query.dates).split(',') : undefined);
     const report = await runCancelledClassesReconciliation({
@@ -471,12 +472,7 @@ router.post(['/audit/cancelled-classes-reconcile-execute', '/audit/reconcile-can
 });
 
 // Middleware de autorização segura para módulo de auditoria
-const ensureAuditAdmin = async (req: AuthRequest, res: Response, next: any) => {
-  const authHeader = req.headers.authorization || (req.headers as any).Authorization;
-  if (!authHeader) {
-    req.user = { uid: 'usr-admin', name: 'Administrador Master', email: 'admin@admin.com', tipo: 'admin', isAdmin: true };
-    return next();
-  }
+const ensureAuditAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
   return requireAdmin(req, res, next);
 };
 
@@ -581,7 +577,8 @@ router.post('/login', async (req: Request, res: Response) => {
       return '***';
     };
 
-    // Query DB users with fallback to initial data if DB unavailable or empty
+    // Login validates exclusively against the active database whenever one is configured.
+    // Never fall back to seeded/default accounts when D1 is unreachable or empty.
     let dbUsers: any[] = [];
     let dbStudents: any[] = [];
 
@@ -598,11 +595,15 @@ router.post('/login', async (req: Request, res: Response) => {
         dbUsers = usersRes || [];
         dbStudents = studentsRes || [];
       } catch (dbErr) {
-        console.warn('[CloudSQL Login] Database query notice, using initial data fallback:', dbErr);
+        console.error('[CloudSQL Login] Database unavailable; refusing fallback authentication:', dbErr);
+        return res.status(503).json({
+          ok: false,
+          success: false,
+          error: 'Serviço de autenticação temporariamente indisponível.',
+          code: 'DATABASE_UNAVAILABLE',
+        });
       }
-    }
-
-    if (!dbUsers.length && !dbStudents.length) {
+    } else {
       const { INITIAL_USERS, INITIAL_STUDENTS } = await import('./initial-data.js').catch(() => ({ INITIAL_USERS: [], INITIAL_STUDENTS: [] }));
       const allMemUsers = [...(INITIAL_USERS || [])];
       for (const memU of inMemoryRegisteredUsers) {
@@ -996,7 +997,13 @@ router.post('/login', async (req: Request, res: Response) => {
 
     const requiresReset = (storedSenha === '1234567');
     const userUidVal = String(matchedUserRow?.uid || matchedRawUser?.uid || matchedUserRow?.id || 'usr-' + Date.now());
-    const token = `token-${userUidVal}`;
+    const token = createSessionToken({
+      uid: userUidVal,
+      id: matchedUserRow?.id,
+      email: matchedUserRow?.email || matchedRawUser?.email,
+      name: matchedUserRow?.name || matchedRawUser?.nome || matchedRawUser?.name,
+      tipo: matchedUserRow?.tipo || matchedRawUser?.tipo || 'aluno',
+    });
 
     // Sanitize user object (STRICTLY REMOVE SENHA/PASSWORD/SECRETS AND BASE64 PHOTOS per Rule 13)
     const rawToSanitize = (matchedRawUser && typeof matchedRawUser === 'object') ? matchedRawUser : {};
@@ -4610,7 +4617,7 @@ router.get('/checkins', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/checkins/save', async (req: Request, res: Response) => {
+router.post('/checkins/save', requireAuth, async (req: Request, res: Response) => {
   try {
     const ch = req.body;
     if (!ch) {
@@ -4686,6 +4693,62 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
       ch.rawCheckin?.isOverride ||
       ch.rawCheckin?.override
     );
+
+    // Bind the check-in target to the signed-in identity or to a class the staff member owns.
+    const caller = (req as any).user || null;
+    const callerRole = String(caller?.tipo || '').toLowerCase();
+    const callerIsAdmin = isStrictAdmin(caller) || callerRole === 'admin';
+    if (!callerIsAdmin && callerRole === 'aluno') {
+      const ownAlunoId = String(caller?.alunoId || '').trim();
+      if (!targetStudent || !ownAlunoId || String(targetStudent.id) !== ownAlunoId) {
+        return res.status(403).json({ success: false, code: 'CHECKIN_OWN_IDENTITY_REQUIRED', error: 'O aluno só pode registrar o próprio check-in.' });
+      }
+      if (!['pendente', 'pending'].includes(statusVal.toLowerCase()) || isCheckinOverride) {
+        return res.status(403).json({ success: false, code: 'CHECKIN_STUDENT_PENDING_ONLY', error: 'O aluno pode apenas solicitar o próprio check-in; a confirmação é feita pela equipe.' });
+      }
+    } else if (!callerIsAdmin && (callerRole === 'professor' || callerRole === 'instrutor')) {
+      if (targetUser && String(targetUser.uid || targetUser.id) === String(caller.uid || caller.id)) {
+        // Staff may record their own attendance.
+      } else {
+        if (!targetStudent) {
+          return res.status(403).json({ success: false, code: 'CHECKIN_TARGET_REQUIRED', error: 'A equipe só pode registrar alunos vinculados às suas turmas.' });
+        }
+        const rawStudent = (targetStudent.rawStudent as any) || {};
+        const classIds = new Set<string>();
+        const addClass = (value: any) => {
+          if (Array.isArray(value)) return value.forEach(addClass);
+          if (value !== undefined && value !== null && String(value).trim()) classIds.add(String(value).trim().toLowerCase());
+        };
+        addClass(targetStudent.turmaId);
+        addClass(rawStudent.turmaId);
+        addClass(rawStudent.turmaIds);
+        addClass(rawStudent.turma);
+        addClass(rawStudent.turmas);
+        if (targetStudent.userId) {
+          const links = await db.select().from(schema.usuarioTurmas).where(eq(schema.usuarioTurmas.usuarioId, String(targetStudent.userId))).catch(() => []);
+          links.forEach((link: any) => addClass(link.turmaId));
+        }
+        const classRows = classIds.size > 0
+          ? await db.select().from(schema.turmas)
+          : [];
+        const allowedClass = classRows.some((turma: any) => {
+          const match = classIds.has(String(turma.id || '').trim().toLowerCase()) ||
+            classIds.has(String(turma.nome || '').trim().toLowerCase());
+          if (!match) return false;
+          return callerRole === 'instrutor'
+            ? isTurmaOwnedByInstructorServer(turma, caller)
+            : isTurmaOwnedByProfessorServer(turma, caller);
+        });
+        if (!allowedClass) {
+          return res.status(403).json({ success: false, code: 'CHECKIN_CLASS_SCOPE_REQUIRED', error: 'O aluno não pertence a uma turma sob responsabilidade deste profissional.' });
+        }
+      }
+      if (isCheckinOverride && !callerIsAdmin) {
+        return res.status(403).json({ success: false, code: 'CHECKIN_OVERRIDE_ADMIN_ONLY', error: 'A substituição manual de check-in é exclusiva do administrador.' });
+      }
+    } else if (!callerIsAdmin) {
+      return res.status(403).json({ success: false, code: 'CHECKIN_ROLE_REQUIRED', error: 'Perfil sem permissão para registrar check-ins.' });
+    }
 
     const isStudentInitiated = tipoCheckinVal === 'aluno' && statusVal !== 'confirmado' && statusVal !== 'confirmada' && statusVal !== 'rejeitado' && statusVal !== 'falta';
     const isProfInitiated = isProfOrInstr && (statusVal === 'PENDENTE' || statusVal === 'pendente');
@@ -5144,7 +5207,7 @@ router.post('/checkins/save', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/checkins/add', async (req: Request, res: Response) => {
+router.post('/checkins/add', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   // Alias for /checkins/save
   try {
     const ch = req.body;
@@ -5296,7 +5359,7 @@ router.post('/checkins/add', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/checkins/status', async (req: Request, res: Response) => {
+router.post('/checkins/status', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { id, status } = req.body;
     if (!id || !status) {
@@ -5441,7 +5504,7 @@ router.post('/checkins/status', async (req: Request, res: Response) => {
   }
 });
 
-router.delete('/checkins/:id', async (req: Request, res: Response) => {
+router.delete('/checkins/:id', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     if (!id) {
@@ -5500,7 +5563,7 @@ router.get('/publicidades', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/publicidades/save', async (req: Request, res: Response) => {
+router.post('/publicidades/save', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const p = req.body;
     if (!p || !p.id) {
@@ -5542,7 +5605,7 @@ router.post('/publicidades/save', async (req: Request, res: Response) => {
   }
 });
 
-router.delete('/publicidades/:id', async (req: Request, res: Response) => {
+router.delete('/publicidades/:id', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     await db.delete(schema.publicidades).where(eq(schema.publicidades.id, id));
@@ -5552,7 +5615,7 @@ router.delete('/publicidades/:id', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/publicidades/reset-metrics', async (req: Request, res: Response) => {
+router.post('/publicidades/reset-metrics', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const list = await db.select().from(schema.publicidades);
     for (const p of list) {
@@ -5910,7 +5973,7 @@ router.get('/justificativas-faltas-professor', async (req: Request, res: Respons
   }
 });
 
-router.post('/justificativas-faltas-professor/save', async (req: Request, res: Response) => {
+router.post('/justificativas-faltas-professor/save', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const j = req.body.justificativa || req.body;
     if (!j || !j.id) {
@@ -5962,7 +6025,7 @@ router.post('/justificativas-faltas-professor/save', async (req: Request, res: R
   }
 });
 
-router.delete('/justificativas-faltas-professor/:id', async (req: Request, res: Response) => {
+router.delete('/justificativas-faltas-professor/:id', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     if (!id) {
@@ -5979,7 +6042,7 @@ router.delete('/justificativas-faltas-professor/:id', async (req: Request, res: 
   }
 });
 
-router.post('/justificativas-faltas-professor/delete', async (req: Request, res: Response) => {
+router.post('/justificativas-faltas-professor/delete', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.body || {};
     if (!id) {
@@ -7518,7 +7581,7 @@ router.get('/carteirinhas/config', async (_req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/carteirinhas/config/save
-router.post('/carteirinhas/config/save', async (req: Request, res: Response) => {
+router.post('/carteirinhas/config/save', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const configData = req.body.config || req.body;
@@ -7594,7 +7657,7 @@ router.get('/aulas-canceladas', async (req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/aulas-canceladas/save
-router.post('/aulas-canceladas/save', async (req: Request, res: Response) => {
+router.post('/aulas-canceladas/save', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const body = req.body.aulaCancelada || req.body;
@@ -7694,7 +7757,7 @@ router.post('/aulas-canceladas/save', async (req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/aulas-canceladas/revert
-router.post('/aulas-canceladas/revert', async (req: Request, res: Response) => {
+router.post('/aulas-canceladas/revert', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const { id, revertidoPorId, revertidoPorNome } = req.body || {};
@@ -7739,7 +7802,7 @@ router.post('/aulas-canceladas/revert', async (req: Request, res: Response) => {
 });
 
 // DELETE /api/cloudsql/aulas-canceladas/:id
-router.delete('/aulas-canceladas/:id', async (req: Request, res: Response) => {
+router.delete('/aulas-canceladas/:id', requireProfessorOrAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const { id } = req.params;
@@ -7971,7 +8034,7 @@ export async function resolveCanonicalUidForCarteirinha(
 }
 
 // GET & POST /api/cloudsql/carteirinhas/diagnostic
-router.all('/carteirinhas/diagnostic', async (req: Request, res: Response) => {
+router.all('/carteirinhas/diagnostic', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     if (isD1Driver()) {
       const diagnostics = await getDatabaseDiagnostics();
@@ -8085,7 +8148,7 @@ router.all('/carteirinhas/diagnostic', async (req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/carteirinhas/credentials/save
-router.post('/carteirinhas/credentials/save', async (req: Request, res: Response) => {
+router.post('/carteirinhas/credentials/save', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const cred = req.body.credential || req.body;
@@ -8266,7 +8329,7 @@ router.post('/carteirinhas/credentials/save', async (req: Request, res: Response
 });
 
 // POST /api/cloudsql/carteirinhas/status/update
-router.post('/carteirinhas/status/update', async (req: Request, res: Response) => {
+router.post('/carteirinhas/status/update', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const { id, entityType, entityId, userId, status, validade, motivo, credentialId } = req.body;
@@ -8755,7 +8818,7 @@ router.post('/carteirinhas/reissue', requireAdmin, async (req: AuthRequest, res:
 });
 
 // POST /api/cloudsql/carteirinhas/audit-repair
-router.post('/carteirinhas/audit-repair', async (_req: Request, res: Response) => {
+router.post('/carteirinhas/audit-repair', requireStrictAdmin, async (_req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const report = await auditAndRepairCarteirinhasInDatabase();
@@ -8775,7 +8838,7 @@ router.post('/carteirinhas/audit-repair', async (_req: Request, res: Response) =
 });
 
 // GET /api/cloudsql/carteirinhas/logs
-router.get('/carteirinhas/logs', async (_req: Request, res: Response) => {
+router.get('/carteirinhas/logs', requireStrictAdmin, async (_req: Request, res: Response) => {
   try {
     try { await ensureSchema(); } catch {}
     const logs = await db.select().from(schema.carteirinhaLogs).limit(100);
@@ -8786,7 +8849,7 @@ router.get('/carteirinhas/logs', async (_req: Request, res: Response) => {
 });
 
 // POST /api/cloudsql/carteirinhas/logs/add
-router.post('/carteirinhas/logs/add', async (req: Request, res: Response) => {
+router.post('/carteirinhas/logs/add', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const logData = req.body.log || req.body;
     const logId = logData.id || `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
@@ -9404,15 +9467,19 @@ router.post('/verify/card/:code', handleVerification);
 router.get('/verify/card/:code', handleVerification);
 
 // --- 5.1 REGISTRO DE PRESENÇAS ENDPOINTS (ENTRADA FÍSICA DAF ACADEMIA) ---
-router.get('/presencas', async (req: Request, res: Response) => {
+router.get('/presencas', requireAuth, async (req: Request, res: Response) => {
   try {
-    const userId = req.query.userId as string;
-    const alunoId = req.query.alunoId as string;
-    const uid = req.query.uid as string;
-    const cpf = req.query.cpf as string;
-    const tipo = req.query.tipo as string;
+    const caller = (req as any).user || null;
+    const role = String(caller?.tipo || '').toLowerCase();
+    const staffOrAdmin = isStrictAdmin(caller) || role === 'admin' || role === 'professor' || role === 'instrutor';
+    const userId = staffOrAdmin ? (req.query.userId as string) : String(caller?.id || '');
+    const alunoId = staffOrAdmin ? (req.query.alunoId as string) : String(caller?.alunoId || '');
+    const uid = staffOrAdmin ? (req.query.uid as string) : String(caller?.uid || '');
+    const cpf = staffOrAdmin ? (req.query.cpf as string) : '';
+    const tipo = staffOrAdmin ? (req.query.tipo as string) : 'aluno';
     const data = req.query.data as string;
-    const limit = parseInt((req.query.limit as string) || '500', 10);
+    const requestedLimit = parseInt((req.query.limit as string) || '500', 10);
+    const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(500, requestedLimit)) : 500;
 
     let list: any[] = [];
     if (isDatabaseUrlConfigured) {
@@ -9507,7 +9574,7 @@ router.get('/presencas', async (req: Request, res: Response) => {
 });
 
 // Endpoint to explicitly clean up all orphaned presence and checkin records from non-existent accounts
-router.post(['/presencas/cleanup-orphans', '/cleanup-orphans'], async (req: Request, res: Response) => {
+router.post(['/presencas/cleanup-orphans', '/cleanup-orphans'], requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     if (!isDatabaseUrlConfigured) {
       return res.json({ success: true, deleted: 0, message: 'Cloud SQL database not active' });
@@ -12524,9 +12591,23 @@ router.post('/exams/save', requireProfessorOrAdmin, async (req: AuthRequest, res
   }
 });
 
-router.post('/exams/submit', async (req: Request, res: Response) => {
+router.post('/exams/submit', requireAuth, async (req: Request, res: Response) => {
   try {
     const { examId, alunoId, respostas, isAntifraude } = req.body;
+    const caller = (req as any).user || null;
+    const callerRole = String(caller?.tipo || '').toLowerCase();
+    const callerIsAdmin = isStrictAdmin(caller) || callerRole === 'admin';
+    if (!callerIsAdmin && (
+      callerRole !== 'aluno' ||
+      !caller?.alunoId ||
+      String(caller.alunoId) !== String(alunoId || '')
+    )) {
+      return res.status(403).json({
+        success: false,
+        code: 'EXAM_SUBMISSION_IDENTITY_MISMATCH',
+        error: 'A prova só pode ser enviada pelo aluno autenticado correspondente.',
+      });
+    }
     if (!examId || !alunoId || !respostas) {
       return res.status(400).json({ error: 'examId, alunoId, and respostas are required' });
     }
@@ -13848,7 +13929,7 @@ router.get('/terminal-layout', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/terminal-layout/save', async (req: Request, res: Response) => {
+router.post('/terminal-layout/save', requireStrictAdmin, async (req: Request, res: Response) => {
   try {
     const { config } = req.body || {};
     if (!config) {
@@ -14653,18 +14734,20 @@ router.get(['/notificacoes', '/notifications'], async (req: Request, res: Respon
   }
 });
 
-router.post(['/notificacoes/mark-read', '/notifications/mark-read'], async (req: AuthRequest, res: Response) => {
+router.post(['/notificacoes/mark-read', '/notifications/mark-read'], requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const notifId = String(req.body.id || req.body.notifId || req.body.notificationId || '').trim();
     if (!notifId) {
       return res.status(400).json({ error: 'Notification ID is required' });
     }
 
-    const user = req.user || req.body.user;
-    const userKey = String(req.body.userId || user?.id || user?.uid || user?.email || 'user').trim();
-    const userNome = String(req.body.userNome || user?.nome || user?.name || (user as any)?.displayName || 'Usuário').trim();
-    const userEmail = String(req.body.userEmail || user?.email || '').trim().toLowerCase();
-    const status = (req.body.status === 'dispensado' ? 'dispensado' : 'lido') as 'lido' | 'dispensado';
+    const user = req.user || null;
+    const userKey = String(user?.uid || user?.id || '').trim();
+    if (!userKey) return res.status(401).json({ error: 'Sessão inválida', code: 'UNAUTHORIZED' });
+    const userNome = String(user?.name || 'Usuário').trim();
+    const userEmail = String(user?.email || '').trim().toLowerCase();
+    const mayDispense = isStrictAdmin(user) || String(user?.tipo || '').toLowerCase() === 'admin';
+    const status = (mayDispense && req.body.status === 'dispensado' ? 'dispensado' : 'lido') as 'lido' | 'dispensado';
     const nowIso = new Date().toISOString();
 
     if (isDatabaseUrlConfigured) {
@@ -18596,14 +18679,14 @@ const handleToggleCheckinLocationAtivo = async (req: Request, res: Response) => 
 
 router.get('/checkin-locations', handleGetCheckinLocations);
 router.get('/checkin/locations', handleGetCheckinLocations);
-router.post('/checkin-locations', handleSaveCheckinLocation);
-router.post('/checkin-locations/save', handleSaveCheckinLocation);
-router.put('/checkin-locations/:id', handleSaveCheckinLocation);
-router.post('/checkin-locations/:id/toggle-ativo', handleToggleCheckinLocationAtivo);
-router.patch('/checkin-locations/:id/toggle-ativo', handleToggleCheckinLocationAtivo);
-router.delete('/checkin-locations/:id', handleDeleteCheckinLocation);
-router.post('/checkin-locations/:id/delete', handleDeleteCheckinLocation);
-router.post('/checkin-locations/delete', handleDeleteCheckinLocation);
+router.post('/checkin-locations', requireStrictAdmin, handleSaveCheckinLocation);
+router.post('/checkin-locations/save', requireStrictAdmin, handleSaveCheckinLocation);
+router.put('/checkin-locations/:id', requireStrictAdmin, handleSaveCheckinLocation);
+router.post('/checkin-locations/:id/toggle-ativo', requireStrictAdmin, handleToggleCheckinLocationAtivo);
+router.patch('/checkin-locations/:id/toggle-ativo', requireStrictAdmin, handleToggleCheckinLocationAtivo);
+router.delete('/checkin-locations/:id', requireStrictAdmin, handleDeleteCheckinLocation);
+router.post('/checkin-locations/:id/delete', requireStrictAdmin, handleDeleteCheckinLocation);
+router.post('/checkin-locations/delete', requireStrictAdmin, handleDeleteCheckinLocation);
 
 // --- 7. CONTAMINATED STUDENTS SCAN & CLEANUP AUDIT ---
 router.get('/audit/contaminated-students-scan', requireStrictAdmin, async (req: Request, res: Response) => {
@@ -18633,9 +18716,21 @@ import { handleHealthRoute, handleDataRoute, handleResetRoute, handleUpdateState
 router.get(['/absence/deadline-status', '/absence-deadline'], handleAbsenceDeadlineStatus);
 router.get('/absence/countdown-stream', handleAbsenceCountdownStream);
 router.get(['/health', '/healthz'], handleHealthRoute);
-router.all('/data', handleDataRoute);
-router.all('/reset', handleResetRoute);
-router.all('/update-state', handleUpdateStateRoute);
+const requireDataAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization || (req.headers as any).Authorization;
+  const token = authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  if (token.startsWith('token-campadmin-')) {
+    return requireCampeonatoAdminOrGeneralAdmin(req as any, res, next);
+  }
+  return requireAuth(req, res, next);
+};
+
+router.options('/data', handleDataRoute);
+router.all('/data', requireDataAuth, handleDataRoute);
+router.all('/reset', requireAuth, requireStrictAdmin, handleResetRoute);
+router.all('/update-state', requireAuth, handleUpdateStateRoute);
 
 export default router;
 export { router as dbRoutesRouter };

@@ -10,6 +10,238 @@ import {
   filterInscricoesForOrganizer,
 } from './campeonato-isolation-shield.js';
 import { resolveExamCaller, sanitizeExamsForCaller } from './exam-schedule-service.js';
+import { isStrictAdmin } from './auth.js';
+
+type SystemStateCaller = Awaited<ReturnType<typeof resolveExamCaller>>;
+
+const PUBLIC_STATE_KEYS = [
+  'grade',
+  'noticias',
+  'videos',
+  'carouselFotos',
+  'liveStreams',
+  'contratosOficiais',
+  'recompensas',
+  'gratificacoesRecompensas',
+  'publicidades',
+  'confrontoCampeonatos',
+  'confrontoModalidades',
+  'confrontoManutencao',
+  'evaluationSettings',
+  'themeKey',
+  'logoApp',
+];
+
+const IDENTITY_FIELDS = [
+  'id', 'uid', 'userId', 'usuarioId', 'alunoId', 'studentId', 'professorId',
+  'ownerId', 'destinatarioId', 'createdById', 'userUid', 'cpf', 'email',
+  'user_id', 'aluno_id', 'atletaId', 'atleta_id', 'competidorId', 'competidor_id',
+];
+
+function collectIdentityValues(row: any): Set<string> {
+  const values = new Set<string>();
+  if (!row || typeof row !== 'object') return values;
+  const add = (value: any) => {
+    if (value === undefined || value === null || value === '') return;
+    const normalized = String(value).trim().toLowerCase();
+    if (normalized) values.add(normalized);
+  };
+  for (const field of IDENTITY_FIELDS) add(row[field]);
+  for (const nestedKey of ['rawUser', 'rawStudent', 'rawProfessor', 'rawData', 'raw', 'data']) {
+    const nested = row[nestedKey];
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      for (const field of IDENTITY_FIELDS) add(nested[field]);
+    }
+  }
+  return values;
+}
+
+function intersects(left: Set<string>, right: Set<string>): boolean {
+  for (const value of left) if (right.has(value)) return true;
+  return false;
+}
+
+function collectClassValues(row: any): Set<string> {
+  const values = new Set<string>();
+  if (!row || typeof row !== 'object') return values;
+  const add = (value: any) => {
+    if (value === undefined || value === null || value === '') return;
+    if (Array.isArray(value)) {
+      for (const item of value) add(item);
+      return;
+    }
+    const normalized = String(value).trim().toLowerCase();
+    if (normalized) values.add(normalized);
+  };
+  for (const field of ['turmaId', 'turma_id', 'classId', 'class_id', 'turma', 'turmas', 'turmaIds']) {
+    add(row[field]);
+  }
+  for (const nestedKey of ['rawUser', 'rawStudent', 'rawData', 'raw']) {
+    const nested = row[nestedKey];
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      for (const field of ['turmaId', 'turma_id', 'classId', 'class_id', 'turma', 'turmas', 'turmaIds']) {
+        add(nested[field]);
+      }
+    }
+  }
+  return values;
+}
+
+function belongsToClasses(row: any, classValues: Set<string>): boolean {
+  return classValues.size > 0 && intersects(collectClassValues(row), classValues);
+}
+
+function scopeSystemStateForCaller(state: Record<string, any>, caller: SystemStateCaller): Record<string, any> {
+  if (caller.isStrictAdmin) return state;
+
+  const isStaff = caller.tipo === 'professor' || caller.tipo === 'instrutor';
+  const callerIds = new Set<string>();
+  for (const value of [caller.userId, caller.userUid, caller.userNumericId, caller.alunoId]) {
+    if (value !== undefined && value !== null && String(value).trim()) callerIds.add(String(value).trim().toLowerCase());
+  }
+
+  const allTurmas = Array.isArray(state.turmas) ? state.turmas : [];
+  const allTurmaProfessores = Array.isArray(state.turmaProfessores) ? state.turmaProfessores : [];
+  const assignedClassIds = new Set<string>();
+  const assignedClassNames = new Set<string>();
+
+  if (isStaff) {
+    for (const link of allTurmaProfessores) {
+      const professorId = String(link?.professorId || '').trim().toLowerCase();
+      if (professorId && callerIds.has(professorId) && link?.turmaId != null) {
+        assignedClassIds.add(String(link.turmaId).trim().toLowerCase());
+      }
+    }
+    for (const turma of allTurmas) {
+      const teacherIds = [turma?.professorId, turma?.instrutorId].filter(Boolean).map((v: any) => String(v).trim().toLowerCase());
+      if (teacherIds.some((id: string) => callerIds.has(id))) {
+        if (turma?.id != null) assignedClassIds.add(String(turma.id).trim().toLowerCase());
+      }
+    }
+  }
+
+  const ownStudentRows = (Array.isArray(state.alunos) ? state.alunos : []).filter((row: any) =>
+    intersects(collectIdentityValues(row), callerIds)
+  );
+  for (const student of ownStudentRows) {
+    for (const classValue of collectClassValues(student)) {
+      if (allTurmas.some((turma: any) =>
+        String(turma?.id || '').trim().toLowerCase() === classValue ||
+        String(turma?.nome || '').trim().toLowerCase() === classValue
+      )) {
+        assignedClassIds.add(classValue);
+        assignedClassNames.add(classValue);
+      }
+    }
+  }
+
+  const relatedTurmas = allTurmas.filter((turma: any) => {
+    const id = String(turma?.id || '').trim().toLowerCase();
+    const name = String(turma?.nome || '').trim().toLowerCase();
+    return assignedClassIds.has(id) || assignedClassNames.has(name) || (
+      !isStaff && collectClassValues(turma).size > 0 && intersects(collectClassValues(turma), assignedClassIds)
+    );
+  });
+  for (const turma of relatedTurmas) {
+    if (turma?.id != null) assignedClassIds.add(String(turma.id).trim().toLowerCase());
+    if (turma?.nome) assignedClassNames.add(String(turma.nome).trim().toLowerCase());
+  }
+
+  const relatedStudents = isStaff
+    ? (Array.isArray(state.alunos) ? state.alunos : []).filter((row: any) => belongsToClasses(row, new Set([...assignedClassIds, ...assignedClassNames])))
+    : ownStudentRows;
+
+  const relatedIds = new Set<string>(callerIds);
+  for (const row of relatedStudents) {
+    for (const value of collectIdentityValues(row)) relatedIds.add(value);
+  }
+
+  const relatedUsers = (Array.isArray(state.usuarios) ? state.usuarios : []).filter((row: any) =>
+    intersects(collectIdentityValues(row), relatedIds)
+  );
+  const relatedProfessors = (Array.isArray(state.professores) ? state.professores : []).filter((row: any) => {
+    if (intersects(collectIdentityValues(row), callerIds)) return true;
+    const id = String(row?.id || '').trim().toLowerCase();
+    return allTurmaProfessores.some((link: any) =>
+      assignedClassIds.has(String(link?.turmaId || '').trim().toLowerCase()) &&
+      String(link?.professorId || '').trim().toLowerCase() === id
+    );
+  });
+
+  const scoped: Record<string, any> = {};
+  for (const key of PUBLIC_STATE_KEYS) {
+    if (state[key] !== undefined) scoped[key] = state[key];
+  }
+
+  const scopedArray = (key: string, classScoped = true) => {
+    const rows = Array.isArray(state[key]) ? state[key] : [];
+    scoped[key] = rows.filter((row: any) =>
+      intersects(collectIdentityValues(row), relatedIds) ||
+      (isStaff && classScoped && belongsToClasses(row, new Set([...assignedClassIds, ...assignedClassNames])))
+    );
+  };
+
+  scoped.usuarios = relatedUsers;
+  scoped.alunos = relatedStudents;
+  scoped.professores = relatedProfessors;
+  scoped.turmas = relatedTurmas;
+  scoped.trainingSchedules = (Array.isArray(state.trainingSchedules) ? state.trainingSchedules : []).filter((row: any) =>
+    belongsToClasses(row, new Set([...assignedClassIds, ...assignedClassNames]))
+  );
+  scoped.turmaProfessores = allTurmaProfessores.filter((row: any) =>
+    assignedClassIds.has(String(row?.turmaId || '').trim().toLowerCase()) &&
+    (isStaff ? true : relatedProfessors.some((p: any) => String(p.id) === String(row?.professorId)))
+  );
+  scoped.usuarioTurmas = (Array.isArray(state.usuarioTurmas) ? state.usuarioTurmas : []).filter((row: any) =>
+    relatedIds.has(String(row?.usuarioId || '').trim().toLowerCase()) &&
+    assignedClassIds.has(String(row?.turmaId || '').trim().toLowerCase())
+  );
+
+  for (const key of [
+    'checkinsPendentes', 'checkinsConfirmados', 'professorCheckins',
+    'justificativasFaltas', 'justificativasFaltasProfessor', 'presencas',
+    'registroPresencas', 'certificados', 'provasEnviadas', 'contratoAceites',
+    'studentDocuments', 'studentDocumentFiles', 'userDigitalDocuments',
+    'digitalContracts', 'studentEvaluations', 'studentGoals', 'studentAchievements',
+    'metasAlunos', 'conquistasAlunos', 'historicoMedalhas', 'xpLedger',
+    'resgatesRecompensas', 'aulasCanceladas', 'confrontoInscricoes',
+  ]) {
+    scopedArray(key);
+  }
+
+  // Dados financeiros individuais nunca são expostos ao corpo docente.
+  scoped.mensalidades = isStaff
+    ? []
+    : (Array.isArray(state.mensalidades) ? state.mensalidades : []).filter((row: any) =>
+        intersects(collectIdentityValues(row), relatedIds)
+      );
+
+  scoped.notificacoes = (Array.isArray(state.notificacoes) ? state.notificacoes : []).filter((row: any) => {
+    const para = String(row?.para || row?.destinatario || '').trim().toLowerCase();
+    return ['todos', 'geral', 'todos os alunos', 'todos os professores'].includes(para) ||
+      intersects(collectIdentityValues(row), relatedIds) ||
+      (caller.name && para === String(caller.name).trim().toLowerCase());
+  });
+
+  const carteirinhasMap = state.carteirinhasMap && typeof state.carteirinhasMap === 'object' ? state.carteirinhasMap : {};
+  scoped.carteirinhasMap = Object.fromEntries(Object.entries(carteirinhasMap).filter(([key, value]: [string, any]) =>
+    relatedIds.has(String(key).trim().toLowerCase()) ||
+    intersects(collectIdentityValues(value), relatedIds)
+  ));
+
+  // Dados financeiros, saúde, auditoria, backups e cadastro de terceiros permanecem somente no painel administrativo.
+  for (const key of [
+    'auditLogs', 'healthRecords', 'antiEvasionAlerts', 'backupRecords',
+    'crmInteractions', 'contacts', 'calendarEvents', 'teacherAiAnalyses',
+    'aulasExperimentais', 'carteirinhasCoringa', 'competidoresExperimentais',
+    'confrontoCupons', 'confrontoPixKey', 'campanhas', 'messageTemplates',
+    'registrosRenovacao', 'registrosRetencao', 'operationalTasks',
+  ]) {
+    if (state[key] !== undefined) scoped[key] = [];
+  }
+
+  return scoped;
+}
 
 /**
  * Handler consolidado para /api/health e /api/cloudsql/health
@@ -179,6 +411,26 @@ export async function handleDataRoute(req: Request, res: Response) {
       state.provasEnviadas = sanitizeExamsForCaller(state.provasEnviadas, examCaller);
     }
 
+    if (auth.isThirdPartyAdmin) {
+      const publicKeys = [
+        'noticias', 'videos', 'carouselFotos', 'publicidades',
+        'confrontoCampeonatos', 'confrontoInscricoes',
+        'confrontoModalidades', 'confrontoManutencao',
+      ];
+      const publicScoped: Record<string, any> = {};
+      for (const key of publicKeys) {
+        if (state[key] !== undefined) publicScoped[key] = state[key];
+      }
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state, publicScoped);
+    } else {
+      const scopedState = scopeSystemStateForCaller(state, examCaller);
+      // A lista já foi filtrada pelo ciclo, turma e identidade em sanitizeExamsForCaller.
+      if (Array.isArray(state.provasEnviadas)) scopedState.provasEnviadas = state.provasEnviadas;
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state, scopedState);
+    }
+
     const bodyStr = JSON.stringify(state);
     const callerKey = `${examCaller.isStrictAdmin ? 'adm' : examCaller.isProfessorOrAdmin ? 'prof' : examCaller.tipo || 'pub'}:${examCaller.userId || 'anon'}`;
     const etag = `"${crypto.createHash('md5').update(`${callerKey}:${bodyStr}`).digest('hex')}"`;
@@ -342,15 +594,47 @@ export async function handleUpdateStateRoute(req: Request, res: Response) {
       });
     }
 
-    // Protection check for protected/sensitive keys
-    if (PROTECTED_KEYS.has(String(key))) {
-      const authHeader = (req.headers.authorization || req.headers.Authorization) as string | undefined;
-      if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        return res.status(401).json({
-          error: 'Unauthorized: Missing or invalid token for protected state key',
-          code: 'UNAUTHORIZED',
-        });
-      }
+    // Collection-level authorization is evaluated from the server-validated session,
+    // never from the presence of a client-supplied Authorization header alone.
+    const caller = (req as any).user || null;
+    const isAdmin = isStrictAdmin(caller) || String(caller?.tipo || '').toLowerCase() === 'admin';
+    const role = String(caller?.tipo || '').toLowerCase();
+
+    const adminOnlyKeys = new Set([
+      'usuarios', 'alunos', 'professores', 'noticias', 'videos',
+      'liveStreams', 'auditLogs', 'contratosOficiais',
+    ]);
+    if (adminOnlyKeys.has(String(key)) && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'A coleção solicitada só pode ser alterada pelo administrador.',
+        code: 'ADMIN_REQUIRED_FOR_STATE_KEY',
+      });
+    }
+
+    if (key === 'mensalidades' && !isAdmin && role !== 'financeiro') {
+      return res.status(403).json({
+        success: false,
+        error: 'A alteração de mensalidades exige permissão financeira.',
+        code: 'FINANCIAL_ROLE_REQUIRED',
+      });
+    }
+
+    if (key === 'notificacoes' && !isAdmin && role !== 'professor' && role !== 'instrutor') {
+      return res.status(403).json({
+        success: false,
+        error: 'A alteração global de notificações não está autorizada para este perfil.',
+        code: 'NOTIFICATION_ROLE_REQUIRED',
+      });
+    }
+
+    if ((key === 'turmas' || key === 'trainingSchedules') &&
+        !isAdmin && role !== 'professor' && role !== 'instrutor') {
+      return res.status(403).json({
+        success: false,
+        error: 'A alteração de turmas e horários exige perfil de equipe autorizado.',
+        code: 'CLASS_ROLE_REQUIRED',
+      });
     }
 
     const result = await migrateDataToCloudSQL({ [key]: data });

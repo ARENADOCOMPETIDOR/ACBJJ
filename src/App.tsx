@@ -994,6 +994,18 @@ export default function App() {
     }
     setHydrationAttempt(attempt);
 
+    // A tela de login deve funcionar sem baixar o estado privado da academia.
+    // A carga remota completa só começa quando existe uma sessão armazenada.
+    const storedSession = getStoredSessionUser();
+    if (!storedSession?.token) {
+      setHydrationStatus('loaded');
+      setHydrationError(null);
+      isHydratedRef.current = true;
+      hasInitialFetchedRef.current = true;
+      setIsHydrated(true);
+      return true;
+    }
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => {
       controller.abort();
@@ -1010,6 +1022,18 @@ export default function App() {
         }),
       });
       clearTimeout(timeoutId);
+
+      if (response.status === 401) {
+        // Sessões antigas baseadas apenas no UID são inválidas; solicita novo login sem bloquear a tela.
+        persistSessionUser(null);
+        setUsuarioLogado(null);
+        setHydrationStatus('loaded');
+        setHydrationError(null);
+        isHydratedRef.current = true;
+        hasInitialFetchedRef.current = true;
+        setIsHydrated(true);
+        return true;
+      }
 
       if (response.status === 304) {
         // Immediate unconditional refetch if 304 arrives to ensure complete JSON body is retrieved
