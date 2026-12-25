@@ -189,12 +189,28 @@ async function authorizeStreamAccess(stream: LiveStream, req: Request, res: Resp
   return true;
 }
 
-async function ensureOptionalAuth(req: Request, res: Response): Promise<boolean> {
+async function ensureRequiredAuth(req: Request, res: Response): Promise<boolean> {
   if (getUser(req)) return true;
-  if (!req.headers.authorization) return false;
+  if (!req.headers.authorization) {
+    deny(res, 401, 'Entre na Arena para realizar esta ação.', 'UNAUTHORIZED');
+    return false;
+  }
   return await new Promise<boolean>((resolve) => {
-    requireAuth(req as AuthRequest, res, () => resolve(true));
-    if (res.headersSent) resolve(false);
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve(false);
+    };
+    res.once('finish', finish);
+    res.once('close', finish);
+    requireAuth(req as AuthRequest, res, () => {
+      if (settled) return;
+      settled = true;
+      res.removeListener('finish', finish);
+      res.removeListener('close', finish);
+      resolve(true);
+    });
   });
 }
 
@@ -221,8 +237,7 @@ router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response)
 
 router.post('/:streamId/publish', async (req: Request, res: Response) => {
   try {
-    await new Promise<void>((resolve, reject) => requireAuth(req as AuthRequest, res, () => resolve()));
-    if (res.headersSent) return;
+    if (!(await ensureRequiredAuth(req, res))) return;
     const user = getUser(req);
     if (!isStaff(user)) return deny(res, 403, 'Somente professores, instrutores e administradores podem transmitir.', 'PUBLISH_FORBIDDEN');
     const stream = await getStream(req.params.streamId);
@@ -252,7 +267,7 @@ router.post('/:streamId/publish', async (req: Request, res: Response) => {
     const newRoom = {
       ...currentRoom,
       publisherSessionId: sessionId,
-      publisherTracks: (result.tracks || []).filter((t: any) => !t.errorCode).map((t: any) => ({ mid: String(t.mid), trackName: String(t.trackName || '') })),
+      publisherTracks: tracks.map((track: any) => ({ mid: String(track.mid), trackName: String(track.trackName || track.kind) })),
       subscribers: {},
       startedAt: new Date().toISOString(),
       endedAt: null,
@@ -387,12 +402,15 @@ router.post('/:streamId/leave', optionalAuth, async (req: Request, res: Response
 
 router.post('/:streamId/end', async (req: Request, res: Response) => {
   try {
-    await new Promise<void>((resolve) => requireAuth(req as AuthRequest, res, () => resolve()));
-    if (res.headersSent) return;
+    if (!(await ensureRequiredAuth(req, res))) return;
     if (!isStaff(getUser(req))) return deny(res, 403, 'Somente a equipe pode encerrar a transmissão.', 'END_STREAM_FORBIDDEN');
     const stream = await getStream(req.params.streamId);
     if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão não encontrada.', 'STREAM_NOT_FOUND');
     const room = await getRoom(stream);
+    const user = getUser(req);
+    if (!isAdmin(user) && String(user?.uid || '') !== String(room.publisherUserId || '')) {
+      return deny(res, 403, 'Somente o responsável pela transmissão ou o administrador pode encerrá-la.', 'END_STREAM_OWNER_REQUIRED');
+    }
     if (room.publisherSessionId && Array.isArray(room.publisherTracks) && room.publisherTracks.length) {
       try {
         await sfuRequest(`/sessions/${encodeURIComponent(room.publisherSessionId)}/tracks/close`, 'PUT', {
