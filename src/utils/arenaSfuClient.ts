@@ -82,6 +82,16 @@ export async function publishArenaMedia(
     const audioTransceiver = audioTrack ? pc.addTransceiver(audioTrack, { direction: 'sendonly' }) : null;
     if (!videoTransceiver && !audioTransceiver) throw new Error('Ative a câmera ou o microfone antes de iniciar a transmissão.');
 
+    // Perfil econômico padrão: vídeo próximo de 1 Mbps e áudio limitado a 64 kbps.
+    for (const sender of pc.getSenders()) {
+      const track = sender.track;
+      if (!track) continue;
+      const parameters = sender.getParameters();
+      parameters.encodings = parameters.encodings?.length ? parameters.encodings : [{}];
+      parameters.encodings[0].maxBitrate = track.kind === 'video' ? 950_000 : 64_000;
+      await sender.setParameters(parameters).catch(() => {});
+    }
+
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     await waitForIceGathering(pc);
