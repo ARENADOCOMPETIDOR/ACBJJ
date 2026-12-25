@@ -346,7 +346,7 @@ export default function AlunoArea({
   useEffect(() => {
     const fetchMinhasPresencas = async () => {
       try {
-        const res = await fetch(`/api/cloudsql/presencas?limit=500`);
+        const res = await fetch(`/api/cloudsql/presencas?limit=500`, { headers: getAuthHeaders() });
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.presencas)) {

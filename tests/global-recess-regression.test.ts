@@ -1,5 +1,6 @@
 import { getCancelledClassesForStudent, isAulaCancelada, isClassOccurrenceAttendanceRequired } from '../src/utils/aulasCanceladasUtils.js';
 import type { AulaCancelada } from '../src/types.js';
+import { filterGlobalCalendarCancellations } from '../api/_lib/global-calendar-scope.js';
 
 const recesso: AulaCancelada = {
   id: 'recesso-geral-2026-12-24',
@@ -85,3 +86,28 @@ assert(
 );
 
 console.log('Todos os testes do calendário de recesso passaram.');
+
+const otherTurmaCancellation = {
+  id: 'cancelamento-turma-alheia',
+  turmaId: 'turma-outra',
+  turmaNome: 'TURMA OUTRA',
+  data: '2026-12-24',
+  motivo: 'Aula cancelada',
+  status: 'cancelada',
+};
+const studentCalendar = filterGlobalCalendarCancellations(
+  [recesso, otherTurmaCancellation],
+  () => false
+);
+assert(
+  studentCalendar.length === 1 && studentCalendar[0].id === recesso.id,
+  'O estado do aluno recebe o recesso global, mas não recebe cancelamento de turma alheia',
+);
+const professorCalendar = filterGlobalCalendarCancellations(
+  [recesso, otherTurmaCancellation],
+  (row) => row.id === otherTurmaCancellation.id
+);
+assert(
+  professorCalendar.length === 2,
+  'Professor recebe o recesso global e também cancelamento das turmas autorizadas',
+);

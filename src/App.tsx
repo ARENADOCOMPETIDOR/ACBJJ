@@ -2740,8 +2740,11 @@ export default function App() {
 
   // Redirecionamento automático caso usuário não possua permissão de acesso à aba ativa
   useEffect(() => {
-    if (usuarioLogado && !canAccessModule(usuarioLogado, activeAdminTab)) {
-      console.warn(`[Security] Usuário ${usuarioLogado.nome} (tipo: ${usuarioLogado.tipo}) não possui autorização para o módulo '${activeAdminTab}'. Redirecionando ao dashboard.`);
+    // Alunos renderizam a área própria (AlunoArea), não a navegação administrativa.
+    // Não validar a aba administrativa residual do estado global para esse perfil.
+    if (!usuarioLogado || usuarioLogado.tipo === 'aluno') return;
+    if (!canAccessModule(usuarioLogado, activeAdminTab)) {
+      console.warn('[Security] Usuário ' + usuarioLogado.nome + ' (tipo: ' + usuarioLogado.tipo + ') não possui autorização para o módulo ' + "'" + activeAdminTab + "'" + '. Redirecionando ao dashboard.');
       setActiveAdminTab('dashboard');
     }
   }, [usuarioLogado?.tipo, usuarioLogado?.id, activeAdminTab]);
@@ -3847,6 +3850,57 @@ export default function App() {
       });
       const data2 = await res.json().catch(() => ({}));
       if (!res.ok || data2.success === false) {
+        if (data2.code === 'ACADEMY_RECESS_ACTIVE') {
+          // Bloqueio esperado do recesso: atualiza o calendário e elimina a pendência local.
+          try {
+            const calendarRes = await fetch('/api/cloudsql/aulas-canceladas', { cache: 'no-store' });
+            const calendarJson = await calendarRes.json().catch(() => ({}));
+            const serverCalendar = Array.isArray(calendarJson.aulasCanceladas) ? calendarJson.aulasCanceladas : [];
+            const mergedById = new Map<string, AulaCancelada>();
+            for (const item of aulasCanceladas) {
+              if (item?.id) mergedById.set(String(item.id), item);
+            }
+            for (const item of serverCalendar) {
+              if (item?.id) mergedById.set(String(item.id), item as AulaCancelada);
+            }
+            const recesso = data2.recesso || {};
+            const startDate = String(recesso.startDate || '').slice(0, 10);
+            const endDate = String(recesso.endDate || startDate).slice(0, 10);
+            if (startDate && endDate) {
+              const hasGlobalCycle = Array.from(mergedById.values()).some((item) =>
+                (String(item.turmaId || '').trim() === '*' ||
+                  String(item.turmaNome || '').trim().toLowerCase() === 'todas as turmas') &&
+                String(item.data || '') <= startDate &&
+                String(item.dataFim || item.data || '') >= endDate
+              );
+              if (!hasGlobalCycle) {
+                const fallbackId = 'recesso-geral-' + startDate + '-' + endDate;
+                mergedById.set(fallbackId, {
+                  id: fallbackId,
+                  turmaId: '*',
+                  turmaNome: 'TODAS AS TURMAS',
+                  data: startDate,
+                  dataFim: endDate,
+                  motivo: 'Recesso geral da academia',
+                  status: 'cancelada',
+                  canceladoPorId: 'system',
+                  canceladoPorNome: 'Administração',
+                  canceladoPorTipo: 'admin',
+                  criadoEm: new Date().toISOString(),
+                } as AulaCancelada);
+              }
+            }
+            const refreshedCalendar = Array.from(mergedById.values());
+            const calendarValue = stableStringify(refreshedCalendar);
+            lastSyncedValueRef.current.aulasCanceladas = calendarValue;
+            lastLocalUpdateRef.current.aulasCanceladas = Date.now();
+            setAulasCanceladasStorage(refreshedCalendar);
+            setAulasCanceladas(refreshedCalendar);
+          } catch {
+            // O status 423 já protegeu o banco; não transformar isso em falha genérica.
+          }
+          return false;
+        }
         console.warn('Falha ao persistir criação de justificativa no servidor:', data2);
         alert('Não foi possível registrar sua justificativa agora. Tente novamente em instantes.');
         return false;

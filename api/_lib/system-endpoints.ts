@@ -11,6 +11,7 @@ import {
 } from './campeonato-isolation-shield.js';
 import { resolveExamCaller, sanitizeExamsForCaller } from './exam-schedule-service.js';
 import { isStrictAdmin } from './auth.js';
+import { filterGlobalCalendarCancellations } from './global-calendar-scope.js';
 
 type SystemStateCaller = Awaited<ReturnType<typeof resolveExamCaller>>;
 
@@ -204,10 +205,22 @@ function scopeSystemStateForCaller(state: Record<string, any>, caller: SystemSta
     'studentDocuments', 'studentDocumentFiles', 'userDigitalDocuments',
     'digitalContracts', 'studentEvaluations', 'studentGoals', 'studentAchievements',
     'metasAlunos', 'conquistasAlunos', 'historicoMedalhas', 'xpLedger',
-    'resgatesRecompensas', 'aulasCanceladas', 'confrontoInscricoes',
+    'resgatesRecompensas', 'confrontoInscricoes',
   ]) {
     scopedArray(key);
   }
+
+  // O calendário global é regra operacional da academia, não dado privado
+  // de uma turma/aluno. Compartilha ciclos gerais sem expor cancelamentos
+  // específicos de outras turmas.
+  const calendarRows = Array.isArray(state.aulasCanceladas) ? state.aulasCanceladas : [];
+  const callerClassValues = new Set([...assignedClassIds, ...assignedClassNames]);
+  scoped.aulasCanceladas = filterGlobalCalendarCancellations(
+    calendarRows,
+    (row: any) =>
+      intersects(collectIdentityValues(row), relatedIds) ||
+      (isStaff && belongsToClasses(row, callerClassValues))
+  );
 
   // Dados financeiros individuais nunca são expostos ao corpo docente.
   scoped.mensalidades = isStaff
