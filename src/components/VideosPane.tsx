@@ -418,13 +418,27 @@ export default function VideosPane({
       open: true,
       type: 'end_stream',
       title: '🔴 Encerrar Sessão do Estúdio Arena?',
-      message: 'Esta ação encerrará a sessão do Estúdio Arena e fechará o ambiente experimental desta transmissão.',
+      message: 'Esta ação encerrará a transmissão para todos os espectadores.',
       confirmAction: () => {
-        if (selectedActiveViewerStream) {
-          handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
-          addTechnicalLog('🔴 Sessão do Estúdio Arena encerrada.', 'warn');
-        }
-        setConfirmModal({ open: false, type: null });
+        void (async () => {
+          if (selectedActiveViewerStream) {
+            try {
+              await endArenaStream(selectedActiveViewerStream.id, user.token);
+            } catch (error) {
+              addTechnicalLog(`Aviso ao encerrar a sessão no SFU: ${(error as Error).message}`, 'warn');
+            }
+            publisherPcRef.current?.close();
+            publisherPcRef.current = null;
+            localMediaRef.current?.getTracks().forEach((track) => track.stop());
+            localMediaRef.current = null;
+            setIsPublisher(false);
+            setIsCameraOn(false);
+            setIsMicOn(false);
+            handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
+            addTechnicalLog('🔴 Transmissão do Estúdio Arena encerrada.', 'warn');
+          }
+          setConfirmModal({ open: false, type: null });
+        })();
       },
     });
   };
@@ -436,9 +450,20 @@ export default function VideosPane({
       title: '🚪 Sair do Estúdio Arena?',
       message: 'Você será desconectado da chamada ao vivo e retornará ao catálogo de vídeo aulas.',
       confirmAction: () => {
-        addTechnicalLog(`🚪 ${user.nome} desconectou-se do Estúdio Arena.`, 'info');
-        setSelectedActiveViewerStream(null);
-        setConfirmModal({ open: false, type: null });
+        void (async () => {
+          if (isPublisher && selectedActiveViewerStream) {
+            try { await endArenaStream(selectedActiveViewerStream.id, user.token); } catch {}
+            handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
+          }
+          publisherPcRef.current?.close();
+          publisherPcRef.current = null;
+          localMediaRef.current?.getTracks().forEach((track) => track.stop());
+          localMediaRef.current = null;
+          setIsPublisher(false);
+          addTechnicalLog(`🚪 ${user.nome} desconectou-se do Estúdio Arena.`, 'info');
+          setSelectedActiveViewerStream(null);
+          setConfirmModal({ open: false, type: null });
+        })();
       },
     });
   };
