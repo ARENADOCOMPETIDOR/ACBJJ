@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoItem, User, LiveStreamItem, LiveSponsor, Student, ClassUnit } from '../types';
 import { getSaoPauloDateTimeLocal } from '../utils/scheduleUtils';
-import { publishArenaMedia, subscribeArenaMedia, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, type ArenaSfuUsage } from '../utils/arenaSfuClient';
+import { publishArenaMedia, subscribeArenaMedia, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, type ArenaSfuUsage } from '../utils/arenaSfuClient';
 import {
   isGoogleMeet,
   isArenaStudio,
@@ -137,6 +137,7 @@ export default function VideosPane({
   const [isRemoteVideoActive, setIsRemoteVideoActive] = useState(false);
   const [sfuConnectionStatus, setSfuConnectionStatus] = useState('Aguardando conexão');
   const [arenaUsage, setArenaUsage] = useState<ArenaSfuUsage | null>(null);
+  const [arenaViewerCount, setArenaViewerCount] = useState<number | null>(null);
   const [activeParticipantsList, setActiveParticipantsList] = useState<string[]>([]);
   const [handRaisedUsers, setHandRaisedUsers] = useState<string[]>([]);
   const [mutedParticipants, setMutedParticipants] = useState<string[]>([]);
@@ -342,6 +343,62 @@ export default function VideosPane({
       }
     }
   }, [selectedActiveViewerStream?.id]);
+
+  // Mantém a sala selecionada sincronizada com o estado salvo no banco.
+  useEffect(() => {
+    if (!selectedActiveViewerStream) return;
+    const updated = liveStreams.find((item) => item.id === selectedActiveViewerStream.id);
+    if (updated && (updated.status !== selectedActiveViewerStream.status || updated.titulo !== selectedActiveViewerStream.titulo)) {
+      setSelectedActiveViewerStream(updated);
+    }
+  }, [liveStreams, selectedActiveViewerStream?.id]);
+
+  // Consulta participantes ativos e franquia do Estúdio diretamente no servidor.
+  useEffect(() => {
+    if (user.tipo !== 'admin' || selectedModuleTab !== 'ao_vivo') return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const usage = await getArenaMonthlyUsage(user.token);
+        if (active) setArenaUsage(usage);
+      } catch (error) {
+        if (active) addTechnicalLog(`Não foi possível atualizar o medidor mensal: ${(error as Error).message}`, 'warn');
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 30000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [user.tipo, user.token, selectedModuleTab]);
+
+  // Atualiza a contagem real de espectadores da sala aberta.
+  useEffect(() => {
+    const stream = selectedActiveViewerStream;
+    if (!stream || !isArenaStudio(stream)) {
+      setArenaViewerCount(null);
+      return;
+    }
+    let active = true;
+    const refresh = async () => {
+      try {
+        const state = await getArenaStreamState(stream.id, user.token);
+        if (active) {
+          setArenaViewerCount(Number(state.viewers) || 0);
+          if (state.usage) setArenaUsage(state.usage as ArenaSfuUsage);
+        }
+      } catch {
+        // A consulta de presença é eventual; falhas de rede não interrompem a mídia.
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 12000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, user.token]);
 
   // Handle mobile camera flip (Front <-> Back)
   const handleFlipCamera = async () => {
