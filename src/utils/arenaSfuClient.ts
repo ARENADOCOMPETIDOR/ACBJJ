@@ -1,0 +1,187 @@
+export type ArenaSfuUsage = {
+  month: string;
+  usedBytes: number;
+  allowanceBytes: number;
+  safetyLimitBytes: number;
+  percent: number;
+  warning: 'normal' | 'attention' | 'high' | 'critical';
+  canStart: boolean;
+};
+
+type ApiOptions = {
+  token?: string | null;
+  method?: 'GET' | 'POST' | 'PUT';
+  body?: Record<string, unknown>;
+};
+
+const API_ROOT = '/api/cloudsql/arena-sfu';
+const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
+
+function sessionToken(provided?: string | null): string {
+  if (provided) return provided;
+  if (typeof window === 'undefined') return '';
+  try {
+    return localStorage.getItem('arena_auth_token') || '';
+  } catch {
+    return '';
+  }
+}
+
+async function api<T>(streamId: string, suffix: string, options: ApiOptions = {}): Promise<T> {
+  const token = sessionToken(options.token);
+  const response = await fetch(`${API_ROOT}/${encodeURIComponent(streamId)}/${suffix}`, {
+    method: options.method || 'GET',
+    headers: {
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    cache: 'no-store',
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload?.success === false) {
+    const error = new Error(payload?.error || `Falha na conexão com o Estúdio Arena (HTTP ${response.status}).`);
+    (error as any).code = payload?.code || 'ARENA_SFU_API_ERROR';
+    (error as any).status = response.status;
+    throw error;
+  }
+  return payload as T;
+}
+
+function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 12000): Promise<void> {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('A conexão de rede demorou para preparar a transmissão. Tente novamente.'));
+    }, timeoutMs);
+    const onChange = () => {
+      if (pc.iceGatheringState === 'complete') {
+        cleanup();
+        resolve();
+      }
+    };
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      pc.removeEventListener('icegatheringstatechange', onChange);
+    };
+    pc.addEventListener('icegatheringstatechange', onChange);
+  });
+}
+
+export async function publishArenaMedia(
+  streamId: string,
+  media: MediaStream,
+  token?: string | null,
+): Promise<{ pc: RTCPeerConnection; sessionId: string }> {
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  try {
+    const videoTrack = media.getVideoTracks()[0];
+    const audioTrack = media.getAudioTracks()[0];
+    const videoTransceiver = videoTrack ? pc.addTransceiver(videoTrack, { direction: 'sendonly' }) : null;
+    const audioTransceiver = audioTrack ? pc.addTransceiver(audioTrack, { direction: 'sendonly' }) : null;
+    if (!videoTransceiver && !audioTransceiver) throw new Error('Ative a câmera ou o microfone antes de iniciar a transmissão.');
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitForIceGathering(pc);
+    const tracks = [
+      ...(videoTransceiver?.mid ? [{ mid: videoTransceiver.mid, kind: 'camera', trackName: 'camera' }] : []),
+      ...(audioTransceiver?.mid ? [{ mid: audioTransceiver.mid, kind: 'microphone', trackName: 'microphone' }] : []),
+    ];
+    const result = await api<any>(streamId, 'publish', {
+      method: 'POST',
+      token,
+      body: { sessionDescription: pc.localDescription, tracks },
+    });
+    if (!result.sessionDescription) throw new Error('O servidor não concluiu a negociação de vídeo.');
+    await pc.setRemoteDescription(result.sessionDescription);
+    return { pc, sessionId: result.sessionId };
+  } catch (error) {
+    pc.close();
+    throw error;
+  }
+}
+
+export async function subscribeArenaMedia(
+  streamId: string,
+  onRemoteStream: (stream: MediaStream) => void,
+  token?: string | null,
+): Promise<{ pc: RTCPeerConnection; sessionId: string; viewerKey: string }> {
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  const remoteStream = new MediaStream();
+  pc.ontrack = (event) => {
+    if (!remoteStream.getTracks().some((track) => track.id === event.track.id)) {
+      remoteStream.addTrack(event.track);
+    }
+    onRemoteStream(remoteStream);
+  };
+
+  try {
+    const result = await api<any>(streamId, 'subscribe', { method: 'POST', token, body: {} });
+    if (!result.sessionDescription) throw new Error('A transmissão ainda não disponibilizou áudio ou vídeo.');
+    await pc.setRemoteDescription(result.sessionDescription);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await waitForIceGathering(pc);
+    await api(streamId, 'renegotiate', {
+      method: 'PUT',
+      token,
+      body: { sessionId: result.sessionId, sessionDescription: pc.localDescription },
+    });
+    return { pc, sessionId: result.sessionId, viewerKey: result.viewerKey };
+  } catch (error) {
+    pc.close();
+    throw error;
+  }
+}
+
+export async function getArenaReceivedBytes(pc: RTCPeerConnection): Promise<number> {
+  const stats = await pc.getStats();
+  let total = 0;
+  stats.forEach((report) => {
+    if (report.type === 'inbound-rtp' && report.isRemote !== true && typeof report.bytesReceived === 'number') {
+      total += report.bytesReceived;
+    }
+  });
+  return Math.max(0, Math.floor(total));
+}
+
+export async function reportArenaUsage(
+  streamId: string,
+  sessionId: string,
+  viewerKey: string,
+  cumulativeBytes: number,
+  token?: string | null,
+): Promise<{ usage: ArenaSfuUsage; shouldEndStream: boolean }> {
+  return api(streamId, 'usage', {
+    method: 'POST',
+    token,
+    body: { sessionId, viewerKey, cumulativeBytes },
+  });
+}
+
+export async function leaveArenaMedia(
+  streamId: string,
+  sessionId: string,
+  viewerKey: string,
+  token?: string | null,
+): Promise<void> {
+  try {
+    await api(streamId, 'leave', {
+      method: 'POST',
+      token,
+      body: { sessionId, viewerKey },
+    });
+  } catch {
+    // A closed PeerConnection may already have removed its SFU resources.
+  }
+}
+
+export async function endArenaStream(streamId: string, token?: string | null): Promise<void> {
+  await api(streamId, 'end', { method: 'POST', token, body: {} });
+}
+
+export async function getArenaStreamState(streamId: string, token?: string | null): Promise<any> {
+  return api(streamId, 'state', { token });
+}
