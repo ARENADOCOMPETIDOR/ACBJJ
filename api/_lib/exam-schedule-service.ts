@@ -907,7 +907,7 @@ export async function resolveExamCaller(req: Request): Promise<ExamCallerContext
 /**
  * Normalizes DB exam rows and idempotently persists any automatic PROGRAMADA -> LIBERADA/ENCERRADA transitions.
  */
-(
+export async function syncAndNormalizeExamRows(
   rows: any[],
   nowMs: number = Date.now(),
   persistTransitions: boolean = true
