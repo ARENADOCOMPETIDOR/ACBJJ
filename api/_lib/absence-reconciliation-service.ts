@@ -178,12 +178,19 @@ function isClassCancelled(
   return aulasCanceladasList.some((ac: any) => {
     if (!ac) return false;
     if ((ac.status || 'cancelada').toLowerCase() === 'revertida') return false;
-    if (String(ac.data || '').trim() !== targetData) return false;
+
+    const dataInicio = String(ac.data || '').trim();
+    const dataFim = String(ac.dataFim || ac.data || '').trim();
+    if (!dataInicio || !dataFim || targetData < dataInicio || targetData > dataFim) return false;
 
     const acTurmaIdNorm = normalizeText(ac.turmaId);
     const acTurmaNomeNorm = normalizeText(ac.turmaNome);
+    const isGlobalRecesso =
+      (acTurmaIdNorm === '*' || acTurmaNomeNorm === 'todas as turmas') &&
+      (String(ac.motivo || '').toLowerCase().includes('recesso geral') || String(ac.id || '').startsWith('recesso-geral'));
 
     const matchesTurma =
+      isGlobalRecesso ||
       (tIdNorm && acTurmaIdNorm === tIdNorm) ||
       (tNomeNorm && acTurmaNomeNorm === tNomeNorm) ||
       (tIdNorm && acTurmaNomeNorm.includes(tIdNorm)) ||
