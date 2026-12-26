@@ -8,6 +8,8 @@ export type ArenaSfuUsage = {
   canStart: boolean;
 };
 
+export type ArenaStreamQuality = '1080p' | '720p' | '480p';
+
 type ApiOptions = {
   token?: string | null;
   method?: 'GET' | 'POST' | 'PUT';
@@ -105,6 +107,7 @@ export async function publishArenaMedia(
   streamId: string,
   media: MediaStream,
   token?: string | null,
+  quality: ArenaStreamQuality = '720p',
 ): Promise<{ pc: RTCPeerConnection; sessionId: string }> {
   const pc = new RTCPeerConnection({ iceServers: await getIceServers(streamId, token) });
   try {
@@ -114,13 +117,14 @@ export async function publishArenaMedia(
     const audioTransceiver = audioTrack ? pc.addTransceiver(audioTrack, { direction: 'sendonly' }) : null;
     if (!videoTransceiver && !audioTransceiver) throw new Error('Ative a câmera ou o microfone antes de iniciar a transmissão.');
 
-    // Perfil econômico padrão: vídeo próximo de 1 Mbps e áudio limitado a 64 kbps.
+    // A qualidade escolhida controla o limite real de bitrate enviado ao SFU.
+    const videoBitrate = quality === '1080p' ? 2_500_000 : quality === '480p' ? 650_000 : 1_250_000;
     for (const sender of pc.getSenders()) {
       const track = sender.track;
       if (!track) continue;
       const parameters = sender.getParameters();
       parameters.encodings = parameters.encodings?.length ? parameters.encodings : [{}];
-      parameters.encodings[0].maxBitrate = track.kind === 'video' ? 950_000 : 64_000;
+      parameters.encodings[0].maxBitrate = track.kind === 'video' ? videoBitrate : 64_000;
       await sender.setParameters(parameters).catch(() => {});
     }
 
@@ -228,6 +232,14 @@ export async function endArenaStream(streamId: string, token?: string | null): P
 
 export async function getArenaStreamState(streamId: string, token?: string | null): Promise<any> {
   return api(streamId, 'state', { token });
+}
+
+export async function sendArenaChatMessage(
+  streamId: string,
+  text: string,
+  token?: string | null,
+): Promise<{ message: { id: string; sender: string; text: string; createdAt: string; isAdmin?: boolean } }> {
+  return api(streamId, 'chat', { method: 'POST', token, body: { text } });
 }
 
 export async function getArenaMonthlyUsage(token?: string | null): Promise<ArenaSfuUsage> {
