@@ -286,6 +286,35 @@ export function persistSessionUser(user: any): void {
       return;
     }
 
+    // Mudanças de perfil não podem apagar o token assinado já emitido para o mesmo usuário.
+    if (!sanitized.token || !sanitized.token.startsWith('acbjj.v1.')) {
+      const storedCandidates = [
+        typeof localStorage !== 'undefined' ? localStorage.getItem('arena_session') : null,
+        typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('arena_session') : null,
+      ];
+      let existingToken = '';
+      for (const candidate of storedCandidates) {
+        if (!candidate) continue;
+        try {
+          const existing = JSON.parse(candidate);
+          const sameUser =
+            String(existing?.uid || existing?.id || '') === String(sanitized.uid || sanitized.id || '') ||
+            String(existing?.id || '') === String(sanitized.id || '');
+          if (sameUser && typeof existing?.token === 'string' && existing.token.startsWith('acbjj.v1.')) {
+            existingToken = existing.token;
+            break;
+          }
+        } catch {}
+      }
+      if (existingToken) {
+        sanitized.token = existingToken;
+      } else {
+        try { localStorage.removeItem('arena_session'); } catch {}
+        try { sessionStorage.removeItem('arena_session'); } catch {}
+        return;
+      }
+    }
+
     const sessionStr = JSON.stringify(sanitized);
 
     // Try localStorage first
@@ -308,18 +337,22 @@ export function persistSessionUser(user: any): void {
 
 export function getStoredSessionUser(): SessionUser | null {
   try {
-    const raw = (typeof localStorage !== 'undefined' ? localStorage.getItem('arena_session') : null) ||
-                (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('arena_session') : null);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    const sanitized = sanitizeSessionUser(parsed);
-    if (!sanitized?.token || !sanitized.token.startsWith('acbjj.v1.')) {
-      // Sessões antigas baseadas apenas em UID não são mais válidas.
-      try { localStorage.removeItem('arena_session'); } catch {}
-      try { sessionStorage.removeItem('arena_session'); } catch {}
-      return null;
+    const candidates = [
+      typeof localStorage !== 'undefined' ? localStorage.getItem('arena_session') : null,
+      typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('arena_session') : null,
+    ];
+    for (const raw of candidates) {
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        const sanitized = sanitizeSessionUser(parsed);
+        if (sanitized?.token && sanitized.token.startsWith('acbjj.v1.')) return sanitized;
+      } catch {}
     }
-    return sanitized;
+    // Sessões antigas baseadas apenas em UID não são mais válidas.
+    try { localStorage.removeItem('arena_session'); } catch {}
+    try { sessionStorage.removeItem('arena_session'); } catch {}
+    return null;
   } catch (e) {
     console.warn('[Session Storage] Notice reading session:', e);
     return null;

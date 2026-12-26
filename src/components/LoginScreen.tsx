@@ -448,6 +448,11 @@ export default function LoginScreen({
       }
 
       if (response.ok && data && (data.ok || data.success) && data.user) {
+        if (typeof data.token !== 'string' || !data.token.startsWith('acbjj.v1.')) {
+          alert('O servidor não emitiu uma sessão válida. Tente entrar novamente.');
+          return;
+        }
+
         if (data.requiresReset) {
           const resetUser = {
             ...data.user,
