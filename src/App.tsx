@@ -67,7 +67,6 @@ import {
   INITIAL_VIDEOS,
   INITIAL_CAROUSEL_FOTOS,
   INITIAL_GRADE,
-  INITIAL_LIVE_STREAMS,
 } from './data';
 import LoginScreen from './components/LoginScreen';
 import DashboardPane from './components/DashboardPane';
@@ -939,7 +938,7 @@ export default function App() {
       if (data.provasEnviadas) safeSync('provasEnviadas', data.provasEnviadas, setProvasEnviadas);
       if (data.noticias) safeSync('noticias', data.noticias, setNoticias);
       if (data.videos) safeSync('videos', data.videos, setVideos);
-      if (data.liveStreams !== undefined) safeSync('liveStreams', data.liveStreams, setLiveStreams);
+      // liveStreams é sincronizado exclusivamente pelo endpoint dedicado do D1.
       if (data.certificados) safeSync('certificados', data.certificados, setCertificados);
       if (data.logoApp !== undefined) safeSync('logoApp', data.logoApp, setLogoApp);
       if (data.trainingSchedules) safeSync('trainingSchedules', data.trainingSchedules, setTrainingSchedules);
