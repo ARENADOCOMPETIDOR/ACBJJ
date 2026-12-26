@@ -99,15 +99,23 @@ export const updateSystemStateKey = async (
   key: string,
   data: any,
   forceImmediate = false
-) => {
-  if (!key || data === undefined) return;
+): Promise<boolean> => {
+  if (!key || data === undefined) return false;
+
+  // O endpoint /api/update-state exige token de sessão Arena válido.
+  // Ignora gravações disparadas antes do login ou depois do logout.
+  const getAuthorizedHeaders = () => {
+    const headers = getAuthHeaders({ 'Content-Type': 'application/json' });
+    return String(headers.Authorization || '').startsWith('Bearer acbjj.v1.') ? headers : null;
+  };
+  if (!getAuthorizedHeaders()) return false;
 
   const cleanData = sanitizeForState(data);
   const dataStr = stableStringify(cleanData);
 
   // Skip writing if the value has not changed
   if (systemStateCache[key] === dataStr) {
-    return;
+    return true;
   }
 
   systemStateCache[key] = dataStr;
@@ -118,16 +126,21 @@ export const updateSystemStateKey = async (
     writeDebounceTimers[key] = null;
   }
 
-  const flushWrite = async () => {
+  const flushWrite = async (): Promise<boolean> => {
     const payloadToSave = writeDebounceData[key];
-    if (payloadToSave === undefined) return;
+    if (payloadToSave === undefined) return true;
     delete writeDebounceData[key];
 
-    // Persist exclusively to Google Cloud SQL PostgreSQL via /api/update-state
+    const headers = getAuthorizedHeaders();
+    if (!headers) {
+      if (systemStateCache[key] === dataStr) delete systemStateCache[key];
+      return false;
+    }
+
     try {
       const res = await fetch('/api/update-state', {
         method: 'POST',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers,
         body: JSON.stringify({ key, data: payloadToSave }),
       });
       if (!res.ok) {
@@ -140,22 +153,27 @@ export const updateSystemStateKey = async (
       window.dispatchEvent(
         new CustomEvent('arena_firestore_sync', { detail: { key, value: payloadToSave } })
       );
+      return true;
     } catch (err: any) {
+      // Permite nova tentativa quando uma falha de rede/autorização for corrigida.
+      if (systemStateCache[key] === dataStr) delete systemStateCache[key];
       console.error('Error persisting key to Cloud SQL:', key, err?.message || err);
       window.dispatchEvent(
         new CustomEvent('arena_system_sync_error', {
           detail: { key, error: err?.message || String(err) },
         })
       );
+      return false;
     }
   };
 
   if (forceImmediate) {
-    await flushWrite();
-  } else {
-    // Debounce writes by 1000ms per key
-    writeDebounceTimers[key] = setTimeout(flushWrite, 1000);
+    return await flushWrite();
   }
+
+  // Debounce writes by 1000ms per key
+  writeDebounceTimers[key] = setTimeout(() => { void flushWrite(); }, 1000);
+  return true;
 };
 
 /**

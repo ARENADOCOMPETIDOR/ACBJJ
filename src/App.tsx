@@ -835,16 +835,12 @@ export default function App() {
       return;
     }
 
-    const PROTECTED_KEYS = [
-      'usuarios', 'alunos', 'professores', 'contratosOficiais', 'contratoAceites',
-      'auditLogs', 'healthRecords', 'backupRecords', 'mensalidadesAlunos',
-      'mensalidadesPlanos', 'graduacoes', 'notificacoes', 'provasEnviadas'
-    ];
-
-    // Do not attempt to save protected keys to Cloud SQL when unauthenticated
-    if (PROTECTED_KEYS.includes(key) && !usuarioLogado) {
-      return;
-    }
+    // /api/update-state exige uma sessão autenticada para qualquer chave.
+    // Não enviar estado público/local do visitante ao endpoint protegido.
+    const sessionToken = String(usuarioLogado?.token || '').trim();
+    if (!sessionToken.startsWith('acbjj.v1.')) return;
+    const authHeaders = getAuthHeaders();
+    if (!String(authHeaders.Authorization || '').startsWith('Bearer acbjj.v1.')) return;
 
     const cleanVal = JSON.parse(JSON.stringify(value));
     const valueStr = stableStringify(cleanVal);
@@ -858,27 +854,19 @@ export default function App() {
       return;
     }
     
-    lastSyncedValueRef.current[key] = valueStr;
     lastLocalUpdateRef.current[key] = Date.now();
 
-    // Always update Cloud SQL directly via HTTP API
+    // updateSystemStateKey centraliza a gravação autenticada.
+    // Não repetir a mesma chamada diretamente neste componente.
     try {
-      const res = await fetch('/api/update-state', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ key, data: cleanVal }),
-      });
-      if (!res.ok) {
-        console.warn('HTTP api/update-state warning status:', res.status, key);
+      const persisted = await updateSystemStateKey(key, cleanVal, true);
+      if (persisted) {
+        lastSyncedValueRef.current[key] = valueStr;
+      } else {
+        delete lastLocalUpdateRef.current[key];
       }
-    } catch (apiErr) {
-      console.warn('HTTP api/update-state notice:', key, apiErr);
-    }
-
-    // Persist to Cloud SQL / PostgreSQL via updateSystemStateKey
-    try {
-      await updateSystemStateKey(key, cleanVal, true);
     } catch (e) {
+      delete lastLocalUpdateRef.current[key];
       console.warn('Direct Cloud SQL state sync notice:', key, e);
     }
   };
