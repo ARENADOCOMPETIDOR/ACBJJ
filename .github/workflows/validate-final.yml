@@ -47,7 +47,7 @@ jobs:
       - name: Regression tests
         env:
           NODE_ENV: test
-          ACBJJ_TEST_DATABASE_URL: postgresql://acbjj_test:acbjj_test@postgres:5432/acbjj_test
+          ACBJJ_TEST_DATABASE_URL: postgresql://acbjj_test:acbjj_test@127.0.0.1:5432/acbjj_test
           RUN_SCHEMA_BOOTSTRAP: "true"
         run: bun run test
       - name: Production build

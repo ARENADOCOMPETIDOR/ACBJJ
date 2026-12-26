@@ -23,6 +23,12 @@ export function getConnectionString(): string {
   return String(process.env.ACBJJ_TEST_DATABASE_URL || '').trim();
 }
 
+function isAllowedCiLocalTestDatabase(): boolean {
+  return process.env.NODE_ENV === 'test' &&
+    process.env.GITHUB_ACTIONS === 'true' &&
+    Boolean(String(process.env.ACBJJ_TEST_DATABASE_URL || '').trim());
+}
+
 export function isConnectionError(err: any): boolean {
   if (!err) return false;
   const msg = String(err.message || '').toLowerCase();
@@ -63,9 +69,10 @@ function checkIsDbConfigured(): boolean {
   try {
     const parsed = new URL(str);
     const host = parsed.hostname;
-    if (host === '127.0.0.1' || host === 'localhost' || host === '::1' || !host) {
+    if ((host === '127.0.0.1' || host === 'localhost' || host === '::1') && !isAllowedCiLocalTestDatabase()) {
       return false;
     }
+    if (!host) return false;
     return true;
   } catch {
     return false;
@@ -130,9 +137,9 @@ export const createPool = () => {
         cleanConnectionString = parsed.toString();
       } catch {}
 
-      if (host === '127.0.0.1' || host === 'localhost' || host === '::1') {
-        console.warn('[Database Notice] ACBJJ_TEST_DATABASE_URL points to localhost/127.0.0.1. Using fallback pool.');
-        return createDummyPool('ACBJJ_TEST_DATABASE_URL points to localhost/127.0.0.1');
+      if ((host === '127.0.0.1' || host === 'localhost' || host === '::1') && !isAllowedCiLocalTestDatabase()) {
+        console.warn('[Database Notice] ACBJJ_TEST_DATABASE_URL points to a local host outside the isolated GitHub Actions test environment. Using fallback pool.');
+        return createDummyPool('Local test database is only allowed inside isolated GitHub Actions tests.');
       }
 
       const ssl = requestedSslMode === 'disable' ? false : { rejectUnauthorized: false };
