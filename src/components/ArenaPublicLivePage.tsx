@@ -24,6 +24,7 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
   const [state, setState] = useState<StreamState | null>(null);
   const [status, setStatus] = useState('Carregando transmissão...');
   const [error, setError] = useState('');
+  const [chatError, setChatError] = useState('');
   const [connected, setConnected] = useState(false);
   const [chatInputText, setChatInputText] = useState('');
   const [chatSending, setChatSending] = useState(false);
@@ -124,6 +125,7 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
     const text = chatInputText.trim();
     if (!text || chatSending) return;
     setChatSending(true);
+    setChatError('');
     setChatInputText('');
     try {
       const result = await sendArenaChatMessage(streamId, text, token);
@@ -136,7 +138,7 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
       } : previous);
     } catch (sendError) {
       setChatInputText(text);
-      setError((sendError as Error).message || 'Não foi possível enviar a mensagem.');
+      setChatError((sendError as Error).message || 'Não foi possível enviar a mensagem.');
     } finally {
       setChatSending(false);
     }
@@ -234,6 +236,7 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
                 ))
               )}
             </div>
+            {chatError && <p className="mt-2 text-xs text-amber-300">{chatError}</p>}
             <form onSubmit={handleSendChatMessage} className="mt-3 flex gap-2">
               <input
                 value={chatInputText}
