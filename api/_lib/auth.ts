@@ -55,9 +55,10 @@ export const requireAuth = async (
         const userRow = dbUsers[0];
         const rawUser = (userRow.rawUser as any) || {};
         const tipo = String(userRow.tipo || rawUser.tipo || 'aluno').toLowerCase();
+        const accountStatus = String(userRow.status || rawUser.status || '').trim().toLowerCase();
         const isApproved =
-          userRow.status === 'ativo' ||
-          userRow.status === 'aprovado' ||
+          accountStatus === 'ativo' ||
+          accountStatus === 'aprovado' ||
           tipo === 'admin' ||
           isStrictAdmin(userRow);
 
@@ -98,7 +99,7 @@ export const requireAuth = async (
 
         if (dbAlunos.length > 0) {
           const alunoRow = dbAlunos[0];
-          const status = String(alunoRow.status || 'ativo').toLowerCase();
+          const status = String(alunoRow.status || 'ativo').trim().toLowerCase();
           if (!['ativo', 'aprovado'].includes(status)) {
             return res.status(403).json({ error: 'Conta pendente de aprovação.', code: 'ACCOUNT_PENDING_APPROVAL' });
           }

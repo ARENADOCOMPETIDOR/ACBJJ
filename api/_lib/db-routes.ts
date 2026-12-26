@@ -980,13 +980,15 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     // Check account approval
+    const matchedStatus = String(matchedUserRow?.status || matchedRawUser?.status || '').trim().toLowerCase();
+    const matchedType = String(matchedUserRow?.tipo || matchedRawUser?.tipo || 'aluno').trim().toLowerCase();
     const isApproved =
-      matchedUserRow.tipo === 'admin' ||
-      matchedRawUser.tipo === 'admin' ||
+      matchedType === 'admin' ||
+      matchedStatus === 'ativo' ||
+      matchedStatus === 'aprovado' ||
       matchedRawUser.aprovado === undefined ||
       matchedRawUser.aprovado === null ||
-      matchedRawUser.aprovado === true ||
-      matchedUserRow.status === 'ativo';
+      matchedRawUser.aprovado === true;
 
     if (!isApproved) {
       return res.status(403).json({
@@ -1062,7 +1064,7 @@ router.post('/login', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     const errorMsg = err?.message || String(err);
-    console.error('[CloudSQL Login Error]:', err?.stack || errorMsg);
+    console.error('[D1 Login Error]:', err?.stack || errorMsg);
     if (!res.headersSent) {
       return res.status(500).json({
         ok: false,
@@ -13798,6 +13800,10 @@ router.delete('/videos/:id', requireAdmin, async (req: AuthRequest, res: Respons
 // --- LIVE STREAMS ENDPOINTS ---
 router.get('/live-streams', async (req: Request, res: Response) => {
   try {
+    if (!isDatabaseUrlConfigured) {
+      return res.status(503).json({ success: false, error: 'Banco de dados indisponível para consultar transmissões.', code: 'D1_UNAVAILABLE' });
+    }
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     let caller: any = (req as AuthRequest).user || null;
     if (!caller && req.headers.authorization) {
       const authenticated = await new Promise<boolean>((resolve) => {
@@ -13869,6 +13875,9 @@ router.get('/live-streams', async (req: Request, res: Response) => {
 
 router.post('/live-streams/save', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
+    if (!isDatabaseUrlConfigured) {
+      return res.status(503).json({ success: false, error: 'Banco de dados indisponível para salvar transmissões.', code: 'D1_UNAVAILABLE' });
+    }
     const liveStream = req.body.liveStream || req.body;
     if (!liveStream || !liveStream.id) {
       return res.status(400).json({ error: 'LiveStream data with id is required' });
@@ -13918,6 +13927,9 @@ router.post('/live-streams/save', requireAdmin, async (req: AuthRequest, res: Re
 
 router.delete(['/live-streams/:id', '/live_streams/:id', '/live-streams/delete', '/live_streams/delete'], requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
+    if (!isDatabaseUrlConfigured) {
+      return res.status(503).json({ success: false, error: 'Banco de dados indisponível para excluir transmissões.', code: 'D1_UNAVAILABLE' });
+    }
     const rawId = req.params.id || req.query.id || req.body?.id;
     const id = rawId ? String(rawId).trim() : '';
     if (!id) {
@@ -13934,6 +13946,9 @@ router.delete(['/live-streams/:id', '/live_streams/:id', '/live-streams/delete',
 
 router.post(['/live-streams/delete', '/live_streams/delete'], requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
+    if (!isDatabaseUrlConfigured) {
+      return res.status(503).json({ success: false, error: 'Banco de dados indisponível para excluir transmissões.', code: 'D1_UNAVAILABLE' });
+    }
     const rawId = req.body?.id || req.query?.id;
     const id = rawId ? String(rawId).trim() : '';
     if (!id) {

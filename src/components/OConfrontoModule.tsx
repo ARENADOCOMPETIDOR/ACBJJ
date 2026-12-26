@@ -130,26 +130,26 @@ export default function OConfrontoModule({
   contratosOficiais = [],
   aceitesContratos = [],
   currentUser = null,
-  liveStreams = [],
   initialCampeonatoId = null,
   onClearSharedCampeonatoId,
 }: OConfrontoModuleProps) {
   const [activeTab, setActiveTab] = useState<'home' | 'inscricao' | 'live' | 'status' | 'athletes' | 'brackets' | 'admin'>('home');
   const [sharedTargetId, setSharedTargetId] = useState<string | null>(initialCampeonatoId || null);
   const [publicChampToShare, setPublicChampToShare] = useState<any>(null);
-  const [liveStreamsSnapshot, setLiveStreamsSnapshot] = useState<any[]>(Array.isArray(liveStreams) ? liveStreams : []);
+  const [liveStreamsSnapshot, setLiveStreamsSnapshot] = useState<any[]>([]);
   const [liveStreamToPreview, setLiveStreamToPreview] = useState<any | null>(null);
-
-  useEffect(() => {
-    setLiveStreamsSnapshot(Array.isArray(liveStreams) ? liveStreams : []);
-  }, [liveStreams]);
 
   // Refresh public broadcasts independently from the championship data cache.
   useEffect(() => {
     let active = true;
     const refreshLiveStreams = async () => {
       try {
-        const response = await fetch(`/api/cloudsql/live-streams?_t=${Date.now()}`, { cache: 'no-store' });
+        const token = String(currentUser?.token || '').trim();
+        const headers: Record<string, string> = {};
+        if (token.startsWith('acbjj.v1.')) headers.Authorization = `Bearer ${token}`;
+        const url = `/api/cloudsql/live-streams?_t=${Date.now()}`;
+        let response = await fetch(url, { headers, cache: 'no-store' });
+        if (response.status === 401 && headers.Authorization) response = await fetch(url, { cache: 'no-store' });
         if (!response.ok) return;
         const payload = await response.json().catch(() => ({}));
         if (active && Array.isArray(payload.liveStreams)) setLiveStreamsSnapshot(payload.liveStreams);
@@ -163,7 +163,7 @@ export default function OConfrontoModule({
       active = false;
       window.clearInterval(intervalId);
     };
-  }, []);
+  }, [currentUser?.token]);
 
   const publicLiveStreams = liveStreamsSnapshot.filter((stream) =>
     stream &&

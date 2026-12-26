@@ -1409,7 +1409,8 @@ export default function App() {
 
   const [videos, setVideos] = useState<VideoItem[]>(() => safeStorageParse('arena_videos', INITIAL_VIDEOS));
 
-  const [liveStreams, setLiveStreams] = useState<LiveStreamItem[]>(() => safeStorageParse('arena_live_streams', []));
+  const [liveStreams, setLiveStreams] = useState<LiveStreamItem[]>([]);
+  const liveStreamsSyncInFlightRef = useRef(false);
 
   const [certificados, setCertificados] = useState<CertificateItem[]>(() => safeStorageParse('arena_certificados', []));
 
@@ -2575,6 +2576,46 @@ export default function App() {
 
     return null;
   });
+
+  // A lista de transmissões vem do D1; o armazenamento local não pode ressuscitar lives antigas.
+  useEffect(() => {
+    let active = true;
+    const refreshServerLiveStreams = async () => {
+      if (liveStreamsSyncInFlightRef.current) return;
+      try {
+        const token = String(usuarioLogado?.token || '').trim();
+        const headers: Record<string, string> = {};
+        if (token.startsWith('acbjj.v1.')) headers.Authorization = `Bearer ${token}`;
+
+        const url = `/api/cloudsql/live-streams?_t=${Date.now()}`;
+        let response = await fetch(url, { headers, cache: 'no-store' });
+        if (response.status === 401 && headers.Authorization) {
+          response = await fetch(url, { cache: 'no-store' });
+        }
+        if (!response.ok) return;
+        const payload = await response.json().catch(() => null);
+        if (payload?.success !== true || !Array.isArray(payload.liveStreams)) return;
+        if (!active || liveStreamsSyncInFlightRef.current) return;
+
+        const serverStreams = payload.liveStreams as LiveStreamItem[];
+        setLiveStreams(serverStreams);
+        try {
+          localStorage.setItem('arena_live_streams', JSON.stringify(serverStreams));
+        } catch (storageError) {
+          console.warn('Erro ao atualizar cache local das transmissões:', storageError);
+        }
+      } catch (error) {
+        console.warn('Não foi possível sincronizar as transmissões com o servidor:', error);
+      }
+    };
+
+    void refreshServerLiveStreams();
+    const intervalId = window.setInterval(() => void refreshServerLiveStreams(), 15000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [usuarioLogado?.token, usuarioLogado?.uid, usuarioLogado?.tipo]);
 
   // Track the last persisted session token/identity to prevent duplicate writes and loops
   const lastPersistedSessionKeyRef = useRef<string | null>(null);
@@ -5672,14 +5713,10 @@ export default function App() {
     setVideos((prev) => prev.filter((v) => v.id !== id));
   };
 
-  const handleExcluirLiveStream = async (id: string) => {
+  const handleExcluirLiveStream = async (id: string): Promise<boolean> => {
     const previousList = liveStreams;
-    const updatedList = liveStreams.filter((s) => String(s.id) !== String(id));
-    setLiveStreams(updatedList);
-    try { localStorage.setItem('arena_live_streams', JSON.stringify(updatedList)); } catch (err) {
-      console.warn('Erro ao salvar arena_live_streams:', err);
-    }
-
+    if (liveStreamsSyncInFlightRef.current) return false;
+    liveStreamsSyncInFlightRef.current = true;
     try {
       const response = await fetch(`/api/cloudsql/live-streams/${encodeURIComponent(String(id))}`, {
         method: 'DELETE',
@@ -5687,27 +5724,47 @@ export default function App() {
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || payload.message || `HTTP ${response.status}`);
+
+      const verifyResponse = await fetch(`/api/cloudsql/live-streams?_t=${Date.now()}`, {
+        headers: getAuthHeaders(),
+        cache: 'no-store',
+      });
+      const verifyPayload = await verifyResponse.json().catch(() => ({}));
+      if (!verifyResponse.ok || !Array.isArray(verifyPayload.liveStreams)) {
+        throw new Error(verifyPayload.error || verifyPayload.message || 'Não foi possível confirmar a exclusão no servidor.');
+      }
+      const serverList = verifyPayload.liveStreams as LiveStreamItem[];
+      if (serverList.some((item) => String(item.id) === String(id))) {
+        throw new Error('A transmissão continua registrada no servidor.');
+      }
+      setLiveStreams(serverList);
+      try { localStorage.setItem('arena_live_streams', JSON.stringify(serverList)); } catch {}
+      return true;
     } catch (err) {
       setLiveStreams(previousList);
       try { localStorage.setItem('arena_live_streams', JSON.stringify(previousList)); } catch {}
       const message = err instanceof Error ? err.message : String(err);
       console.error('Erro ao deletar live stream:', message);
       alert(`Não foi possível excluir a transmissão no servidor: ${message}`);
+      return false;
+    } finally {
+      liveStreamsSyncInFlightRef.current = false;
     }
   };
 
   const handleUpdateLiveStreams = async (newList: LiveStreamItem[]): Promise<boolean> => {
     const previousList = liveStreams;
-    setLiveStreams(newList);
-    try { localStorage.setItem('arena_live_streams', JSON.stringify(newList)); } catch (err) {
-      console.warn('Erro ao salvar arena_live_streams:', err);
+    if (liveStreamsSyncInFlightRef.current) {
+      alert('Já existe uma atualização de transmissão em andamento. Tente novamente em instantes.');
+      return false;
     }
+    liveStreamsSyncInFlightRef.current = true;
 
     const oldMap = new Map<string, LiveStreamItem>(previousList.map((s) => [String(s.id), s]));
     const newMap = new Map<string, LiveStreamItem>(newList.map((s) => [String(s.id), s]));
 
     try {
-      // Save/update first. Delete only after all server writes have succeeded.
+      // Persistir primeiro todos os registros novos/alterados. Excluir somente depois dos salvamentos.
       for (const [id, item] of newMap) {
         const oldItem = oldMap.get(id);
         if (!oldItem || JSON.stringify(oldItem) !== JSON.stringify(item)) {
@@ -5717,7 +5774,9 @@ export default function App() {
             body: JSON.stringify({ liveStream: item }),
           });
           const payload = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(payload.error || payload.message || `HTTP ${response.status}`);
+          if (!response.ok || payload?.success !== true) {
+            throw new Error(payload.error || payload.message || `HTTP ${response.status}`);
+          }
         }
       }
 
@@ -5728,17 +5787,41 @@ export default function App() {
             headers: getAuthHeaders(),
           });
           const payload = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(payload.error || payload.message || `HTTP ${response.status}`);
+          if (!response.ok || payload?.success !== true) {
+            throw new Error(payload.error || payload.message || `HTTP ${response.status}`);
+          }
         }
       }
+
+      // Leitura de retorno: só confirma sucesso se o D1 realmente refletir a lista enviada.
+      const verifyResponse = await fetch(`/api/cloudsql/live-streams?_t=${Date.now()}`, {
+        headers: getAuthHeaders(),
+        cache: 'no-store',
+      });
+      const verifyPayload = await verifyResponse.json().catch(() => ({}));
+      if (!verifyResponse.ok || !Array.isArray(verifyPayload.liveStreams)) {
+        throw new Error(verifyPayload.error || verifyPayload.message || 'Não foi possível confirmar a gravação no banco.');
+      }
+      const serverList = verifyPayload.liveStreams as LiveStreamItem[];
+      const persistedIds = new Set(serverList.map((item) => String(item.id)));
+      const missingIds = [...newMap.keys()].filter((id) => !persistedIds.has(id));
+      const undeletedIds = [...oldMap.keys()].filter((id) => !newMap.has(id) && persistedIds.has(id));
+      if (missingIds.length || undeletedIds.length) {
+        throw new Error('O banco não confirmou integralmente a alteração das transmissões.');
+      }
+
+      setLiveStreams(serverList);
+      try { localStorage.setItem('arena_live_streams', JSON.stringify(serverList)); } catch {}
       return true;
     } catch (err) {
-      setLiveStreams(previousList);
-      try { localStorage.setItem('arena_live_streams', JSON.stringify(previousList)); } catch {}
       const message = err instanceof Error ? err.message : String(err);
       console.error('Erro ao persistir transmissão ao vivo:', message);
-      alert(`A transmissão não foi gravada no servidor. Confira sua sessão e tente novamente. Detalhe: ${message}`);
+      setLiveStreams(previousList);
+      try { localStorage.setItem('arena_live_streams', JSON.stringify(previousList)); } catch {}
+      alert(`A transmissão não foi confirmada no servidor. Confira sua sessão e tente novamente. Detalhe: ${message}`);
       return false;
+    } finally {
+      liveStreamsSyncInFlightRef.current = false;
     }
   };
 

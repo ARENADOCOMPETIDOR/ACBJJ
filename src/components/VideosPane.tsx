@@ -1052,18 +1052,13 @@ export default function VideosPane({
     try {
       const updatedList = liveStreams.filter((s) => String(s.id) !== String(targetItem.id));
       
-      // Update local storage immediately
-      try {
-        localStorage.setItem('arena_live_streams', JSON.stringify(updatedList));
-      } catch (err) {
-        console.warn('Erro ao atualizar arena_live_streams no localStorage:', err);
-      }
-
       // Execute dedicated deletion / update handler
       if (onExcluirLiveStream) {
-        await onExcluirLiveStream(String(targetItem.id));
+        const deleted = await onExcluirLiveStream(String(targetItem.id));
+        if (deleted === false) throw new Error('O servidor não confirmou a exclusão da transmissão.');
       } else if (onUpdateLiveStreams) {
-        onUpdateLiveStreams(updatedList);
+        const saved = await onUpdateLiveStreams(updatedList);
+        if (saved === false) throw new Error('O servidor não confirmou a atualização da lista.');
       }
 
       if (selectedActiveViewerStream?.id === targetItem.id) {
