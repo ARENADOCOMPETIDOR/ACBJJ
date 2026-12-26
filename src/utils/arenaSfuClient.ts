@@ -324,7 +324,7 @@ export function startArenaPublisherReconnect(
       if (stopped || current !== connection) return;
       const connectionState = connection.pc.connectionState;
       const iceState = connection.pc.iceConnectionState;
-      if (connectionState === 'connected' && iceState === 'connected') {
+      if (connectionState === 'connected' && (iceState === 'connected' || iceState === 'completed')) {
         clearDisconnectTimer();
         if (!reconnecting) {
           attempts = 0;
@@ -429,7 +429,7 @@ export function startArenaPublisherReconnect(
     const resumedAfterBackground = hiddenAt !== null && Date.now() - hiddenAt >= 1500;
     hiddenAt = null;
     if (resumedAfterBackground) handleNetworkChange();
-    else if (current?.pc.connectionState !== 'connected' || current.pc.iceConnectionState !== 'connected') {
+    else if (!current || current.pc.connectionState !== 'connected' || (current.pc.iceConnectionState !== 'connected' && current.pc.iceConnectionState !== 'completed')) {
       scheduleRetry('Retomando a sincronização da transmissão...', true, true);
     }
   };
@@ -574,7 +574,7 @@ export function startArenaViewerReconnect(
         if (stopped || current !== connection) return;
         const connectionState = connection.pc.connectionState;
         const iceState = connection.pc.iceConnectionState;
-        if (connectionState === 'connected' && iceState === 'connected') {
+        if (connectionState === 'connected' && (iceState === 'connected' || iceState === 'completed')) {
           if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
           disconnectTimer = null;
           attempts = 0;
