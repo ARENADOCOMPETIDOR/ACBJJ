@@ -212,7 +212,7 @@ export default function VideosPane({
     localMediaRef.current?.getTracks().forEach((track) => track.stop());
     localMediaRef.current = null;
     setIsPublisher(false);
-    handleChangeStreamStatus(stream.id, 'encerrada');
+    await handleChangeStreamStatus(stream.id, 'encerrada');
   };
 
   // Handler for Participants to Enter Stream
@@ -545,7 +545,7 @@ export default function VideosPane({
             setIsPublisher(false);
             setIsCameraOn(false);
             setIsMicOn(false);
-            handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
+            await handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
             addTechnicalLog('🔴 Transmissão do Estúdio Arena encerrada.', 'warn');
           }
           setConfirmModal({ open: false, type: null });
@@ -564,7 +564,7 @@ export default function VideosPane({
         void (async () => {
           if (isPublisher && selectedActiveViewerStream) {
             try { await endArenaStream(selectedActiveViewerStream.id, user.token); } catch {}
-            handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
+            await handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
           }
           publisherPcRef.current?.close();
           publisherPcRef.current = null;
@@ -703,7 +703,7 @@ export default function VideosPane({
       setIsCameraOn(media.getVideoTracks().some((track) => track.readyState === 'live' && track.enabled));
       setIsMicOn(media.getAudioTracks().some((track) => track.readyState === 'live' && track.enabled));
       setSfuConnectionStatus('Transmissão conectada');
-      handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');
+      await handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');
       addTechnicalLog('✅ Estúdio Arena conectado ao Cloudflare Realtime SFU. Áudio e vídeo publicados.', 'success');
     } catch (error) {
       setSfuConnectionStatus('Falha ao iniciar');
@@ -969,7 +969,7 @@ export default function VideosPane({
   };
 
   // Change status of live stream (Iniciar, Pausar, Encerrar, Cancelar)
-  const handleChangeStreamStatus = (streamId: string, newStatus: LiveStreamItem['status']) => {
+  const handleChangeStreamStatus = async (streamId: string, newStatus: LiveStreamItem['status']): Promise<boolean> => {
     const stream = liveStreams.find((s) => s.id === streamId);
     if (!stream) return;
 
@@ -1008,17 +1008,22 @@ export default function VideosPane({
       return s;
     });
 
-    saveLiveStreams(updatedList);
+    const saved = await saveLiveStreams(updatedList);
+    if (saved === false) {
+      addTechnicalLog('Não foi possível confirmar a alteração do status no servidor.', 'error');
+      return false;
+    }
 
     // Notify users when started
     if (newStatus === 'ao_vivo' && onAddNotification) {
       const notifText = `🔴 AULA AO VIVO INICIADA AGORA: "${stream.titulo}" com ${stream.professorNome}. Clique em VÍDEO AULAS / AO VIVO para entrar na transmissão!`;
       onAddNotification(notifText, 'Todos os alunos');
     }
+    return true;
   };
 
   // Extend Google Drive retention policy by +15 days
-  const handleProrrogarRetencao = (streamId: string) => {
+  const handleProrrogarRetencao = async (streamId: string): Promise<boolean> => {
     const updatedList = liveStreams.map((s) => {
       if (s.id === streamId) {
         const currentExp = s.dataExpiracaoGravacao ? new Date(s.dataExpiracaoGravacao) : new Date();
@@ -1031,8 +1036,10 @@ export default function VideosPane({
       }
       return s;
     });
-    saveLiveStreams(updatedList);
+    const saved = await saveLiveStreams(updatedList);
+    if (saved === false) return false;
     alert('⏳ Retenção no Google Drive prorrogada com sucesso por mais 15 dias!');
+    return true;
   };
 
   // Delete live stream modal trigger
