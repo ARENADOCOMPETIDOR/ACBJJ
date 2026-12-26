@@ -266,3 +266,114 @@
   }
 }
 
+
+
+/* Destaque AO VIVO do botão Campeonatos na tela de login */
+@keyframes acbjjChampionshipButtonPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 10px rgba(239, 68, 68, 0.18), 0 0 0 0 rgba(239, 68, 68, 0.18);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.035);
+    box-shadow: 0 0 24px rgba(239, 68, 68, 0.52), 0 0 42px rgba(220, 38, 38, 0.24);
+    filter: brightness(1.16);
+  }
+}
+
+@keyframes acbjjChampionshipHalo {
+  0%, 100% { opacity: 0.45; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.045); }
+}
+
+@keyframes acbjjChampionshipGlow {
+  0%, 100% { opacity: 0.28; transform: scale(0.96); }
+  50% { opacity: 0.9; transform: scale(1.08); }
+}
+
+@keyframes acbjjLiveDotPulse {
+  0%, 100% { transform: scale(0.86); opacity: 0.72; }
+  50% { transform: scale(1.22); opacity: 1; }
+}
+
+@keyframes acbjjLiveArrowBounce {
+  0%, 100% { transform: translateY(1px); }
+  50% { transform: translateY(-5px); }
+}
+
+@keyframes acbjjLiveBannerPulse {
+  0%, 100% {
+    filter: brightness(1);
+    box-shadow: 0 0 10px rgba(220, 38, 38, 0.2);
+  }
+  50% {
+    filter: brightness(1.18);
+    box-shadow: 0 0 24px rgba(239, 68, 68, 0.52), 0 0 42px rgba(220, 38, 38, 0.22);
+  }
+}
+
+@keyframes acbjjLiveBannerSheen {
+  0% { transform: translateX(-140%); opacity: 0; }
+  18% { opacity: 1; }
+  75% { opacity: 0.8; }
+  100% { transform: translateX(360%); opacity: 0; }
+}
+
+@keyframes acbjjLiveDotPing {
+  0% { transform: scale(1); opacity: 0.85; }
+  80%, 100% { transform: scale(2.8); opacity: 0; }
+}
+
+.acbjj-championship-live-button {
+  position: relative;
+  z-index: 1;
+  transform-origin: center;
+  animation: acbjjChampionshipButtonPulse 1.25s ease-in-out infinite;
+  will-change: transform, box-shadow, filter;
+}
+
+.acbjj-championship-live-halo {
+  animation: acbjjChampionshipHalo 1.25s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+.acbjj-championship-live-glow {
+  animation: acbjjChampionshipGlow 1.6s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+.acbjj-championship-live-dot {
+  animation: acbjjLiveDotPulse 0.9s ease-in-out infinite;
+}
+
+.acbjj-live-arrow {
+  animation: acbjjLiveArrowBounce 0.8s ease-in-out infinite;
+}
+
+.acbjj-live-banner {
+  animation: acbjjLiveBannerPulse 1.45s ease-in-out infinite;
+}
+
+.acbjj-live-sheen {
+  animation: acbjjLiveBannerSheen 2.2s ease-in-out infinite;
+}
+
+.acbjj-live-ping {
+  animation: acbjjLiveDotPing 1.25s ease-out infinite;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acbjj-championship-live-button,
+  .acbjj-championship-live-halo,
+  .acbjj-championship-live-glow,
+  .acbjj-championship-live-dot,
+  .acbjj-live-arrow,
+  .acbjj-live-banner,
+  .acbjj-live-sheen,
+  .acbjj-live-ping {
+    animation: none !important;
+    will-change: auto;
+  }
+}

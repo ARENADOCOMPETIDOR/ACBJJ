@@ -1048,7 +1048,18 @@ export default function VideosPane({
       const initialOrientation: ArenaVideoOrientation = screenOrientation ? (screenOrientation.indexOf('landscape') >= 0 ? 'landscape' : 'portrait') : (window.matchMedia('(orientation: landscape)').matches ? 'landscape' : 'portrait');
       setStreamVideoOrientation(initialOrientation);
       await setArenaStreamOrientation(selectedActiveViewerStream.id, initialOrientation, user.token).catch(() => {});
-      await handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');
+      let statusPersisted = await handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');
+      for (let attempt = 2; !statusPersisted && attempt <= 3; attempt += 1) {
+        addTechnicalLog(`A transmissão está conectada. Tentando sincronizar o status AO VIVO no servidor (tentativa ${attempt}/3)...`, 'warn');
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 700));
+        statusPersisted = await handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');
+      }
+      if (!statusPersisted) {
+        setSfuConnectionStatus('Transmissão conectada — sincronização do status pendente');
+        addTechnicalLog('⚠️ A mídia está sendo transmitida, mas o servidor ainda não confirmou o status AO VIVO. O destaque público da tela de login só será ativado após essa sincronização.', 'error');
+      } else {
+        setSfuConnectionStatus('Transmissão conectada');
+      }
       publisherReconnectRef.current?.stop();
       publisherReconnectRef.current = startArenaPublisherReconnect(
         selectedActiveViewerStream.id,
@@ -1226,6 +1237,10 @@ export default function VideosPane({
     }
 
     const targetChamp = confrontoCampeonatos.find((c) => String(c.id) === String(streamForm.campeonatoId));
+    if (streamForm.isCampeonato && !targetChamp) {
+      alert('Selecione o Campeonato Oficial correspondente. Esse vínculo é necessário para o destaque AO VIVO aparecer no botão Campeonatos da tela de login.');
+      return;
+    }
     const isArena = isArenaStudio(provider);
     const externalUrl = isArena ? '' : formatExternalUrl(streamForm.customMeetUrl);
 
@@ -2480,8 +2495,9 @@ export default function VideosPane({
                     </span>
                     <select
                       value={streamForm.visibilidade}
-                      onChange={(e) => setStreamForm({ ...streamForm, visibilidade: e.target.value as 'publica' | 'privada' })}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none transition cursor-pointer font-medium"
+                      disabled={streamForm.isCampeonato}
+                      onChange={(e) => setStreamForm({ ...streamForm, visibilidade: streamForm.isCampeonato ? 'publica' : e.target.value as 'publica' | 'privada' })}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none transition cursor-pointer font-medium disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       <option value="publica">🌐 Pública — acesso pelo link conforme o público-alvo</option>
                       <option value="privada">🔒 Privada — exige login e respeita o público-alvo</option>
@@ -2553,6 +2569,8 @@ export default function VideosPane({
                             ...streamForm,
                             isCampeonato: isChecked,
                             publicoAlvo: isChecked ? 'todos' : streamForm.publicoAlvo,
+                            visibilidade: isChecked ? 'publica' : streamForm.visibilidade,
+                            campeonatoId: isChecked ? streamForm.campeonatoId : '',
                           });
                         }}
                         className="w-4 h-4 accent-orange-500 rounded cursor-pointer shrink-0"
@@ -2562,6 +2580,9 @@ export default function VideosPane({
                         Vincular a Campeonato Oficial
                       </label>
                     </div>
+                    <p className="text-[10px] text-neutral-400 leading-relaxed">
+                      Ao selecionar o campeonato, a transmissão ficará pública para todos e ativará o botão pulsante com o card AO VIVO na tela inicial enquanto estiver transmitindo.
+                    </p>
 
                     {streamForm.isCampeonato && (
                       <div className="space-y-1 pt-1">
