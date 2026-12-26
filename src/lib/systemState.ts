@@ -1,5 +1,5 @@
 import { stableStringify } from '../utils/stableStringify';
-import { getAuthHeaders } from '../utils/authHeaders';
+import { getArenaAuthHeaders, getAuthHeaders } from '../utils/authHeaders';
 
 // Cache for system state keys to avoid duplicate writes
 const systemStateCache: Record<string, string> = {};
@@ -105,7 +105,7 @@ export const updateSystemStateKey = async (
   // O endpoint /api/update-state exige token de sessão Arena válido.
   // Ignora gravações disparadas antes do login ou depois do logout.
   const getAuthorizedHeaders = () => {
-    const headers = getAuthHeaders({ 'Content-Type': 'application/json' });
+    const headers = getArenaAuthHeaders({ 'Content-Type': 'application/json' });
     return String(headers.Authorization || '').startsWith('Bearer acbjj.v1.') ? headers : null;
   };
   if (!getAuthorizedHeaders()) return false;

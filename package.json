@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx tests/session-profile-regression.test.ts && tsx tests/contract-acceptance-engine.test.ts && tsx tests/global-recess-regression.test.ts && tsx tests/academic-cycle-reset.test.ts && tsx tests/arena-live-reconnect.test.ts",
+    "test": "tsx tests/auth-headers-regression.test.ts && tsx tests/system-admin-scope-regression.test.ts && tsx tests/session-hydration-security.test.ts && tsx tests/session-profile-regression.test.ts && tsx tests/public-data-hydration.test.ts && tsx tests/contract-acceptance-engine.test.ts && tsx tests/global-recess-regression.test.ts && tsx tests/academic-cycle-reset.test.ts && tsx tests/arena-live-reconnect.test.ts",
     "reconcile:faltas": "tsx scripts/reconcile-absence-penalties.ts"
   },
   "dependencies": {

@@ -5,6 +5,7 @@ on:
     branches:
       - correcoes-live-sfu
       - d1-otimizacao-consumo
+      - correcao-hidratacao-publica
   workflow_dispatch:
 
 permissions:

@@ -10,6 +10,7 @@ import {
   filterInscricoesForOrganizer,
 } from './campeonato-isolation-shield.js';
 import { resolveExamCaller, sanitizeExamsForCaller } from './exam-schedule-service.js';
+import { applyVerifiedGeneralAdminScope } from './system-state-auth.js';
 import { isStrictAdmin } from './auth.js';
 import { filterGlobalCalendarCancellations } from './global-calendar-scope.js';
 
@@ -20,7 +21,7 @@ const PUBLIC_STATE_KEYS = [
   'noticias',
   'videos',
   'carouselFotos',
-  'liveStreams',
+  // liveStreams é carregado pelo endpoint próprio, que filtra a audiência e remove os dados SFU.
   'contratosOficiais',
   'recompensas',
   'gratificacoesRecompensas',
@@ -419,7 +420,8 @@ export async function handleDataRoute(req: Request, res: Response) {
 
     // [ACBJJ Oficial] Proteção de Provas Programadas em /api/data
     // Antes do horário de liberação, questões e gabaritos são ocultados para alunos/visitantes/instrutores
-    const examCaller = await resolveExamCaller(req);
+    const resolvedExamCaller = await resolveExamCaller(req);
+    const examCaller = applyVerifiedGeneralAdminScope(auth, resolvedExamCaller);
     if (state && Array.isArray(state.provasEnviadas)) {
       state.provasEnviadas = sanitizeExamsForCaller(state.provasEnviadas, examCaller);
     }

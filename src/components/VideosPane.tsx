@@ -264,13 +264,20 @@ export default function VideosPane({
       alert(`Não foi possível encerrar a transmissão no servidor: ${(error as Error).message}`);
       return;
     }
+    // O encerramento pelo card também precisa liberar a captura original,
+    // a câmera sobreposta, o canvas e o requestAnimationFrame da composição.
+    disposeScreenShareResources();
     publisherReconnectRef.current?.stop();
     publisherReconnectRef.current = null;
     publisherPcRef.current?.close();
     publisherPcRef.current = null;
     localMediaRef.current?.getTracks().forEach((track) => track.stop());
     localMediaRef.current = null;
+    if (videoMediaRef.current) videoMediaRef.current.srcObject = null;
     setIsPublisher(false);
+    setIsScreenSharing(false);
+    setIsCameraOn(false);
+    setIsMicOn(false);
     await handleChangeStreamStatus(stream.id, 'encerrada');
   };
 
@@ -1044,8 +1051,18 @@ export default function VideosPane({
       setIsCameraOn(isScreenSharing ? Boolean(cameraOverlayMediaRef.current?.getVideoTracks().some((track) => track.readyState === 'live')) : media.getVideoTracks().some((track) => track.readyState === 'live' && track.enabled));
       setIsMicOn(media.getAudioTracks().some((track) => track.readyState === 'live' && track.enabled));
       setSfuConnectionStatus('Transmissão conectada');
+      const sharedDisplayTrack = screenShareSourceRef.current?.getVideoTracks().find((track) => track.readyState === 'live') || null;
+      const sharedDisplaySettings = sharedDisplayTrack?.getSettings();
+      const sharedWidth = Number(sharedDisplaySettings?.width);
+      const sharedHeight = Number(sharedDisplaySettings?.height);
       const screenOrientation = (window.screen as any)?.orientation?.type as string | undefined;
-      const initialOrientation: ArenaVideoOrientation = screenOrientation ? (screenOrientation.indexOf('landscape') >= 0 ? 'landscape' : 'portrait') : (window.matchMedia('(orientation: landscape)').matches ? 'landscape' : 'portrait');
+      const initialOrientation: ArenaVideoOrientation = sharedDisplayTrack
+        ? (sharedWidth > 0 && sharedHeight > 0
+          ? (sharedWidth >= sharedHeight ? 'landscape' : 'portrait')
+          : streamVideoOrientation)
+        : (screenOrientation
+          ? (screenOrientation.indexOf('landscape') >= 0 ? 'landscape' : 'portrait')
+          : (window.matchMedia('(orientation: landscape)').matches ? 'landscape' : 'portrait'));
       setStreamVideoOrientation(initialOrientation);
       await setArenaStreamOrientation(selectedActiveViewerStream.id, initialOrientation, user.token).catch(() => {});
       let statusPersisted = await handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');

@@ -38,12 +38,12 @@ export const requireAuth = async (
     : '';
 
   if (!token) {
-    return res.status(401).json({ error: 'Unauthorized: Missing or invalid authorization token', code: 'UNAUTHORIZED' });
+    return res.status(401).json({ error: 'Unauthorized: Missing or invalid authorization token', code: 'UNAUTHORIZED', reason: 'TOKEN_MISSING' });
   }
 
   const claims = verifySessionToken(token);
   if (!claims) {
-    return res.status(401).json({ error: 'Unauthorized: Invalid or expired session token', code: 'UNAUTHORIZED' });
+    return res.status(401).json({ error: 'Unauthorized: Invalid or expired session token', code: 'UNAUTHORIZED', reason: 'TOKEN_INVALID_OR_EXPIRED' });
   }
 
   try {
@@ -116,7 +116,7 @@ export const requireAuth = async (
       }
 
       if (!decodedToken) {
-        return res.status(401).json({ error: 'Unauthorized: Session user no longer exists', code: 'UNAUTHORIZED' });
+        return res.status(401).json({ error: 'Unauthorized: Session user no longer exists', code: 'UNAUTHORIZED', reason: 'SESSION_USER_NOT_FOUND' });
       }
     } else {
       decodedToken = {
@@ -132,8 +132,12 @@ export const requireAuth = async (
     req.user = decodedToken as any;
     next();
   } catch (error: any) {
-    console.error('[requireAuth] Session validation failed:', error?.message || String(error));
-    return res.status(401).json({ error: 'Unauthorized: Invalid session token', code: 'UNAUTHORIZED' });
+    // A falha ao consultar a base não significa que a assinatura do token seja inválida.
+    console.error('[requireAuth] Session/account lookup unavailable:', error?.message || String(error));
+    return res.status(503).json({
+      error: 'Serviço de validação de sessão temporariamente indisponível.',
+      code: 'AUTH_VALIDATION_UNAVAILABLE',
+    });
   }
 };
 

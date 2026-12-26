@@ -19032,7 +19032,29 @@ const requireDataAuth = async (req: AuthRequest, res: Response, next: NextFuncti
   return requireAuth(req, res, next);
 };
 
+// A leitura GET pode ser anônima porque handleDataRoute aplica a allowlist pública.
+// Se houver Authorization, a credencial precisa ser validada normalmente.
+const optionalDataAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization || (req.headers as any).Authorization;
+  if (!authHeader) return next();
+
+  const token = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  if (!token) {
+    return res.status(401).json({
+      error: 'Unauthorized: Token de autorização inválido.',
+      code: 'UNAUTHORIZED',
+    });
+  }
+  if (token.startsWith('token-campadmin-')) {
+    return requireCampeonatoAdminOrGeneralAdmin(req as any, res, next);
+  }
+  return requireAuth(req, res, next);
+};
+
 router.options('/data', handleDataRoute);
+router.get('/data', optionalDataAuth, handleDataRoute);
 router.all('/data', requireDataAuth, handleDataRoute);
 router.all('/reset', requireAuth, requireStrictAdmin, handleResetRoute);
 router.all('/update-state', requireAuth, handleUpdateStateRoute);

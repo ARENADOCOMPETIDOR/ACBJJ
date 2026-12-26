@@ -54,6 +54,7 @@ import { mergeOfficialContracts } from './utils/officialDocumentRequirements';
 import { hasPublicChampionshipLive } from './utils/liveStreamProviderUtils';
 import { stableStringify, getStableNumericId } from './utils/stableStringify';
 import { mergeCanonicalSessionUser } from './utils/sessionProfile';
+import { hasGeneralAdminHydrationScope, preferNewestArenaSessionToken } from './utils/sessionHydration';
 import { getAuthHeaders, getFreshAuthHeaders } from './utils/authHeaders';
 import { formatOfficialDateTime, getExamReleaseStatus, getExamTargetAudienceLabel, isStaffOnlyExam } from './utils/examUtils';
 import { syncServerClock } from './hooks/useServerClock';
@@ -272,6 +273,19 @@ export function sanitizeSessionUser(u: any): SessionUser | null {
   };
 }
 
+function getSessionTokenIssuedAt(token: unknown): number {
+  const parts = String(token || '').trim().split('.');
+  if (parts.length !== 4 || parts[0] !== 'acbjj' || parts[1] !== 'v1') return 0;
+  try {
+    const encoded = parts[2].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '='));
+    const match = payload.match(/"iat"\s*:\s*(\d+)/);
+    return match ? Number(match[1]) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function persistSessionUser(user: any): void {
   try {
     if (!user) {
@@ -287,34 +301,35 @@ export function persistSessionUser(user: any): void {
       return;
     }
 
-    // Mudanças de perfil não podem apagar o token assinado já emitido para o mesmo usuário.
-    if (!sanitized.token || !sanitized.token.startsWith('acbjj.v1.')) {
-      const storedCandidates = [
-        typeof localStorage !== 'undefined' ? localStorage.getItem('arena_session') : null,
-        typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('arena_session') : null,
-      ];
-      let existingToken = '';
-      for (const candidate of storedCandidates) {
-        if (!candidate) continue;
-        try {
-          const existing = JSON.parse(candidate);
-          const sameUser =
-            String(existing?.uid || existing?.id || '') === String(sanitized.uid || sanitized.id || '') ||
-            String(existing?.id || '') === String(sanitized.id || '');
-          if (sameUser && typeof existing?.token === 'string' && existing.token.startsWith('acbjj.v1.')) {
-            existingToken = existing.token;
-            break;
-          }
-        } catch {}
-      }
-      if (existingToken) {
-        sanitized.token = existingToken;
-      } else {
-        try { localStorage.removeItem('arena_session'); } catch {}
-        try { sessionStorage.removeItem('arena_session'); } catch {}
-        return;
-      }
+    // Não regride para um token antigo se um storage ainda mantiver a sessão
+    // assinada mais recente do mesmo usuário.
+    const storedCandidates: string[] = [];
+    try { storedCandidates.push(localStorage.getItem('arena_session') || ''); } catch {}
+    try { storedCandidates.push(sessionStorage.getItem('arena_session') || ''); } catch {}
+    const existingTokens: string[] = [];
+    const currentIdentity = [sanitized.uid, sanitized.id]
+      .map((value) => String(value || '').trim())
+      .filter(Boolean);
+    for (const candidate of storedCandidates) {
+      if (!candidate) continue;
+      try {
+        const existing = JSON.parse(candidate);
+        const existingIdentity = [existing?.uid, existing?.id]
+          .map((value) => String(value || '').trim())
+          .filter(Boolean);
+        const sameUser = currentIdentity.some((value) => existingIdentity.includes(value));
+        if (sameUser && typeof existing?.token === 'string' && existing.token.startsWith('acbjj.v1.')) {
+          existingTokens.push(existing.token);
+        }
+      } catch {}
     }
+    const preferredToken = preferNewestArenaSessionToken(sanitized.token, existingTokens);
+    if (!preferredToken) {
+      try { localStorage.removeItem('arena_session'); } catch {}
+      try { sessionStorage.removeItem('arena_session'); } catch {}
+      return;
+    }
+    sanitized.token = preferredToken;
 
     const sessionStr = JSON.stringify(sanitized);
 
@@ -342,14 +357,17 @@ export function getStoredSessionUser(): SessionUser | null {
       typeof localStorage !== 'undefined' ? localStorage.getItem('arena_session') : null,
       typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('arena_session') : null,
     ];
+    const validSessions: SessionUser[] = [];
     for (const raw of candidates) {
       if (!raw) continue;
       try {
         const parsed = JSON.parse(raw);
         const sanitized = sanitizeSessionUser(parsed);
-        if (sanitized?.token && sanitized.token.startsWith('acbjj.v1.')) return sanitized;
+        if (sanitized?.token && sanitized.token.startsWith('acbjj.v1.')) validSessions.push(sanitized);
       } catch {}
     }
+    validSessions.sort((a, b) => getSessionTokenIssuedAt(b.token) - getSessionTokenIssuedAt(a.token));
+    if (validSessions.length > 0) return validSessions[0];
     // Sessões antigas baseadas apenas em UID não são mais válidas.
     try { localStorage.removeItem('arena_session'); } catch {}
     try { sessionStorage.removeItem('arena_session'); } catch {}
@@ -871,9 +889,9 @@ export default function App() {
     }
   };
 
-  const processDataUpdate = (data: any, isInitialHydration = false) => {
+  const processDataUpdate = (data: any, isInitialHydration = false): boolean => {
     try {
-      if (!data || typeof data !== 'object') return;
+      if (!data || typeof data !== 'object') return false;
 
       // 1. UNIVERSAL EVENT DISPATCH FOR STATE KEYS: In-memory propagation without saturating localStorage
       Object.keys(data).forEach((key) => {
@@ -1024,33 +1042,30 @@ export default function App() {
       if (data.operationalTasks) safeSync('operationalTasks', data.operationalTasks, setOperationalTasks);
       if (data.customCalendarEvents) safeSync('customCalendarEvents', data.customCalendarEvents, setCustomCalendarEvents);
       if (data.aulasCanceladas) safeSync('aulasCanceladas', data.aulasCanceladas, setAulasCanceladas);
+      return true;
     } catch (err) {
       console.warn('Error processing data update:', err);
-    } finally {
-      isHydratedRef.current = true;
-      hasInitialFetchedRef.current = true;
-      setIsHydrated(true);
+      // Uma atualização parcial ou com erro nunca pode liberar a sincronização
+      // inicial. O fetchLatestData só conclui a hidratação após sucesso explícito.
+      return false;
     }
   };
 
-  const fetchLatestData = useCallback(async (attempt = 1, isManual = false) => {
+  const fetchLatestData = useCallback(async (attempt = 1, isManual = false, forceAnonymous = false) => {
     if (attempt === 1) {
       setHydrationStatus('loading');
       setHydrationError(null);
     }
     setHydrationAttempt(attempt);
 
-    // A tela de login deve funcionar sem baixar o estado privado da academia.
-    // A carga remota completa só começa quando existe uma sessão armazenada.
-    const storedSession = getStoredSessionUser();
-    if (!storedSession?.token) {
-      setHydrationStatus('loaded');
-      setHydrationError(null);
-      isHydratedRef.current = true;
-      hasInitialFetchedRef.current = true;
-      setIsHydrated(true);
-      return true;
-    }
+    // Mesmo sem sessão, busca os dados públicos no servidor. A API retorna
+    // somente a allowlist pública; informações privadas continuam exigindo login.
+    const cacheHeaders = {
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Pragma: 'no-cache',
+    };
+    const requestHeaders: Record<string, string> = forceAnonymous ? cacheHeaders : getAuthHeaders(cacheHeaders);
+    const hasAuthToken = Boolean(requestHeaders.Authorization);
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => {
@@ -1062,35 +1077,34 @@ export default function App() {
       const url = attempt === 1 && !isManual ? '/api/data' : `/api/data?_t=${Date.now()}`;
       const response = await fetch(url, {
         signal: controller.signal,
-        headers: getAuthHeaders({
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-        }),
+        headers: requestHeaders,
       });
       clearTimeout(timeoutId);
 
       if (response.status === 401) {
-        // Sessões antigas baseadas apenas no UID são inválidas; solicita novo login sem bloquear a tela.
-        persistSessionUser(null);
-        setUsuarioLogado(null);
-        setHydrationStatus('loaded');
-        setHydrationError(null);
-        isHydratedRef.current = true;
-        hasInitialFetchedRef.current = true;
-        setIsHydrated(true);
-        return true;
+        const authError = await response.json().catch(() => ({}));
+        const error = new Error(
+          authError?.error ||
+          (hasAuthToken
+            ? 'O servidor recusou a sessão atual. A sessão foi preservada; entre novamente para autenticar.'
+            : 'O servidor recusou a leitura pública dos dados (HTTP 401).')
+        ) as Error & { status?: number };
+        error.status = 401;
+        throw error;
       }
 
       if (response.status === 304) {
         // Immediate unconditional refetch if 304 arrives to ensure complete JSON body is retrieved
         const fallbackRes = await fetch(`/api/data?_nocache=${Date.now()}`, {
-          headers: getAuthHeaders({ 'Cache-Control': 'no-cache, no-store, must-revalidate' }),
+          headers: requestHeaders,
         });
         if (fallbackRes.ok) {
           const fullData = await fallbackRes.json();
-          if (fullData && typeof fullData === 'object') {
+          if (!hasGeneralAdminHydrationScope(getStoredSessionUser(), fullData)) {
+            throw new Error('A resposta pública não corresponde ao escopo da sessão administrativa. Os dados locais foram preservados.');
+          }
+          if (fullData && typeof fullData === 'object' && processDataUpdate(fullData, true)) {
             setCachedSystemSnapshot(fullData);
-            processDataUpdate(fullData, true);
             setHydrationStatus('loaded');
             isHydratedRef.current = true;
             setIsHydrated(true);
@@ -1103,13 +1117,15 @@ export default function App() {
 
       if (response.ok) {
         const data = await response.json();
-        if (data && typeof data === 'object') {
+        if (!hasGeneralAdminHydrationScope(getStoredSessionUser(), data)) {
+          throw new Error('A resposta pública não corresponde ao escopo da sessão administrativa. Os dados locais foram preservados.');
+        }
+        if (data && typeof data === 'object' && processDataUpdate(data, true)) {
           const newEtag = response.headers.get('ETag');
           if (newEtag) {
             try { sessionStorage.setItem('arena_data_etag', newEtag); } catch {}
           }
           setCachedSystemSnapshot(data);
-          processDataUpdate(data, true);
           setHydrationStatus('loaded');
           isHydratedRef.current = true;
           setIsHydrated(true);
@@ -1117,7 +1133,7 @@ export default function App() {
           setHydrationError(null);
           return true;
         } else {
-          throw new Error('Payload retornado pelo servidor está em formato inválido.');
+          throw new Error('Payload retornado pelo servidor está em formato inválido ou não pôde ser processado com segurança.');
         }
       } else {
         const errJson = await response.json().catch(() => ({}));
@@ -1129,10 +1145,18 @@ export default function App() {
       const msg = isAbort ? 'Tempo limite de conexão esgotado (12s).' : (err?.message || 'Falha na comunicação de rede.');
       console.warn(`[Hydration] Tentativa ${attempt} de carga inicial falhou: ${msg}`);
 
+      if (err?.status === 401) {
+        setHydrationStatus('error');
+        setHydrationError(msg);
+        isHydratedRef.current = false;
+        setIsHydrated(false);
+        return false;
+      }
+
       if (attempt < 3) {
         const delay = attempt * 1200;
         await new Promise((resolve) => setTimeout(resolve, delay));
-        return fetchLatestData(attempt + 1, isManual);
+        return fetchLatestData(attempt + 1, isManual, forceAnonymous);
       } else {
         setHydrationStatus('error');
         setHydrationError(`Não foi possível carregar os dados do servidor após 3 tentativas. Motivo: ${msg}`);
