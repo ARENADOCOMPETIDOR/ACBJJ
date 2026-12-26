@@ -15,6 +15,24 @@ concurrency:
 
 jobs:
   validate:
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: acbjj_test
+          POSTGRES_PASSWORD: acbjj_test
+          POSTGRES_DB: acbjj_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U acbjj_test -d acbjj_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      NODE_ENV: test
+      ACBJJ_TEST_DATABASE_URL: postgresql://acbjj_test:acbjj_test@postgres:5432/acbjj_test
+      RUN_SCHEMA_BOOTSTRAP: "true"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
