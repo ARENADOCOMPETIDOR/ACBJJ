@@ -39,7 +39,7 @@ const fetchBlock = app.match(
 )?.[1] || '';
 assert(fetchBlock.length > 0, 'rotina inicial de sincronização está localizada');
 assert(
-  /const requestHeaders = forceAnonymous \? cacheHeaders : getAuthHeaders\(cacheHeaders\)/.test(fetchBlock),
+  /const requestHeaders(?:: Record<string, string>)? = forceAnonymous \? cacheHeaders : getAuthHeaders\(cacheHeaders\)/.test(fetchBlock),
   'primeira carga consulta dados públicos mesmo sem sessão'
 );
 assert(
