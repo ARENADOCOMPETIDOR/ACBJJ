@@ -1122,7 +1122,7 @@ export default function LoginScreen({
           </div>
         </form>
 
-        <div className="grid grid-cols-2 gap-2.5 mt-4">
+        <div className="grid grid-cols-2 items-start gap-2.5 mt-4">
           <button
             onClick={() => setShowCadastro(true)}
             className="flex items-center justify-center gap-1.5 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer text-center"
