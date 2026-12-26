@@ -1,10 +1,11 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import crypto from 'crypto';
-import { eq } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import { db, pool, isDatabaseUrlConfigured, isD1Driver } from './db.js';
 import * as schema from './schema.js';
 import { requireAuth, type AuthRequest } from './auth.js';
 import { appendLiveChatMessage, saveLiveStreamRecord } from './live-stream-persistence.js';
+import { ARENA_LIVE_TERMS_TEXT, ARENA_LIVE_TERMS_VERSION } from '../../src/utils/arenaLiveTerms.js';
 
 const router = Router();
 const SFU_BASE_URL = 'https://rtc.live.cloudflare.com/v1';
@@ -140,8 +141,8 @@ async function saveStream(stream: LiveStream) {
 
 async function getRoom(stream: LiveStream) {
   const existing = stream.arenaSfuRoom;
-  if (existing && typeof existing === 'object') return existing;
-  return { publisherSessionId: null, publisherTracks: [], subscribers: {}, chatMessages: [], startedAt: null, endedAt: null };
+  if (existing && typeof existing === 'object') return { ...existing, videoOrientation: existing.videoOrientation === 'landscape' ? 'landscape' : 'portrait' };
+  return { publisherSessionId: null, publisherTracks: [], subscribers: {}, chatMessages: [], videoOrientation: 'portrait', startedAt: null, endedAt: null };
 }
 
 function monthKey(date = new Date()) {
@@ -285,15 +286,24 @@ router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response)
     const now = Date.now();
     const activeSubscribers = Object.entries(room.subscribers || {}).filter(([, item]: [string, any]) => now - Number(item.lastSeenAt || 0) < 90_000);
     const usage = await getUsage();
-    const participants = activeSubscribers.map(([, item]: [string, any]) => ({
-      name: String(item.userName || 'Espectador'),
-    }));
+    const participants = activeSubscribers.map(([, item]: [string, any]) => ({ name: String(item.userName || 'Espectador') }));
+    let admissionLogs: any[] = [];
+    if (isStaff(getUser(req))) {
+      const auditRows = await db.select().from(schema.auditLogs)
+        .where(inArray(schema.auditLogs.acao, ['ARENA_LIVE_VIEWER_TERMS_ACCEPTED', 'ARENA_LIVE_VIEWER_ENTERED']))
+        .orderBy(desc(schema.auditLogs.createdAt)).limit(250);
+      admissionLogs = auditRows.filter((row: any) => String((row.rawLog as any)?.streamId || '') === String(stream.id)).slice(0, 100).map((row: any) => ({
+        id: String(row.id), viewerName: String((row.rawLog as any)?.viewerName || 'Espectador'),
+        acceptedAt: (row.rawLog as any)?.acceptedAt || null, enteredAt: (row.rawLog as any)?.enteredAt || null,
+        entryStatus: (row.rawLog as any)?.entryStatus || 'accepted',
+      }));
+    }
     return res.json({
       success: true,
       stream: { id: stream.id, titulo: stream.titulo, descricao: stream.descricao, professorNome: stream.professorNome, status: stream.status, visibilidade: safeVisibility(stream) },
       isLive: stream.status === 'ao_vivo' && !!room.publisherSessionId,
-      viewers: activeSubscribers.length,
-      participants,
+      videoOrientation: room.videoOrientation === 'landscape' ? 'landscape' : 'portrait',
+      viewers: activeSubscribers.length, participants, admissionLogs,
       chatMessages: Array.isArray(room.chatMessages) ? room.chatMessages.slice(-150) : [],
       usage: usageSnapshot(usage.totalBytes, usage.month),
     });
@@ -372,11 +382,52 @@ router.post('/:streamId/publish', async (req: Request, res: Response) => {
   }
 });
 
+router.post('/:streamId/accept-terms', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
+    if (!(await authorizeStreamAccess(stream, req, res))) return;
+    if (stream.status !== 'ao_vivo') return deny(res, 409, 'A transmissão ainda não está ao vivo.', 'STREAM_NOT_LIVE');
+    if (req.body?.accepted !== true || String(req.body?.termsVersion || '') !== ARENA_LIVE_TERMS_VERSION) return deny(res, 400, 'Confirme a leitura das regras atuais para continuar.', 'LIVE_TERMS_NOT_ACCEPTED');
+    const user = getUser(req) as any;
+    const viewerName = String(user?.nome || user?.name || req.body?.userName || 'Visitante').trim().slice(0, 80) || 'Visitante';
+    const acceptedAt = new Date().toISOString();
+    const acceptanceId = crypto.randomBytes(24).toString('hex');
+    const rawLog = { event:'arena_live_viewer_terms_accepted', acceptanceId, streamId:String(stream.id), streamTitle:String(stream.titulo || 'Transmissão da Arena'), viewerId:user?.uid ? String(user.uid) : null, viewerName, role:user?.tipo || 'visitante', accepted:true, termsVersion:ARENA_LIVE_TERMS_VERSION, termsText:ARENA_LIVE_TERMS_TEXT, acceptedAt, entryStatus:'accepted' };
+    await db.insert(schema.auditLogs).values({ id:acceptanceId, userId:user?.uid ? String(user.uid) : null, acao:'ARENA_LIVE_VIEWER_TERMS_ACCEPTED', detalhe:viewerName + ' aceitou as regras de acesso da transmissão ' + String(stream.titulo || stream.id) + '.', rawLog, createdAt:new Date(acceptedAt) });
+    return res.json({ success:true, acceptanceId, acceptedAt });
+  } catch (error: any) { return deny(res, error.status || 500, error.message || 'Não foi possível registrar o aceite.', error.code || 'ARENA_LIVE_TERMS_ACCEPT_FAILED'); }
+});
+
+router.post('/:streamId/orientation', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    if (!(await ensureRequiredAuth(req, res))) return;
+    const user = getUser(req);
+    if (!isStaff(user)) return deny(res, 403, 'Somente a equipe responsável pode alterar a orientação da transmissão.', 'STREAM_ORIENTATION_FORBIDDEN');
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
+    const room = await getRoom(stream);
+    if (!isAdmin(user) && String(user?.uid || '') !== String(room.publisherUserId || '')) return deny(res, 403, 'Somente o administrador ou o responsável pela transmissão pode alterar a orientação.', 'STREAM_ORIENTATION_OWNER_REQUIRED');
+    const orientation = String(req.body?.orientation || '');
+    if (orientation !== 'portrait' && orientation !== 'landscape') return deny(res, 400, 'Orientação inválida.', 'STREAM_ORIENTATION_INVALID');
+    room.videoOrientation = orientation; stream.arenaSfuRoom = room; await saveStream(stream);
+    return res.json({ success:true, videoOrientation:orientation });
+  } catch (error: any) { return deny(res, error.status || 500, error.message || 'Não foi possível atualizar a orientação.', error.code || 'STREAM_ORIENTATION_FAILED'); }
+});
+
 router.post('/:streamId/subscribe', optionalAuth, async (req: Request, res: Response) => {
   try {
     const stream = await getStream(req.params.streamId);
     if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
     if (!(await authorizeStreamAccess(stream, req, res))) return;
+    const acceptanceId = String(req.body?.acceptanceId || '');
+    if (!acceptanceId) return deny(res, 403, 'Antes de assistir, leia e aceite as regras de acesso.', 'LIVE_TERMS_ACCEPTANCE_REQUIRED');
+    const acceptanceRows = await db.select().from(schema.auditLogs).where(eq(schema.auditLogs.id, acceptanceId)).limit(1);
+    const acceptanceRow: any = acceptanceRows[0];
+    const acceptanceLog: any = acceptanceRow?.rawLog || {};
+    if (!acceptanceRow || !['ARENA_LIVE_VIEWER_TERMS_ACCEPTED', 'ARENA_LIVE_VIEWER_ENTERED'].includes(String(acceptanceRow.acao)) || acceptanceLog.accepted !== true || String(acceptanceLog.streamId || '') !== String(stream.id) || String(acceptanceLog.termsVersion || '') !== ARENA_LIVE_TERMS_VERSION) return deny(res, 403, 'O aceite não foi localizado ou não corresponde a esta transmissão.', 'LIVE_TERMS_ACCEPTANCE_INVALID');
+    const authenticatedViewer = getUser(req) as any;
+    if (acceptanceLog.viewerId && authenticatedViewer?.uid && String(acceptanceLog.viewerId) !== String(authenticatedViewer.uid)) return deny(res, 403, 'Este aceite pertence a outra conta.', 'LIVE_TERMS_ACCEPTANCE_USER_MISMATCH');
     const room = await getRoom(stream);
     if (stream.status !== 'ao_vivo' || !room.publisherSessionId) return deny(res, 409, 'A transmissão ainda não está ao vivo.', 'STREAM_NOT_LIVE');
     const now = Date.now();
@@ -401,6 +452,14 @@ router.post('/:streamId/subscribe', optionalAuth, async (req: Request, res: Resp
     subscribers[sessionId] = { viewerKey, lastSeenAt: now, lastBytes: 0, userId: viewerUser?.uid || null, userName: String(viewerUser?.nome || viewerUser?.name || 'Espectador').trim().slice(0, 80), tracks: (result.tracks || []).filter((t: any) => !t.errorCode).map((t: any) => ({ mid: String(t.mid), trackName: String(t.trackName || '') })) };
     stream.arenaSfuRoom = { ...room, subscribers };
     await saveStream(stream);
+    const enteredAt = new Date().toISOString();
+    try {
+      await db.update(schema.auditLogs).set({
+        acao: 'ARENA_LIVE_VIEWER_ENTERED',
+        detalhe: String(acceptanceLog.viewerName || 'Espectador') + ' aceitou as regras e entrou na transmissão ' + String(stream.titulo || stream.id) + '.',
+        rawLog: { ...acceptanceLog, enteredAt, entryStatus: 'connected', viewerSessionId: sessionId },
+      }).where(eq(schema.auditLogs.id, acceptanceId));
+    } catch (auditError) { console.warn('[Arena Live Admission Audit] Falha ao atualizar o registro de entrada:', auditError); }
     return res.json({ success: true, sessionId, viewerKey, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
   } catch (error: any) {
     return deny(res, error.status || 500, error.message || 'Não foi possível conectar à transmissão.', error.code || 'ARENA_SFU_SUBSCRIBE_FAILED');

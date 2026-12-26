@@ -2277,7 +2277,7 @@ export default function OConfrontoModule({
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {activePublicLiveStreams.slice(0, 2).map((stream) => (
-                          <button key={stream.id} type="button" onClick={() => { setActiveTab('live'); setLiveStreamToPreview(stream); }} className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/90 p-3 text-left hover:border-red-500/50">
+                          <button key={stream.id} type="button" onClick={() => openLiveStream(stream)} className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/90 p-3 text-left hover:border-red-500/50">
                             <div className="min-w-0">
                               <p className="truncate text-sm font-bold text-white">{stream.titulo || 'Transmissão da Arena'}</p>
                               <p className="mt-1 text-[10px] text-neutral-400">{stream.professorNome || 'Arena do Competidor'} • {stream.status === 'pausada' ? 'Pausada' : 'Ao vivo agora'}</p>
@@ -2877,7 +2877,7 @@ export default function OConfrontoModule({
                   <h3 className="text-xs font-black uppercase tracking-wider text-red-300">Ao vivo agora</h3>
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     {activePublicLiveStreams.map((stream) => (
-                      <article key={stream.id} className="overflow-hidden rounded-2xl border border-red-500/30 bg-[#141414] shadow-lg">
+                      <article key={stream.id} className="overflow-hidden rounded-3xl border border-red-500/40 bg-gradient-to-br from-red-950/25 via-[#141414] to-neutral-950 shadow-xl">
                         <div className="flex items-center justify-between border-b border-neutral-800 bg-red-950/30 px-4 py-3">
                           <span className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-wider text-red-300">
                             <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
@@ -2885,11 +2885,11 @@ export default function OConfrontoModule({
                           </span>
                           <span className="text-[10px] font-bold uppercase text-neutral-500">Público</span>
                         </div>
-                        <div className="space-y-3 p-4">
-                          <h3 className="text-lg font-black text-white">{stream.titulo || 'Transmissão da Arena'}</h3>
-                          <p className="text-xs text-neutral-400">Professor: {stream.professorNome || 'Arena do Competidor'}</p>
-                          {stream.descricao && <p className="text-xs leading-relaxed text-neutral-300">{stream.descricao}</p>}
-                          <button type="button" onClick={() => setLiveStreamToPreview(stream)} className="w-full rounded-xl bg-red-600 px-4 py-3 text-xs font-black uppercase text-white transition hover:bg-red-500">
+                        <div className="space-y-4 p-5 sm:p-6">
+                          <h3 className="text-xl font-black text-white sm:text-2xl">{stream.titulo || 'Transmissão da Arena'}</h3>
+                          <p className="text-sm text-neutral-300">Professor: <strong className="text-white">{stream.professorNome || 'Arena do Competidor'}</strong></p>
+                          {stream.descricao && <p className="text-sm leading-relaxed text-neutral-300">{stream.descricao}</p>}
+                          <button type="button" onClick={() => openLiveStream(stream)} className="w-full rounded-xl bg-red-600 px-5 py-4 text-sm font-black uppercase text-white shadow-lg shadow-red-950/40 transition hover:bg-red-500">
                             Ver transmissão e chat
                           </button>
                         </div>
@@ -2912,20 +2912,16 @@ export default function OConfrontoModule({
                   <h3 className="text-xs font-black uppercase tracking-wider text-neutral-300">Próximas transmissões</h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {scheduledPublicLiveStreams.map((stream) => (
-                      <article key={stream.id} className="rounded-2xl border border-neutral-800 bg-[#141414] p-4">
-                        <div className="flex items-center gap-2 text-[10px] font-black uppercase text-orange-300">
-                          <Calendar className="h-3.5 w-3.5" /> Agendada
+                      <article key={stream.id} className="relative overflow-hidden rounded-3xl border border-orange-500/30 bg-gradient-to-br from-orange-950/35 via-[#151515] to-neutral-950 p-5 shadow-xl sm:p-6">
+                        <div className="absolute right-0 top-0 h-28 w-28 rounded-full bg-orange-500/10 blur-2xl" />
+                        <div className="relative space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2"><span className="inline-flex items-center gap-2 rounded-full border border-orange-500/30 bg-orange-500/10 px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-orange-200"><Calendar className="h-4 w-4" /> Próxima transmissão agendada</span>{stream.duracaoMinutos && <span className="rounded-full border border-neutral-700 bg-black/30 px-3 py-1.5 text-[10px] font-bold text-neutral-300">{stream.duracaoMinutos} minutos</span>}</div>
+                          <h3 className="text-xl font-black leading-tight text-white sm:text-2xl">{stream.titulo || 'Aula ao vivo'}</h3>
+                          <p className="text-sm text-neutral-300">Professor responsável: <strong className="text-white">{stream.professorNome || 'Arena do Competidor'}</strong></p>
+                          {stream.descricao && <p className="text-sm leading-relaxed text-neutral-400">{stream.descricao}</p>}
+                          {stream.dataHoraAgendada && <div className="rounded-2xl border border-orange-500/20 bg-black/35 p-4"><p className="text-[10px] font-black uppercase tracking-wider text-orange-300">Data e horário previstos</p><p className="mt-1 text-base font-black text-white sm:text-lg">{new Date(stream.dataHoraAgendada).toLocaleString('pt-BR', { dateStyle: 'full', timeStyle: 'short' })}</p></div>}
+                          <button type="button" onClick={() => setLiveStreamToPreview(stream)} className="w-full rounded-xl border border-orange-400/50 bg-orange-500/10 px-4 py-3.5 text-xs font-black uppercase tracking-wide text-orange-100 transition hover:bg-orange-500/20">Ver informações da transmissão</button>
                         </div>
-                        <h3 className="mt-2 text-sm font-bold text-white">{stream.titulo || 'Aula ao vivo'}</h3>
-                        <p className="mt-1 text-xs text-neutral-400">Professor: {stream.professorNome || 'Arena do Competidor'}</p>
-                        {stream.dataHoraAgendada && (
-                          <p className="mt-2 text-[10px] text-neutral-500">
-                            {new Date(stream.dataHoraAgendada).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
-                          </p>
-                        )}
-                        <button type="button" onClick={() => setLiveStreamToPreview(stream)} className="mt-3 rounded-lg border border-neutral-700 px-3 py-2 text-[10px] font-black uppercase text-neutral-200 hover:border-orange-500/50">
-                          Ver detalhes
-                        </button>
                       </article>
                     ))}
                   </div>
@@ -2948,7 +2944,7 @@ export default function OConfrontoModule({
                       <p className="text-xs text-neutral-400">Professor: {liveStreamToPreview.professorNome || 'Arena do Competidor'}</p>
                       {liveStreamToPreview.descricao && <p className="text-sm leading-relaxed text-neutral-300">{liveStreamToPreview.descricao}</p>}
                       {liveStreamToPreview.status === 'ao_vivo' ? (
-                        <button type="button" onClick={() => openLiveStream(liveStreamToPreview)} className="w-full rounded-xl bg-red-600 px-4 py-3 text-xs font-black uppercase text-white hover:bg-red-500">
+                        <button type="button" onClick={() => openLiveStream(liveStreamToPreview)} className="w-full rounded-xl bg-red-600 px-5 py-4 text-sm font-black uppercase text-white hover:bg-red-500">
                           Assistir agora e abrir o chat
                         </button>
                       ) : (

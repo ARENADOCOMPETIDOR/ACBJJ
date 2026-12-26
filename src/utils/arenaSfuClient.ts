@@ -1,3 +1,4 @@
+import { ARENA_LIVE_TERMS_VERSION } from './arenaLiveTerms';
 export type ArenaSfuUsage = {
   month: string;
   usedBytes: number;
@@ -154,6 +155,7 @@ export async function subscribeArenaMedia(
   streamId: string,
   onRemoteStream: (stream: MediaStream) => void,
   token?: string | null,
+  acceptanceId?: string | null,
 ): Promise<{ pc: RTCPeerConnection; sessionId: string; viewerKey: string }> {
   const pc = new RTCPeerConnection({ iceServers: await getIceServers(streamId, token) });
   const remoteStream = new MediaStream();
@@ -165,7 +167,7 @@ export async function subscribeArenaMedia(
   };
 
   try {
-    const result = await api<any>(streamId, 'subscribe', { method: 'POST', token, body: {} });
+    const result = await api<any>(streamId, 'subscribe', { method: 'POST', token, body: { acceptanceId: acceptanceId || null } });
     if (!result.sessionDescription) throw new Error('A transmissão ainda não disponibilizou áudio ou vídeo.');
     await pc.setRemoteDescription(result.sessionDescription);
     const answer = await pc.createAnswer();
@@ -232,6 +234,14 @@ export async function endArenaStream(streamId: string, token?: string | null): P
 
 export async function getArenaStreamState(streamId: string, token?: string | null): Promise<any> {
   return api(streamId, 'state', { token });
+}
+
+export async function acceptArenaLiveTerms(streamId: string, userName: string, token?: string | null): Promise<{ acceptanceId: string; acceptedAt: string }> {
+  return api(streamId, 'accept-terms', { method: 'POST', token, body: { accepted: true, termsVersion: ARENA_LIVE_TERMS_VERSION, userName } });
+}
+
+export async function setArenaStreamOrientation(streamId: string, orientation: 'portrait' | 'landscape', token?: string | null): Promise<{ videoOrientation: 'portrait' | 'landscape' }> {
+  return api(streamId, 'orientation', { method: 'POST', token, body: { orientation } });
 }
 
 export async function sendArenaChatMessage(

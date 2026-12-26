@@ -2,7 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoItem, User, LiveStreamItem, LiveSponsor, Student, ClassUnit } from '../types';
 import { getSaoPauloDateTimeLocal } from '../utils/scheduleUtils';
-import { publishArenaMedia, subscribeArenaMedia, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, sendArenaChatMessage, type ArenaSfuUsage } from '../utils/arenaSfuClient';
+import { acceptArenaLiveTerms, publishArenaMedia, subscribeArenaMedia, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, sendArenaChatMessage, setArenaStreamOrientation, type ArenaSfuUsage } from '../utils/arenaSfuClient';
+import ArenaLiveAccessNotice from './ArenaLiveAccessNotice';
+import { getArenaOrientationVideoStyle, type ArenaVideoOrientation } from '../utils/arenaVideoOrientation';
 import {
   isGoogleMeet,
   isArenaStudio,
@@ -102,7 +104,9 @@ export default function VideosPane({
   const localMediaRef = useRef<MediaStream | null>(null);
   const publisherPcRef = useRef<RTCPeerConnection | null>(null);
   const subscriberPcRef = useRef<RTCPeerConnection | null>(null);
+  const remoteMediaRef = useRef<MediaStream | null>(null);
   const usageIntervalRef = useRef<number | null>(null);
+  const admissionLogIdsRef = useRef<Set<string>>(new Set());
 
   const [selectedModuleTab, setSelectedModuleTab] = useState<'video_aulas' | 'ao_vivo'>('video_aulas');
 
@@ -134,6 +138,14 @@ export default function VideosPane({
   const [isRecording, setIsRecording] = useState(false);
   const [isPublisher, setIsPublisher] = useState(false);
   const [isRemoteVideoActive, setIsRemoteVideoActive] = useState(false);
+  const [streamVideoOrientation, setStreamVideoOrientation] = useState<ArenaVideoOrientation>('portrait');
+  const [videoDimensions, setVideoDimensions] = useState({ width: 0, height: 0 });
+  const [viewerConsentChecked, setViewerConsentChecked] = useState(false);
+  const [viewerAcceptanceId, setViewerAcceptanceId] = useState<string | null>(null);
+  const [viewerConsentSaving, setViewerConsentSaving] = useState(false);
+  const [viewerConsentError, setViewerConsentError] = useState('');
+  const [viewerJoinRequested, setViewerJoinRequested] = useState(false);
+  const [viewerPlaybackNeedsTap, setViewerPlaybackNeedsTap] = useState(false);
   const [sfuConnectionStatus, setSfuConnectionStatus] = useState('Aguardando conexão');
   const [arenaUsage, setArenaUsage] = useState<ArenaSfuUsage | null>(null);
   const [arenaViewerCount, setArenaViewerCount] = useState<number | null>(null);
@@ -164,6 +176,36 @@ export default function VideosPane({
       ...prev,
       { id: Math.random().toString(), timestamp, level, message },
     ]);
+  };
+
+  const handleAcceptViewerTerms = async () => {
+    if (!selectedActiveViewerStream || !viewerConsentChecked || viewerConsentSaving) return;
+    setViewerConsentSaving(true);
+    setViewerConsentError('');
+    try {
+      const result = await acceptArenaLiveTerms(selectedActiveViewerStream.id, user.nome || 'Visitante', user.token);
+      setViewerAcceptanceId(result.acceptanceId);
+      addTechnicalLog('✅ ' + (user.nome || 'Espectador') + ' confirmou a leitura das regras de acesso.', 'success');
+    } catch (error) {
+      setViewerConsentError((error as Error).message || 'Não foi possível registrar o aceite. Tente novamente.');
+    } finally { setViewerConsentSaving(false); }
+  };
+
+  const handleSetStreamOrientation = async (orientation: ArenaVideoOrientation) => {
+    if (!selectedActiveViewerStream) return;
+    setStreamVideoOrientation(orientation);
+    try {
+      await setArenaStreamOrientation(selectedActiveViewerStream.id, orientation, user.token);
+      addTechnicalLog('Orientação da transmissão alterada para ' + (orientation === 'landscape' ? 'horizontal' : 'vertical') + ' e sincronizada com os espectadores.', 'success');
+    } catch (error) {
+      addTechnicalLog('Não foi possível sincronizar a orientação: ' + ((error as Error).message || 'falha no servidor'), 'error');
+    }
+  };
+
+  const handleActivateViewerPlayback = () => {
+    const video = videoMediaRef.current;
+    if (!video) return;
+    void video.play().then(() => setViewerPlaybackNeedsTap(false)).catch(() => setViewerPlaybackNeedsTap(true));
   };
 
   // Form for Stream Creation/Editing
@@ -299,6 +341,17 @@ export default function VideosPane({
       setIsCameraOn(false);
       setIsMicOn(false);
       setIsScreenSharing(false);
+      setIsRemoteVideoActive(false);
+      setStreamVideoOrientation('portrait');
+      setVideoDimensions({ width: 0, height: 0 });
+      setViewerConsentChecked(false);
+      setViewerAcceptanceId(null);
+      setViewerConsentSaving(false);
+      setViewerConsentError('');
+      setViewerJoinRequested(false);
+      setViewerPlaybackNeedsTap(false);
+      remoteMediaRef.current = null;
+      admissionLogIdsRef.current.clear();
       setLiveChatMessages([
         { id: `welcome-${selectedActiveViewerStream.id}`, sender: 'Sistema Arena', text: 'Bem-vindo ao Estúdio Arena — transmissão nativa da Arena.', time: 'Agora', isAdmin: true },
       ]);
@@ -363,7 +416,17 @@ export default function VideosPane({
         const state = await getArenaStreamState(stream.id, user.token);
         if (active) {
           setArenaViewerCount(Number(state.viewers) || 0);
+          setStreamVideoOrientation(state.videoOrientation === 'landscape' ? 'landscape' : 'portrait');
           if (state.usage) setArenaUsage(state.usage as ArenaSfuUsage);
+          const admissionLogs = Array.isArray(state.admissionLogs) ? state.admissionLogs : [];
+          admissionLogs.forEach((entry: any) => {
+            const id = String(entry?.id || '');
+            const eventKey = id + (entry.enteredAt ? ':entered' : ':accepted');
+            if (!id || admissionLogIdsRef.current.has(eventKey)) return;
+            admissionLogIdsRef.current.add(eventKey);
+            const action = entry.enteredAt ? 'aceitou as regras e entrou na transmissão' : 'aceitou as regras de acesso à transmissão';
+            addTechnicalLog(String(entry.viewerName || 'Espectador') + ' ' + action + '.', entry.enteredAt ? 'success' : 'info');
+          });
           const participants = Array.isArray(state.participants) ? state.participants : [];
           const participantNames = participants.map((participant: any) => String(participant?.name || '').trim()).filter(Boolean);
           setActiveParticipantsList(Array.from(new Set([
@@ -394,6 +457,28 @@ export default function VideosPane({
       window.clearInterval(interval);
     };
   }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, user.token, user.nome, isPublisher]);
+
+  // Espelha a orientação física do telefone do responsável para todos os espectadores.
+  useEffect(() => {
+    if (!isPublisher || !selectedActiveViewerStream) return;
+    let lastOrientation: ArenaVideoOrientation | null = null;
+    const syncDeviceOrientation = () => {
+      const screenOrientation = (window.screen as any)?.orientation?.type as string | undefined;
+      const landscape = screenOrientation ? screenOrientation.indexOf('landscape') >= 0 : window.matchMedia('(orientation: landscape)').matches;
+      const next: ArenaVideoOrientation = landscape ? 'landscape' : 'portrait';
+      if (next === lastOrientation) return;
+      lastOrientation = next;
+      void handleSetStreamOrientation(next);
+    };
+    const orientationApi = (window.screen as any)?.orientation;
+    syncDeviceOrientation();
+    orientationApi?.addEventListener?.('change', syncDeviceOrientation);
+    window.addEventListener('orientationchange', syncDeviceOrientation);
+    return () => {
+      orientationApi?.removeEventListener?.('change', syncDeviceOrientation);
+      window.removeEventListener('orientationchange', syncDeviceOrientation);
+    };
+  }, [isPublisher, selectedActiveViewerStream?.id]);
 
   // Handle mobile camera flip (Front <-> Back)
   const handleFlipCamera = async () => {
@@ -703,6 +788,10 @@ export default function VideosPane({
       setIsCameraOn(media.getVideoTracks().some((track) => track.readyState === 'live' && track.enabled));
       setIsMicOn(media.getAudioTracks().some((track) => track.readyState === 'live' && track.enabled));
       setSfuConnectionStatus('Transmissão conectada');
+      const screenOrientation = (window.screen as any)?.orientation?.type as string | undefined;
+      const initialOrientation: ArenaVideoOrientation = screenOrientation ? (screenOrientation.indexOf('landscape') >= 0 ? 'landscape' : 'portrait') : (window.matchMedia('(orientation: landscape)').matches ? 'landscape' : 'portrait');
+      setStreamVideoOrientation(initialOrientation);
+      await setArenaStreamOrientation(selectedActiveViewerStream.id, initialOrientation, user.token).catch(() => {});
       await handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');
       addTechnicalLog('✅ Estúdio Arena conectado ao Cloudflare Realtime SFU. Áudio e vídeo publicados.', 'success');
     } catch (error) {
@@ -715,7 +804,7 @@ export default function VideosPane({
   // Conecta espectadores ao SFU e contabiliza o tráfego recebido para proteger a franquia mensal.
   useEffect(() => {
     const stream = selectedActiveViewerStream;
-    if (!stream || !isArenaStudio(stream) || stream.status !== 'ao_vivo' || isPublisher) return;
+    if (!stream || !isArenaStudio(stream) || stream.status !== 'ao_vivo' || isPublisher || !viewerAcceptanceId || !viewerJoinRequested) return;
 
     let cancelled = false;
     let localPc: RTCPeerConnection | null = null;
@@ -727,9 +816,13 @@ export default function VideosPane({
         setSfuConnectionStatus('Conectando à transmissão...');
         const connection = await subscribeArenaMedia(stream.id, (remoteStream) => {
           if (cancelled) return;
-          if (videoMediaRef.current) videoMediaRef.current.srcObject = remoteStream;
+          remoteMediaRef.current = remoteStream;
+          if (videoMediaRef.current) {
+            videoMediaRef.current.srcObject = remoteStream;
+            void videoMediaRef.current.play().then(() => setViewerPlaybackNeedsTap(false)).catch(() => setViewerPlaybackNeedsTap(true));
+          }
           setIsRemoteVideoActive(remoteStream.getVideoTracks().length > 0);
-        }, user.token);
+        }, user.token, viewerAcceptanceId);
         if (cancelled) {
           connection.pc.close();
           void leaveArenaMedia(stream.id, connection.sessionId, connection.viewerKey, user.token);
@@ -763,6 +856,7 @@ export default function VideosPane({
         if (!cancelled) {
           setSfuConnectionStatus('Não foi possível conectar');
           addTechnicalLog(`⚠️ Falha ao entrar na transmissão: ${(error as Error).message}`, 'error');
+          setViewerJoinRequested(false);
         }
       }
     };
@@ -781,7 +875,7 @@ export default function VideosPane({
       }
       setIsRemoteVideoActive(false);
     };
-  }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, isPublisher, user.token]);
+  }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, isPublisher, user.token, viewerAcceptanceId, viewerJoinRequested]);
 
   useEffect(() => {
     if (!selectedActiveViewerStream) {
@@ -793,6 +887,8 @@ export default function VideosPane({
       setIsCameraOn(false);
       setIsMicOn(false);
       setIsRemoteVideoActive(false);
+      setViewerJoinRequested(false);
+      remoteMediaRef.current = null;
       setSfuConnectionStatus('Aguardando conexão');
       if (videoMediaRef.current) videoMediaRef.current.srcObject = null;
     }
@@ -2243,6 +2339,7 @@ export default function VideosPane({
       )}
       {selectedActiveViewerStream && createPortal(
         <div className="fixed inset-0 bg-black/95 backdrop-blur-2xl z-[99999] flex flex-col items-center justify-between p-3 md:p-6 overflow-y-auto text-left animate-fade-in">
+          {selectedActiveViewerStream.status === 'ao_vivo' && !isPublisher && !viewerAcceptanceId && <ArenaLiveAccessNotice streamTitle={selectedActiveViewerStream.titulo} checked={viewerConsentChecked} onCheckedChange={setViewerConsentChecked} onAccept={() => void handleAcceptViewerTerms()} onCancel={() => setSelectedActiveViewerStream(null)} accepting={viewerConsentSaving} error={viewerConsentError} />}
           {/* HEADER TOP BAR */}
           <div className="w-full max-w-6xl flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-neutral-850">
             <div className="flex items-center gap-3">
@@ -2378,26 +2475,29 @@ export default function VideosPane({
                         )}
 
                         {/* STUDIO SCREEN */}
-                        <div className="aspect-video w-full bg-neutral-950 rounded-2xl overflow-hidden relative border border-neutral-850 flex items-center justify-center shadow-2xl">
+                        <div className={(streamVideoOrientation === 'landscape' ? 'aspect-video w-full' : 'aspect-[9/16] w-full max-h-[70vh] max-w-[28rem] mx-auto') + ' bg-neutral-950 rounded-2xl overflow-hidden relative border border-neutral-850 flex items-center justify-center shadow-2xl'}>
                             {/* PUBLICAÇÃO LOCAL OU VÍDEO RECEBIDO DO SFU */}
                             {isCameraOn || isScreenSharing || isRemoteVideoActive ? (
                               <video
                                 ref={(el) => {
                                   videoMediaRef.current = el;
                                   if (el && (isPublisher || isCameraOn || isScreenSharing) && localMediaRef.current) {
-                                    if (el.srcObject !== localMediaRef.current) {
-                                      el.srcObject = localMediaRef.current;
-                                    }
+                                    if (el.srcObject !== localMediaRef.current) el.srcObject = localMediaRef.current;
+                                  } else if (el && remoteMediaRef.current && el.srcObject !== remoteMediaRef.current) {
+                                    el.srcObject = remoteMediaRef.current;
                                   }
                                   if (el && el.srcObject) {
-                                    void el.play().catch(() => {});
+                                    void el.play().then(() => setViewerPlaybackNeedsTap(false)).catch(() => setViewerPlaybackNeedsTap(true));
                                   }
                                 }}
                                 autoPlay
                                 playsInline
                                 muted={isPublisher}
                                 controls={!isPublisher}
-                                className={`w-full h-full object-cover ${isPublisher ? 'transform scale-x-[-1]' : ''}`}
+                                onLoadedMetadata={(event) => setVideoDimensions({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })}
+                                onResize={(event) => setVideoDimensions({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })}
+                                className="absolute inset-0 h-full w-full bg-black"
+                                style={getArenaOrientationVideoStyle(videoDimensions.width, videoDimensions.height, streamVideoOrientation, isPublisher)}
                               />
                             ) : (
                               <div className="w-full h-full bg-gradient-to-br from-[#0d0d0d] via-[#161618] to-[#0a0a0c] flex flex-col items-center justify-center p-6 text-center space-y-4 relative overflow-hidden">
@@ -2424,6 +2524,10 @@ export default function VideosPane({
                                   </p>
                                 </div>
 
+                                {!isPublisher && selectedActiveViewerStream.status === 'ao_vivo' && viewerAcceptanceId && !viewerJoinRequested && (
+                                  <button type="button" onClick={() => setViewerJoinRequested(true)} className="z-10 flex min-h-16 w-full max-w-lg items-center justify-center gap-3 rounded-2xl bg-red-600 px-6 py-5 text-sm font-black uppercase text-white shadow-xl hover:bg-red-500"><Video className="h-6 w-6" /> ENTRAR NA TRANSMISSÃO AO VIVO</button>
+                                )}
+                                {!isPublisher && viewerJoinRequested && !isRemoteVideoActive && <p className="z-10 rounded-xl border border-neutral-700 bg-black/70 px-4 py-3 text-xs font-bold text-neutral-200">Conectando à transmissão. Aguarde o primeiro quadro de vídeo...</p>}
                                 {/* EQUALIZER SOUND BARS SIMULATION */}
                                 <div className="flex items-end gap-1.5 h-6 my-1 z-10">
                                   <span className="w-1.5 bg-orange-500 rounded-full animate-bounce h-full" style={{ animationDelay: '0ms' }} />
@@ -2480,6 +2584,7 @@ export default function VideosPane({
                               </span>
                             </div>
 
+                            {viewerPlaybackNeedsTap && !isPublisher && isRemoteVideoActive && <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-4"><button type="button" onClick={handleActivateViewerPlayback} className="flex min-h-16 w-full max-w-lg items-center justify-center gap-3 rounded-2xl bg-red-600 px-6 py-5 text-sm font-black uppercase text-white shadow-xl hover:bg-red-500"><Play className="h-6 w-6" /> TOQUE PARA EXIBIR A TRANSMISSÃO</button></div>}
                             {/* MOBILE CAMERA FLIP FLOATING BUTTON */}
                             {isCameraOn && (
                               <button
@@ -2491,6 +2596,7 @@ export default function VideosPane({
                                 <span className="hidden sm:inline">Inverter Câmera</span>
                               </button>
                             )}
+                            {isPublisher && <button type="button" onClick={() => void handleSetStreamOrientation(streamVideoOrientation === 'landscape' ? 'portrait' : 'landscape')} className="absolute bottom-4 right-4 z-20 flex items-center gap-2 rounded-xl border border-orange-400/40 bg-black/85 px-3 py-2.5 text-[10px] font-black uppercase text-white shadow-xl transition hover:bg-neutral-900" title="Alternar enquadramento para todos os espectadores"><RotateCcw className="h-4 w-4 text-orange-400" />{streamVideoOrientation === 'landscape' ? 'Deixar vertical' : 'Deixar horizontal'}</button>}
                           </div>
 
                         {/* CONTROL BAR (CONTROLES INTERATIVOS CONFORME PERFIL) */}
