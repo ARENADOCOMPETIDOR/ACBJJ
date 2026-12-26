@@ -2657,10 +2657,8 @@ export default function App() {
   useEffect(() => {
     const restoreSessionIfNeeded = () => {
       try {
-        const storedSession = localStorage.getItem('arena_session') || sessionStorage.getItem('arena_session');
-        if (storedSession) {
-          const parsed: User = JSON.parse(storedSession);
-          if (parsed && parsed.id) {
+        const parsed = getStoredSessionUser() as User | null;
+        if (parsed?.id && parsed.token?.startsWith('acbjj.v1.')) {
             setUsuarioLogado((prev) => {
               if (!prev || Number(prev.id) !== Number(parsed.id)) {
                 if (parsed.tipo === 'admin' || (parsed.email === 'admin@admin.com' && (parsed.nome === 'Mestre Uri Cruz' || parsed.nome === 'YURI CRUZ' || parsed.nome === 'URI CRUZ'))) {
