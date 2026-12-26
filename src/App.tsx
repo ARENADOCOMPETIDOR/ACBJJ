@@ -262,7 +262,8 @@ export function sanitizeSessionUser(u: any): SessionUser | null {
     email: u.email || (isMasterAdmin ? 'admin@admin.com' : ''),
     tipo,
     cpf: u.cpf ? String(u.cpf).trim() : (isMasterAdmin ? '00000000000' : ''),
-    token: u.token || `token-${cleanUid}`,
+    // Somente sessões assinadas pelo servidor podem autenticar chamadas da Arena.
+    token: typeof u.token === 'string' && u.token.startsWith('acbjj.v1.') ? u.token : '',
     aprovado: isMasterAdmin ? true : (u.aprovado !== undefined && u.aprovado !== null ? Boolean(u.aprovado) : true),
     turma: resolveCleanTurmaName(u.turma, u.turmaId),
     faixa: u.faixa || u.graduacao || (isMasterAdmin ? 'Faixa Preta' : ''),
@@ -311,7 +312,14 @@ export function getStoredSessionUser(): SessionUser | null {
                 (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('arena_session') : null);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return sanitizeSessionUser(parsed);
+    const sanitized = sanitizeSessionUser(parsed);
+    if (!sanitized?.token || !sanitized.token.startsWith('acbjj.v1.')) {
+      // Sessões antigas baseadas apenas em UID não são mais válidas.
+      try { localStorage.removeItem('arena_session'); } catch {}
+      try { sessionStorage.removeItem('arena_session'); } catch {}
+      return null;
+    }
+    return sanitized;
   } catch (e) {
     console.warn('[Session Storage] Notice reading session:', e);
     return null;

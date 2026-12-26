@@ -32,15 +32,15 @@ export function getAuthHeaders(
 
     if (sessionStr) {
       const parsed = JSON.parse(sessionStr);
-      if (parsed) {
-        // Se for estrutura de arena_campadmin_session { token, admin }
-        const campAdminToken = parsed.token || (parsed.admin?.id ? `token-campadmin-${parsed.admin.id}` : '');
-        // Se for estrutura de arena_session { uid, token, id }
-        const userToken = parsed.token || (parsed.uid ? `token-${parsed.uid}` : (parsed.id ? `token-${parsed.id}` : ''));
-        const token = isCampAdminScope ? (campAdminToken || userToken) : (userToken || campAdminToken);
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-        }
+      const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+
+      // A API da Arena aceita tokens HMAC assinados; rotas de organizadores
+      // de campeonatos aceitam seu token próprio, emitido e salvo pelo servidor.
+      // Nunca fabricar token a partir de UID ou ID local.
+      const isArenaToken = token.startsWith('acbjj.v1.');
+      const isChampionshipAdminToken = token.startsWith('token-campadmin-') && Boolean(parsed?.admin?.id);
+      if (isArenaToken || isChampionshipAdminToken) {
+        headers['Authorization'] = `Bearer ${token}`;
       }
     }
   } catch (err) {
