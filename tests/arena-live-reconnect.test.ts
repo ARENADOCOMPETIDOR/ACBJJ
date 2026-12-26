@@ -2,6 +2,7 @@ import { getArenaReconnectDelay, hasArenaPublisherRevisionChanged } from '../src
 import { getStreamProvider, hasPublicChampionshipLive } from '../src/utils/liveStreamProviderUtils';
 import { ARENA_ADMISSION_LOGS_REFRESH_INTERVAL_MS, shouldRefreshArenaAdmissionLogs } from '../src/utils/arenaAdmissionLogPolling';
 import { ARENA_SUBSCRIBER_STALE_AFTER_MS, isArenaSubscriberStale } from '../api/_lib/arena-sfu-presence';
+import { getArenaCameraOverlayRect } from '../src/utils/arenaScreenShareComposer';
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(message);
@@ -47,5 +48,23 @@ assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, visibilidade: 'p
 assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, publicoAlvo: 'competidores' }]), 'Uma transmissão restrita a um público específico não aparece no login público');
 assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, isCampeonato: false }]), 'Uma live sem vínculo com campeonato não ativa o aviso');
 assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, campeonatoId: '' }]), 'Uma live sem identificador de campeonato não ativa o aviso');
+
+
+const canvasSize = { width: 1600, height: 900 };
+const overlayPositions = [
+  { position: 'top-right' as const, right: true, bottom: false },
+  { position: 'top-left' as const, right: false, bottom: false },
+  { position: 'bottom-right' as const, right: true, bottom: true },
+  { position: 'bottom-left' as const, right: false, bottom: true },
+];
+for (const item of overlayPositions) {
+  const rect = getArenaCameraOverlayRect(canvasSize.width, canvasSize.height, item.position);
+  assert(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= canvasSize.width && rect.y + rect.height <= canvasSize.height,
+    'A sobreposição da câmera permanece dentro da tela em ' + item.position);
+  assert(item.right ? rect.x > canvasSize.width / 2 : rect.x < canvasSize.width / 2,
+    'A posição horizontal respeita ' + item.position);
+  assert(item.bottom ? rect.y > canvasSize.height / 2 : rect.y < canvasSize.height / 2,
+    'A posição vertical respeita ' + item.position);
+}
 
 console.log('Todos os testes de recuperação e presença da live passaram.');

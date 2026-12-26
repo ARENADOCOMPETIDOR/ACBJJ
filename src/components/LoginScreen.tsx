@@ -1041,6 +1041,44 @@ export default function LoginScreen({
 
   return (
     <div className="fixed inset-0 bg-[#0f0f0f] z-[1000] overflow-y-auto">
+      <style>{`
+        @keyframes acbjj-championship-live-button {
+          0%, 100% { transform: translateY(0) scale(1); box-shadow: 0 0 12px rgba(239,68,68,.2), inset 0 0 0 1px rgba(248,113,113,.12); }
+          50% { transform: translateY(-1px) scale(1.025); box-shadow: 0 0 25px rgba(239,68,68,.55), inset 0 0 0 1px rgba(254,202,202,.28); }
+        }
+        @keyframes acbjj-championship-live-halo {
+          0%, 100% { opacity: .35; transform: scale(.98); }
+          50% { opacity: .9; transform: scale(1.035); }
+        }
+        @keyframes acbjj-championship-live-dot {
+          0%, 100% { opacity: 1; transform: scale(1); }
+          50% { opacity: .55; transform: scale(.78); }
+        }
+        @keyframes acbjj-live-arrow {
+          0%, 100% { transform: translateY(1px); }
+          50% { transform: translateY(-5px); }
+        }
+        @keyframes acbjj-live-sheen {
+          0% { transform: translateX(-130%); }
+          65%, 100% { transform: translateX(350%); }
+        }
+        @keyframes acbjj-live-banner {
+          0%, 100% { box-shadow: 0 0 12px rgba(220,38,38,.18); filter: saturate(1); }
+          50% { box-shadow: 0 0 24px rgba(220,38,38,.42); filter: saturate(1.25); }
+        }
+        .acbjj-championship-live-button { animation: acbjj-championship-live-button 2.1s ease-in-out infinite; }
+        .acbjj-championship-live-halo { animation: acbjj-championship-live-halo 2.1s ease-in-out infinite; }
+        .acbjj-championship-live-glow { animation: acbjj-championship-live-halo 2.1s ease-in-out infinite reverse; }
+        .acbjj-championship-live-dot { animation: acbjj-championship-live-dot 1.15s ease-in-out infinite; }
+        .acbjj-live-arrow { animation: acbjj-live-arrow .9s ease-in-out infinite; }
+        .acbjj-live-ping { animation: acbjj-championship-live-dot 1.15s ease-in-out infinite; }
+        .acbjj-live-sheen { animation: acbjj-live-sheen 3s ease-in-out infinite; }
+        .acbjj-live-banner { animation: acbjj-live-banner 2s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) {
+          .acbjj-championship-live-button, .acbjj-championship-live-halo, .acbjj-championship-live-glow,
+          .acbjj-championship-live-dot, .acbjj-live-arrow, .acbjj-live-ping, .acbjj-live-sheen, .acbjj-live-banner { animation: none !important; }
+        }
+      `}</style>
       <div className="min-h-full w-full flex flex-col items-center justify-center p-4 py-6 sm:py-8 relative">
         <div className="absolute inset-0 bg-radial-at-t from-orange-950/20 via-transparent to-transparent pointer-events-none login-bg-glow" />
 
@@ -1140,24 +1178,33 @@ export default function LoginScreen({
           <div className="flex flex-col gap-1.5">
             <button
               onClick={() => onOpenConfronto?.()}
-              className={`flex items-center justify-center gap-1.5 border py-2.5 px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer active:scale-[0.98] text-center ${
+              className={`relative isolate flex items-center justify-center gap-1.5 overflow-visible rounded-xl border px-2.5 py-2.5 text-center text-xs font-semibold transition active:scale-[0.98] ${
                 hasActiveChampionshipLive
-                  ? 'border-red-500/80 bg-red-500/10 text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.22)] animate-pulse'
-                  : 'border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent'
+                  ? 'acbjj-championship-live-button border-red-400 bg-red-950/60 text-red-50 shadow-[0_0_24px_rgba(239,68,68,0.34)]'
+                  : 'border-neutral-800 bg-transparent text-neutral-300 hover:border-orange-500 hover:text-orange-500'
               }`}
+              aria-label={hasActiveChampionshipLive ? 'Campeonatos — transmissão ao vivo' : 'Campeonatos'}
             >
-              <Trophy className={`w-4 h-4 shrink-0 ${hasActiveChampionshipLive ? 'text-red-400' : 'text-amber-500'}`} />
+              {hasActiveChampionshipLive && (
+                <>
+                  <span aria-hidden="true" className="pointer-events-none absolute -inset-1 -z-10 rounded-xl border border-red-400/70 acbjj-championship-live-halo" />
+                  <span aria-hidden="true" className="pointer-events-none absolute -inset-2 -z-20 rounded-2xl bg-red-600/15 blur-lg acbjj-championship-live-glow" />
+                </>
+              )}
+              <Trophy className={`w-4 h-4 shrink-0 ${hasActiveChampionshipLive ? 'text-red-300' : 'text-amber-500'}`} />
               <span className="truncate">Campeonatos</span>
+              {hasActiveChampionshipLive && <span aria-hidden="true" className="ml-0.5 h-2 w-2 shrink-0 rounded-full bg-red-400 shadow-[0_0_10px_rgba(248,113,113,0.95)] acbjj-championship-live-dot" />}
             </button>
             {hasActiveChampionshipLive && (
-              <div className="relative flex flex-col items-center pt-1" role="status" aria-live="polite">
-                <ArrowUp className="h-3.5 w-3.5 -mb-0.5 text-red-500 animate-bounce" />
-                <div className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/70 bg-gradient-to-r from-red-800 to-red-700 px-2 py-2 text-[10px] font-black uppercase tracking-[0.16em] text-white shadow-[0_0_16px_rgba(220,38,38,0.25)] animate-pulse motion-reduce:animate-none">
-                  <span className="relative flex h-2 w-2 shrink-0">
-                    <span className="absolute inline-flex h-full w-full rounded-full bg-red-300 opacity-90 animate-ping motion-reduce:animate-none" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-red-400" />
+              <div className="relative flex w-full flex-col items-center pt-1" role="status" aria-live="polite">
+                <ArrowUp className="relative z-10 -mb-0.5 h-4 w-4 text-red-400 acbjj-live-arrow" aria-hidden="true" />
+                <div className="acbjj-live-banner relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-lg border border-red-400/80 bg-gradient-to-r from-red-950 via-red-700 to-red-950 px-2 py-2.5 text-[10px] font-black uppercase tracking-[0.18em] text-white">
+                  <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1/3 -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent acbjj-live-sheen" />
+                  <span className="relative flex h-2.5 w-2.5 shrink-0">
+                    <span className="absolute inline-flex h-full w-full rounded-full bg-red-200 acbjj-live-ping" />
+                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-300 shadow-[0_0_10px_rgba(252,165,165,0.95)]" />
                   </span>
-                  AO VIVO
+                  <span className="relative">AO VIVO</span>
                 </div>
               </div>
             )}

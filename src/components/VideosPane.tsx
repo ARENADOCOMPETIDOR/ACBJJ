@@ -7,6 +7,7 @@ import { acceptArenaLiveTerms, publishArenaMedia, startArenaPublisherReconnect, 
 import ArenaLiveAccessNotice from './ArenaLiveAccessNotice';
 import ArenaExternalLiveGate from './ArenaExternalLiveGate';
 import { getArenaOrientationVideoStyle, type ArenaVideoOrientation } from '../utils/arenaVideoOrientation';
+import { createArenaScreenShareComposer, type ArenaCameraOverlayPosition, type ArenaScreenShareComposer } from '../utils/arenaScreenShareComposer';
 import {
   isGoogleMeet,
   isArenaStudio,
@@ -104,6 +105,11 @@ export default function VideosPane({
   const liveRoomSponsorFileInputRef = useRef<HTMLInputElement>(null);
   const videoMediaRef = useRef<HTMLVideoElement>(null);
   const localMediaRef = useRef<MediaStream | null>(null);
+  const screenShareSourceRef = useRef<MediaStream | null>(null);
+  const cameraOverlayMediaRef = useRef<MediaStream | null>(null);
+  const screenShareComposerRef = useRef<ArenaScreenShareComposer | null>(null);
+  const screenShareEndedListenerRef = useRef<(() => void) | null>(null);
+  const isStoppingScreenShareRef = useRef(false);
   const publisherPcRef = useRef<RTCPeerConnection | null>(null);
   const publisherReconnectRef = useRef<ArenaPublisherReconnectHandle | null>(null);
   const subscriberPcRef = useRef<RTCPeerConnection | null>(null);
@@ -135,6 +141,8 @@ export default function VideosPane({
   const [isMicOn, setIsMicOn] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [cameraOverlayPosition, setCameraOverlayPosition] = useState<ArenaCameraOverlayPosition>('top-right');
+  const [screenShareError, setScreenShareError] = useState('');
   const [activeRoomViewMode, setActiveRoomViewMode] = useState<'studio'>('studio');
   const [isLiveSponsorsDrawerOpen, setIsLiveSponsorsDrawerOpen] = useState(false);
   const [activeRoomTab, setActiveRoomTab] = useState<'chat' | 'participants' | 'logs'>('chat');
@@ -518,6 +526,7 @@ export default function VideosPane({
     if (!isPublisher || !selectedActiveViewerStream) return;
     let lastOrientation: ArenaVideoOrientation | null = null;
     const syncDeviceOrientation = () => {
+      if (isScreenSharing) return;
       const screenOrientation = (window.screen as any)?.orientation?.type as string | undefined;
       const landscape = screenOrientation ? screenOrientation.indexOf('landscape') >= 0 : window.matchMedia('(orientation: landscape)').matches;
       const next: ArenaVideoOrientation = landscape ? 'landscape' : 'portrait';
@@ -533,111 +542,270 @@ export default function VideosPane({
       orientationApi?.removeEventListener?.('change', syncDeviceOrientation);
       window.removeEventListener('orientationchange', syncDeviceOrientation);
     };
-  }, [isPublisher, selectedActiveViewerStream?.id]);
+  }, [isPublisher, isScreenSharing, selectedActiveViewerStream?.id]);
 
-  // Handle mobile camera flip (Front <-> Back)
+  const getPublisherVideoSender = (): RTCRtpSender | null => {
+    const pc = publisherPcRef.current;
+    if (!pc) return null;
+    return pc.getSenders().find((sender) => sender.track?.kind === 'video')
+      || pc.getTransceivers().find((transceiver) => transceiver.receiver.track?.kind === 'video')?.sender
+      || null;
+  };
+
+  const replacePublishedVideoTrack = async (track: MediaStreamTrack | null): Promise<void> => {
+    const pc = publisherPcRef.current;
+    if (!pc) return;
+    const sender = getPublisherVideoSender();
+    if (!sender) throw new Error('A sala já está transmitindo sem uma faixa de vídeo disponível. Reinicie a publicação para habilitar a troca de vídeo.');
+    await sender.replaceTrack(track);
+  };
+
+  const disposeScreenShareResources = () => {
+    const display = screenShareSourceRef.current;
+    const displayTrack = display?.getVideoTracks()[0];
+    if (displayTrack && screenShareEndedListenerRef.current) {
+      displayTrack.removeEventListener('ended', screenShareEndedListenerRef.current);
+    }
+    screenShareEndedListenerRef.current = null;
+    display?.getTracks().forEach((track) => track.stop());
+    cameraOverlayMediaRef.current?.getTracks().forEach((track) => track.stop());
+    screenShareComposerRef.current?.stop();
+    screenShareSourceRef.current = null;
+    cameraOverlayMediaRef.current = null;
+    screenShareComposerRef.current = null;
+    isStoppingScreenShareRef.current = false;
+  };
+
+  const handleStopScreenShare = async (endedByBrowser = false) => {
+    if (isStoppingScreenShareRef.current) return;
+    isStoppingScreenShareRef.current = true;
+    const display = screenShareSourceRef.current;
+    const composer = screenShareComposerRef.current;
+    const overlay = cameraOverlayMediaRef.current;
+    const displayTrack = display?.getVideoTracks()[0];
+    if (displayTrack && screenShareEndedListenerRef.current) {
+      displayTrack.removeEventListener('ended', screenShareEndedListenerRef.current);
+    }
+    screenShareEndedListenerRef.current = null;
+    const cameraTrack = overlay?.getVideoTracks().find((track) => track.readyState === 'live') || null;
+    const compositeTrack = composer?.videoTrack || null;
+    const media = localMediaRef.current || new MediaStream();
+
+    try {
+      await replacePublishedVideoTrack(cameraTrack);
+    } catch (error) {
+      addTechnicalLog('⚠️ Não foi possível trocar a faixa ao encerrar o compartilhamento: ' + ((error as Error).message || 'falha no SFU'), 'error');
+    }
+    if (compositeTrack && media.getTracks().some((track) => track.id === compositeTrack.id)) media.removeTrack(compositeTrack);
+    if (cameraTrack && !media.getTracks().some((track) => track.id === cameraTrack.id)) media.addTrack(cameraTrack);
+
+    composer?.stop();
+    display?.getTracks().forEach((track) => track.stop());
+    if (!cameraTrack) overlay?.getTracks().forEach((track) => track.stop());
+    screenShareSourceRef.current = null;
+    cameraOverlayMediaRef.current = null;
+    screenShareComposerRef.current = null;
+    localMediaRef.current = media;
+    setIsScreenSharing(false);
+    setIsCameraOn(Boolean(cameraTrack));
+    setIsMicOn(media.getAudioTracks().some((track) => track.readyState === 'live' && track.enabled));
+    if (videoMediaRef.current) {
+      videoMediaRef.current.srcObject = media;
+      if (cameraTrack) void videoMediaRef.current.play().catch(() => {});
+    }
+    addTechnicalLog(endedByBrowser
+      ? '🖥️ O navegador encerrou o compartilhamento de tela.'
+      : '🖥️ Compartilhamento encerrado. A câmera voltou a ser a imagem principal.',
+      endedByBrowser ? 'warn' : 'success');
+    isStoppingScreenShareRef.current = false;
+  };
+
+  const handleDisableCamera = () => {
+    if (isScreenSharing) {
+      screenShareComposerRef.current?.setCameraStream(null);
+      cameraOverlayMediaRef.current?.getTracks().forEach((track) => track.stop());
+      cameraOverlayMediaRef.current = null;
+      setIsCameraOn(false);
+      addTechnicalLog('🎥 Câmera removida da sobreposição; a tela continua sendo transmitida.', 'info');
+      return;
+    }
+    setIsCameraOn(false);
+    addTechnicalLog('🎥 Câmera desativada.', 'info');
+  };
+
+  const handleEnableCamera = async () => {
+    if (!['admin', 'professor', 'instrutor'].includes(String(user.tipo || '').toLowerCase())) {
+      alert('🔒 Alunos entram na sala exclusivamente como espectadores. A câmera é reservada à equipe autorizada.');
+      return;
+    }
+    setScreenShareError('');
+    let stream: MediaStream | null = null;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Este navegador não disponibiliza acesso à câmera. Verifique HTTPS e atualize o navegador.');
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: cameraFacingMode },
+          width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 },
+          height: { ideal: streamQualityMode === '1080p' ? 1080 : streamQualityMode === '720p' ? 720 : 480 },
+          frameRate: { ideal: 24, max: 30 },
+        },
+        audio: false,
+      });
+      const nextTrack = stream.getVideoTracks()[0];
+      if (!nextTrack) throw new Error('A câmera não retornou uma imagem disponível.');
+      if (isScreenSharing) {
+        const composer = screenShareComposerRef.current;
+        if (!composer) throw new Error('A composição da transmissão não está disponível. Reinicie o compartilhamento.');
+        const previous = cameraOverlayMediaRef.current;
+        composer.setCameraStream(stream, cameraFacingMode === 'user');
+        cameraOverlayMediaRef.current = stream;
+        stream = null;
+        previous?.getTracks().forEach((track) => track.stop());
+        setIsCameraOn(true);
+        addTechnicalLog('🎥 Câmera ativada como sobreposição da tela.', 'success');
+        return;
+      }
+      const media = localMediaRef.current || new MediaStream();
+      const previousTracks = media.getVideoTracks();
+      await replacePublishedVideoTrack(nextTrack);
+      previousTracks.forEach((track) => { media.removeTrack(track); if (track !== nextTrack) track.stop(); });
+      media.addTrack(nextTrack);
+      localMediaRef.current = media;
+      stream = null;
+      setIsCameraOn(true);
+      if (videoMediaRef.current) {
+        videoMediaRef.current.srcObject = media;
+        void videoMediaRef.current.play().catch(() => {});
+      }
+      addTechnicalLog('🎥 Câmera pronta para a transmissão do Estúdio Arena.', 'success');
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      const message = (error as Error).message || 'Permissão para câmera não concedida ou dispositivo indisponível.';
+      setScreenShareError(message);
+      addTechnicalLog('⚠️ Falha ao ativar a câmera: ' + message, 'error');
+    }
+  };
+
   const handleFlipCamera = async () => {
     const nextFacingMode = cameraFacingMode === 'user' ? 'environment' : 'user';
     setCameraFacingMode(nextFacingMode);
-    addTechnicalLog(`🔄 Alternando câmera para modo: ${nextFacingMode === 'user' ? 'Frontal (Selfie)' : 'Traseira (Ambiente)'}`, 'info');
-
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && isCameraOn) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: nextFacingMode,
-            width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 },
-            height: { ideal: streamQualityMode === '1080p' ? 1080 : streamQualityMode === '720p' ? 720 : 480 },
-          },
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-        const nextVideoTrack = stream.getVideoTracks()[0];
-        const previousVideoTrack = localMediaRef.current?.getVideoTracks()[0];
-        if (publisherPcRef.current && nextVideoTrack) {
-          const sender = publisherPcRef.current.getSenders().find((item) => item.track?.kind === 'video');
-          if (sender) await sender.replaceTrack(nextVideoTrack);
-        }
-        previousVideoTrack?.stop();
-        const currentTracks = localMediaRef.current?.getTracks().filter((track) => track.kind !== 'video') || [];
-        const nextAudioTrack = currentTracks.length === 0 ? stream.getAudioTracks()[0] : undefined;
-        stream.getAudioTracks().forEach((track) => { if (track !== nextAudioTrack) track.stop(); });
-        localMediaRef.current = new MediaStream([...currentTracks, nextVideoTrack, ...(nextAudioTrack ? [nextAudioTrack] : [])]);
-        localMediaRef.current.getAudioTracks().forEach((track) => { track.enabled = isMicOn; });
-        setIsCameraOn(true);
-        if (videoMediaRef.current) {
-          videoMediaRef.current.srcObject = localMediaRef.current;
-        }
-        addTechnicalLog(`✅ Câmera alternada para ${nextFacingMode === 'user' ? 'Frontal' : 'Traseira'} com sucesso`, 'success');
-      } catch (err) {
-        addTechnicalLog(`⚠️ Falha ao alternar câmera: ${(err as Error).message}`, 'error');
-        alert('⚠️ Não foi possível alternar a câmera. Verifique se o seu dispositivo possui uma segunda câmera ativa.');
-      }
-    }
-  };
-
-  // Explicit user camera activation handler with browser permission prompt
-  const handleEnableCamera = async () => {
-    if (user.tipo !== 'admin' && user.tipo !== 'professor' && user.tipo !== 'instrutor') {
-      alert('🔒 Alunos entram na sala exclusivamente como espectadores. A publicação de vídeo é reservada aos professores e administradores.');
+    if (!isCameraOn) {
+      addTechnicalLog('🔄 Próxima captura configurada para câmera ' + (nextFacingMode === 'user' ? 'frontal' : 'traseira') + '.', 'info');
       return;
     }
-
+    let stream: MediaStream | null = null;
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: cameraFacingMode,
-            width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 },
-            height: { ideal: streamQualityMode === '1080p' ? 1080 : streamQualityMode === '720p' ? 720 : 480 },
-            frameRate: { ideal: 24, max: 30 },
-          },
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-        stream.getAudioTracks().forEach((track) => { track.enabled = isMicOn; });
-        const nextVideoTrack = stream.getVideoTracks()[0];
-        const nextAudioTrack = stream.getAudioTracks()[0];
-        const previousMedia = localMediaRef.current;
-        const videoSender = publisherPcRef.current?.getSenders().find((sender) => sender.track?.kind === 'video');
-        const audioSender = publisherPcRef.current?.getSenders().find((sender) => sender.track?.kind === 'audio');
-        if (videoSender && nextVideoTrack) await videoSender.replaceTrack(nextVideoTrack);
-        if (audioSender && nextAudioTrack) await audioSender.replaceTrack(nextAudioTrack);
-        previousMedia?.getTracks().forEach((track) => track.stop());
-        localMediaRef.current = stream;
-        setIsCameraOn(Boolean(nextVideoTrack && nextVideoTrack.readyState === 'live' && nextVideoTrack.enabled));
-        setIsScreenSharing(false);
-        if (videoMediaRef.current) {
-          videoMediaRef.current.srcObject = stream;
-        }
-        addTechnicalLog('🎥 Câmera pronta para a transmissão do Estúdio Arena.', 'info');
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Este navegador não permite alternar a câmera.');
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { exact: nextFacingMode },
+          width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 },
+          height: { ideal: streamQualityMode === '1080p' ? 1080 : streamQualityMode === '720p' ? 720 : 480 },
+          frameRate: { ideal: 24, max: 30 },
+        },
+        audio: false,
+      });
+      const nextTrack = stream.getVideoTracks()[0];
+      if (!nextTrack) throw new Error('A câmera selecionada não retornou vídeo.');
+      if (isScreenSharing) {
+        const composer = screenShareComposerRef.current;
+        if (!composer) throw new Error('A composição de tela e câmera não está disponível.');
+        const previous = cameraOverlayMediaRef.current;
+        composer.setCameraStream(stream, nextFacingMode === 'user');
+        cameraOverlayMediaRef.current = stream;
+        stream = null;
+        previous?.getTracks().forEach((track) => track.stop());
+      } else {
+        const media = localMediaRef.current || new MediaStream();
+        const previousTracks = media.getVideoTracks();
+        await replacePublishedVideoTrack(nextTrack);
+        previousTracks.forEach((track) => { media.removeTrack(track); if (track !== nextTrack) track.stop(); });
+        media.addTrack(nextTrack);
+        localMediaRef.current = media;
+        stream = null;
+        if (videoMediaRef.current) videoMediaRef.current.srcObject = media;
       }
-    } catch (err) {
-      addTechnicalLog(`⚠️ Falha na permissão da câmera: ${(err as Error).message}`, 'error');
-      alert('⚠️ Permissão para câmera não concedida ou dispositivo indisponível.');
+      addTechnicalLog('✅ Câmera alternada para ' + (nextFacingMode === 'user' ? 'frontal' : 'traseira') + '.', 'success');
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      addTechnicalLog('⚠️ Falha ao alternar câmera: ' + ((error as Error).message || 'dispositivo indisponível'), 'error');
+      alert('Não foi possível alternar a câmera. Verifique se existe outra câmera disponível.');
     }
   };
 
-  // Explicit user screen share activation handler with browser permission prompt
   const handleEnableScreenShare = async () => {
-    if (user.tipo !== 'admin' && user.tipo !== 'professor' && user.tipo !== 'instrutor') {
-      alert('🔒 Apenas Administradores e Professores podem compartilhar tela na transmissão.');
+    if (!['admin', 'professor', 'instrutor'].includes(String(user.tipo || '').toLowerCase())) {
+      alert('🔒 Apenas a equipe autorizada pode compartilhar a tela.');
       return;
     }
-
-    try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
-        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-        localMediaRef.current?.getTracks().forEach((track) => track.stop());
-        localMediaRef.current = stream;
-        setIsScreenSharing(true);
-        setIsCameraOn(true);
-        if (videoMediaRef.current) {
-          videoMediaRef.current.srcObject = stream;
-        }
-        addTechnicalLog('🖥️ Compartilhamento de tela iniciado com sucesso.', 'success');
-      }
-    } catch (err) {
-      addTechnicalLog('⚠️ Compartilhamento de tela cancelado.', 'warn');
+    setScreenShareError('');
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+      const message = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+        ? 'Este navegador móvel não oferece captura de tela pelo site. A câmera frontal continua disponível; para transmitir a tela inteira, use um dispositivo/navegador com suporte ou um aplicativo nativo com permissão do sistema.'
+        : 'Este navegador não oferece captura de tela. Atualize o navegador e use uma conexão HTTPS.';
+      setScreenShareError(message);
+      addTechnicalLog('⚠️ Compartilhamento de tela indisponível neste navegador.', 'warn');
+      return;
     }
+    let display: MediaStream | null = null;
+    let composer: ArenaScreenShareComposer | null = null;
+    try {
+      display = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 24, max: 30 } },
+        audio: false,
+      });
+      const displayTrack = display.getVideoTracks()[0];
+      if (!displayTrack) throw new Error('O navegador não retornou vídeo da tela selecionada.');
+      const media = localMediaRef.current || new MediaStream();
+      const previousVideoTracks = media.getVideoTracks();
+      const reusableCamera = isCameraOn
+        ? previousVideoTracks.find((track) => track.readyState === 'live' && track.enabled) || null
+        : null;
+      const cameraStream = reusableCamera ? new MediaStream([reusableCamera]) : null;
+      composer = await createArenaScreenShareComposer(display, cameraStream, cameraFacingMode === 'user', cameraOverlayPosition);
+      await replacePublishedVideoTrack(composer.videoTrack);
+      previousVideoTracks.forEach((track) => { media.removeTrack(track); if (track !== reusableCamera) track.stop(); });
+      media.addTrack(composer.videoTrack);
+      localMediaRef.current = media;
+      screenShareSourceRef.current = display;
+      cameraOverlayMediaRef.current = cameraStream;
+      screenShareComposerRef.current = composer;
+      const settings = displayTrack.getSettings();
+      const width = Number(settings.width) || 1280;
+      const height = Number(settings.height) || 720;
+      const orientation: ArenaVideoOrientation = width >= height ? 'landscape' : 'portrait';
+      setStreamVideoOrientation(orientation);
+      if (selectedActiveViewerStream) void setArenaStreamOrientation(selectedActiveViewerStream.id, orientation, user.token).catch(() => {});
+      const onEnded = () => { void handleStopScreenShare(true); };
+      screenShareEndedListenerRef.current = onEnded;
+      displayTrack.addEventListener('ended', onEnded, { once: true });
+      display = null;
+      composer = null;
+      setIsScreenSharing(true);
+      setIsCameraOn(Boolean(reusableCamera));
+      if (videoMediaRef.current) {
+        videoMediaRef.current.srcObject = media;
+        void videoMediaRef.current.play().catch(() => {});
+      }
+      addTechnicalLog(reusableCamera
+        ? '🖥️ Tela compartilhada com câmera sobreposta. Escolha a posição nos controles.'
+        : '🖥️ Tela compartilhada. Ative a câmera para exibir seu rosto em um dos quatro cantos.',
+        'success');
+    } catch (error) {
+      composer?.stop();
+      display?.getTracks().forEach((track) => track.stop());
+      const name = (error as Error).name;
+      const message = name === 'NotAllowedError'
+        ? 'Compartilhamento cancelado ou permissão não concedida.'
+        : (error as Error).message || 'Não foi possível compartilhar a tela neste dispositivo.';
+      setScreenShareError(message);
+      addTechnicalLog('⚠️ Falha ao compartilhar tela: ' + message, 'error');
+    }
+  };
+
+  const handleSetCameraOverlayPosition = (position: ArenaCameraOverlayPosition) => {
+    setCameraOverlayPosition(position);
+    screenShareComposerRef.current?.setPosition(position);
   };
 
   // Student Raise Hand / Request Mic
@@ -678,6 +846,7 @@ export default function VideosPane({
             } catch (error) {
               addTechnicalLog(`Aviso ao encerrar a sessão no SFU: ${(error as Error).message}`, 'warn');
             }
+            disposeScreenShareResources();
             publisherReconnectRef.current?.stop();
             publisherReconnectRef.current = null;
             publisherPcRef.current?.close();
@@ -708,6 +877,7 @@ export default function VideosPane({
             try { await endArenaStream(selectedActiveViewerStream.id, user.token); } catch {}
             await handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
           }
+          disposeScreenShareResources();
           publisherReconnectRef.current?.stop();
           publisherReconnectRef.current = null;
           publisherPcRef.current?.close();
@@ -872,7 +1042,7 @@ export default function VideosPane({
       publisherPcRef.current?.close();
       publisherPcRef.current = connection.pc;
       setIsPublisher(true);
-      setIsCameraOn(media.getVideoTracks().some((track) => track.readyState === 'live' && track.enabled));
+      setIsCameraOn(isScreenSharing ? Boolean(cameraOverlayMediaRef.current?.getVideoTracks().some((track) => track.readyState === 'live')) : media.getVideoTracks().some((track) => track.readyState === 'live' && track.enabled));
       setIsMicOn(media.getAudioTracks().some((track) => track.readyState === 'live' && track.enabled));
       setSfuConnectionStatus('Transmissão conectada');
       const screenOrientation = (window.screen as any)?.orientation?.type as string | undefined;
@@ -964,6 +1134,14 @@ export default function VideosPane({
   }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, isPublisher, user.token, viewerAcceptanceId, viewerJoinRequested]);
 
   useEffect(() => {
+    return () => {
+      disposeScreenShareResources();
+      localMediaRef.current?.getTracks().forEach((track) => track.stop());
+      localMediaRef.current = null;
+    };
+  }, [selectedActiveViewerStream?.id]);
+
+  useEffect(() => {
     if (!selectedActiveViewerStream) {
       publisherReconnectRef.current?.stop();
       publisherReconnectRef.current = null;
@@ -984,8 +1162,9 @@ export default function VideosPane({
 
   useEffect(() => {
     localMediaRef.current?.getAudioTracks().forEach((track) => { track.enabled = isMicOn; });
-    localMediaRef.current?.getVideoTracks().forEach((track) => { track.enabled = isCameraOn; });
-  }, [isMicOn, isCameraOn]);
+    // A faixa publicada durante o compartilhamento é o canvas composto; não a desative junto com a câmera.
+    if (!isScreenSharing) localMediaRef.current?.getVideoTracks().forEach((track) => { track.enabled = isCameraOn; });
+  }, [isMicOn, isCameraOn, isScreenSharing]);
 
   // Não abrir câmera automaticamente: quem transmite autoriza o dispositivo ao iniciar a live.
 
@@ -2633,18 +2812,18 @@ export default function VideosPane({
                                 {(user.tipo === 'admin' || user.tipo === 'professor' || user.tipo === 'instrutor') && (
                                   <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1 z-10">
                                     <button
-                                      onClick={handleEnableCamera}
+                                      onClick={() => isCameraOn ? handleDisableCamera() : void handleEnableCamera()}
                                       className="bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition shadow-lg cursor-pointer flex items-center gap-2"
                                     >
                                       <Video className="w-4 h-4" />
-                                      Ativar Câmera Local
+                                      {isCameraOn ? 'Desativar Câmera' : 'Ativar Câmera'}
                                     </button>
                                     <button
-                                      onClick={handleEnableScreenShare}
+                                      onClick={() => isScreenSharing ? void handleStopScreenShare() : void handleEnableScreenShare()}
                                       className="bg-neutral-800 hover:bg-neutral-700 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer flex items-center gap-2 border border-neutral-700"
                                     >
                                       <Monitor className="w-4 h-4 text-orange-400" />
-                                      Compartilhar Tela Local
+                                      {isScreenSharing ? 'Encerrar compartilhamento' : 'Compartilhar Tela'}
                                     </button>
                                   </div>
                                 )}
@@ -2705,6 +2884,43 @@ export default function VideosPane({
                           <span className="text-neutral-500">{arenaViewerCount ?? 0}/50 espectadores conectados</span>
                         </div>
 
+                        {isScreenSharing && (
+                          <div className="mx-auto mt-3 w-full max-w-3xl rounded-2xl border border-orange-500/30 bg-neutral-950/95 p-3 text-left">
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="text-[10px] font-black uppercase tracking-wider text-orange-400">Posição da câmera</p>
+                                <p className="text-[11px] text-neutral-400">Escolha onde seu rosto aparece para os espectadores.</p>
+                              </div>
+                              <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-red-300">Tela ao vivo</span>
+                            </div>
+                            <div className="grid grid-cols-4 gap-2">
+                              {([
+                                { value: 'top-left', short: 'Sup. esq.', glyph: '↖', label: 'Superior esquerdo' },
+                                { value: 'top-right', short: 'Sup. dir.', glyph: '↗', label: 'Superior direito' },
+                                { value: 'bottom-left', short: 'Inf. esq.', glyph: '↙', label: 'Inferior esquerdo' },
+                                { value: 'bottom-right', short: 'Inf. dir.', glyph: '↘', label: 'Inferior direito' },
+                              ] as const).map((option) => (
+                                <button
+                                  key={option.value}
+                                  type="button"
+                                  aria-label={option.label}
+                                  aria-pressed={cameraOverlayPosition === option.value}
+                                  onClick={() => handleSetCameraOverlayPosition(option.value)}
+                                  className={`flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-2 text-center transition ${cameraOverlayPosition === option.value ? 'border-orange-400 bg-orange-500/15 text-orange-200 shadow-[0_0_16px_rgba(249,115,22,0.15)]' : 'border-neutral-800 bg-neutral-900 text-neutral-400 hover:border-neutral-600 hover:text-white'}`}
+                                >
+                                  <span className="text-lg leading-none">{option.glyph}</span>
+                                  <span className="text-[9px] font-bold">{option.short}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {screenShareError && (
+                          <div role="alert" className="mx-auto mt-3 w-full max-w-3xl rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200">
+                            {screenShareError}
+                          </div>
+                        )}
+
                         <div className="mt-4 p-4 bg-neutral-950 rounded-2xl border border-neutral-850 flex flex-wrap items-center justify-between gap-3 text-xs">
                           {/* LEFT CONTROLS: MEDIA CONTROL ACCORDING TO ROLE */}
                           <div className="flex flex-wrap items-center gap-2">
@@ -2740,12 +2956,8 @@ export default function VideosPane({
                             {(user.tipo === 'admin' || user.tipo === 'professor' || user.tipo === 'instrutor') && (
                               <button
                                 onClick={() => {
-                                  if (isCameraOn) {
-                                    setIsCameraOn(false);
-                                    addTechnicalLog('🎥 Câmera desativada.', 'info');
-                                  } else {
-                                    handleEnableCamera();
-                                  }
+                                  if (isCameraOn) handleDisableCamera();
+                                  else void handleEnableCamera();
                                 }}
                                 className={`p-2.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1.5 ${
                                   isCameraOn ? 'bg-neutral-800 text-white hover:bg-neutral-750' : 'bg-red-600/30 text-red-400 border border-red-500/40'
@@ -2760,12 +2972,8 @@ export default function VideosPane({
                             {(user.tipo === 'admin' || user.tipo === 'professor' || user.tipo === 'instrutor') && (
                               <button
                                 onClick={() => {
-                                  if (isScreenSharing) {
-                                    setIsScreenSharing(false);
-                                    addTechnicalLog('🖥️ Compartilhamento de tela encerrado.', 'info');
-                                  } else {
-                                    handleEnableScreenShare();
-                                  }
+                                  if (isScreenSharing) void handleStopScreenShare();
+                                  else void handleEnableScreenShare();
                                 }}
                                 className={`p-2.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1.5 ${
                                   isScreenSharing ? 'bg-orange-500 text-white' : 'bg-neutral-800 hover:bg-neutral-750 text-neutral-300'
