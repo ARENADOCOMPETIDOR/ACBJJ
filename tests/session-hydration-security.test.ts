@@ -38,4 +38,25 @@ describe('Proteção da sessão e do escopo administrativo', () => {
   });
 
   it('não restringe hidratação de visitantes nem de outros perfis', () => {
-    assert.equal(hasGenera���q�^
+    assert.equal(hasGeneralAdminHydrationScope({ tipo: 'aluno', id: 'a1' }, {}), true);
+    assert.equal(hasGeneralAdminHydrationScope(null, null), true);
+  });
+
+  it('aceita payload administrativo que contém o próprio administrador e a lista de alunos', () => {
+    assert.equal(hasGeneralAdminHydrationScope(
+      { tipo: 'admin', uid: 'admin-1', id: '1' },
+      { usuarios: [{ uid: 'admin-1', id: '1' }], alunos: [] },
+    ), true);
+  });
+
+  it('rejeita payload público ou de outro escopo para uma sessão de administrador', () => {
+    assert.equal(hasGeneralAdminHydrationScope(
+      { tipo: 'admin', uid: 'admin-1', id: '1' },
+      { usuarios: [], alunos: [] },
+    ), false);
+    assert.equal(hasGeneralAdminHydrationScope(
+      { tipo: 'admin', uid: 'admin-1', id: '1' },
+      { noticias: [], videos: [] },
+    ), false);
+  });
+});

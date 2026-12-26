@@ -1,4 +1,4 @@
-import { applyVerifiedGeneralAdminScope, getSystemStateHydrationScope, isVerifiedGeneralAdminRequestUser } from '../api/_lib/system-state-auth.js';
+import { applyVerifiedGeneralAdminScope } from '../api/_lib/system-state-auth.js';
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(message);
@@ -25,4 +25,4 @@ const existingAdmin = { ...anonymous, authenticated: true, isStrictAdmin: true, 
 const unchangedAdmin = applyVerifiedGeneralAdminScope({ isGeneralAdmin: true }, existingAdmin);
 assert(unchangedAdmin === existingAdmin, 'escopo administrativo jÃ¡ resolvido Ã© preservado');
 
-assert(getSystemStateHydrationSc¶»§q«^
+console.log('Todos os testes de escopo administrativo passaram.');

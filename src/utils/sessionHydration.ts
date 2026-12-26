@@ -24,17 +24,105 @@ function tokenIssuedAt(token: unknown): number {
 export function hasGeneralAdminHydrationScope(
   session: SessionHydrationIdentity | null | undefined,
   data: unknown,
-  serverScope?: unknown,
 ): boolean {
   const isAdminSession = String(session?.tipo || '').trim().toLowerCase() === 'admin';
-  const normalizedServerScope = String(serverScope || '').trim().toLowerCase();
-  const isAdminResponse = normalizedServerScope === 'admin';
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    if (isAdminSession) {
+      console.error('[ACBJJ][HYDRATION_SCOPE_MISMATCH]', {
+        sessionRole: String(session?.tipo || 'unknown'),
+        serverScope: 'missing',
+        hasUsersCollection: false,
+        hasStudentsCollection: false,
+      });
+    }
+    return !isAdminSession;
+  }
 
-  if (!isAdminSession) return normalizedServerScope ? !isAdminResponse : true;
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const payload = data as {
+    usuarios?: unknown;
+    alunos?: unknown;
+    __acbjjDataScope?: unknown;
+  };
+  const hasServerMarker = Object.prototype.hasOwnProperty.call(payload, '__acbjjDataScope');
+  const serverScope = String(payload.__acbjjDataScope || '').trim().toLowerCase();
 
-  const payload = data as { usuarios?: unknown; alunos?: unknown };
-  if (!Array.isArray(payload.usuarios) || !Array.isArray(payload.alunos)) return false;
+  // O marcador é apenas de transporte; não deve entrar no estado local.
+  if (hasServerMarker) delete payload.__acbjjDataScope;
 
-  // Quando a API informa o escopo, esse valor é a autoridade do servidor.
-  if (norm���q�^
+  if (hasServerMarker) {
+    const hasCollections = Array.isArray(payload.usuarios) && Array.isArray(payload.alunos);
+    const accepted = isAdminSession
+      ? serverScope === 'admin' && hasCollections
+      : serverScope !== 'admin';
+
+    if (!accepted && isAdminSession) {
+      console.error('[ACBJJ][HYDRATION_SCOPE_MISMATCH]', {
+        sessionRole: String(session?.tipo || 'unknown'),
+        serverScope: serverScope || 'invalid',
+        hasUsersCollection: Array.isArray(payload.usuarios),
+        usersCount: Array.isArray(payload.usuarios) ? payload.usuarios.length : null,
+        hasStudentsCollection: Array.isArray(payload.alunos),
+        studentsCount: Array.isArray(payload.alunos) ? payload.alunos.length : null,
+      });
+    }
+    return accepted;
+  }
+
+  if (!isAdminSession) return true;
+
+  // Compatibilidade com API anterior: exige coleções e identidade administrativa.
+  if (!Array.isArray(payload.usuarios) || !Array.isArray(payload.alunos)) {
+    console.error('[ACBJJ][HYDRATION_SCOPE_MISMATCH]', {
+      sessionRole: String(session?.tipo || 'unknown'),
+      serverScope: 'missing',
+      hasUsersCollection: Array.isArray(payload.usuarios),
+      hasStudentsCollection: Array.isArray(payload.alunos),
+    });
+    return false;
+  }
+
+  const identities = [session?.uid, session?.id]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean);
+  const accepted = identities.length > 0 && payload.usuarios.some((row: any) => {
+    if (!row || typeof row !== 'object') return false;
+    const rowIdentities = [row.uid, row.id]
+      .map((value) => String(value || '').trim())
+      .filter(Boolean);
+    return identities.some((identity) => rowIdentities.includes(identity));
+  });
+
+  if (!accepted) {
+    console.error('[ACBJJ][HYDRATION_SCOPE_MISMATCH]', {
+      sessionRole: String(session?.tipo || 'unknown'),
+      serverScope: 'legacy-unconfirmed',
+      hasUsersCollection: true,
+      usersCount: payload.usuarios.length,
+      hasStudentsCollection: true,
+      studentsCount: payload.alunos.length,
+    });
+  }
+  return accepted;
+}
+
+/**
+ * Seleciona o token Arena emitido mais recentemente entre a sessão recebida
+ * e os tokens já guardados para o mesmo usuário.
+ */
+export function preferNewestArenaSessionToken(
+  incomingToken: unknown,
+  sameUserStoredTokens: unknown[],
+): string | null {
+  const incoming = typeof incomingToken === 'string' ? incomingToken.trim() : '';
+  const validStoredTokens = sameUserStoredTokens
+    .filter((token): token is string => typeof token === 'string' && token.trim().startsWith('acbjj.v1.'))
+    .map((token) => token.trim())
+    .sort((a, b) => tokenIssuedAt(b) - tokenIssuedAt(a));
+  const newestStoredToken = validStoredTokens[0] || '';
+
+  if (!incoming.startsWith('acbjj.v1.')) return newestStoredToken || null;
+  if (newestStoredToken && tokenIssuedAt(newestStoredToken) > tokenIssuedAt(incoming)) {
+    return newestStoredToken;
+  }
+  return incoming;
+}

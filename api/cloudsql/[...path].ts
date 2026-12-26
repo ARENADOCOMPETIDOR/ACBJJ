@@ -118,6 +118,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
+  const responsePath = String(req.url || '').split('?')[0];
+  const originalSend = res.send.bind(res);
+  (res as any).send = (body: any) => {
+    if (req.method === 'GET' && responsePath.endsWith('/data') && typeof body === 'string') {
+      try {
+        const payload = JSON.parse(body);
+        if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          const authenticatedUser = (req as any).user;
+          const isVerifiedAdmin =
+            authenticatedUser?.isAdmin === true &&
+            String(authenticatedUser?.tipo || '').trim().toLowerCase() === 'admin';
+          payload.__acbjjDataScope = isVerifiedAdmin
+            ? 'admin'
+            : authenticatedUser
+              ? 'scoped'
+              : 'public';
+          body = JSON.stringify(payload);
+        }
+      } catch (error) {
+        console.error('[API data] Falha ao marcar escopo da resposta:', error);
+      }
+    }
+    return originalSend(body);
+  };
+
   return new Promise<void>((resolve, reject) => {
     res.on('finish', resolve);
     res.on('close', resolve);
