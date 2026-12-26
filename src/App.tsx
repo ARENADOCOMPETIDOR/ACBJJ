@@ -1577,43 +1577,10 @@ export default function App() {
   });
 
   const [confrontoCampeonatos, setConfrontoCampeonatos] = useState<any[]>(() => {
-    const defaults = [
-      {
-        id: 'ch-1',
-        title: 'Copa Sul-Americana ACBJJ Pro 2026',
-        subtitle: 'Edição Especial de Primavera',
-        date: '15/11/2026',
-        horario: '09:00',
-        location: 'Arena Carioca 1',
-        city: 'Rio de Janeiro - RJ',
-        modalidades: ['Gi (Kimono)', 'No-Gi', 'Kids', 'Juvenil', 'Adulto', 'Master'],
-        disputa: 'Absoluto Opcional',
-        price: 150.00,
-        status: 'Publicado', // Publicado, Oculto, Em preparação, Encerrado
-        limitDate: '10/11/2026',
-        maxInscritos: 200,
-        whatsapp: '(98) 9 7014-9967',
-        banner: 'https://images.unsplash.com/photo-1517649763962-0c623066013b?q=80&w=600&auto=format&fit=crop'
-      },
-      {
-        id: 'ch-2',
-        title: 'Grand Slam Nacional ACBJJ Pro 2026',
-        subtitle: 'O maior torneio nacional',
-        date: '20/12/2026',
-        horario: '10:00',
-        location: 'Ginásio do Ibirapuera',
-        city: 'São Paulo - SP',
-        modalidades: ['Gi (Kimono)', 'No-Gi', 'Open Class'],
-        disputa: 'Absoluto',
-        price: 180.00,
-        status: 'Publicado',
-        limitDate: '15/12/2026',
-        maxInscritos: 300,
-        whatsapp: '(98) 9 7014-9967',
-        banner: 'https://images.unsplash.com/photo-1549576490-b0b4831ef60a?q=80&w=600&auto=format&fit=crop'
-      }
-    ];
-    return safeStorageParse('arena_confronto_campeonatos', defaults);
+    const saved = safeStorageParse<any[]>('arena_confronto_campeonatos', []);
+    if (!Array.isArray(saved)) return [];
+    // Remove only the two legacy demo records; preserve every real championship.
+    return saved.filter((champ) => !['ch-1', 'ch-2'].includes(String(champ?.id || '')));
   });
 
   useEffect(() => {
@@ -2556,9 +2523,9 @@ export default function App() {
     syncState('videos', videos);
   }, [videos]);
 
-  useEffect(() => {
-    syncState('liveStreams', liveStreams);
-  }, [liveStreams]);
+  // Live streams use the dedicated persistence endpoints; never send their
+  // client snapshot through the generic migration route.
+
 
   useEffect(() => {
     syncState('certificados', certificados);
@@ -5699,75 +5666,72 @@ export default function App() {
   };
 
   const handleExcluirLiveStream = async (id: string) => {
+    const previousList = liveStreams;
     const updatedList = liveStreams.filter((s) => String(s.id) !== String(id));
     setLiveStreams(updatedList);
-
-    try {
-      localStorage.setItem('arena_live_streams', JSON.stringify(updatedList));
-    } catch (err) {
+    try { localStorage.setItem('arena_live_streams', JSON.stringify(updatedList)); } catch (err) {
       console.warn('Erro ao salvar arena_live_streams:', err);
     }
 
     try {
-      await fetch(`/api/cloudsql/live-streams/${encodeURIComponent(String(id))}`, {
+      const response = await fetch(`/api/cloudsql/live-streams/${encodeURIComponent(String(id))}`, {
         method: 'DELETE',
         headers: getAuthHeaders(),
       });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || payload.message || `HTTP ${response.status}`);
     } catch (err) {
-      console.warn('Erro ao deletar live stream do Cloud SQL:', err);
-    }
-
-    try {
-      await syncState('liveStreams', updatedList);
-    } catch (err) {
-      console.warn('Erro ao sincronizar liveStreams após exclusão:', err);
+      setLiveStreams(previousList);
+      try { localStorage.setItem('arena_live_streams', JSON.stringify(previousList)); } catch {}
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('Erro ao deletar live stream:', message);
+      alert(`Não foi possível excluir a transmissão no servidor: ${message}`);
     }
   };
 
-  const handleUpdateLiveStreams = async (newList: LiveStreamItem[]) => {
+  const handleUpdateLiveStreams = async (newList: LiveStreamItem[]): Promise<boolean> => {
+    const previousList = liveStreams;
     setLiveStreams(newList);
-
-    try {
-      localStorage.setItem('arena_live_streams', JSON.stringify(newList));
-    } catch (err) {
+    try { localStorage.setItem('arena_live_streams', JSON.stringify(newList)); } catch (err) {
       console.warn('Erro ao salvar arena_live_streams:', err);
     }
 
-    const oldMap = new Map<string, LiveStreamItem>(liveStreams.map((s) => [String(s.id), s]));
+    const oldMap = new Map<string, LiveStreamItem>(previousList.map((s) => [String(s.id), s]));
     const newMap = new Map<string, LiveStreamItem>(newList.map((s) => [String(s.id), s]));
 
-    for (const [id] of oldMap) {
-      if (!newMap.has(id)) {
-        try {
-          await fetch(`/api/cloudsql/live-streams/${encodeURIComponent(String(id))}`, {
-            method: 'DELETE',
-            headers: getAuthHeaders(),
-          });
-        } catch (err) {
-          console.warn('Erro ao deletar live stream:', err);
-        }
-      }
-    }
-
-    for (const [id, item] of newMap) {
-      const oldItem = oldMap.get(id);
-      if (!oldItem || JSON.stringify(oldItem) !== JSON.stringify(item)) {
-        try {
-          await fetch('/api/cloudsql/live-streams/save', {
+    try {
+      // Save/update first. Delete only after all server writes have succeeded.
+      for (const [id, item] of newMap) {
+        const oldItem = oldMap.get(id);
+        if (!oldItem || JSON.stringify(oldItem) !== JSON.stringify(item)) {
+          const response = await fetch('/api/cloudsql/live-streams/save', {
             method: 'POST',
             headers: getAuthHeaders(),
             body: JSON.stringify({ liveStream: item }),
           });
-        } catch (err) {
-          console.warn('Erro ao salvar live stream:', err);
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(payload.error || payload.message || `HTTP ${response.status}`);
         }
       }
-    }
 
-    try {
-      await syncState('liveStreams', newList);
+      for (const [id] of oldMap) {
+        if (!newMap.has(id)) {
+          const response = await fetch(`/api/cloudsql/live-streams/${encodeURIComponent(String(id))}`, {
+            method: 'DELETE',
+            headers: getAuthHeaders(),
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(payload.error || payload.message || `HTTP ${response.status}`);
+        }
+      }
+      return true;
     } catch (err) {
-      console.warn('Erro ao sincronizar liveStreams:', err);
+      setLiveStreams(previousList);
+      try { localStorage.setItem('arena_live_streams', JSON.stringify(previousList)); } catch {}
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('Erro ao persistir transmissão ao vivo:', message);
+      alert(`A transmissão não foi gravada no servidor. Confira sua sessão e tente novamente. Detalhe: ${message}`);
+      return false;
     }
   };
 
