@@ -8,7 +8,7 @@ import { requireAuth, type AuthRequest } from './auth.js';
 const router = Router();
 const SFU_BASE_URL = 'https://rtc.live.cloudflare.com/v1';
 const VIEWER_LIMIT = 50;
-const MONTHLY_SAFETY_LIMIT_BYTES = 900 * 1_000_000_000;
+const MONTHLY_SAFETY_LIMIT_BYTES = 970 * 1_000_000_000;
 const MONTHLY_ALLOWANCE_BYTES = 1000 * 1_000_000_000;
 const USAGE_OVERHEAD_FACTOR = 1.10;
 
@@ -218,7 +218,7 @@ function usageSnapshot(totalBytes: number, month = monthKey()) {
     allowanceBytes: MONTHLY_ALLOWANCE_BYTES,
     safetyLimitBytes: MONTHLY_SAFETY_LIMIT_BYTES,
     percent: Number(percent.toFixed(2)),
-    warning: percent >= 90 ? 'critical' : percent >= 85 ? 'high' : percent >= 70 ? 'attention' : 'normal',
+    warning: percent >= 97 ? 'critical' : percent >= 85 ? 'high' : percent >= 70 ? 'attention' : 'normal',
     canStart: totalBytes < MONTHLY_SAFETY_LIMIT_BYTES,
   };
 }
