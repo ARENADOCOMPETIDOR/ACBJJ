@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoItem, User, LiveStreamItem, LiveSponsor, Student, ClassUnit } from '../types';
 import { getSaoPauloDateTimeLocal } from '../utils/scheduleUtils';
-import { publishArenaMedia, subscribeArenaMedia, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, type ArenaSfuUsage } from '../utils/arenaSfuClient';
+import { publishArenaMedia, subscribeArenaMedia, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, sendArenaChatMessage, type ArenaSfuUsage } from '../utils/arenaSfuClient';
 import {
   isGoogleMeet,
   isArenaStudio,
@@ -124,8 +124,8 @@ export default function VideosPane({
 
   // Live Media Room Interactive States & Mobile Camera Switching
   const [cameraFacingMode, setCameraFacingMode] = useState<'user' | 'environment'>('user');
-  const [isMicOn, setIsMicOn] = useState(user.tipo === 'admin');
-  const [isCameraOn, setIsCameraOn] = useState(user.tipo === 'admin');
+  const [isMicOn, setIsMicOn] = useState(false);
+  const [isCameraOn, setIsCameraOn] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [activeRoomViewMode, setActiveRoomViewMode] = useState<'studio'>('studio');
   const [isLiveSponsorsDrawerOpen, setIsLiveSponsorsDrawerOpen] = useState(false);
@@ -295,32 +295,13 @@ export default function VideosPane({
       const userName = user.nome || 'Atleta / Mestre';
       const roleLabel = user.tipo === 'admin' ? 'Administrador' : user.tipo === 'professor' ? 'Professor' : user.tipo === 'instrutor' ? 'Instrutor' : 'Aluno Spectador';
 
-      // Role Auto Media Rules:
-      // Admin: Camera & Mic ON by default
-      // Professor / Instrutor: Camera & Mic OFF by default (spectator, can activate)
-      // Aluno / Atleta: STRICT Spectator! Camera & Mic OFF by default
-      if (user.tipo === 'admin') {
-        setIsCameraOn(true);
-        setIsMicOn(true);
-      } else {
-        setIsCameraOn(false);
-        setIsMicOn(false);
-      }
-
-      setLiveChatMessages((prev) => {
-        const hasJoinMsg = prev.some((m) => m.id === `join-${selectedActiveViewerStream.id}-${userName}`);
-        if (hasJoinMsg) return prev;
-        return [
-          ...prev,
-          {
-            id: `join-${selectedActiveViewerStream.id}-${userName}`,
-            sender: 'Estúdio Arena',
-            text: `👋 ${userName} (${roleLabel}) acessou o ambiente local do Estúdio Arena.`,
-            time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-            isAdmin: true,
-          },
-        ];
-      });
+      // Nenhum indicador de mídia fica ativo sem uma faixa real capturada.
+      setIsCameraOn(false);
+      setIsMicOn(false);
+      setIsScreenSharing(false);
+      setLiveChatMessages([
+        { id: `welcome-${selectedActiveViewerStream.id}`, sender: 'Sistema Arena', text: 'Bem-vindo ao Estúdio Arena — transmissão nativa da Arena.', time: 'Agora', isAdmin: true },
+      ]);
 
       setActiveParticipantsList((prev) => {
         const set = new Set([
@@ -383,18 +364,36 @@ export default function VideosPane({
         if (active) {
           setArenaViewerCount(Number(state.viewers) || 0);
           if (state.usage) setArenaUsage(state.usage as ArenaSfuUsage);
+          const participants = Array.isArray(state.participants) ? state.participants : [];
+          const participantNames = participants.map((participant: any) => String(participant?.name || '').trim()).filter(Boolean);
+          setActiveParticipantsList(Array.from(new Set([
+            stream.professorNome || 'Mestre Responsável',
+            ...participantNames,
+            ...(isPublisher ? [user.nome || 'Equipe da Arena'] : []),
+          ])));
+          const serverMessages = Array.isArray(state.chatMessages) ? state.chatMessages : [];
+          setLiveChatMessages([
+            { id: `welcome-${stream.id}`, sender: 'Sistema Arena', text: 'Bem-vindo ao Estúdio Arena — transmissão nativa da Arena.', time: 'Agora', isAdmin: true },
+            ...serverMessages.map((message: any) => ({
+              id: String(message.id),
+              sender: String(message.sender || 'Espectador'),
+              text: String(message.text || ''),
+              time: message.createdAt ? new Date(message.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Agora',
+              isAdmin: Boolean(message.isAdmin),
+            })),
+          ]);
         }
       } catch {
         // A consulta de presença é eventual; falhas de rede não interrompem a mídia.
       }
     };
     void refresh();
-    const interval = window.setInterval(() => void refresh(), 12000);
+    const interval = window.setInterval(() => void refresh(), 4000);
     return () => {
       active = false;
       window.clearInterval(interval);
     };
-  }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, user.token]);
+  }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, user.token, user.nome, isPublisher]);
 
   // Handle mobile camera flip (Front <-> Back)
   const handleFlipCamera = async () => {
@@ -405,8 +404,12 @@ export default function VideosPane({
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && isCameraOn) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: nextFacingMode, width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 } },
-          audio: isMicOn,
+          video: {
+            facingMode: nextFacingMode,
+            width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 },
+            height: { ideal: streamQualityMode === '1080p' ? 1080 : streamQualityMode === '720p' ? 720 : 480 },
+          },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
         const nextVideoTrack = stream.getVideoTracks()[0];
         const previousVideoTrack = localMediaRef.current?.getVideoTracks()[0];
@@ -419,6 +422,7 @@ export default function VideosPane({
         const nextAudioTrack = currentTracks.length === 0 ? stream.getAudioTracks()[0] : undefined;
         stream.getAudioTracks().forEach((track) => { if (track !== nextAudioTrack) track.stop(); });
         localMediaRef.current = new MediaStream([...currentTracks, nextVideoTrack, ...(nextAudioTrack ? [nextAudioTrack] : [])]);
+        localMediaRef.current.getAudioTracks().forEach((track) => { track.enabled = isMicOn; });
         setIsCameraOn(true);
         if (videoMediaRef.current) {
           videoMediaRef.current.srcObject = localMediaRef.current;
@@ -441,13 +445,18 @@ export default function VideosPane({
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: cameraFacingMode, width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 } },
-          audio: isMicOn,
+          video: {
+            facingMode: cameraFacingMode,
+            width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 },
+            height: { ideal: streamQualityMode === '1080p' ? 1080 : streamQualityMode === '720p' ? 720 : 480 },
+            frameRate: { ideal: 24, max: 30 },
+          },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
+        stream.getAudioTracks().forEach((track) => { track.enabled = isMicOn; });
         localMediaRef.current?.getTracks().forEach((track) => track.stop());
         localMediaRef.current = stream;
-        setIsCameraOn(true);
-        setIsMicOn(stream.getAudioTracks().length > 0);
+        setIsCameraOn(stream.getVideoTracks().some((track) => track.readyState === 'live'));
         setIsScreenSharing(false);
         if (videoMediaRef.current) {
           videoMediaRef.current.srcObject = stream;
@@ -615,6 +624,40 @@ export default function VideosPane({
     });
   };
 
+  const handleChangeStreamQuality = async (quality: '1080p' | '720p' | '480p') => {
+    setStreamQualityMode(quality);
+    const preset = {
+      '1080p': { width: 1920, height: 1080, bitrate: 2_500_000 },
+      '720p': { width: 1280, height: 720, bitrate: 1_250_000 },
+      '480p': { width: 854, height: 480, bitrate: 650_000 },
+    }[quality];
+
+    try {
+      const videoTrack = localMediaRef.current?.getVideoTracks().find((track) => track.readyState === 'live');
+      if (videoTrack) {
+        await videoTrack.applyConstraints({
+          width: { ideal: preset.width },
+          height: { ideal: preset.height },
+          frameRate: { ideal: 24, max: 30 },
+        });
+      }
+      const sender = publisherPcRef.current?.getSenders().find((item) => item.track?.kind === 'video');
+      if (sender) {
+        const parameters = sender.getParameters();
+        parameters.encodings = parameters.encodings?.length ? parameters.encodings : [{}];
+        parameters.encodings[0].maxBitrate = preset.bitrate;
+        await sender.setParameters(parameters);
+        addTechnicalLog(`Qualidade ${quality} aplicada à faixa e ao envio da transmissão.`, 'success');
+      } else if (videoTrack) {
+        addTechnicalLog(`Resolução da câmera ajustada para ${quality}; o limite de envio será aplicado ao iniciar a transmissão.`, 'success');
+      } else {
+        addTechnicalLog(`Qualidade ${quality} selecionada para a próxima captura de vídeo.`, 'info');
+      }
+    } catch (error) {
+      addTechnicalLog(`Não foi possível aplicar totalmente ${quality}: ${(error as Error).message}`, 'warn');
+    }
+  };
+
   const handleStartArenaTransmission = async () => {
     if (!selectedActiveViewerStream) return;
     if (!['admin', 'professor', 'instrutor'].includes(user.tipo)) {
@@ -625,16 +668,28 @@ export default function VideosPane({
     setSfuConnectionStatus('Preparando câmera, microfone e conexão...');
     try {
       let media = localMediaRef.current;
-      if (!media || media.getTracks().every((track) => track.readyState !== 'live')) {
-        media = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: cameraFacingMode, width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 }, frameRate: { ideal: 24, max: 30 } },
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      const liveTracks = media?.getTracks().filter((track) => track.readyState === 'live') || [];
+      const hasVideo = liveTracks.some((track) => track.kind === 'video');
+      const hasAudio = liveTracks.some((track) => track.kind === 'audio');
+      if (!hasVideo || !hasAudio) {
+        const additionalMedia = await navigator.mediaDevices.getUserMedia({
+          video: !hasVideo ? {
+            facingMode: cameraFacingMode,
+            width: { ideal: streamQualityMode === '1080p' ? 1920 : streamQualityMode === '720p' ? 1280 : 854 },
+            height: { ideal: streamQualityMode === '1080p' ? 1080 : streamQualityMode === '720p' ? 720 : 480 },
+            frameRate: { ideal: 24, max: 30 },
+          } : false,
+          audio: !hasAudio ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
         });
+        media = new MediaStream([...liveTracks, ...additionalMedia.getTracks()]);
         localMediaRef.current = media;
+        if (!hasVideo) setIsCameraOn(true);
+        media.getAudioTracks().forEach((track) => { track.enabled = isMicOn; });
       }
+      if (!media) throw new Error('Não foi possível capturar áudio ou vídeo para iniciar a transmissão.');
       if (videoMediaRef.current) videoMediaRef.current.srcObject = media;
 
-      const connection = await publishArenaMedia(selectedActiveViewerStream.id, media, user.token);
+      const connection = await publishArenaMedia(selectedActiveViewerStream.id, media, user.token, streamQualityMode);
       publisherPcRef.current?.close();
       publisherPcRef.current = connection.pc;
       setIsPublisher(true);
@@ -1073,20 +1128,30 @@ export default function VideosPane({
     setSponsorForm({ nome: '', imagemUrl: '', localBase64: null, tempoExibicaoSegundos: 15 });
   };
 
-  const handleSendLiveChatMessage = (e: React.FormEvent) => {
+  const handleSendLiveChatMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInputText.trim()) return;
+    const text = chatInputText.trim();
+    if (!text || !selectedActiveViewerStream) return;
 
-    const newMsg = {
-      id: `msg-${Date.now()}`,
-      sender: user.nome || 'Usuário',
-      text: chatInputText.trim(),
-      time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-      isAdmin: user.tipo === 'admin',
-    };
-
-    setLiveChatMessages((prev) => [...prev, newMsg]);
     setChatInputText('');
+    try {
+      const result = await sendArenaChatMessage(selectedActiveViewerStream.id, text, user.token);
+      const message = result.message;
+      setLiveChatMessages((prev) => prev.some((item) => item.id === message.id) ? prev : [
+        ...prev,
+        {
+          id: message.id,
+          sender: message.sender,
+          text: message.text,
+          time: new Date(message.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+          isAdmin: Boolean(message.isAdmin),
+        },
+      ]);
+    } catch (error) {
+      setChatInputText(text);
+      addTechnicalLog(`Falha ao enviar mensagem no chat: ${(error as Error).message}`, 'error');
+      alert((error as Error).message || 'Não foi possível enviar a mensagem.');
+    }
   };
 
   const handleToggleSponsorActive = (streamId: string, sponsorId: string) => {
@@ -2439,8 +2504,10 @@ export default function VideosPane({
                             {(user.tipo === 'admin' || user.tipo === 'professor' || user.tipo === 'instrutor') && (
                               <button
                                 onClick={() => {
-                                  setIsMicOn(!isMicOn);
-                                  addTechnicalLog(`🎙️ Microfone ${!isMicOn ? 'Ativado' : 'Silenciado'}`, 'info');
+                                  const nextMicState = !isMicOn;
+                                  setIsMicOn(nextMicState);
+                                  localMediaRef.current?.getAudioTracks().forEach((track) => { track.enabled = nextMicState; });
+                                  addTechnicalLog(`🎙️ Microfone ${nextMicState ? 'Ativado' : 'Silenciado'}`, 'info');
                                 }}
                                 className={`p-2.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1.5 ${
                                   isMicOn ? 'bg-neutral-800 text-white hover:bg-neutral-750' : 'bg-red-600/30 text-red-400 border border-red-500/40'
@@ -2512,9 +2579,7 @@ export default function VideosPane({
                               <select
                                 value={streamQualityMode}
                                 onChange={(e) => {
-                                  const q = e.target.value as any;
-                                  setStreamQualityMode(q);
-                                  addTechnicalLog(`⚙️ Qualidade de vídeo alterada para ${q}`, 'info');
+                                  void handleChangeStreamQuality(e.target.value as '1080p' | '720p' | '480p');
                                 }}
                                 className="bg-transparent text-orange-400 font-bold outline-none cursor-pointer"
                               >
