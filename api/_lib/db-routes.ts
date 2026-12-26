@@ -598,7 +598,7 @@ router.post('/login', async (req: Request, res: Response) => {
         dbUsers = usersRes || [];
         dbStudents = studentsRes || [];
       } catch (dbErr) {
-        console.error('[CloudSQL Login] Database unavailable; refusing fallback authentication:', dbErr);
+        console.error('[Database Login] Database unavailable; refusing fallback authentication:', dbErr);
         return res.status(503).json({
           ok: false,
           success: false,
