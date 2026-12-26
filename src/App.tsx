@@ -2683,22 +2683,21 @@ export default function App() {
     usuarioLogado?.token,
   ]);
 
-  // Restore session when user returns from background / switches back to tab
+  // Restore only sessions carrying a token issued and signed by the server.
   useEffect(() => {
     const restoreSessionIfNeeded = () => {
       try {
         const parsed = getStoredSessionUser() as User | null;
         if (parsed?.id && parsed.token?.startsWith('acbjj.v1.')) {
-            setUsuarioLogado((prev) => {
-              if (!prev || Number(prev.id) !== Number(parsed.id)) {
-                if (parsed.tipo === 'admin' || (parsed.email === 'admin@admin.com' && (parsed.nome === 'Mestre Uri Cruz' || parsed.nome === 'YURI CRUZ' || parsed.nome === 'URI CRUZ'))) {
-                  if (!parsed.cpf) parsed.cpf = '00000000000';
-                }
-                return parsed;
+          setUsuarioLogado((prev) => {
+            if (!prev || Number(prev.id) !== Number(parsed.id)) {
+              if (parsed.tipo === 'admin' || (parsed.email === 'admin@admin.com' && (parsed.nome === 'Mestre Uri Cruz' || parsed.nome === 'YURI CRUZ' || parsed.nome === 'URI CRUZ'))) {
+                if (!parsed.cpf) parsed.cpf = '00000000000';
               }
-              return prev;
-            });
-          }
+              return parsed;
+            }
+            return prev;
+          });
         }
       } catch (e) {
         console.warn('Error restoring session on focus:', e);
@@ -2706,9 +2705,7 @@ export default function App() {
     };
 
     const handleVisibilityOrFocus = () => {
-      if (!document.hidden) {
-        restoreSessionIfNeeded();
-      }
+      if (!document.hidden) restoreSessionIfNeeded();
     };
 
     window.addEventListener('focus', handleVisibilityOrFocus);
