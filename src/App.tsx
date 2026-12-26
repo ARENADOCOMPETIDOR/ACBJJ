@@ -1624,12 +1624,9 @@ export default function App() {
     return saved === 'true';
   });
 
-  const [confrontoCampeonatos, setConfrontoCampeonatos] = useState<any[]>(() => {
-    const saved = safeStorageParse<any[]>('arena_confronto_campeonatos', []);
-    if (!Array.isArray(saved)) return [];
-    // Remove only the two legacy demo records; preserve every real championship.
-    return saved.filter((champ) => !['ch-1', 'ch-2'].includes(String(champ?.id || '')));
-  });
+  // Campeonatos são carregados exclusivamente do registro canônico no D1.
+  // Não reutilizar cache local: ele podia ressuscitar eventos de demonstração já removidos.
+  const [confrontoCampeonatos, setConfrontoCampeonatos] = useState<any[]>([]);
 
   useEffect(() => {
     try {
@@ -1650,11 +1647,11 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('arena_confronto_campeonatos', JSON.stringify(confrontoCampeonatos));
+      localStorage.removeItem('arena_confronto_campeonatos');
     } catch (e) {
-      console.warn(e);
+      console.warn('Não foi possível limpar cache antigo de campeonatos:', e);
     }
-  }, [confrontoCampeonatos]);
+  }, []);
 
   const [publicidadePosicao, setPublicidadePosicao] = useState<'topo' | 'meio' | 'fim'>(() => {
     return (localStorage.getItem('arena_publicidade_posicao') as 'topo' | 'meio' | 'fim') || 'topo';
