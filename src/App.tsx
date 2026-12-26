@@ -1046,7 +1046,7 @@ export default function App() {
       'Cache-Control': 'no-cache, no-store, must-revalidate',
       Pragma: 'no-cache',
     };
-    const requestHeaders = forceAnonymous ? cacheHeaders : getAuthHeaders(cacheHeaders);
+    const requestHeaders: Record<string, string> = forceAnonymous ? cacheHeaders : getAuthHeaders(cacheHeaders);
     const hasAuthToken = Boolean(requestHeaders.Authorization);
 
     const controller = new AbortController();
