@@ -971,7 +971,7 @@ export default function VideosPane({
   // Change status of live stream (Iniciar, Pausar, Encerrar, Cancelar)
   const handleChangeStreamStatus = async (streamId: string, newStatus: LiveStreamItem['status']): Promise<boolean> => {
     const stream = liveStreams.find((s) => s.id === streamId);
-    if (!stream) return;
+    if (!stream) return false;
 
     const isArena = isArenaStudio(stream);
 
