@@ -439,7 +439,10 @@ export async function handleDataRoute(req: Request, res: Response) {
       for (const key of Object.keys(state)) delete state[key];
       Object.assign(state, publicScoped);
     } else {
-      const scopedState = scopeSystemStateForCaller(state, examCaller);
+      // O escopo administrativo retorna o próprio objeto por referência.
+      // Clonar antes da limpeza evita apagar o estado original e perder todas
+      // as coleções ao executar Object.assign.
+      const scopedState = { ...scopeSystemStateForCaller(state, examCaller) };
       // A lista já foi filtrada pelo ciclo, turma e identidade em sanitizeExamsForCaller.
       if (Array.isArray(state.provasEnviadas)) scopedState.provasEnviadas = state.provasEnviadas;
       for (const key of Object.keys(state)) delete state[key];
