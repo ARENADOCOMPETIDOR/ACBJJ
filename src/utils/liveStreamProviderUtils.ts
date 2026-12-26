@@ -8,6 +8,12 @@ export type LiveStreamProviderType =
   | 'youtube'
   | 'vimeo';
 
+export type LiveStreamProviderTarget =
+  | Partial<LiveStreamItem>
+  | { tipoProvedor?: string | null; meetUrl?: string | null }
+  | string
+  | null;
+
 export const KNOWN_STREAM_PROVIDERS: readonly LiveStreamProviderType[] = [
   'estudio_arena',
   'google_meet',
@@ -35,7 +41,7 @@ export const ARENA_STUDIO_RECORDING_ENABLED = false;
  * Retorna 'estudio_arena' por padrão; registros legados com meetUrl continuam no Google Meet.
  */
 export function getStreamProvider(
-  target?: Partial<LiveStreamItem> | string | null
+  target?: LiveStreamProviderTarget
 ): LiveStreamProviderType {
   if (!target) return 'estudio_arena';
 
@@ -61,7 +67,7 @@ export function getStreamProvider(
  * Verifica se a transmissão utiliza o Google Meet como provedor.
  */
 export function isGoogleMeet(
-  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+  target?: LiveStreamProviderTarget
 ): boolean {
   return getStreamProvider(target) === 'google_meet';
 }
@@ -70,7 +76,7 @@ export function isGoogleMeet(
  * Verifica se a transmissão utiliza o Estúdio Arena nativo.
  */
 export function isArenaStudio(
-  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+  target?: LiveStreamProviderTarget
 ): boolean {
   return getStreamProvider(target) === 'estudio_arena';
 }
@@ -79,7 +85,7 @@ export function isArenaStudio(
  * Verifica se a transmissão utiliza outro provedor externo (Zoom, Teams, YouTube, Vimeo).
  */
 export function isExternalProvider(
-  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+  target?: LiveStreamProviderTarget
 ): boolean {
   const provider = getStreamProvider(target);
   return provider !== 'google_meet' && provider !== 'estudio_arena';
@@ -105,7 +111,7 @@ export function hasStreamAvailableRecording(stream?: Partial<LiveStreamItem> | n
  * Retorna o nome amigável e legível do provedor para exibição na interface.
  */
 export function getProviderDisplayName(
-  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+  target?: LiveStreamProviderTarget
 ): string {
   const provider = getStreamProvider(target);
   switch (provider) {

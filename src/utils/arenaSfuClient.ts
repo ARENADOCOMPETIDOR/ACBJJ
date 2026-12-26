@@ -229,24 +229,6 @@ export async function reportArenaUsage(
   });
 }
 
-
-type ArenaNetworkInfoTarget = {
-  addEventListener?: (type: string, listener: EventListener) => void;
-  removeEventListener?: (type: string, listener: EventListener) => void;
-};
-
-function addArenaNetworkChangeListener(listener: EventListener): () => void {
-  if (typeof navigator === 'undefined') return () => {};
-  const nav = navigator as Navigator & {
-    connection?: ArenaNetworkInfoTarget;
-    mozConnection?: ArenaNetworkInfoTarget;
-    webkitConnection?: ArenaNetworkInfoTarget;
-  };
-  const networkInfo = nav.connection || nav.mozConnection || nav.webkitConnection;
-  if (!networkInfo?.addEventListener) return () => {};
-  networkInfo.addEventListener('change', listener);
-  return () => networkInfo.removeEventListener?.('change', listener);
-}
 export function getArenaReconnectDelay(attempt: number): number {
   const normalizedAttempt = Math.max(1, Math.floor(Number(attempt) || 1));
   return Math.min(30_000, 1000 * (2 ** Math.min(5, normalizedAttempt - 1)));
@@ -274,14 +256,8 @@ export function startArenaPublisherReconnect(
   let attempts = 0;
   let retryTimer: number | null = null;
   let disconnectTimer: number | null = null;
-  let networkChangeTimer: number | null = null;
-  let healthTimer: number | null = null;
-  let healthCheckRunning = false;
-  let lastOutboundBytes: number | null = null;
-  let lastOutboundProgressAt = Date.now();
   let reconnecting = false;
   let wasOffline = false;
-  let hiddenAt: number | null = null;
   let current: { pc: RTCPeerConnection; sessionId: string; publisherRevision?: number } | null = initialConnection;
 
   const clearRetryTimer = () => {
@@ -291,10 +267,6 @@ export function startArenaPublisherReconnect(
   const clearDisconnectTimer = () => {
     if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
     disconnectTimer = null;
-  };
-  const clearNetworkChangeTimer = () => {
-    if (networkChangeTimer !== null) window.clearTimeout(networkChangeTimer);
-    networkChangeTimer = null;
   };
   const scheduleRetry = (message: string, immediate = false, force = false) => {
     if (stopped || retryTimer !== null) return;
@@ -358,8 +330,6 @@ export function startArenaPublisherReconnect(
       }
       current = connection;
       attempts = 0;
-      lastOutboundBytes = null;
-      lastOutboundProgressAt = Date.now();
       onConnection(connection);
       onStatus('Transmissão reconectada e sincronizada.');
       monitor(connection);
@@ -382,67 +352,14 @@ export function startArenaPublisherReconnect(
     clearRetryTimer();
     scheduleRetry('Rede recuperada. Sincronizando novamente a publicação da live...', true, true);
   };
-  const handleNetworkChange = () => {
-    if (stopped) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      handleOffline();
-      return;
-    }
-    wasOffline = false;
-    clearNetworkChangeTimer();
-    networkChangeTimer = window.setTimeout(() => {
-      networkChangeTimer = null;
-      clearRetryTimer();
-      scheduleRetry('Mudança de rede detectada. Sincronizando a publicação da live...', true, true);
-    }, 1200);
-  };
   const handleVisibility = () => {
-    if (document.visibilityState === 'hidden') {
-      hiddenAt = Date.now();
-      return;
-    }
-    if (stopped) return;
-    const resumedAfterBackground = hiddenAt !== null && Date.now() - hiddenAt >= 3000;
-    hiddenAt = null;
-    if (resumedAfterBackground) handleNetworkChange();
-    else if (current?.pc.connectionState !== 'connected') scheduleRetry('Retomando a sincronização da transmissão...', true, true);
-  };
-  const checkPublisherTransportHealth = async () => {
-    const connection = current;
-    if (stopped || reconnecting || healthCheckRunning || !connection || connection.pc.connectionState !== 'connected') return;
-    const activeSenders = connection.pc.getSenders().filter((sender) => sender.track?.readyState === 'live' && sender.track.enabled);
-    if (activeSenders.length === 0) {
-      lastOutboundBytes = null;
-      lastOutboundProgressAt = Date.now();
-      return;
-    }
-    healthCheckRunning = true;
-    try {
-      const stats = await connection.pc.getStats();
-      let outboundBytes = 0;
-      stats.forEach((report) => {
-        if (report.type === 'outbound-rtp' && report.isRemote !== true && typeof report.bytesSent === 'number') {
-          outboundBytes += report.bytesSent;
-        }
-      });
-      if (lastOutboundBytes === null || outboundBytes > lastOutboundBytes) {
-        lastOutboundBytes = outboundBytes;
-        lastOutboundProgressAt = Date.now();
-      } else if (Date.now() - lastOutboundProgressAt >= 22000) {
-        scheduleRetry('O tráfego de mídia parou. Recuperando a transmissão na rede disponível...', true, true);
-      }
-    } catch {
-      // A leitura de estatísticas é complementar; a negociação WebRTC continua responsável pela recuperação.
-    } finally {
-      healthCheckRunning = false;
-    }
+    if (stopped || document.visibilityState !== 'visible') return;
+    if (current?.pc.connectionState !== 'connected') scheduleRetry('Retomando a sincronização da transmissão...', true);
   };
 
-  const removeNetworkChangeListener = addArenaNetworkChangeListener(handleNetworkChange);
   window.addEventListener('offline', handleOffline);
   window.addEventListener('online', handleOnline);
   document.addEventListener('visibilitychange', handleVisibility);
-  healthTimer = window.setInterval(() => void checkPublisherTransportHealth(), 7000);
   monitor(initialConnection);
   onStatus('Transmissão conectada');
 
@@ -457,10 +374,6 @@ export function startArenaPublisherReconnect(
       stopped = true;
       clearRetryTimer();
       clearDisconnectTimer();
-      clearNetworkChangeTimer();
-      if (healthTimer !== null) window.clearInterval(healthTimer);
-      healthTimer = null;
-      removeNetworkChangeListener();
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -485,10 +398,6 @@ export function startArenaViewerReconnect(
   let retryTimer: number | null = null;
   let disconnectTimer: number | null = null;
   let statePollTimer: number | null = null;
-  let networkChangeTimer: number | null = null;
-  let connecting = false;
-  let reconnectQueued = false;
-  let hiddenAt: number | null = null;
   let current: ArenaViewerConnection | null = null;
   let publisherRevision: number | null = null;
   let wasOffline = false;
@@ -512,10 +421,8 @@ export function startArenaViewerReconnect(
   const clearTimers = () => {
     if (retryTimer !== null) window.clearTimeout(retryTimer);
     if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
-    if (networkChangeTimer !== null) window.clearTimeout(networkChangeTimer);
     retryTimer = null;
     disconnectTimer = null;
-    networkChangeTimer = null;
   };
   const handlePageHide = () => {
     if (stopped) return;
@@ -538,22 +445,17 @@ export function startArenaViewerReconnect(
   };
   const connect = async (isRetry: boolean) => {
     if (stopped) return;
-    if (connecting) {
-      reconnectQueued = true;
-      return;
-    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       wasOffline = true;
       onStatus('Sem conexão com a internet. Aguardando a rede para reconectar...');
       return;
     }
-    connecting = true;
+    const previous = current;
+    current = null;
+    await release(previous);
+    if (stopped) return;
+    onStatus(isRetry ? 'Reconectando à transmissão...' : 'Conectando à transmissão...');
     try {
-      const previous = current;
-      current = null;
-      await release(previous);
-      if (stopped) return;
-      onStatus(isRetry ? 'Reconectando à transmissão...' : 'Conectando à transmissão...');
       const connection = await subscribeArenaMedia(streamId, onRemoteStream, token, acceptanceId);
       if (stopped) { void release(connection); return; }
       current = connection;
@@ -582,12 +484,6 @@ export function startArenaViewerReconnect(
       monitor();
     } catch {
       if (!stopped) scheduleRetry('Falha temporária na conexão. Preparando nova tentativa...');
-    } finally {
-      connecting = false;
-      if (reconnectQueued && !stopped) {
-        reconnectQueued = false;
-        scheduleRetry('Mudança de rede detectada. Reabrindo a conexão de vídeo...', true, true);
-      }
     }
   };
   const handleOffline = () => {
@@ -602,37 +498,11 @@ export function startArenaViewerReconnect(
     clearTimers();
     scheduleRetry('Rede recuperada. Sincronizando a transmissão...', true, true);
   };
-  const handleNetworkChange = () => {
-    if (stopped) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      handleOffline();
-      return;
-    }
-    wasOffline = false;
-    if (networkChangeTimer !== null) window.clearTimeout(networkChangeTimer);
-    networkChangeTimer = window.setTimeout(() => {
-      networkChangeTimer = null;
-      clearTimers();
-      scheduleRetry('Mudança de rede detectada. Reconectando à transmissão...', true, true);
-    }, 1200);
-  };
-  const handleVisibility = () => {
-    if (document.visibilityState === 'hidden') {
-      hiddenAt = Date.now();
-      return;
-    }
-    if (stopped) return;
-    const resumedAfterBackground = hiddenAt !== null && Date.now() - hiddenAt >= 3000;
-    hiddenAt = null;
-    if (resumedAfterBackground) handleNetworkChange();
-  };
 
-  const removeNetworkChangeListener = addArenaNetworkChangeListener(handleNetworkChange);
   window.addEventListener('offline', handleOffline);
   window.addEventListener('online', handleOnline);
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('pageshow', handlePageShow);
-  document.addEventListener('visibilitychange', handleVisibility);
   statePollTimer = window.setInterval(async () => {
     try {
       const latestState = await getArenaStreamState(streamId, token);
@@ -662,12 +532,10 @@ export function startArenaViewerReconnect(
       clearTimers();
       if (statePollTimer !== null) window.clearInterval(statePollTimer);
       statePollTimer = null;
-      removeNetworkChangeListener();
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', handlePageShow);
-      document.removeEventListener('visibilitychange', handleVisibility);
       releaseCurrent();
     },
   };

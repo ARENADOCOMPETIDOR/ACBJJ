@@ -2083,8 +2083,8 @@ export default function VideosPane({
                     <Video className="w-4 h-4 text-emerald-400" />
                     Método de Transmissão (Provedor)
                   </label>
-                  <span className="text-[10px] bg-emerald-500/20 text-emerald-300 font-bold px-2.5 py-0.5 rounded-full border border-emerald-500/30">
-                    Google Meet = Recomendado
+                  <span className="text-[10px] bg-orange-500/20 text-orange-300 font-bold px-2.5 py-0.5 rounded-full border border-orange-500/30">
+                    Estúdio Arena = Oficial
                   </span>
                 </div>
 
