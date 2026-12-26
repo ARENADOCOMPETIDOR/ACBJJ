@@ -481,6 +481,7 @@ export function startArenaViewerReconnect(
   let statePollTimer: number | null = null;
   let connecting = false;
   let reconnectQueued = false;
+  let retryAfterConnectMessage: string | null = null;
   let hiddenAt: number | null = null;
   let current: ArenaViewerConnection | null = null;
   let publisherRevision: number | null = null;
@@ -524,6 +525,8 @@ export function startArenaViewerReconnect(
     if (stopped) return;
     if (connecting) {
       if (force) reconnectQueued = true;
+      else retryAfterConnectMessage = message;
+      onStatus(message);
       return;
     }
     if (retryTimer !== null) {
@@ -601,7 +604,12 @@ export function startArenaViewerReconnect(
       connecting = false;
       if (reconnectQueued && !stopped) {
         reconnectQueued = false;
+        retryAfterConnectMessage = null;
         scheduleRetry('Mudança de rede durante a conexão. Abrindo novamente o vídeo na conexão atual...', true, true);
+      } else if (retryAfterConnectMessage && !stopped) {
+        const retryMessage = retryAfterConnectMessage;
+        retryAfterConnectMessage = null;
+        scheduleRetry(retryMessage);
       }
     }
   };
