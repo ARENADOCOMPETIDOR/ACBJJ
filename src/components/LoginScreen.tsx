@@ -1187,13 +1187,13 @@ export default function LoginScreen({
             >
               {hasActiveChampionshipLive && (
                 <>
-                  <span aria-hidden="true" className="pointer-events-none absolute -inset-1 -z-10 rounded-xl border border-red-400/70 acbjj-championship-live-halo" />
-                  <span aria-hidden="true" className="pointer-events-none absolute -inset-2 -z-20 rounded-2xl bg-red-600/15 blur-lg acbjj-championship-live-glow" />
+                  <span aria-hidden="true" className="pointer-events-none absolute -inset-1 z-10 rounded-xl border border-red-400/70 acbjj-championship-live-halo" />
+                  <span aria-hidden="true" className="pointer-events-none absolute -inset-2 z-0 rounded-2xl bg-red-600/15 blur-lg acbjj-championship-live-glow" />
                 </>
               )}
-              <Trophy className={`w-4 h-4 shrink-0 ${hasActiveChampionshipLive ? 'text-red-300' : 'text-amber-500'}`} />
-              <span className="truncate">Campeonatos</span>
-              {hasActiveChampionshipLive && <span aria-hidden="true" className="ml-0.5 h-2 w-2 shrink-0 rounded-full bg-red-400 shadow-[0_0_10px_rgba(248,113,113,0.95)] acbjj-championship-live-dot" />}
+              <Trophy className={`relative z-20 w-4 h-4 shrink-0 ${hasActiveChampionshipLive ? 'text-red-300' : 'text-amber-500'}`} />
+              <span className="relative z-20 truncate">Campeonatos</span>
+              {hasActiveChampionshipLive && <span aria-hidden="true" className="relative z-20 ml-0.5 h-2 w-2 shrink-0 rounded-full bg-red-400 shadow-[0_0_10px_rgba(248,113,113,0.95)] acbjj-championship-live-dot" />}
             </button>
             {hasActiveChampionshipLive && (
               <div className="relative flex w-full flex-col items-center pt-1" role="status" aria-live="polite">

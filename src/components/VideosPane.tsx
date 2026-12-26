@@ -579,45 +579,44 @@ export default function VideosPane({
   const handleStopScreenShare = async (endedByBrowser = false) => {
     if (isStoppingScreenShareRef.current) return;
     isStoppingScreenShareRef.current = true;
-    const display = screenShareSourceRef.current;
-    const composer = screenShareComposerRef.current;
-    const overlay = cameraOverlayMediaRef.current;
-    const displayTrack = display?.getVideoTracks()[0];
-    if (displayTrack && screenShareEndedListenerRef.current) {
-      displayTrack.removeEventListener('ended', screenShareEndedListenerRef.current);
-    }
-    screenShareEndedListenerRef.current = null;
-    const cameraTrack = overlay?.getVideoTracks().find((track) => track.readyState === 'live') || null;
-    const compositeTrack = composer?.videoTrack || null;
-    const media = localMediaRef.current || new MediaStream();
-
     try {
-      await replacePublishedVideoTrack(cameraTrack);
-    } catch (error) {
-      addTechnicalLog('⚠️ Não foi possível trocar a faixa ao encerrar o compartilhamento: ' + ((error as Error).message || 'falha no SFU'), 'error');
+      const display = screenShareSourceRef.current;
+      const composer = screenShareComposerRef.current;
+      const overlay = cameraOverlayMediaRef.current;
+      const displayTrack = display?.getVideoTracks()[0];
+      if (displayTrack && screenShareEndedListenerRef.current) displayTrack.removeEventListener('ended', screenShareEndedListenerRef.current);
+      screenShareEndedListenerRef.current = null;
+      const cameraTrack = overlay?.getVideoTracks().find((track) => track.readyState === 'live') || null;
+      const compositeTrack = composer?.videoTrack || null;
+      const media = localMediaRef.current || new MediaStream();
+      try {
+        await replacePublishedVideoTrack(cameraTrack);
+      } catch (error) {
+        addTechnicalLog('⚠️ Não foi possível trocar a faixa ao encerrar o compartilhamento: ' + ((error as Error).message || 'falha no SFU'), 'error');
+      }
+      if (compositeTrack && media.getTracks().some((track) => track.id === compositeTrack.id)) media.removeTrack(compositeTrack);
+      if (cameraTrack && !media.getTracks().some((track) => track.id === cameraTrack.id)) media.addTrack(cameraTrack);
+      composer?.stop();
+      display?.getTracks().forEach((track) => track.stop());
+      if (!cameraTrack) overlay?.getTracks().forEach((track) => track.stop());
+      screenShareSourceRef.current = null;
+      cameraOverlayMediaRef.current = null;
+      screenShareComposerRef.current = null;
+      localMediaRef.current = media;
+      setIsScreenSharing(false);
+      setIsCameraOn(Boolean(cameraTrack));
+      setIsMicOn(media.getAudioTracks().some((track) => track.readyState === 'live' && track.enabled));
+      if (videoMediaRef.current) {
+        videoMediaRef.current.srcObject = media;
+        if (cameraTrack) void videoMediaRef.current.play().catch(() => {});
+      }
+      addTechnicalLog(endedByBrowser
+        ? '🖥️ O navegador encerrou o compartilhamento de tela.'
+        : '🖥️ Compartilhamento encerrado. A câmera voltou a ser a imagem principal.',
+        endedByBrowser ? 'warn' : 'success');
+    } finally {
+      isStoppingScreenShareRef.current = false;
     }
-    if (compositeTrack && media.getTracks().some((track) => track.id === compositeTrack.id)) media.removeTrack(compositeTrack);
-    if (cameraTrack && !media.getTracks().some((track) => track.id === cameraTrack.id)) media.addTrack(cameraTrack);
-
-    composer?.stop();
-    display?.getTracks().forEach((track) => track.stop());
-    if (!cameraTrack) overlay?.getTracks().forEach((track) => track.stop());
-    screenShareSourceRef.current = null;
-    cameraOverlayMediaRef.current = null;
-    screenShareComposerRef.current = null;
-    localMediaRef.current = media;
-    setIsScreenSharing(false);
-    setIsCameraOn(Boolean(cameraTrack));
-    setIsMicOn(media.getAudioTracks().some((track) => track.readyState === 'live' && track.enabled));
-    if (videoMediaRef.current) {
-      videoMediaRef.current.srcObject = media;
-      if (cameraTrack) void videoMediaRef.current.play().catch(() => {});
-    }
-    addTechnicalLog(endedByBrowser
-      ? '🖥️ O navegador encerrou o compartilhamento de tela.'
-      : '🖥️ Compartilhamento encerrado. A câmera voltou a ser a imagem principal.',
-      endedByBrowser ? 'warn' : 'success');
-    isStoppingScreenShareRef.current = false;
   };
 
   const handleDisableCamera = () => {
