@@ -2887,7 +2887,7 @@ export default function VideosPane({
                       )}
                     </div>
 
-                    {(activeParticipantEntries.length ? activeParticipantEntries : activeParticipantsList.map((name, index) => ({ id: `participant-${index}`, name }))).map((participant, idx) => {
+                    {(activeParticipantEntries.length ? activeParticipantEntries : activeParticipantsList.map((name, index) => ({ id: `participant-${index}`, name, color: '#d4d4d8' }))).map((participant, idx) => {
                       const pName = participant.name;
                       const participantColor = participant.color || '#d4d4d8';
                       const isProfessor = pName === selectedActiveViewerStream?.professorNome;
