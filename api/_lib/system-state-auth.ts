@@ -20,3 +20,23 @@ export function applyVerifiedGeneralAdminScope(
     tipo: 'admin',
   };
 }
+
+
+/**
+ * req.user é preenchido pelo middleware requireAuth após validar o token
+ * assinado e consultar o usuário canônico no banco. Preserva a decisão de
+ * administrador que o middleware já calculou, sem confiar em dados do cliente.
+ */
+export function isVerifiedGeneralAdminRequestUser(user: unknown): boolean {
+  if (!user || typeof user !== 'object') return false;
+  const requestUser = user as { uid?: unknown; tipo?: unknown; isAdmin?: unknown };
+  if (!String(requestUser.uid || '').trim()) return false;
+  return requestUser.isAdmin === true ||
+    String(requestUser.tipo || '').trim().toLowerCase() === 'admin';
+}
+
+export type SystemStateHydrationScope = 'admin' | 'organizer' | 'scoped';
+
+/**
+ * Produz o escopo de hidratação a partir da autorização já validada no servidor.
+ * Esse valor é enviado c���q�^
