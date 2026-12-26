@@ -1,5 +1,5 @@
 import { getArenaReconnectDelay, hasArenaPublisherRevisionChanged } from '../src/utils/arenaSfuClient';
-import { getStreamProvider } from '../src/utils/liveStreamProviderUtils';
+import { getStreamProvider, hasPublicChampionshipLive } from '../src/utils/liveStreamProviderUtils';
 import { ARENA_SUBSCRIBER_STALE_AFTER_MS, isArenaSubscriberStale } from '../api/_lib/arena-sfu-presence';
 
 function assert(condition: boolean, message: string): void {
@@ -29,3 +29,18 @@ assert(isArenaSubscriberStale(0, now), 'Uma sessão sem registro de atividade n�
 assert(isArenaSubscriberStale('inválido', now), 'Um heartbeat inválido não mantém um participante fantasma');
 
 console.log('Todos os testes de recuperação e presença da live passaram.');
+
+
+const publicChampionshipLive = {
+  isCampeonato: true,
+  campeonatoId: 'camp-2026',
+  status: 'ao_vivo' as const,
+  publicoAlvo: 'todos' as const,
+  visibilidade: 'publica' as const,
+};
+assert(hasPublicChampionshipLive([publicChampionshipLive]), 'Uma transmissão pública de campeonato ao vivo ativa o aviso da tela de login');
+assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, status: 'pausada' }]), 'Uma transmissão pausada não ativa o aviso ao vivo');
+assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, visibilidade: 'privada' }]), 'Uma transmissão privada não aparece como aviso público');
+assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, publicoAlvo: 'competidores' }]), 'Uma transmissão restrita a um público específico não aparece no login público');
+assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, isCampeonato: false }]), 'Uma live sem vínculo com campeonato não ativa o aviso');
+assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, campeonatoId: '' }]), 'Uma live sem identificador de campeonato não ativa o aviso');

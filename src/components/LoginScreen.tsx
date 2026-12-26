@@ -34,6 +34,7 @@ interface LoginScreenProps {
   onRegisterAcceptance?: (record: Omit<ContractAcceptanceRecord, 'id'>) => void;
   contratosOficiais?: OfficialContract[];
   onAgendarExperimental?: (aula: any, notif: any) => void;
+  hasActiveChampionshipLive?: boolean;
 }
 
 const calculateAge = (birthDateString: string): number => {
@@ -64,6 +65,7 @@ export default function LoginScreen({
   onRegisterAcceptance,
   contratosOficiais = CONTRATOS_INICIAIS,
   onAgendarExperimental,
+  hasActiveChampionshipLive = false,
 }: LoginScreenProps) {
   const [logoError, setLogoError] = useState(false);
 
@@ -1135,13 +1137,31 @@ export default function LoginScreen({
             <Calendar className="w-4 h-4 shrink-0" />
             <span className="truncate">Aula Experimental</span>
           </button>
-          <button
-            onClick={() => onOpenConfronto?.()}
-            className="flex items-center justify-center gap-1.5 border border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent py-2.5 px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer active:scale-[0.98] text-center"
-          >
-            <Trophy className="w-4 h-4 shrink-0 text-amber-500" />
-            <span className="truncate">Campeonatos</span>
-          </button>
+          <div className="flex flex-col gap-1.5">
+            <button
+              onClick={() => onOpenConfronto?.()}
+              className={`flex items-center justify-center gap-1.5 border py-2.5 px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer active:scale-[0.98] text-center ${
+                hasActiveChampionshipLive
+                  ? 'border-red-500/80 bg-red-500/10 text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.22)] animate-pulse'
+                  : 'border-neutral-800 hover:border-orange-500 hover:text-orange-500 text-neutral-300 bg-transparent'
+              }`}
+            >
+              <Trophy className={`w-4 h-4 shrink-0 ${hasActiveChampionshipLive ? 'text-red-400' : 'text-amber-500'}`} />
+              <span className="truncate">Campeonatos</span>
+            </button>
+            {hasActiveChampionshipLive && (
+              <div className="relative flex flex-col items-center pt-1" role="status" aria-live="polite">
+                <ArrowUp className="h-3.5 w-3.5 -mb-0.5 text-red-500 animate-bounce" />
+                <div className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/70 bg-gradient-to-r from-red-700 to-red-600 px-2 py-2 text-[10px] font-black uppercase tracking-[0.16em] text-white shadow-[0_0_16px_rgba(220,38,38,0.25)] animate-pulse motion-reduce:animate-none">
+                  <span className="relative flex h-2 w-2 shrink-0">
+                    <span className="absolute inline-flex h-full w-full rounded-full bg-white opacity-70 animate-ping motion-reduce:animate-none" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-white" />
+                  </span>
+                  AO VIVO
+                </div>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => setShowDownloadApkModal(true)}

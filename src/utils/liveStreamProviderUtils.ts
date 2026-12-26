@@ -35,6 +35,31 @@ export const ARENA_STUDIO_SFU_ENABLED = true;
  */
 export const ARENA_STUDIO_RECORDING_ENABLED = false;
 
+/**
+ * Indica se existe uma transmissão pública, vinculada a campeonato e realmente ao vivo.
+ * Lives pausadas, privadas, restritas ou sem vínculo de campeonato não ativam o aviso público.
+ */
+export function hasPublicChampionshipLive(
+  streams?: Array<Partial<LiveStreamItem>> | null
+): boolean {
+  if (!Array.isArray(streams)) return false;
+
+  return streams.some((stream) => {
+    if (!stream || typeof stream !== 'object') return false;
+    const championshipId = stream.campeonatoId;
+
+    return (
+      stream.isCampeonato === true &&
+      championshipId !== undefined &&
+      championshipId !== null &&
+      String(championshipId).trim().length > 0 &&
+      stream.status === 'ao_vivo' &&
+      stream.publicoAlvo === 'todos' &&
+      stream.visibilidade !== 'privada'
+    );
+  });
+}
+
 
 /**
  * Normaliza e identifica com segurança o provedor de uma transmissão ou string.

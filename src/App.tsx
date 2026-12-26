@@ -51,6 +51,7 @@ import {
 import { sanitizeDocumentsForStorage, migrateLegacyDocuments, deleteDocumentFromServer, saveDocumentToServer } from './services/documentService';
 import { CONTRATOS_INICIAIS } from './data/contratosOficiais';
 import { mergeOfficialContracts } from './utils/officialDocumentRequirements';
+import { hasPublicChampionshipLive } from './utils/liveStreamProviderUtils';
 import { stableStringify, getStableNumericId } from './utils/stableStringify';
 import { mergeCanonicalSessionUser } from './utils/sessionProfile';
 import { getAuthHeaders, getFreshAuthHeaders } from './utils/authHeaders';
@@ -10240,6 +10241,7 @@ export default function App() {
           onMandatoryPasswordChange={handleMandatoryPasswordChange}
           onSubmitRecuperacao={handleSubmitRecuperacao}
           onOpenConfronto={() => setCurrentModule('confronto')}
+          hasActiveChampionshipLive={hasPublicChampionshipLive(liveStreams)}
           activeTheme={themeKey || 'emerald'}
           onRegisterAcceptance={handleRegisterContractAcceptance}
           contratosOficiais={contratosOficiais}
