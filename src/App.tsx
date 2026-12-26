@@ -951,7 +951,14 @@ export default function App() {
       if (data.publicidadePosicao !== undefined) safeSync('publicidadePosicao', data.publicidadePosicao, setPublicidadePosicao);
       if (data.confrontoInscricoes) safeSync('confrontoInscricoes', data.confrontoInscricoes, setConfrontoInscricoes);
       if (data.confrontoManutencao !== undefined) safeSync('confrontoManutencao', data.confrontoManutencao, setConfrontoManutencao);
-      if (data.confrontoCampeonatos) safeSync('confrontoCampeonatos', data.confrontoCampeonatos, setConfrontoCampeonatos);
+      if (Array.isArray(data.confrontoCampeonatos)) {
+        // Reject only the two retired demo IDs from every hydration/realtime
+        // source, not just from browser storage.
+        const realChampionships = data.confrontoCampeonatos.filter(
+          (champ: any) => !['ch-1', 'ch-2'].includes(String(champ?.id || ''))
+        );
+        safeSync('confrontoCampeonatos', realChampionships, setConfrontoCampeonatos);
+      }
       if (data.auditLogs) safeSync('auditLogs', data.auditLogs, setAuditLogs);
       if (data.healthRecords) safeSync('healthRecords', data.healthRecords, setHealthRecords);
       if (data.antiEvasionAlerts) safeSync('antiEvasionAlerts', data.antiEvasionAlerts, setAntiEvasionAlerts);
