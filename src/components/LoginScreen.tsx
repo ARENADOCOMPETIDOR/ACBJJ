@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { User, Student, UserRole, ClassUnit, OfficialContract, ContractAcceptanceRecord, isAdultPerson } from '../types';
-import { Shield, UserPlus, Calendar, Mail, Lock, Phone, User as UserIcon, CalendarDays, Clipboard, Eye, EyeOff, KeyRound, Trophy, Bot, FileText, CheckCircle2, ShieldCheck, Printer, X, Copy, Check, Download, Smartphone, GraduationCap, BookOpen } from 'lucide-react';
+import { Shield, UserPlus, Calendar, Mail, Lock, Phone, User as UserIcon, CalendarDays, Clipboard, Eye, EyeOff, KeyRound, Trophy, ArrowUp, Bot, FileText, CheckCircle2, ShieldCheck, Printer, X, Copy, Check, Download, Smartphone, GraduationCap, BookOpen } from 'lucide-react';
 import AiCentralModal from './AiCentralModal';
 import { maskPhone, formatWhatsApp } from '../utils/formatters';
 import { CONTRATOS_INICIAIS } from '../data/contratosOficiais';
@@ -1152,10 +1152,10 @@ export default function LoginScreen({
             {hasActiveChampionshipLive && (
               <div className="relative flex flex-col items-center pt-1" role="status" aria-live="polite">
                 <ArrowUp className="h-3.5 w-3.5 -mb-0.5 text-red-500 animate-bounce" />
-                <div className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/70 bg-gradient-to-r from-red-700 to-red-600 px-2 py-2 text-[10px] font-black uppercase tracking-[0.16em] text-white shadow-[0_0_16px_rgba(220,38,38,0.25)] animate-pulse motion-reduce:animate-none">
+                <div className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/70 bg-gradient-to-r from-red-800 to-red-700 px-2 py-2 text-[10px] font-black uppercase tracking-[0.16em] text-white shadow-[0_0_16px_rgba(220,38,38,0.25)] animate-pulse motion-reduce:animate-none">
                   <span className="relative flex h-2 w-2 shrink-0">
-                    <span className="absolute inline-flex h-full w-full rounded-full bg-white opacity-70 animate-ping motion-reduce:animate-none" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-white" />
+                    <span className="absolute inline-flex h-full w-full rounded-full bg-red-300 opacity-90 animate-ping motion-reduce:animate-none" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-red-400" />
                   </span>
                   AO VIVO
                 </div>

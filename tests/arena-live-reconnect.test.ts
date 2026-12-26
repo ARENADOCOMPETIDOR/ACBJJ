@@ -28,7 +28,6 @@ assert(isArenaSubscriberStale(now - ARENA_SUBSCRIBER_STALE_AFTER_MS, now), 'Uma 
 assert(isArenaSubscriberStale(0, now), 'Uma sessão sem registro de atividade não fica presa como online');
 assert(isArenaSubscriberStale('inválido', now), 'Um heartbeat inválido não mantém um participante fantasma');
 
-console.log('Todos os testes de recuperação e presença da live passaram.');
 
 
 const publicChampionshipLive = {
@@ -44,3 +43,5 @@ assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, visibilidade: 'p
 assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, publicoAlvo: 'competidores' }]), 'Uma transmissão restrita a um público específico não aparece no login público');
 assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, isCampeonato: false }]), 'Uma live sem vínculo com campeonato não ativa o aviso');
 assert(!hasPublicChampionshipLive([{ ...publicChampionshipLive, campeonatoId: '' }]), 'Uma live sem identificador de campeonato não ativa o aviso');
+
+console.log('Todos os testes de recuperação e presença da live passaram.');
