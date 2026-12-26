@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, ArrowLeft, Loader2, Radio, ShieldCheck, Users, Video } from 'lucide-react';
-import { getArenaReceivedBytes, getArenaStreamState, leaveArenaMedia, reportArenaUsage, subscribeArenaMedia, type ArenaSfuUsage } from '../utils/arenaSfuClient';
+import { Activity, AlertTriangle, ArrowLeft, Loader2, MessageCircle, Radio, Send, ShieldCheck, Users, Video } from 'lucide-react';
+import { getArenaReceivedBytes, getArenaStreamState, leaveArenaMedia, reportArenaUsage, sendArenaChatMessage, subscribeArenaMedia, type ArenaSfuUsage } from '../utils/arenaSfuClient';
 
 type Props = {
   streamId: string;
@@ -14,6 +14,7 @@ type StreamState = {
   isLive?: boolean;
   viewers?: number;
   usage?: ArenaSfuUsage;
+  chatMessages?: { id: string; sender: string; text: string; createdAt: string; isAdmin?: boolean }[];
 };
 
 export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin = false }: Props) {
@@ -24,6 +25,8 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
   const [status, setStatus] = useState('Carregando transmissão...');
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
+  const [chatInputText, setChatInputText] = useState('');
+  const [chatSending, setChatSending] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -46,7 +49,7 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
     };
 
     void loadState();
-    polling = window.setInterval(() => { void loadState(); }, 12000);
+    polling = window.setInterval(() => { void loadState(); }, 4000);
     return () => {
       active = false;
       if (polling !== null) window.clearInterval(polling);
@@ -115,6 +118,29 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
 
   const usage = state?.usage;
   const isQuotaWarning = Boolean(usage && usage.warning !== 'normal');
+
+  const handleSendChatMessage = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const text = chatInputText.trim();
+    if (!text || chatSending) return;
+    setChatSending(true);
+    setChatInputText('');
+    try {
+      const result = await sendArenaChatMessage(streamId, text, token);
+      setState((previous) => previous ? {
+        ...previous,
+        chatMessages: [
+          ...(previous.chatMessages || []).filter((message) => message.id !== result.message.id),
+          result.message,
+        ].slice(-150),
+      } : previous);
+    } catch (sendError) {
+      setChatInputText(text);
+      setError((sendError as Error).message || 'Não foi possível enviar a mensagem.');
+    } finally {
+      setChatSending(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-[10000000] overflow-y-auto bg-[#08090b] text-white">
@@ -188,6 +214,38 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
                 <Users className="h-4 w-4" /> {state?.viewers ?? 0} espectadores
               </span>
             </div>
+          </section>
+
+          <section className="rounded-2xl border border-neutral-800 bg-[#111315] p-4">
+            <div className="mb-3 flex items-center gap-2">
+              <MessageCircle className="h-4 w-4 text-orange-400" />
+              <h2 className="text-xs font-black uppercase tracking-wider text-neutral-200">Chat ao vivo</h2>
+            </div>
+            <div className="max-h-64 space-y-2 overflow-y-auto rounded-xl border border-neutral-800 bg-black/30 p-3">
+              {(state?.chatMessages || []).length === 0 ? (
+                <p className="text-xs text-neutral-500">As mensagens enviadas durante a transmissão aparecerão aqui.</p>
+              ) : (
+                (state?.chatMessages || []).map((message) => (
+                  <div key={message.id} className="text-xs">
+                    <span className={message.isAdmin ? 'font-bold text-orange-300' : 'font-bold text-neutral-200'}>{message.sender}</span>
+                    <span className="ml-2 text-neutral-400">{message.text}</span>
+                    <span className="ml-2 text-[10px] text-neutral-600">{new Date(message.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  </div>
+                ))
+              )}
+            </div>
+            <form onSubmit={handleSendChatMessage} className="mt-3 flex gap-2">
+              <input
+                value={chatInputText}
+                onChange={(event) => setChatInputText(event.target.value)}
+                maxLength={500}
+                placeholder="Enviar mensagem para a aula..."
+                className="min-w-0 flex-1 rounded-xl border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs text-white outline-none focus:border-orange-500"
+              />
+              <button type="submit" disabled={chatSending || !chatInputText.trim()} className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40">
+                <Send className="h-3.5 w-3.5" /> Enviar
+              </button>
+            </form>
           </section>
 
           {isAdmin && usage && (
