@@ -157,7 +157,7 @@ async function saveStream(stream: LiveStream) {
 async function getRoom(stream: LiveStream) {
   const existing = stream.arenaSfuRoom;
   if (existing && typeof existing === 'object') return existing;
-  return { publisherSessionId: null, publisherTracks: [], subscribers: {}, startedAt: null, endedAt: null };
+  return { publisherSessionId: null, publisherTracks: [], subscribers: {}, chatMessages: [], startedAt: null, endedAt: null };
 }
 
 function monthKey(date = new Date()) {
@@ -299,17 +299,49 @@ router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response)
     if (!(await authorizeStreamAccess(stream, req, res))) return;
     const room = await getRoom(stream);
     const now = Date.now();
-    const subscribers = Object.values(room.subscribers || {}).filter((item: any) => now - Number(item.lastSeenAt || 0) < 90_000);
+    const activeSubscribers = Object.entries(room.subscribers || {}).filter(([, item]: [string, any]) => now - Number(item.lastSeenAt || 0) < 90_000);
     const usage = await getUsage();
+    const participants = activeSubscribers.map(([sessionId, item]: [string, any]) => ({
+      id: sessionId,
+      name: String(item.userName || 'Espectador'),
+    }));
     return res.json({
       success: true,
       stream: { id: stream.id, titulo: stream.titulo, descricao: stream.descricao, professorNome: stream.professorNome, status: stream.status, visibilidade: safeVisibility(stream) },
       isLive: stream.status === 'ao_vivo' && !!room.publisherSessionId,
-      viewers: subscribers.length,
+      viewers: activeSubscribers.length,
+      participants,
+      chatMessages: Array.isArray(room.chatMessages) ? room.chatMessages.slice(-150) : [],
       usage: usageSnapshot(usage.totalBytes, usage.month),
     });
   } catch (error: any) {
     return deny(res, error.status || 500, error.message || 'Falha ao consultar o estado da transmissão.', error.code || 'ARENA_SFU_STATE_FAILED');
+  }
+});
+
+router.post('/:streamId/chat', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
+    if (!(await authorizeStreamAccess(stream, req, res))) return;
+    const text = String(req.body?.text || '').trim();
+    if (!text) return deny(res, 400, 'Digite uma mensagem antes de enviar.', 'CHAT_MESSAGE_EMPTY');
+    if (text.length > 500) return deny(res, 400, 'A mensagem deve ter no máximo 500 caracteres.', 'CHAT_MESSAGE_TOO_LONG');
+    const user = getUser(req) as any;
+    const message = {
+      id: crypto.randomBytes(12).toString('hex'),
+      sender: String(user?.nome || user?.name || 'Espectador').trim().slice(0, 80),
+      text,
+      createdAt: new Date().toISOString(),
+      isAdmin: isAdmin(user),
+    };
+    const room = await getRoom(stream);
+    const chatMessages = Array.isArray(room.chatMessages) ? room.chatMessages : [];
+    stream.arenaSfuRoom = { ...room, chatMessages: [...chatMessages, message].slice(-300) };
+    await saveStream(stream);
+    return res.json({ success: true, message });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível enviar a mensagem.', error.code || 'ARENA_SFU_CHAT_FAILED');
   }
 });
 
@@ -385,7 +417,8 @@ router.post('/:streamId/subscribe', optionalAuth, async (req: Request, res: Resp
     const result = await sfuRequest(`/sessions/${encodeURIComponent(sessionId)}/tracks/new`, 'POST', { tracks: requestedTracks });
     const viewerKey = crypto.randomBytes(18).toString('hex');
     const subscribers = { ...(room.subscribers || {}) };
-    subscribers[sessionId] = { viewerKey, lastSeenAt: now, lastBytes: 0, userId: getUser(req)?.uid || null, tracks: (result.tracks || []).filter((t: any) => !t.errorCode).map((t: any) => ({ mid: String(t.mid), trackName: String(t.trackName || '') })) };
+    const viewerUser = getUser(req) as any;
+    subscribers[sessionId] = { viewerKey, lastSeenAt: now, lastBytes: 0, userId: viewerUser?.uid || null, userName: String(viewerUser?.nome || viewerUser?.name || 'Espectador').trim().slice(0, 80), tracks: (result.tracks || []).filter((t: any) => !t.errorCode).map((t: any) => ({ mid: String(t.mid), trackName: String(t.trackName || '') })) };
     stream.arenaSfuRoom = { ...room, subscribers };
     await saveStream(stream);
     return res.json({ success: true, sessionId, viewerKey, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
