@@ -301,8 +301,7 @@ router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response)
     const now = Date.now();
     const activeSubscribers = Object.entries(room.subscribers || {}).filter(([, item]: [string, any]) => now - Number(item.lastSeenAt || 0) < 90_000);
     const usage = await getUsage();
-    const participants = activeSubscribers.map(([sessionId, item]: [string, any]) => ({
-      id: sessionId,
+    const participants = activeSubscribers.map(([, item]: [string, any]) => ({
       name: String(item.userName || 'Espectador'),
     }));
     return res.json({
