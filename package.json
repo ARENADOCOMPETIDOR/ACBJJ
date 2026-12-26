@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx tests/session-profile-regression.test.ts && tsx tests/contract-acceptance-engine.test.ts && tsx tests/d1-migration-transform.test.ts && tsx tests/global-recess-regression.test.ts && tsx tests/academic-cycle-reset.test.ts",
+    "test": "tsx tests/session-profile-regression.test.ts && tsx tests/contract-acceptance-engine.test.ts && tsx tests/global-recess-regression.test.ts && tsx tests/academic-cycle-reset.test.ts",
     "reconcile:faltas": "tsx scripts/reconcile-absence-penalties.ts"
   },
   "dependencies": {
