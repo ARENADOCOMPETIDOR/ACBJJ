@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { db, pool, isDatabaseUrlConfigured, isD1Driver } from './db.js';
 import * as schema from './schema.js';
 import { requireAuth, type AuthRequest } from './auth.js';
+import { appendLiveChatMessage, saveLiveStreamRecord } from './live-stream-persistence.js';
 
 const router = Router();
 const SFU_BASE_URL = 'https://rtc.live.cloudflare.com/v1';
@@ -134,24 +135,7 @@ async function getStream(streamId: string): Promise<LiveStream | null> {
 }
 
 async function saveStream(stream: LiveStream) {
-  const full = { ...stream, id: String(stream.id) };
-  await db.insert(schema.liveStreams).values({
-    id: String(full.id),
-    titulo: String(full.titulo || ''),
-    descricao: String(full.descricao || ''),
-    streamUrl: String(full.streamUrl || full.meetUrl || ''),
-    status: String(full.status || 'agendada'),
-    rawLive: full,
-  }).onConflictDoUpdate({
-    target: schema.liveStreams.id,
-    set: {
-      titulo: String(full.titulo || ''),
-      descricao: String(full.descricao || ''),
-      streamUrl: String(full.streamUrl || full.meetUrl || ''),
-      status: String(full.status || 'agendada'),
-      rawLive: full,
-    },
-  });
+  await saveLiveStreamRecord(stream);
 }
 
 async function getRoom(stream: LiveStream) {
@@ -334,10 +318,7 @@ router.post('/:streamId/chat', optionalAuth, async (req: Request, res: Response)
       createdAt: new Date().toISOString(),
       isAdmin: isAdmin(user),
     };
-    const room = await getRoom(stream);
-    const chatMessages = Array.isArray(room.chatMessages) ? room.chatMessages : [];
-    stream.arenaSfuRoom = { ...room, chatMessages: [...chatMessages, message].slice(-300) };
-    await saveStream(stream);
+    await appendLiveChatMessage(String(stream.id), message);
     return res.json({ success: true, message });
   } catch (error: any) {
     return deny(res, error.status || 500, error.message || 'Não foi possível enviar a mensagem.', error.code || 'ARENA_SFU_CHAT_FAILED');

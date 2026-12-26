@@ -36,6 +36,7 @@ import { ACADEMIC_CYCLE_START_DATE } from '../../src/utils/academicCycle.js';
 import { d1Call } from './d1-client.js';
 import { eq, or, and, like, sql, ne, inArray, desc, gte, lte, gt, lt, isNull, isNotNull } from 'drizzle-orm';
 import { migrateDataToCloudSQL } from './migration.js';
+import { saveLiveStreamRecord } from './live-stream-persistence.js';
 import {
   isStaffOnlyExamServer,
   normalizeExamLifecycle,
@@ -13899,25 +13900,7 @@ router.post('/live-streams/save', requireAdmin, async (req: AuthRequest, res: Re
           delete (fullObj as any).arenaSfuRoom;
         }
       }
-      await db.insert(schema.liveStreams)
-        .values({
-          id: idStr,
-          titulo: fullObj.titulo || '',
-          descricao: fullObj.descricao || '',
-          streamUrl: fullObj.embedUrl || fullObj.streamUrl || fullObj.url || '',
-          status: fullObj.status || 'agendado',
-          rawLive: fullObj,
-        })
-        .onConflictDoUpdate({
-          target: schema.liveStreams.id,
-          set: {
-            titulo: fullObj.titulo || '',
-            descricao: fullObj.descricao || '',
-            streamUrl: fullObj.embedUrl || fullObj.streamUrl || fullObj.url || '',
-            status: fullObj.status || 'agendado',
-            rawLive: fullObj,
-          }
-        });
+      await saveLiveStreamRecord(fullObj);
     }
     res.json({ success: true, liveStream: fullObj });
   } catch (error) {
