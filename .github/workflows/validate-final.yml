@@ -1,4 +1,4 @@
-name: Validate corrections branch without deployment # rerun revision 3
+name: Validate final corrections branch without deployment
 
 on:
   push:
