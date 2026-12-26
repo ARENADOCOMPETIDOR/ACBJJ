@@ -1033,24 +1033,21 @@ export default function App() {
     }
   };
 
-  const fetchLatestData = useCallback(async (attempt = 1, isManual = false) => {
+  const fetchLatestData = useCallback(async (attempt = 1, isManual = false, forceAnonymous = false) => {
     if (attempt === 1) {
       setHydrationStatus('loading');
       setHydrationError(null);
     }
     setHydrationAttempt(attempt);
 
-    // A tela de login deve funcionar sem baixar o estado privado da academia.
-    // A carga remota completa só começa quando existe uma sessão armazenada.
-    const storedSession = getStoredSessionUser();
-    if (!storedSession?.token) {
-      setHydrationStatus('loaded');
-      setHydrationError(null);
-      isHydratedRef.current = true;
-      hasInitialFetchedRef.current = true;
-      setIsHydrated(true);
-      return true;
-    }
+    // Mesmo sem sessão, busca os dados públicos no servidor. A API retorna
+    // somente a allowlist pública; informações privadas continuam exigindo login.
+    const cacheHeaders = {
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Pragma: 'no-cache',
+    };
+    const requestHeaders = forceAnonymous ? cacheHeaders : getAuthHeaders(cacheHeaders);
+    const hasAuthToken = Boolean(requestHeaders.Authorization);
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => {
@@ -1062,29 +1059,24 @@ export default function App() {
       const url = attempt === 1 && !isManual ? '/api/data' : `/api/data?_t=${Date.now()}`;
       const response = await fetch(url, {
         signal: controller.signal,
-        headers: getAuthHeaders({
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-        }),
+        headers: requestHeaders,
       });
       clearTimeout(timeoutId);
 
       if (response.status === 401) {
-        // Sessões antigas baseadas apenas no UID são inválidas; solicita novo login sem bloquear a tela.
-        persistSessionUser(null);
-        setUsuarioLogado(null);
-        setHydrationStatus('loaded');
-        setHydrationError(null);
-        isHydratedRef.current = true;
-        hasInitialFetchedRef.current = true;
-        setIsHydrated(true);
-        return true;
+        // Token expirado/inválido: limpa a sessão e repete somente a consulta pública.
+        if (hasAuthToken && !forceAnonymous) {
+          persistSessionUser(null);
+          setUsuarioLogado(null);
+          return fetchLatestData(1, true, true);
+        }
+        throw new Error('O servidor recusou a leitura pública dos dados (HTTP 401).');
       }
 
       if (response.status === 304) {
         // Immediate unconditional refetch if 304 arrives to ensure complete JSON body is retrieved
         const fallbackRes = await fetch(`/api/data?_nocache=${Date.now()}`, {
-          headers: getAuthHeaders({ 'Cache-Control': 'no-cache, no-store, must-revalidate' }),
+          headers: requestHeaders,
         });
         if (fallbackRes.ok) {
           const fullData = await fallbackRes.json();
@@ -1132,7 +1124,7 @@ export default function App() {
       if (attempt < 3) {
         const delay = attempt * 1200;
         await new Promise((resolve) => setTimeout(resolve, delay));
-        return fetchLatestData(attempt + 1, isManual);
+        return fetchLatestData(attempt + 1, isManual, forceAnonymous);
       } else {
         setHydrationStatus('error');
         setHydrationError(`Não foi possível carregar os dados do servidor após 3 tentativas. Motivo: ${msg}`);

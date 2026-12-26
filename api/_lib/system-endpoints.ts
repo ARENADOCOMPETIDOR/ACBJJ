@@ -20,7 +20,7 @@ const PUBLIC_STATE_KEYS = [
   'noticias',
   'videos',
   'carouselFotos',
-  'liveStreams',
+  // liveStreams é carregado pelo endpoint próprio, que filtra a audiência e remove os dados SFU.
   'contratosOficiais',
   'recompensas',
   'gratificacoesRecompensas',
