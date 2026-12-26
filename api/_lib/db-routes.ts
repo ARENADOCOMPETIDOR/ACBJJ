@@ -13852,7 +13852,12 @@ router.get('/live-streams', async (req: Request, res: Response) => {
           allowed = admin;
         }
 
-        if (allowed) list.push(stream);
+        if (allowed) {
+          // A sessão SFU e as chaves dos espectadores nunca devem sair pela listagem geral.
+          const safeStream = { ...stream };
+          delete safeStream.arenaSfuRoom;
+          list.push(safeStream);
+        }
       }
       return res.json({ success: true, liveStreams: list });
     }
