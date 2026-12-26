@@ -454,9 +454,16 @@ export default function VideosPane({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
         stream.getAudioTracks().forEach((track) => { track.enabled = isMicOn; });
-        localMediaRef.current?.getTracks().forEach((track) => track.stop());
+        const nextVideoTrack = stream.getVideoTracks()[0];
+        const nextAudioTrack = stream.getAudioTracks()[0];
+        const previousMedia = localMediaRef.current;
+        const videoSender = publisherPcRef.current?.getSenders().find((sender) => sender.track?.kind === 'video');
+        const audioSender = publisherPcRef.current?.getSenders().find((sender) => sender.track?.kind === 'audio');
+        if (videoSender && nextVideoTrack) await videoSender.replaceTrack(nextVideoTrack);
+        if (audioSender && nextAudioTrack) await audioSender.replaceTrack(nextAudioTrack);
+        previousMedia?.getTracks().forEach((track) => track.stop());
         localMediaRef.current = stream;
-        setIsCameraOn(stream.getVideoTracks().some((track) => track.readyState === 'live'));
+        setIsCameraOn(Boolean(nextVideoTrack && nextVideoTrack.readyState === 'live' && nextVideoTrack.enabled));
         setIsScreenSharing(false);
         if (videoMediaRef.current) {
           videoMediaRef.current.srcObject = stream;
@@ -693,8 +700,8 @@ export default function VideosPane({
       publisherPcRef.current?.close();
       publisherPcRef.current = connection.pc;
       setIsPublisher(true);
-      setIsCameraOn(media.getVideoTracks().length > 0);
-      setIsMicOn(media.getAudioTracks().length > 0);
+      setIsCameraOn(media.getVideoTracks().some((track) => track.readyState === 'live' && track.enabled));
+      setIsMicOn(media.getAudioTracks().some((track) => track.readyState === 'live' && track.enabled));
       setSfuConnectionStatus('Transmissão conectada');
       handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');
       addTechnicalLog('✅ Estúdio Arena conectado ao Cloudflare Realtime SFU. Áudio e vídeo publicados.', 'success');
