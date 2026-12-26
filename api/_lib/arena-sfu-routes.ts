@@ -6,6 +6,7 @@ import * as schema from './schema.js';
 import { requireAuth, type AuthRequest } from './auth.js';
 import { appendLiveChatMessage, saveLiveStreamRecord } from './live-stream-persistence.js';
 import { ARENA_LIVE_TERMS_TEXT, ARENA_LIVE_TERMS_VERSION } from '../../src/utils/arenaLiveTerms.js';
+import { isArenaSubscriberStale } from './arena-sfu-presence.js';
 
 const router = Router();
 const SFU_BASE_URL = 'https://rtc.live.cloudflare.com/v1';
@@ -149,8 +150,12 @@ async function saveStream(stream: LiveStream) {
 
 async function getRoom(stream: LiveStream) {
   const existing = stream.arenaSfuRoom;
-  if (existing && typeof existing === 'object') return { ...existing, videoOrientation: existing.videoOrientation === 'landscape' ? 'landscape' : 'portrait' };
-  return { publisherSessionId: null, publisherTracks: [], subscribers: {}, chatMessages: [], videoOrientation: 'portrait', startedAt: null, endedAt: null };
+  if (existing && typeof existing === 'object') return {
+    ...existing,
+    videoOrientation: existing.videoOrientation === 'landscape' ? 'landscape' : 'portrait',
+    publisherRevision: Math.max(0, Number(existing.publisherRevision) || 0),
+  };
+  return { publisherSessionId: null, publisherTracks: [], subscribers: {}, chatMessages: [], videoOrientation: 'portrait', publisherRevision: 0, startedAt: null, endedAt: null };
 }
 
 function monthKey(date = new Date()) {
@@ -293,7 +298,7 @@ router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response)
     const room = await getRoom(stream);
     const now = Date.now();
     const allSubscribers = Object.entries(room.subscribers || {}) as [string, any][];
-    const staleSubscribers = allSubscribers.filter(([, item]) => now - Number(item.lastSeenAt || 0) >= 90_000);
+    const staleSubscribers = allSubscribers.filter(([, item]) => isArenaSubscriberStale(item.lastSeenAt, now));
     if (staleSubscribers.length) {
       const subscribers = { ...(room.subscribers || {}) };
       for (const [sessionId, item] of staleSubscribers) {
@@ -346,6 +351,8 @@ router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response)
       success: true,
       stream: { id: stream.id, titulo: stream.titulo, descricao: stream.descricao, professorNome: stream.professorNome, status: stream.status, visibilidade: safeVisibility(stream) },
       isLive: stream.status === 'ao_vivo' && !!room.publisherSessionId,
+      publisherRevision: Number(room.publisherRevision) || 0,
+      publisherRecovering: Boolean(room.pendingPublisherRecovery),
       videoOrientation: room.videoOrientation === 'landscape' ? 'landscape' : 'portrait',
       viewers: activeSubscribers.length, participants, admissionLogs,
       chatMessages: Array.isArray(room.chatMessages) ? room.chatMessages.slice(-150) : [],
@@ -403,7 +410,21 @@ router.post('/:streamId/publish', async (req: Request, res: Response) => {
     if (!offer?.sdp || offer.type !== 'offer' || !tracks.length || tracks.length > 3) return deny(res, 400, 'Oferta WebRTC inválida.', 'INVALID_PUBLISH_OFFER');
 
     const currentRoom = await getRoom(stream);
-    if (currentRoom.publisherSessionId && stream.status === 'ao_vivo') return deny(res, 409, 'Já existe uma transmissão ativa nesta sala.', 'PUBLISHER_ALREADY_ACTIVE');
+    const recoverPublisher = req.body?.recover === true;
+    const currentPublisherSessionId = String(currentRoom.publisherSessionId || '');
+    if (currentPublisherSessionId && stream.status === 'ao_vivo' && !recoverPublisher) {
+      return deny(res, 409, 'Já existe uma transmissão ativa nesta sala.', 'PUBLISHER_ALREADY_ACTIVE');
+    }
+    if (recoverPublisher) {
+      if (stream.status !== 'ao_vivo' || !currentPublisherSessionId) {
+        return deny(res, 409, 'A sala não possui uma sessão ativa para sincronizar.', 'PUBLISHER_RECOVERY_NOT_AVAILABLE');
+      }
+      const requestingUserId = String(user?.uid || user?.id || '');
+      const currentPublisherUserId = String(currentRoom.publisherUserId || '');
+      if (!isAdmin(user) && (!currentPublisherUserId || requestingUserId !== currentPublisherUserId)) {
+        return deny(res, 403, 'Somente o responsável original ou o administrador pode recuperar o sinal desta live.', 'PUBLISHER_RECOVERY_FORBIDDEN');
+      }
+    }
 
     const usage = await getUsage();
     if (usage.totalBytes >= MONTHLY_SAFETY_LIMIT_BYTES) return deny(res, 429, 'A franquia segura mensal do Estúdio Arena foi atingida. Use o Google Meet para esta aula.', 'ARENA_SFU_MONTHLY_LIMIT');
@@ -419,11 +440,40 @@ router.post('/:streamId/publish', async (req: Request, res: Response) => {
         trackName: String(track.trackName || track.kind),
       })),
     });
+    const publishedTracks = tracks.map((track: any) => ({ mid: String(track.mid), trackName: String(track.trackName || track.kind) }));
+
+    if (recoverPublisher) {
+      const recoveryId = crypto.randomBytes(24).toString('hex');
+      const previousPending: any = currentRoom.pendingPublisherRecovery;
+      stream.arenaSfuRoom = {
+        ...currentRoom,
+        pendingPublisherRecovery: {
+          recoveryId,
+          sessionId,
+          tracks: publishedTracks,
+          publisherUserId: String(user?.uid || user?.id || ''),
+          requestedAt: new Date().toISOString(),
+        },
+      };
+      await saveStream(stream);
+      if (previousPending?.sessionId && Array.isArray(previousPending.tracks)) {
+        try {
+          await sfuRequest(`/sessions/${encodeURIComponent(String(previousPending.sessionId))}/tracks/close`, 'PUT', {
+            force: true,
+            tracks: previousPending.tracks.map((track: any) => ({ mid: String(track.mid) })),
+          });
+        } catch {}
+      }
+      return res.json({ success: true, sessionId, recoveryId, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
+    }
+
     const newRoom = {
       ...currentRoom,
       publisherSessionId: sessionId,
-      publisherTracks: tracks.map((track: any) => ({ mid: String(track.mid), trackName: String(track.trackName || track.kind) })),
+      publisherTracks: publishedTracks,
       subscribers: {},
+      publisherRevision: Number(currentRoom.publisherRevision || 0) + 1,
+      pendingPublisherRecovery: null,
       startedAt: new Date().toISOString(),
       endedAt: null,
       publisherUserId: user?.uid || String(user?.id || ''),
@@ -431,9 +481,80 @@ router.post('/:streamId/publish', async (req: Request, res: Response) => {
     stream.arenaSfuRoom = newRoom;
     stream.status = 'ao_vivo';
     await saveStream(stream);
-    return res.json({ success: true, sessionId, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
+    return res.json({ success: true, sessionId, publisherRevision: newRoom.publisherRevision, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
   } catch (error: any) {
     return deny(res, error.status || 500, error.message || 'Não foi possível iniciar a transmissão.', error.code || 'ARENA_SFU_PUBLISH_FAILED');
+  }
+});
+
+router.post('/:streamId/recover-publisher/complete', async (req: Request, res: Response) => {
+  try {
+    if (!(await ensureRequiredAuth(req, res))) return;
+    const user = getUser(req);
+    if (!isStaff(user)) return deny(res, 403, 'Somente a equipe autorizada pode recuperar a transmissão.', 'PUBLISH_FORBIDDEN');
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
+    if (stream.status !== 'ao_vivo') return deny(res, 409, 'Esta transmissão não está ativa para recuperação.', 'STREAM_NOT_LIVE');
+
+    const room = await getRoom(stream);
+    const recoveryId = String(req.body?.recoveryId || '');
+    const pending: any = room.pendingPublisherRecovery;
+    if (!recoveryId || !pending || String(pending.recoveryId || '') !== recoveryId) {
+      return deny(res, 409, 'A tentativa de sincronização expirou. Preparando uma nova tentativa.', 'PUBLISHER_RECOVERY_EXPIRED');
+    }
+
+    const requestingUserId = String(user?.uid || user?.id || '');
+    const currentPublisherUserId = String(room.publisherUserId || '');
+    if (!isAdmin(user) && (!currentPublisherUserId || requestingUserId !== currentPublisherUserId || String(pending.publisherUserId || '') !== requestingUserId)) {
+      return deny(res, 403, 'Somente o responsável original ou o administrador pode concluir esta recuperação.', 'PUBLISHER_RECOVERY_FORBIDDEN');
+    }
+
+    const requestedAt = Date.parse(String(pending.requestedAt || ''));
+    if (!Number.isFinite(requestedAt) || Date.now() - requestedAt > 90_000) {
+      try {
+        await sfuRequest(`/sessions/${encodeURIComponent(String(pending.sessionId || ''))}/tracks/close`, 'PUT', {
+          force: true,
+          tracks: (Array.isArray(pending.tracks) ? pending.tracks : []).map((track: any) => ({ mid: String(track.mid) })),
+        });
+      } catch {}
+      stream.arenaSfuRoom = { ...room, pendingPublisherRecovery: null };
+      await saveStream(stream);
+      return deny(res, 410, 'A tentativa de sincronização expirou. Tente novamente.', 'PUBLISHER_RECOVERY_EXPIRED');
+    }
+
+    const nextSessionId = String(pending.sessionId || '');
+    const nextTracks = Array.isArray(pending.tracks) ? pending.tracks : [];
+    if (!nextSessionId || !nextTracks.length) {
+      return deny(res, 409, 'A nova sessão não possui faixas de áudio ou vídeo válidas.', 'PUBLISHER_RECOVERY_INVALID');
+    }
+
+    const previousSessionId = String(room.publisherSessionId || '');
+    const previousTracks = Array.isArray(room.publisherTracks) ? room.publisherTracks : [];
+    const publisherRevision = Number(room.publisherRevision || 0) + 1;
+    stream.arenaSfuRoom = {
+      ...room,
+      publisherSessionId: nextSessionId,
+      publisherTracks: nextTracks,
+      publisherRevision,
+      pendingPublisherRecovery: null,
+      publisherUserId: currentPublisherUserId || requestingUserId,
+      startedAt: room.startedAt || new Date().toISOString(),
+      endedAt: null,
+    };
+    stream.status = 'ao_vivo';
+    await saveStream(stream);
+
+    if (previousSessionId && previousSessionId !== nextSessionId && previousTracks.length) {
+      try {
+        await sfuRequest(`/sessions/${encodeURIComponent(previousSessionId)}/tracks/close`, 'PUT', {
+          force: true,
+          tracks: previousTracks.map((track: any) => ({ mid: String(track.mid) })),
+        });
+      } catch {}
+    }
+    return res.json({ success: true, publisherRevision });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível concluir a sincronização da transmissão.', error.code || 'PUBLISHER_RECOVERY_COMPLETE_FAILED');
   }
 });
 
@@ -548,7 +669,7 @@ router.post('/:streamId/subscribe', optionalAuth, async (req: Request, res: Resp
         rawLog: { ...acceptanceLog, viewerName, viewerColor, participantId, enteredAt, leftAt: null, disconnectedAt: null, entryStatus: 'connected', viewerSessionId: sessionId, sessionHistory: [...(Array.isArray(acceptanceLog.sessionHistory) ? acceptanceLog.sessionHistory : []), { viewerSessionId: sessionId, enteredAt }] },
       }).where(eq(schema.auditLogs.id, acceptanceId));
     } catch (auditError) { console.warn('[Arena Live Admission Audit] Falha ao atualizar o registro de entrada:', auditError); }
-    return res.json({ success: true, sessionId, viewerKey, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
+    return res.json({ success: true, sessionId, viewerKey, publisherRevision: Number(room.publisherRevision) || 0, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
   } catch (error: any) {
     return deny(res, error.status || 500, error.message || 'Não foi possível conectar à transmissão.', error.code || 'ARENA_SFU_SUBSCRIBE_FAILED');
   }

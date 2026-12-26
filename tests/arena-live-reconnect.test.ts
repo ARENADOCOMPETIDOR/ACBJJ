@@ -1,0 +1,26 @@
+import { getArenaReconnectDelay, hasArenaPublisherRevisionChanged } from '../src/utils/arenaSfuClient';
+import { ARENA_SUBSCRIBER_STALE_AFTER_MS, isArenaSubscriberStale } from '../api/_lib/arena-sfu-presence';
+
+function assert(condition: boolean, message: string): void {
+  if (!condition) throw new Error(message);
+  console.log('PASS:', message);
+}
+
+assert(getArenaReconnectDelay(1) === 1000, 'A primeira tentativa automática usa intervalo de 1 segundo');
+assert(getArenaReconnectDelay(2) === 2000, 'A segunda tentativa aumenta o intervalo para 2 segundos');
+assert(getArenaReconnectDelay(3) === 4000, 'A terceira tentativa aumenta o intervalo para 4 segundos');
+assert(getArenaReconnectDelay(6) === 30000, 'O intervalo de reconexão tem limite máximo de 30 segundos');
+assert(getArenaReconnectDelay(20) === 30000, 'A reconexão continua com intervalo limitado após muitas tentativas');
+assert(!hasArenaPublisherRevisionChanged(null, 2), 'A primeira revisão observada não dispara uma reconexão redundante');
+assert(!hasArenaPublisherRevisionChanged(4, 4), 'A mesma revisão do publicador mantém a sessão atual');
+assert(hasArenaPublisherRevisionChanged(4, 5), 'Uma nova sessão do publicador força a ressincronização dos espectadores');
+assert(!hasArenaPublisherRevisionChanged(4, 'indisponível'), 'Uma revisão inválida não dispara a ressincronização');
+
+const now = 2_000_000;
+assert(!isArenaSubscriberStale(now - 10_000, now), 'Um espectador com heartbeat recente permanece online');
+assert(!isArenaSubscriberStale(now - ARENA_SUBSCRIBER_STALE_AFTER_MS + 1, now), 'Um espectador dentro da janela de tolerância permanece online');
+assert(isArenaSubscriberStale(now - ARENA_SUBSCRIBER_STALE_AFTER_MS, now), 'Uma sessão sem heartbeat além do limite é removida da presença');
+assert(isArenaSubscriberStale(0, now), 'Uma sessão sem registro de atividade não fica presa como online');
+assert(isArenaSubscriberStale('inválido', now), 'Um heartbeat inválido não mantém um participante fantasma');
+
+console.log('Todos os testes de recuperação e presença da live passaram.');

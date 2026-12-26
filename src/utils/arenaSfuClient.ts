@@ -15,6 +15,7 @@ type ApiOptions = {
   token?: string | null;
   method?: 'GET' | 'POST' | 'PUT';
   body?: Record<string, unknown>;
+  keepalive?: boolean;
 };
 
 const API_ROOT = '/api/cloudsql/arena-sfu';
@@ -38,6 +39,7 @@ async function api<T>(streamId: string, suffix: string, options: ApiOptions = {}
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    ...(options.keepalive ? { keepalive: true } : {}),
     cache: 'no-store',
   });
   const payload = await response.json().catch(() => ({}));
@@ -109,7 +111,8 @@ export async function publishArenaMedia(
   media: MediaStream,
   token?: string | null,
   quality: ArenaStreamQuality = '720p',
-): Promise<{ pc: RTCPeerConnection; sessionId: string }> {
+  recover = false,
+): Promise<{ pc: RTCPeerConnection; sessionId: string; publisherRevision?: number }> {
   const pc = new RTCPeerConnection({ iceServers: await getIceServers(streamId, token) });
   try {
     const videoTrack = media.getVideoTracks()[0];
@@ -139,19 +142,29 @@ export async function publishArenaMedia(
     const result = await api<any>(streamId, 'publish', {
       method: 'POST',
       token,
-      body: { sessionDescription: pc.localDescription, tracks },
+      body: { sessionDescription: pc.localDescription, tracks, recover },
     });
     if (!result.sessionDescription) throw new Error('O servidor não concluiu a negociação de vídeo.');
     await pc.setRemoteDescription(result.sessionDescription);
     await waitForPeerConnected(pc);
-    return { pc, sessionId: result.sessionId };
+    let publisherRevision = Number(result.publisherRevision) || 0;
+    if (recover) {
+      if (!result.recoveryId) throw new Error('O servidor não retornou a confirmação da nova sessão da live.');
+      const completed = await api<{ publisherRevision?: number }>(streamId, 'recover-publisher/complete', {
+        method: 'POST',
+        token,
+        body: { recoveryId: result.recoveryId },
+      });
+      publisherRevision = Number(completed.publisherRevision) || publisherRevision;
+    }
+    return { pc, sessionId: result.sessionId, publisherRevision };
   } catch (error) {
     pc.close();
     throw error;
   }
 }
 
-export type ArenaViewerConnection = { pc: RTCPeerConnection; sessionId: string; viewerKey: string };
+export type ArenaViewerConnection = { pc: RTCPeerConnection; sessionId: string; viewerKey: string; publisherRevision: number };
 
 export async function subscribeArenaMedia(
   streamId: string,
@@ -183,7 +196,7 @@ export async function subscribeArenaMedia(
       body: { sessionId: result.sessionId, sessionDescription: pc.localDescription },
     });
     await waitForPeerConnected(pc);
-    return { pc, sessionId: result.sessionId, viewerKey: result.viewerKey };
+    return { pc, sessionId: result.sessionId, viewerKey: result.viewerKey, publisherRevision: Number(result.publisherRevision) || 0 };
   } catch (error) {
     pc.close();
     if (subscribedSession?.sessionId && subscribedSession.viewerKey) void leaveArenaMedia(streamId, subscribedSession.sessionId, subscribedSession.viewerKey, token);
@@ -216,7 +229,161 @@ export async function reportArenaUsage(
   });
 }
 
-export type ArenaViewerReconnectHandle = { stop: () => void };
+export function getArenaReconnectDelay(attempt: number): number {
+  const normalizedAttempt = Math.max(1, Math.floor(Number(attempt) || 1));
+  return Math.min(30_000, 1000 * (2 ** Math.min(5, normalizedAttempt - 1)));
+}
+
+export function hasArenaPublisherRevisionChanged(previous: number | null, next: unknown): boolean {
+  if (previous === null || previous === undefined) return false;
+  const previousRevision = Number(previous);
+  const nextRevision = Number(next);
+  return Number.isFinite(previousRevision) && Number.isFinite(nextRevision) && previousRevision !== nextRevision;
+}
+
+export type ArenaPublisherReconnectHandle = { stop: () => void; retry: () => void };
+
+export function startArenaPublisherReconnect(
+  streamId: string,
+  media: MediaStream,
+  token: string | null | undefined,
+  quality: ArenaStreamQuality,
+  initialConnection: { pc: RTCPeerConnection; sessionId: string },
+  onStatus: (status: string) => void,
+  onConnection: (connection: { pc: RTCPeerConnection; sessionId: string; publisherRevision?: number }) => void,
+): ArenaPublisherReconnectHandle {
+  let stopped = false;
+  let attempts = 0;
+  let retryTimer: number | null = null;
+  let disconnectTimer: number | null = null;
+  let reconnecting = false;
+  let wasOffline = false;
+  let current: { pc: RTCPeerConnection; sessionId: string; publisherRevision?: number } | null = initialConnection;
+
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) window.clearTimeout(retryTimer);
+    retryTimer = null;
+  };
+  const clearDisconnectTimer = () => {
+    if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
+    disconnectTimer = null;
+  };
+  const scheduleRetry = (message: string, immediate = false, force = false) => {
+    if (stopped || retryTimer !== null) return;
+    onStatus(message);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      wasOffline = true;
+      onStatus('Sem conexão com a internet. A live será sincronizada automaticamente quando a rede voltar.');
+      return;
+    }
+    if (!force && attempts >= 8) attempts = 0;
+    const delay = immediate ? 0 : getArenaReconnectDelay(attempts + 1);
+    attempts += 1;
+    retryTimer = window.setTimeout(() => { retryTimer = null; void reconnect(); }, delay);
+  };
+  const monitor = (connection: { pc: RTCPeerConnection; sessionId: string }) => {
+    const check = () => {
+      if (stopped || current !== connection) return;
+      const state = connection.pc.connectionState;
+      if (state === 'connected') {
+        clearDisconnectTimer();
+        if (!reconnecting) {
+          attempts = 0;
+          onStatus('Transmissão conectada');
+        }
+      } else if (state === 'disconnected') {
+        onStatus('Conexão instável. Aguardando a rede e preparando a sincronização automática...');
+        if (disconnectTimer === null) {
+          disconnectTimer = window.setTimeout(() => {
+            disconnectTimer = null;
+            if (connection.pc.connectionState === 'disconnected') scheduleRetry('Reconectando a publicação da live...', true);
+          }, 5000);
+        }
+      } else if (state === 'failed') {
+        clearDisconnectTimer();
+        scheduleRetry('Sinal perdido. Recuperando a transmissão automaticamente...', true);
+      }
+    };
+    connection.pc.addEventListener('connectionstatechange', check);
+    connection.pc.addEventListener('iceconnectionstatechange', check);
+    check();
+  };
+  const reconnect = async () => {
+    if (stopped || reconnecting) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      wasOffline = true;
+      onStatus('Sem conexão com a internet. A live será sincronizada automaticamente quando a rede voltar.');
+      return;
+    }
+    reconnecting = true;
+    clearDisconnectTimer();
+    const previous = current;
+    current = null;
+    previous?.pc.close();
+    onStatus('Reconectando a publicação da live...');
+    let failed = false;
+    try {
+      const connection = await publishArenaMedia(streamId, media, token, quality, true);
+      if (stopped) {
+        connection.pc.close();
+        return;
+      }
+      current = connection;
+      attempts = 0;
+      onConnection(connection);
+      onStatus('Transmissão reconectada e sincronizada.');
+      monitor(connection);
+    } catch {
+      failed = true;
+    } finally {
+      reconnecting = false;
+    }
+    if (failed && !stopped) scheduleRetry('Falha temporária ao sincronizar a live. Nova tentativa automática será realizada.');
+  };
+  const handleOffline = () => {
+    if (stopped) return;
+    wasOffline = true;
+    clearRetryTimer();
+    onStatus('Sem conexão com a internet. A live será sincronizada automaticamente quando a rede voltar.');
+  };
+  const handleOnline = () => {
+    if (stopped || !wasOffline) return;
+    wasOffline = false;
+    clearRetryTimer();
+    scheduleRetry('Rede recuperada. Sincronizando novamente a publicação da live...', true, true);
+  };
+  const handleVisibility = () => {
+    if (stopped || document.visibilityState !== 'visible') return;
+    if (current?.pc.connectionState !== 'connected') scheduleRetry('Retomando a sincronização da transmissão...', true);
+  };
+
+  window.addEventListener('offline', handleOffline);
+  window.addEventListener('online', handleOnline);
+  document.addEventListener('visibilitychange', handleVisibility);
+  monitor(initialConnection);
+  onStatus('Transmissão conectada');
+
+  return {
+    retry: () => {
+      if (stopped) return;
+      clearRetryTimer();
+      scheduleRetry('Sincronização manual solicitada. Reconectando...', true, true);
+    },
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      clearRetryTimer();
+      clearDisconnectTimer();
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      current?.pc.close();
+      current = null;
+    },
+  };
+}
+
+export type ArenaViewerReconnectHandle = { stop: () => void; retry: () => void };
 
 export function startArenaViewerReconnect(
   streamId: string,
@@ -230,15 +397,26 @@ export function startArenaViewerReconnect(
   let attempts = 0;
   let retryTimer: number | null = null;
   let disconnectTimer: number | null = null;
+  let statePollTimer: number | null = null;
   let current: ArenaViewerConnection | null = null;
+  let publisherRevision: number | null = null;
+  let wasOffline = false;
+
   const release = async (connection: ArenaViewerConnection | null): Promise<void> => {
     if (!connection) return;
     connection.pc.close();
     try {
-      await leaveArenaMedia(streamId, connection.sessionId, connection.viewerKey, token);
+      await leaveArenaMedia(streamId, connection.sessionId, connection.viewerKey, token, true);
     } catch {
       // A rede pode impedir a saída imediata; o servidor também expira sessões sem heartbeat.
     }
+  };
+  const releaseCurrent = () => {
+    const connection = current;
+    current = null;
+    if (!connection) return;
+    connection.pc.close();
+    void leaveArenaMedia(streamId, connection.sessionId, connection.viewerKey, token, true);
   };
   const clearTimers = () => {
     if (retryTimer !== null) window.clearTimeout(retryTimer);
@@ -246,19 +424,32 @@ export function startArenaViewerReconnect(
     retryTimer = null;
     disconnectTimer = null;
   };
-  const scheduleRetry = (message: string, immediate = false) => {
+  const handlePageHide = () => {
+    if (stopped) return;
+    clearTimers();
+    releaseCurrent();
+  };
+  const handlePageShow = () => {
+    if (stopped) return;
+    scheduleRetry('Aba reativada. Sincronizando novamente a transmissão...', true, true);
+  };
+  const scheduleRetry = (message: string, immediate = false, force = false) => {
     if (stopped || retryTimer !== null) return;
-    onStatus(message);
-    if (attempts >= 6) {
-      onStatus('Conexão perdida. Toque em tentar novamente para voltar à transmissão.');
-      return;
-    }
+    if (!force && attempts >= 8) attempts = 0;
     attempts += 1;
-    const delay = immediate ? 0 : Math.min(15000, 1000 * (2 ** (attempts - 1)));
+    onStatus(attempts >= 6
+      ? 'Conexão perdida. Continuando tentativas automáticas de sincronização...'
+      : message);
+    const delay = immediate ? 0 : getArenaReconnectDelay(attempts);
     retryTimer = window.setTimeout(() => { retryTimer = null; void connect(true); }, delay);
   };
   const connect = async (isRetry: boolean) => {
     if (stopped) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      wasOffline = true;
+      onStatus('Sem conexão com a internet. Aguardando a rede para reconectar...');
+      return;
+    }
     const previous = current;
     current = null;
     await release(previous);
@@ -268,6 +459,7 @@ export function startArenaViewerReconnect(
       const connection = await subscribeArenaMedia(streamId, onRemoteStream, token, acceptanceId);
       if (stopped) { void release(connection); return; }
       current = connection;
+      publisherRevision = connection.publisherRevision;
       attempts = 0;
       onConnection(connection);
       const monitor = () => {
@@ -294,8 +486,59 @@ export function startArenaViewerReconnect(
       if (!stopped) scheduleRetry('Falha temporária na conexão. Preparando nova tentativa...');
     }
   };
+  const handleOffline = () => {
+    if (stopped) return;
+    wasOffline = true;
+    clearTimers();
+    onStatus('Sem conexão com a internet. Aguardando a rede para reconectar...');
+  };
+  const handleOnline = () => {
+    if (stopped || !wasOffline) return;
+    wasOffline = false;
+    clearTimers();
+    scheduleRetry('Rede recuperada. Sincronizando a transmissão...', true, true);
+  };
+
+  window.addEventListener('offline', handleOffline);
+  window.addEventListener('online', handleOnline);
+  window.addEventListener('pagehide', handlePageHide);
+  window.addEventListener('pageshow', handlePageShow);
+  statePollTimer = window.setInterval(async () => {
+    try {
+      const latestState = await getArenaStreamState(streamId, token);
+      const latestRevision = Number(latestState?.publisherRevision);
+      if (!Number.isFinite(latestRevision)) return;
+      if (publisherRevision === null) {
+        publisherRevision = latestRevision;
+      } else if (hasArenaPublisherRevisionChanged(publisherRevision, latestRevision)) {
+        publisherRevision = latestRevision;
+        if (current) scheduleRetry('O professor restabeleceu o sinal. Sincronizando sua imagem...', true, true);
+      }
+    } catch {
+      // O monitor de revisão é complementar; falhas momentâneas não interrompem o ciclo de reconexão.
+    }
+  }, 4000);
+
   void connect(false);
-  return { stop: () => { if (stopped) return; stopped = true; clearTimers(); void release(current); current = null; } };
+  return {
+    retry: () => {
+      if (stopped) return;
+      clearTimers();
+      scheduleRetry('Nova tentativa solicitada. Reconectando à transmissão...', true, true);
+    },
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimers();
+      if (statePollTimer !== null) window.clearInterval(statePollTimer);
+      statePollTimer = null;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+      releaseCurrent();
+    },
+  };
 }
 
 export async function leaveArenaMedia(
@@ -303,12 +546,14 @@ export async function leaveArenaMedia(
   sessionId: string,
   viewerKey: string,
   token?: string | null,
+  keepalive = true,
 ): Promise<void> {
   try {
     await api(streamId, 'leave', {
       method: 'POST',
       token,
       body: { sessionId, viewerKey },
+      keepalive,
     });
   } catch {
     // A closed PeerConnection may already have removed its SFU resources.

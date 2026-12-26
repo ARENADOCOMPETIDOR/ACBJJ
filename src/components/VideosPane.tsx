@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoItem, User, LiveStreamItem, LiveSponsor, Student, ClassUnit } from '../types';
 import { getSaoPauloDateTimeLocal } from '../utils/scheduleUtils';
-import { acceptArenaLiveTerms, publishArenaMedia, startArenaViewerReconnect, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, sendArenaChatMessage, setArenaStreamOrientation, type ArenaSfuUsage, type ArenaViewerReconnectHandle } from '../utils/arenaSfuClient';
+import { acceptArenaLiveTerms, publishArenaMedia, startArenaPublisherReconnect, startArenaViewerReconnect, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, sendArenaChatMessage, setArenaStreamOrientation, type ArenaSfuUsage, type ArenaPublisherReconnectHandle, type ArenaViewerReconnectHandle } from '../utils/arenaSfuClient';
 import ArenaLiveAccessNotice from './ArenaLiveAccessNotice';
 import ArenaExternalLiveGate from './ArenaExternalLiveGate';
 import { getArenaOrientationVideoStyle, type ArenaVideoOrientation } from '../utils/arenaVideoOrientation';
@@ -104,6 +104,7 @@ export default function VideosPane({
   const videoMediaRef = useRef<HTMLVideoElement>(null);
   const localMediaRef = useRef<MediaStream | null>(null);
   const publisherPcRef = useRef<RTCPeerConnection | null>(null);
+  const publisherReconnectRef = useRef<ArenaPublisherReconnectHandle | null>(null);
   const subscriberPcRef = useRef<RTCPeerConnection | null>(null);
   const remoteMediaRef = useRef<MediaStream | null>(null);
   const usageIntervalRef = useRef<number | null>(null);
@@ -253,6 +254,8 @@ export default function VideosPane({
       alert(`Não foi possível encerrar a transmissão no servidor: ${(error as Error).message}`);
       return;
     }
+    publisherReconnectRef.current?.stop();
+    publisherReconnectRef.current = null;
     publisherPcRef.current?.close();
     publisherPcRef.current = null;
     localMediaRef.current?.getTracks().forEach((track) => track.stop());
@@ -662,6 +665,8 @@ export default function VideosPane({
             } catch (error) {
               addTechnicalLog(`Aviso ao encerrar a sessão no SFU: ${(error as Error).message}`, 'warn');
             }
+            publisherReconnectRef.current?.stop();
+            publisherReconnectRef.current = null;
             publisherPcRef.current?.close();
             publisherPcRef.current = null;
             localMediaRef.current?.getTracks().forEach((track) => track.stop());
@@ -690,6 +695,8 @@ export default function VideosPane({
             try { await endArenaStream(selectedActiveViewerStream.id, user.token); } catch {}
             await handleChangeStreamStatus(selectedActiveViewerStream.id, 'encerrada');
           }
+          publisherReconnectRef.current?.stop();
+          publisherReconnectRef.current = null;
           publisherPcRef.current?.close();
           publisherPcRef.current = null;
           localMediaRef.current?.getTracks().forEach((track) => track.stop());
@@ -832,6 +839,20 @@ export default function VideosPane({
       setStreamVideoOrientation(initialOrientation);
       await setArenaStreamOrientation(selectedActiveViewerStream.id, initialOrientation, user.token).catch(() => {});
       await handleChangeStreamStatus(selectedActiveViewerStream.id, 'ao_vivo');
+      publisherReconnectRef.current?.stop();
+      publisherReconnectRef.current = startArenaPublisherReconnect(
+        selectedActiveViewerStream.id,
+        media,
+        user.token,
+        streamQualityMode,
+        connection,
+        (status) => setSfuConnectionStatus(status),
+        (recoveredConnection) => {
+          publisherPcRef.current = recoveredConnection.pc;
+          setSfuConnectionStatus('Transmissão reconectada e sincronizada.');
+          addTechnicalLog('✅ A live recuperou o sinal automaticamente, sem encerrar ou recriar a sala.', 'success');
+        },
+      );
       addTechnicalLog('✅ Estúdio Arena conectado ao Cloudflare Realtime SFU. Áudio e vídeo publicados.', 'success');
     } catch (error) {
       setSfuConnectionStatus('Falha ao iniciar');
@@ -903,6 +924,8 @@ export default function VideosPane({
 
   useEffect(() => {
     if (!selectedActiveViewerStream) {
+      publisherReconnectRef.current?.stop();
+      publisherReconnectRef.current = null;
       publisherPcRef.current?.close();
       publisherPcRef.current = null;
       localMediaRef.current?.getTracks().forEach((track) => track.stop());
@@ -2630,8 +2653,13 @@ export default function VideosPane({
                         <div className="mt-3 rounded-xl border border-neutral-800 bg-neutral-950/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                           <span className="flex items-center gap-2 text-neutral-300">
                             <Activity className={`w-3.5 h-3.5 ${isPublisher ? 'text-red-400' : 'text-orange-400'}`} />
-                            {isPublisher ? 'Você está transmitindo pelo Estúdio Arena' : sfuConnectionStatus}
+                            {sfuConnectionStatus || (isPublisher ? 'Você está transmitindo pelo Estúdio Arena' : 'Aguardando conexão')}
                           </span>
+                          {isPublisher && /(Reconect|instável|Sem conexão|Falha temporária|Sincronização manual)/i.test(sfuConnectionStatus) && (
+                            <button type="button" onClick={() => publisherReconnectRef.current?.retry()} className="rounded-lg border border-orange-500/40 bg-orange-500/10 px-3 py-1.5 text-[10px] font-black uppercase text-orange-300 hover:bg-orange-500/20">
+                              Sincronizar agora
+                            </button>
+                          )}
                           <span className="text-neutral-500">{arenaViewerCount ?? 0}/50 espectadores conectados</span>
                         </div>
 
