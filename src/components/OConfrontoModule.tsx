@@ -2105,7 +2105,7 @@ export default function OConfrontoModule({
                               </div>
 
                               {/* Transmissão ao vivo se ativa */}
-                              {linkedStream && limitStatus.type !== 'open' && (
+                              {linkedStream && (linkedStream.status === 'ao_vivo' || linkedStream.status === 'pausada') && (
                                 <button
                                   onClick={() => {
                                       if (linkedStream.tipoProvedor === 'estudio_arena') {
@@ -2289,7 +2289,7 @@ export default function OConfrontoModule({
                                   <div>📊 Disputa: <strong className="text-white">{ch.disputa}</strong></div>
                                 </div>
 
-                                {linkedStream && limitStatus.type !== 'open' && (
+                                {linkedStream && (linkedStream.status === 'ao_vivo' || linkedStream.status === 'pausada') && (
                                   <button
                                     onClick={() => {
                                       if (linkedStream.tipoProvedor === 'estudio_arena') {
