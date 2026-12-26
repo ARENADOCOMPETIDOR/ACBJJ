@@ -2108,17 +2108,17 @@ export default function OConfrontoModule({
                               {linkedStream && limitStatus.type !== 'open' && (
                                 <button
                                   onClick={() => {
-                                    const url = linkedStream.meetUrl?.trim();
-                                    if (url && url.length > 5) {
-                                      let fullUrl = url;
-                                      if (!fullUrl.startsWith('http://') && !fullUrl.startsWith('https://')) {
-                                        fullUrl = 'https://' + fullUrl;
+                                      if (linkedStream.tipoProvedor === 'estudio_arena') {
+                                        window.open(`/?arenaLive=${encodeURIComponent(linkedStream.id)}`, '_blank', 'noopener,noreferrer');
+                                        return;
                                       }
-                                      window.open(fullUrl, '_blank', 'noopener,noreferrer');
-                                    } else {
-                                      alert('A transmissão ao vivo ainda não foi iniciada pelo organizador.');
-                                    }
-                                  }}
+                                      const url = linkedStream.meetUrl?.trim() || linkedStream.streamUrl?.trim();
+                                      if (url && url.length > 5) {
+                                        window.open(/^https?:\/\//i.test(url) ? url : `https://${url}`, '_blank', 'noopener,noreferrer');
+                                      } else {
+                                        alert('A transmissão ao vivo ainda não foi iniciada pelo organizador.');
+                                      }
+                                    }}
                                   className="w-full bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-red-600/25 cursor-pointer animate-pulse"
                                 >
                                   <Radio className="w-4 h-4 text-white" />
@@ -2198,6 +2198,49 @@ export default function OConfrontoModule({
                     <p className="text-xs md:text-sm text-neutral-400">Escolha um dos campeonatos abaixo e garanta o seu lugar na arena oficial da ACBJJ Pro.</p>
                   </div>
 
+                  {/* TRANSMISSÕES PÚBLICAS ATIVAS — não dependem de vínculo com um campeonato específico */}
+                  {(liveStreams || []).filter((stream) =>
+                    stream.status === 'ao_vivo' &&
+                    stream.publicoAlvo === 'todos' &&
+                    stream.visibilidade !== 'privada'
+                  ).length > 0 && (
+                    <section className="space-y-3 rounded-2xl border border-red-500/20 bg-red-950/10 p-4 sm:p-5">
+                      <div className="flex items-center gap-2">
+                        <Radio className="h-4 w-4 text-red-400" />
+                        <h3 className="text-sm font-black uppercase tracking-wide text-red-300">Transmissões ao vivo</h3>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {(liveStreams || []).filter((stream) =>
+                          stream.status === 'ao_vivo' &&
+                          stream.publicoAlvo === 'todos' &&
+                          stream.visibilidade !== 'privada'
+                        ).map((stream) => (
+                          <div key={stream.id} className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950 p-3">
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-bold text-white">{stream.titulo}</p>
+                              <p className="mt-1 text-[10px] text-neutral-400">{stream.professorNome || 'Arena do Competidor'} • Acesso público</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (stream.tipoProvedor === 'estudio_arena') {
+                                  window.open(`/?arenaLive=${encodeURIComponent(stream.id)}`, '_blank', 'noopener,noreferrer');
+                                  return;
+                                }
+                                const url = stream.meetUrl?.trim() || stream.streamUrl?.trim();
+                                if (url) window.open(/^https?:\/\//i.test(url) ? url : `https://${url}`, '_blank', 'noopener,noreferrer');
+                                else alert('O link desta transmissão ainda não foi configurado.');
+                              }}
+                              className="shrink-0 rounded-lg bg-red-600 px-3 py-2 text-[10px] font-black text-white hover:bg-red-500"
+                            >
+                              ASSISTIR
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
                   {/* Champ list */}
                   {confrontoCampeonatos.filter(c => c.status !== 'Oculto').length > 0 ? (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -2249,13 +2292,13 @@ export default function OConfrontoModule({
                                 {linkedStream && limitStatus.type !== 'open' && (
                                   <button
                                     onClick={() => {
-                                      const url = linkedStream.meetUrl?.trim();
+                                      if (linkedStream.tipoProvedor === 'estudio_arena') {
+                                        window.open(`/?arenaLive=${encodeURIComponent(linkedStream.id)}`, '_blank', 'noopener,noreferrer');
+                                        return;
+                                      }
+                                      const url = linkedStream.meetUrl?.trim() || linkedStream.streamUrl?.trim();
                                       if (url && url.length > 5) {
-                                        let fullUrl = url;
-                                        if (!fullUrl.startsWith('http://') && !fullUrl.startsWith('https://')) {
-                                          fullUrl = 'https://' + fullUrl;
-                                        }
-                                        window.open(fullUrl, '_blank', 'noopener,noreferrer');
+                                        window.open(/^https?:\/\//i.test(url) ? url : `https://${url}`, '_blank', 'noopener,noreferrer');
                                       } else {
                                         alert('A transmissão ao vivo ainda não foi iniciada pelo organizador. Aguarde alguns instantes.');
                                       }
