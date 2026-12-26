@@ -134,9 +134,60 @@ export default function OConfrontoModule({
   initialCampeonatoId = null,
   onClearSharedCampeonatoId,
 }: OConfrontoModuleProps) {
-  const [activeTab, setActiveTab] = useState<'home' | 'inscricao' | 'status' | 'athletes' | 'brackets' | 'admin'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'inscricao' | 'live' | 'status' | 'athletes' | 'brackets' | 'admin'>('home');
   const [sharedTargetId, setSharedTargetId] = useState<string | null>(initialCampeonatoId || null);
   const [publicChampToShare, setPublicChampToShare] = useState<any>(null);
+  const [liveStreamsSnapshot, setLiveStreamsSnapshot] = useState<any[]>(Array.isArray(liveStreams) ? liveStreams : []);
+  const [liveStreamToPreview, setLiveStreamToPreview] = useState<any | null>(null);
+
+  useEffect(() => {
+    setLiveStreamsSnapshot(Array.isArray(liveStreams) ? liveStreams : []);
+  }, [liveStreams]);
+
+  // Refresh public broadcasts independently from the championship data cache.
+  useEffect(() => {
+    let active = true;
+    const refreshLiveStreams = async () => {
+      try {
+        const response = await fetch(`/api/cloudsql/live-streams?_t=${Date.now()}`, { cache: 'no-store' });
+        if (!response.ok) return;
+        const payload = await response.json().catch(() => ({}));
+        if (active && Array.isArray(payload.liveStreams)) setLiveStreamsSnapshot(payload.liveStreams);
+      } catch {
+        // Keep the last successful result during transient network failures.
+      }
+    };
+    void refreshLiveStreams();
+    const intervalId = window.setInterval(() => { void refreshLiveStreams(); }, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, []);
+
+  const publicLiveStreams = liveStreamsSnapshot.filter((stream) =>
+    stream &&
+    stream.publicoAlvo === 'todos' &&
+    stream.visibilidade !== 'privada' &&
+    ['agendada', 'ao_vivo', 'pausada'].includes(String(stream.status))
+  );
+  const activePublicLiveStreams = publicLiveStreams.filter((stream) =>
+    stream.status === 'ao_vivo' || stream.status === 'pausada'
+  );
+  const scheduledPublicLiveStreams = publicLiveStreams.filter((stream) => stream.status === 'agendada');
+
+  const openLiveStream = (stream: any) => {
+    if (stream?.tipoProvedor === 'estudio_arena') {
+      window.open(`/?arenaLive=${encodeURIComponent(String(stream.id))}`, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const externalUrl = String(stream?.meetUrl || stream?.streamUrl || '').trim();
+    if (!externalUrl) {
+      alert('O link desta transmissão ainda não foi configurado.');
+      return;
+    }
+    window.open(/^https?:\/\//i.test(externalUrl) ? externalUrl : `https://${externalUrl}`, '_blank', 'noopener,noreferrer');
+  };
 
   useEffect(() => {
     if (initialCampeonatoId) {
@@ -1822,6 +1873,16 @@ export default function OConfrontoModule({
                 🏆 Campeonatos
               </button>
               <button
+                onClick={() => setActiveTab('live')}
+                className={`text-[10px] uppercase font-black py-2 px-4 rounded-xl transition shrink-0 cursor-pointer ${
+                  activeTab === 'live'
+                    ? 'bg-red-600 text-white shadow-md'
+                    : 'bg-neutral-950/40 text-neutral-400 hover:text-white'
+                }`}
+              >
+                🔴 Transmissão ao Vivo {activePublicLiveStreams.length > 0 ? `(${activePublicLiveStreams.length})` : ''}
+              </button>
+              <button
                 onClick={() => {
                   setFoundInscricoes(null);
                   setSearchCpf('');
@@ -1867,6 +1928,7 @@ export default function OConfrontoModule({
               <Menu className="w-5 h-5 text-orange-500 shrink-0" />
               <span className="text-xs font-black uppercase tracking-wider text-center flex-1">
                 {activeTab === 'home' || activeTab === 'inscricao' ? '🏆 Campeonatos' :
+                 activeTab === 'live' ? '🔴 Transmissão ao Vivo' :
                  activeTab === 'status' ? '🔍 Consulta de Inscrições' :
                  activeTab === 'athletes' ? '👥 Atletas Confirmados' :
                  activeTab === 'brackets' ? '🥋 Chaves / Lutas' : 'Navegação'}
@@ -1895,6 +1957,7 @@ export default function OConfrontoModule({
               <div className="grid grid-cols-2 gap-3 max-w-lg mx-auto w-full pt-4 pb-12">
                 {[
                   { id: 'home', label: 'Campeonatos', icon: Trophy },
+                  { id: 'live', label: 'Transmissão ao Vivo', icon: Radio },
                   { id: 'status', label: 'Consulta de Inscrições', icon: Search, onClickExtra: () => { setFoundInscricoes(null); setSearchCpf(''); } },
                   { id: 'athletes', label: 'Atletas Confirmados', icon: Users },
                   { id: 'brackets', label: 'Chaves de Lutas', icon: Layers },
@@ -2006,7 +2069,7 @@ export default function OConfrontoModule({
 
                   if (sharedChamp) {
                     const limitStatus = isChampClosed(sharedChamp);
-                    const linkedStream = liveStreams?.find((s) => {
+                    const linkedStream = liveStreamsSnapshot.find((s) => {
                       const matchesChamp = String(s.campeonatoId) === String(sharedChamp.id);
                       const activeStatus = s.status === 'agendada' || s.status === 'ao_vivo' || s.status === 'pausada';
                       return s.isCampeonato && matchesChamp && activeStatus;
@@ -2198,44 +2261,29 @@ export default function OConfrontoModule({
                     <p className="text-xs md:text-sm text-neutral-400">Escolha um dos campeonatos abaixo e garanta o seu lugar na arena oficial da ACBJJ Pro.</p>
                   </div>
 
-                  {/* TRANSMISSÕES PÚBLICAS ATIVAS — não dependem de vínculo com um campeonato específico */}
-                  {(liveStreams || []).filter((stream) =>
-                    stream.status === 'ao_vivo' &&
-                    stream.publicoAlvo === 'todos' &&
-                    stream.visibilidade !== 'privada'
-                  ).length > 0 && (
-                    <section className="space-y-3 rounded-2xl border border-red-500/20 bg-red-950/10 p-4 sm:p-5">
-                      <div className="flex items-center gap-2">
-                        <Radio className="h-4 w-4 text-red-400" />
-                        <h3 className="text-sm font-black uppercase tracking-wide text-red-300">Transmissões ao vivo</h3>
+                  {activePublicLiveStreams.length > 0 && (
+                    <section className="space-y-3 rounded-2xl border border-red-500/30 bg-gradient-to-r from-red-950/40 to-neutral-950 p-4 sm:p-5 shadow-lg">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <span className="h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse" />
+                          <div>
+                            <h3 className="text-sm font-black uppercase tracking-wide text-red-300">Transmissão ao vivo</h3>
+                            <p className="mt-0.5 text-[10px] text-neutral-400">A Arena está transmitindo agora para todos os visitantes.</p>
+                          </div>
+                        </div>
+                        <button type="button" onClick={() => setActiveTab('live')} className="rounded-lg border border-red-500/40 px-3 py-2 text-[10px] font-black uppercase text-red-200 hover:bg-red-500/10">
+                          Abrir módulo ao vivo
+                        </button>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {(liveStreams || []).filter((stream) =>
-                          stream.status === 'ao_vivo' &&
-                          stream.publicoAlvo === 'todos' &&
-                          stream.visibilidade !== 'privada'
-                        ).map((stream) => (
-                          <div key={stream.id} className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950 p-3">
+                        {activePublicLiveStreams.slice(0, 2).map((stream) => (
+                          <button key={stream.id} type="button" onClick={() => { setActiveTab('live'); setLiveStreamToPreview(stream); }} className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/90 p-3 text-left hover:border-red-500/50">
                             <div className="min-w-0">
-                              <p className="truncate text-sm font-bold text-white">{stream.titulo}</p>
-                              <p className="mt-1 text-[10px] text-neutral-400">{stream.professorNome || 'Arena do Competidor'} • Acesso público</p>
+                              <p className="truncate text-sm font-bold text-white">{stream.titulo || 'Transmissão da Arena'}</p>
+                              <p className="mt-1 text-[10px] text-neutral-400">{stream.professorNome || 'Arena do Competidor'} • {stream.status === 'pausada' ? 'Pausada' : 'Ao vivo agora'}</p>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (stream.tipoProvedor === 'estudio_arena') {
-                                  window.open(`/?arenaLive=${encodeURIComponent(stream.id)}`, '_blank', 'noopener,noreferrer');
-                                  return;
-                                }
-                                const url = stream.meetUrl?.trim() || stream.streamUrl?.trim();
-                                if (url) window.open(/^https?:\/\//i.test(url) ? url : `https://${url}`, '_blank', 'noopener,noreferrer');
-                                else alert('O link desta transmissão ainda não foi configurado.');
-                              }}
-                              className="shrink-0 rounded-lg bg-red-600 px-3 py-2 text-[10px] font-black text-white hover:bg-red-500"
-                            >
-                              ASSISTIR
-                            </button>
-                          </div>
+                            <span className="shrink-0 rounded-lg bg-red-600 px-3 py-2 text-[10px] font-black text-white">VER</span>
+                          </button>
                         ))}
                       </div>
                     </section>
@@ -2246,7 +2294,7 @@ export default function OConfrontoModule({
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                       {confrontoCampeonatos.filter(c => c.status !== 'Oculto').map((ch) => {
                         const limitStatus = isChampClosed(ch);
-                        const linkedStream = liveStreams?.find((s) => {
+                        const linkedStream = liveStreamsSnapshot.find((s) => {
                           const matchesChamp = String(s.campeonatoId) === String(ch.id);
                           const activeStatus = s.status === 'agendada' || s.status === 'ao_vivo' || s.status === 'pausada';
                           return s.isCampeonato && matchesChamp && activeStatus;
@@ -2794,6 +2842,124 @@ export default function OConfrontoModule({
                   )}
                 </button>
               </form>
+            </motion.div>
+          )}
+
+          {/* TAB: PUBLIC LIVE TRANSMISSIONS */}
+          {activeTab === 'live' && (
+            <motion.div
+              key="live"
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -15 }}
+              className="space-y-6 text-left"
+            >
+              <div className="rounded-3xl border border-red-500/30 bg-gradient-to-br from-red-950/40 via-[#141414] to-neutral-950 p-5 sm:p-7 shadow-xl">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-red-500/30 bg-red-500/10">
+                      <Radio className="h-6 w-6 text-red-400" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-black uppercase tracking-[0.2em] text-red-300">Arena do Competidor</p>
+                      <h2 className="text-xl sm:text-2xl font-black uppercase text-white">Transmissão ao vivo</h2>
+                      <p className="mt-1 text-xs text-neutral-400">Aulas públicas e chat ao vivo, disponíveis em qualquer dispositivo.</p>
+                    </div>
+                  </div>
+                  <span className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-[10px] font-black uppercase text-red-300">
+                    {activePublicLiveStreams.length} {activePublicLiveStreams.length === 1 ? 'transmissão ativa' : 'transmissões ativas'}
+                  </span>
+                </div>
+              </div>
+
+              {activePublicLiveStreams.length > 0 ? (
+                <section className="space-y-3">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-red-300">Ao vivo agora</h3>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {activePublicLiveStreams.map((stream) => (
+                      <article key={stream.id} className="overflow-hidden rounded-2xl border border-red-500/30 bg-[#141414] shadow-lg">
+                        <div className="flex items-center justify-between border-b border-neutral-800 bg-red-950/30 px-4 py-3">
+                          <span className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-wider text-red-300">
+                            <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
+                            {stream.status === 'pausada' ? 'Transmissão pausada' : 'Ao vivo'}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase text-neutral-500">Público</span>
+                        </div>
+                        <div className="space-y-3 p-4">
+                          <h3 className="text-lg font-black text-white">{stream.titulo || 'Transmissão da Arena'}</h3>
+                          <p className="text-xs text-neutral-400">Professor: {stream.professorNome || 'Arena do Competidor'}</p>
+                          {stream.descricao && <p className="text-xs leading-relaxed text-neutral-300">{stream.descricao}</p>}
+                          <button type="button" onClick={() => setLiveStreamToPreview(stream)} className="w-full rounded-xl bg-red-600 px-4 py-3 text-xs font-black uppercase text-white transition hover:bg-red-500">
+                            Ver transmissão e chat
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              ) : (
+                <div className="rounded-2xl border border-neutral-800 bg-[#141414] p-8 text-center">
+                  <Radio className="mx-auto h-9 w-9 text-neutral-600" />
+                  <h3 className="mt-3 text-sm font-black uppercase text-white">Nenhuma transmissão ao vivo neste momento</h3>
+                  <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-neutral-400">
+                    Quando o professor iniciar uma aula pública, ela aparecerá automaticamente aqui, sem precisar vincular a um campeonato.
+                  </p>
+                </div>
+              )}
+
+              {scheduledPublicLiveStreams.length > 0 && (
+                <section className="space-y-3">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-neutral-300">Próximas transmissões</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {scheduledPublicLiveStreams.map((stream) => (
+                      <article key={stream.id} className="rounded-2xl border border-neutral-800 bg-[#141414] p-4">
+                        <div className="flex items-center gap-2 text-[10px] font-black uppercase text-orange-300">
+                          <Calendar className="h-3.5 w-3.5" /> Agendada
+                        </div>
+                        <h3 className="mt-2 text-sm font-bold text-white">{stream.titulo || 'Aula ao vivo'}</h3>
+                        <p className="mt-1 text-xs text-neutral-400">Professor: {stream.professorNome || 'Arena do Competidor'}</p>
+                        {stream.dataHoraAgendada && (
+                          <p className="mt-2 text-[10px] text-neutral-500">
+                            {new Date(stream.dataHoraAgendada).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+                          </p>
+                        )}
+                        <button type="button" onClick={() => setLiveStreamToPreview(stream)} className="mt-3 rounded-lg border border-neutral-700 px-3 py-2 text-[10px] font-black uppercase text-neutral-200 hover:border-orange-500/50">
+                          Ver detalhes
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {liveStreamToPreview && (
+                <div className="fixed inset-0 z-[100000] flex items-center justify-center bg-black/85 px-4 py-6 backdrop-blur-md">
+                  <button aria-label="Fechar modal" className="absolute inset-0 h-full w-full cursor-default" onClick={() => setLiveStreamToPreview(null)} />
+                  <div role="dialog" aria-modal="true" aria-labelledby="live-stream-preview-title" className="relative z-10 w-full max-w-lg overflow-hidden rounded-3xl border border-red-500/30 bg-[#141414] shadow-2xl">
+                    <div className="flex items-center justify-between border-b border-neutral-800 bg-red-950/30 px-5 py-4">
+                      <span className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-wider text-red-300">
+                        <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
+                        {liveStreamToPreview.status === 'ao_vivo' ? 'AO VIVO AGORA' : liveStreamToPreview.status === 'pausada' ? 'TRANSMISSÃO PAUSADA' : 'TRANSMISSÃO AGENDADA'}
+                      </span>
+                      <button type="button" onClick={() => setLiveStreamToPreview(null)} className="rounded-lg border border-neutral-700 px-3 py-1.5 text-[10px] font-bold uppercase text-neutral-300 hover:text-white">Fechar</button>
+                    </div>
+                    <div className="space-y-3 p-5 sm:p-6">
+                      <h3 id="live-stream-preview-title" className="text-xl font-black text-white">{liveStreamToPreview.titulo || 'Transmissão da Arena'}</h3>
+                      <p className="text-xs text-neutral-400">Professor: {liveStreamToPreview.professorNome || 'Arena do Competidor'}</p>
+                      {liveStreamToPreview.descricao && <p className="text-sm leading-relaxed text-neutral-300">{liveStreamToPreview.descricao}</p>}
+                      {liveStreamToPreview.status === 'ao_vivo' ? (
+                        <button type="button" onClick={() => openLiveStream(liveStreamToPreview)} className="w-full rounded-xl bg-red-600 px-4 py-3 text-xs font-black uppercase text-white hover:bg-red-500">
+                          Assistir agora e abrir o chat
+                        </button>
+                      ) : (
+                        <p className="rounded-xl border border-neutral-800 bg-neutral-950 p-3 text-xs text-neutral-400">
+                          {liveStreamToPreview.status === 'pausada' ? 'O professor pausou a transmissão. Aguarde a retomada.' : 'A transmissão ainda está agendada e aparecerá aqui quando o professor iniciar.'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </motion.div>
           )}
 
