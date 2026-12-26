@@ -231,10 +231,14 @@ export function startArenaViewerReconnect(
   let retryTimer: number | null = null;
   let disconnectTimer: number | null = null;
   let current: ArenaViewerConnection | null = null;
-  const release = (connection: ArenaViewerConnection | null) => {
+  const release = async (connection: ArenaViewerConnection | null): Promise<void> => {
     if (!connection) return;
     connection.pc.close();
-    void leaveArenaMedia(streamId, connection.sessionId, connection.viewerKey, token);
+    try {
+      await leaveArenaMedia(streamId, connection.sessionId, connection.viewerKey, token);
+    } catch {
+      // A rede pode impedir a saída imediata; o servidor também expira sessões sem heartbeat.
+    }
   };
   const clearTimers = () => {
     if (retryTimer !== null) window.clearTimeout(retryTimer);
@@ -257,11 +261,12 @@ export function startArenaViewerReconnect(
     if (stopped) return;
     const previous = current;
     current = null;
-    release(previous);
+    await release(previous);
+    if (stopped) return;
     onStatus(isRetry ? 'Reconectando à transmissão...' : 'Conectando à transmissão...');
     try {
       const connection = await subscribeArenaMedia(streamId, onRemoteStream, token, acceptanceId);
-      if (stopped) { release(connection); return; }
+      if (stopped) { void release(connection); return; }
       current = connection;
       attempts = 0;
       onConnection(connection);
@@ -290,7 +295,7 @@ export function startArenaViewerReconnect(
     }
   };
   void connect(false);
-  return { stop: () => { if (stopped) return; stopped = true; clearTimers(); release(current); current = null; } };
+  return { stop: () => { if (stopped) return; stopped = true; clearTimers(); void release(current); current = null; } };
 }
 
 export async function leaveArenaMedia(

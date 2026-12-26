@@ -862,6 +862,7 @@ export default function VideosPane({
       (status) => {
         if (!cancelled) {
           setSfuConnectionStatus(status);
+          if (status.includes('instável') || status.includes('Reconectando') || status.includes('Sinal perdido') || status.startsWith('Conexão perdida')) setIsRemoteVideoActive(false);
           if (status.startsWith('Conexão perdida')) addTechnicalLog('A reconexão automática chegou ao limite. Use tentar novamente para voltar à transmissão.', 'warn');
         }
       },
