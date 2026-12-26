@@ -2495,9 +2495,8 @@ export default function VideosPane({
                     </span>
                     <select
                       value={streamForm.visibilidade}
-                      disabled={streamForm.isCampeonato}
-                      onChange={(e) => setStreamForm({ ...streamForm, visibilidade: streamForm.isCampeonato ? 'publica' : e.target.value as 'publica' | 'privada' })}
-                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none transition cursor-pointer font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+                      onChange={(e) => setStreamForm({ ...streamForm, visibilidade: e.target.value as 'publica' | 'privada' })}
+                      className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none transition cursor-pointer font-medium"
                     >
                       <option value="publica">🌐 Pública — acesso pelo link conforme o público-alvo</option>
                       <option value="privada">🔒 Privada — exige login e respeita o público-alvo</option>
@@ -2517,12 +2516,9 @@ export default function VideosPane({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <select
-                          disabled={streamForm.isCampeonato}
                           value={streamForm.publicoAlvo}
                           onChange={(e) => setStreamForm({ ...streamForm, publicoAlvo: e.target.value as any })}
-                          className={`w-full text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none transition font-medium ${
-                            streamForm.isCampeonato ? 'bg-[#151515] opacity-60 cursor-not-allowed' : 'bg-[#1a1a1a] cursor-pointer'
-                          }`}
+                          className="w-full bg-[#1a1a1a] text-white border border-neutral-800 rounded-xl py-2.5 px-3 text-xs focus:border-orange-500 outline-none transition cursor-pointer font-medium"
                         >
                           <option value="todos">🌐 Todos os Usuários e Visitantes</option>
                           <option value="professores">🥋 Apenas Professores</option>
@@ -2530,11 +2526,6 @@ export default function VideosPane({
                           <option value="competidores">🏆 Apenas Competidores</option>
                           <option value="turma">🏫 Apenas Uma Turma Específica</option>
                         </select>
-                        {streamForm.isCampeonato && (
-                          <p className="text-[10px] text-amber-400 font-semibold mt-1">
-                            🔒 Público-Alvo fixado em "Todos os Usuários e Visitantes" por estar vinculado a Campeonato Oficial.
-                          </p>
-                        )}
                       </div>
 
                       {streamForm.publicoAlvo === 'turma' && (
@@ -2568,8 +2559,6 @@ export default function VideosPane({
                           setStreamForm({
                             ...streamForm,
                             isCampeonato: isChecked,
-                            publicoAlvo: isChecked ? 'todos' : streamForm.publicoAlvo,
-                            visibilidade: isChecked ? 'publica' : streamForm.visibilidade,
                             campeonatoId: isChecked ? streamForm.campeonatoId : '',
                           });
                         }}
@@ -2581,7 +2570,7 @@ export default function VideosPane({
                       </label>
                     </div>
                     <p className="text-[10px] text-neutral-400 leading-relaxed">
-                      Ao selecionar o campeonato, a transmissão ficará pública para todos e ativará o botão pulsante com o card AO VIVO na tela inicial enquanto estiver transmitindo.
+                      O destaque AO VIVO na tela inicial só aparece quando esta transmissão estiver ao vivo, vinculada ao campeonato e liberada para todos. Se escolher público restrito ou visibilidade privada, ela continuará disponível apenas ao público autorizado e não aparecerá no botão público de Campeonatos.
                     </p>
 
                     {streamForm.isCampeonato && (
