@@ -1525,6 +1525,7 @@ export default function VideosPane({
                     duracaoMinutos: 60,
                     professorNome: user.nome || 'Mestre Responsável',
                     publicoAlvo: 'todos',
+                    visibilidade: 'publica',
                     turmaTarget: '',
                     categoriaTarget: '',
                     usuariosTargetIds: [],
