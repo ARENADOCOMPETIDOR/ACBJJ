@@ -416,9 +416,23 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
     // Justificativas are managed in the dedicated justificativas_faltas table per Rule 10.
     // Never delete all justificativas on empty sync.
     if (sourceData.justificativasFaltas !== undefined && justifs.length > 0) {
-      const activeJustifIds = justifs.map(j => String(j.id)).filter(Boolean);
-      if (activeJustifIds.length > 0) {
-        await db.delete(schema.justificativasFaltas).where(not(inArray(schema.justificativasFaltas.id, activeJustifIds)));
+      const activeJustifIdList = justifs.map((j) => String(j.id)).filter(Boolean);
+      if (activeJustifIdList.length > 0) {
+        const activeJustifIds = new Set(activeJustifIdList);
+        const existingJustifRows = await db.select({ id: schema.justificativasFaltas.id })
+          .from(schema.justificativasFaltas);
+        const staleJustifIds = existingJustifRows
+          .map((row) => String(row.id))
+          .filter((id) => !activeJustifIds.has(id));
+
+        // D1 limits bound SQL variables; delete stale rows in batches.
+        for (let offset = 0; offset < staleJustifIds.length; offset += 50) {
+          const batch = staleJustifIds.slice(offset, offset + 50);
+          if (batch.length > 0) {
+            await db.delete(schema.justificativasFaltas)
+              .where(inArray(schema.justificativasFaltas.id, batch));
+          }
+        }
       }
     }
     stats.justificativasFaltas = justifCount;
@@ -676,39 +690,44 @@ export async function migrateDataToCloudSQL(sourceData: Record<string, any>) {
     if (sourceData.liveStreams !== undefined) {
       const liveList = normalizeList(sourceData.liveStreams);
       let liveCount = 0;
-      const incomingIds = liveList.map((l: any) => String(l.id || '')).filter(Boolean);
 
-      try {
-        if (incomingIds.length > 0) {
-          await db.delete(schema.liveStreams).where(not(inArray(schema.liveStreams.id, incomingIds))).catch(() => {});
-        } else {
-          await db.delete(schema.liveStreams).catch(() => {});
-        }
-      } catch (delErr) {
-        console.warn('Notice pruning deleted live streams:', delErr);
-      }
-
+      // Deletion belongs to the dedicated endpoint. A stale full-state snapshot
+      // must never prune streams created from another device or tab.
       for (const l of liveList) {
         if (!l) continue;
         try {
           const id = String(l.id || `live-${liveCount + 1}`);
+          const existingRows = await db.select({ rawLive: schema.liveStreams.rawLive })
+            .from(schema.liveStreams)
+            .where(eq(schema.liveStreams.id, id))
+            .limit(1);
+          const persistedLive = (existingRows[0]?.rawLive || {}) as any;
+          const incomingLive = (typeof l === 'object' && l !== null) ? { ...l } : { val: l };
+
+          // arenaSfuRoom is server-owned and must survive every client save.
+          if (persistedLive.arenaSfuRoom && typeof persistedLive.arenaSfuRoom === 'object') {
+            incomingLive.arenaSfuRoom = persistedLive.arenaSfuRoom;
+          } else {
+            delete incomingLive.arenaSfuRoom;
+          }
+
           await db.insert(schema.liveStreams)
             .values({
               id,
-              titulo: l.titulo || 'Transmissão Ao Vivo',
-              descricao: l.descricao || null,
-              streamUrl: l.embedUrl || l.streamUrl || l.url || null,
-              status: l.status || 'agendado',
-              rawLive: typeof l === 'object' ? l : { val: l },
+              titulo: incomingLive.titulo || 'Transmissão Ao Vivo',
+              descricao: incomingLive.descricao || null,
+              streamUrl: incomingLive.embedUrl || incomingLive.streamUrl || incomingLive.url || null,
+              status: incomingLive.status || 'agendado',
+              rawLive: incomingLive,
             })
             .onConflictDoUpdate({
               target: schema.liveStreams.id,
               set: {
-                titulo: l.titulo || 'Transmissão Ao Vivo',
-                descricao: l.descricao || null,
-                streamUrl: l.embedUrl || l.streamUrl || l.url || null,
-                status: l.status || 'agendado',
-                rawLive: typeof l === 'object' ? l : { val: l },
+                titulo: incomingLive.titulo || 'Transmissão Ao Vivo',
+                descricao: incomingLive.descricao || null,
+                streamUrl: incomingLive.embedUrl || incomingLive.streamUrl || incomingLive.url || null,
+                status: incomingLive.status || 'agendado',
+                rawLive: incomingLive,
               },
             });
           liveCount++;
