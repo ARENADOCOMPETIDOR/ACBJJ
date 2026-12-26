@@ -229,6 +229,24 @@ export async function reportArenaUsage(
   });
 }
 
+type ArenaNetworkInfoTarget = {
+  addEventListener?: (type: string, listener: EventListener) => void;
+  removeEventListener?: (type: string, listener: EventListener) => void;
+};
+
+function addArenaNetworkChangeListener(listener: EventListener): () => void {
+  if (typeof navigator === 'undefined') return () => {};
+  const nav = navigator as Navigator & {
+    connection?: ArenaNetworkInfoTarget;
+    mozConnection?: ArenaNetworkInfoTarget;
+    webkitConnection?: ArenaNetworkInfoTarget;
+  };
+  const networkInfo = nav.connection || nav.mozConnection || nav.webkitConnection;
+  if (!networkInfo?.addEventListener) return () => {};
+  networkInfo.addEventListener('change', listener);
+  return () => networkInfo.removeEventListener?.('change', listener);
+}
+
 export function getArenaReconnectDelay(attempt: number): number {
   const normalizedAttempt = Math.max(1, Math.floor(Number(attempt) || 1));
   return Math.min(30_000, 1000 * (2 ** Math.min(5, normalizedAttempt - 1)));
@@ -256,8 +274,11 @@ export function startArenaPublisherReconnect(
   let attempts = 0;
   let retryTimer: number | null = null;
   let disconnectTimer: number | null = null;
+  let networkChangeTimer: number | null = null;
   let reconnecting = false;
+  let reconnectQueued = false;
   let wasOffline = false;
+  let hiddenAt: number | null = null;
   let current: { pc: RTCPeerConnection; sessionId: string; publisherRevision?: number } | null = initialConnection;
 
   const clearRetryTimer = () => {
@@ -268,48 +289,73 @@ export function startArenaPublisherReconnect(
     if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
     disconnectTimer = null;
   };
+  const clearNetworkChangeTimer = () => {
+    if (networkChangeTimer !== null) window.clearTimeout(networkChangeTimer);
+    networkChangeTimer = null;
+  };
+
   const scheduleRetry = (message: string, immediate = false, force = false) => {
-    if (stopped || retryTimer !== null) return;
+    if (stopped) return;
     onStatus(message);
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       wasOffline = true;
       onStatus('Sem conexão com a internet. A live será sincronizada automaticamente quando a rede voltar.');
       return;
     }
+    if (reconnecting) {
+      if (force) reconnectQueued = true;
+      return;
+    }
+    if (retryTimer !== null) {
+      if (!force) return;
+      clearRetryTimer();
+    }
     if (!force && attempts >= 8) attempts = 0;
     const delay = immediate ? 0 : getArenaReconnectDelay(attempts + 1);
     attempts += 1;
-    retryTimer = window.setTimeout(() => { retryTimer = null; void reconnect(); }, delay);
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null;
+      void reconnect();
+    }, delay);
   };
+
   const monitor = (connection: { pc: RTCPeerConnection; sessionId: string }) => {
     const check = () => {
       if (stopped || current !== connection) return;
-      const state = connection.pc.connectionState;
-      if (state === 'connected') {
+      const connectionState = connection.pc.connectionState;
+      const iceState = connection.pc.iceConnectionState;
+      if (connectionState === 'connected' && iceState === 'connected') {
         clearDisconnectTimer();
         if (!reconnecting) {
           attempts = 0;
           onStatus('Transmissão conectada');
         }
-      } else if (state === 'disconnected') {
+      } else if (connectionState === 'disconnected' || iceState === 'disconnected') {
         onStatus('Conexão instável. Aguardando a rede e preparando a sincronização automática...');
         if (disconnectTimer === null) {
           disconnectTimer = window.setTimeout(() => {
             disconnectTimer = null;
-            if (connection.pc.connectionState === 'disconnected') scheduleRetry('Reconectando a publicação da live...', true);
+            if (connection.pc.connectionState === 'disconnected' || connection.pc.iceConnectionState === 'disconnected') {
+              scheduleRetry('Reconectando a publicação da live...', true, true);
+            }
           }, 5000);
         }
-      } else if (state === 'failed') {
+      } else if (connectionState === 'failed' || iceState === 'failed' || connectionState === 'closed') {
         clearDisconnectTimer();
-        scheduleRetry('Sinal perdido. Recuperando a transmissão automaticamente...', true);
+        scheduleRetry('Sinal perdido. Recuperando a transmissão automaticamente...', true, true);
       }
     };
     connection.pc.addEventListener('connectionstatechange', check);
     connection.pc.addEventListener('iceconnectionstatechange', check);
     check();
   };
+
   const reconnect = async () => {
-    if (stopped || reconnecting) return;
+    if (stopped) return;
+    if (reconnecting) {
+      reconnectQueued = true;
+      return;
+    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       wasOffline = true;
       onStatus('Sem conexão com a internet. A live será sincronizada automaticamente quando a rede voltar.');
@@ -338,25 +384,57 @@ export function startArenaPublisherReconnect(
     } finally {
       reconnecting = false;
     }
-    if (failed && !stopped) scheduleRetry('Falha temporária ao sincronizar a live. Nova tentativa automática será realizada.');
+
+    if (stopped) return;
+    if (reconnectQueued) {
+      reconnectQueued = false;
+      scheduleRetry('Mudança de rede durante a sincronização. Reabrindo a publicação na conexão atual...', true, true);
+    } else if (failed) {
+      scheduleRetry('Falha temporária ao sincronizar a live. Nova tentativa automática será realizada.');
+    }
   };
+
   const handleOffline = () => {
     if (stopped) return;
     wasOffline = true;
     clearRetryTimer();
+    clearNetworkChangeTimer();
     onStatus('Sem conexão com a internet. A live será sincronizada automaticamente quando a rede voltar.');
   };
   const handleOnline = () => {
     if (stopped || !wasOffline) return;
     wasOffline = false;
-    clearRetryTimer();
+    clearNetworkChangeTimer();
     scheduleRetry('Rede recuperada. Sincronizando novamente a publicação da live...', true, true);
   };
+  const handleNetworkChange = () => {
+    if (stopped) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      handleOffline();
+      return;
+    }
+    wasOffline = false;
+    clearNetworkChangeTimer();
+    networkChangeTimer = window.setTimeout(() => {
+      networkChangeTimer = null;
+      scheduleRetry('Mudança de rede detectada. Sincronizando a publicação na conexão disponível...', true, true);
+    }, 1200);
+  };
   const handleVisibility = () => {
-    if (stopped || document.visibilityState !== 'visible') return;
-    if (current?.pc.connectionState !== 'connected') scheduleRetry('Retomando a sincronização da transmissão...', true);
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      return;
+    }
+    if (stopped) return;
+    const resumedAfterBackground = hiddenAt !== null && Date.now() - hiddenAt >= 1500;
+    hiddenAt = null;
+    if (resumedAfterBackground) handleNetworkChange();
+    else if (current?.pc.connectionState !== 'connected' || current.pc.iceConnectionState !== 'connected') {
+      scheduleRetry('Retomando a sincronização da transmissão...', true, true);
+    }
   };
 
+  const removeNetworkChangeListener = addArenaNetworkChangeListener(handleNetworkChange);
   window.addEventListener('offline', handleOffline);
   window.addEventListener('online', handleOnline);
   document.addEventListener('visibilitychange', handleVisibility);
@@ -374,6 +452,8 @@ export function startArenaPublisherReconnect(
       stopped = true;
       clearRetryTimer();
       clearDisconnectTimer();
+      clearNetworkChangeTimer();
+      removeNetworkChangeListener();
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -397,7 +477,11 @@ export function startArenaViewerReconnect(
   let attempts = 0;
   let retryTimer: number | null = null;
   let disconnectTimer: number | null = null;
+  let networkChangeTimer: number | null = null;
   let statePollTimer: number | null = null;
+  let connecting = false;
+  let reconnectQueued = false;
+  let hiddenAt: number | null = null;
   let current: ArenaViewerConnection | null = null;
   let publisherRevision: number | null = null;
   let wasOffline = false;
@@ -421,8 +505,10 @@ export function startArenaViewerReconnect(
   const clearTimers = () => {
     if (retryTimer !== null) window.clearTimeout(retryTimer);
     if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
+    if (networkChangeTimer !== null) window.clearTimeout(networkChangeTimer);
     retryTimer = null;
     disconnectTimer = null;
+    networkChangeTimer = null;
   };
   const handlePageHide = () => {
     if (stopped) return;
@@ -433,59 +519,93 @@ export function startArenaViewerReconnect(
     if (stopped) return;
     scheduleRetry('Aba reativada. Sincronizando novamente a transmissão...', true, true);
   };
+
   const scheduleRetry = (message: string, immediate = false, force = false) => {
-    if (stopped || retryTimer !== null) return;
+    if (stopped) return;
+    if (connecting) {
+      if (force) reconnectQueued = true;
+      return;
+    }
+    if (retryTimer !== null) {
+      if (!force) return;
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
     if (!force && attempts >= 8) attempts = 0;
     attempts += 1;
     onStatus(attempts >= 6
       ? 'Conexão perdida. Continuando tentativas automáticas de sincronização...'
       : message);
     const delay = immediate ? 0 : getArenaReconnectDelay(attempts);
-    retryTimer = window.setTimeout(() => { retryTimer = null; void connect(true); }, delay);
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null;
+      void connect(true);
+    }, delay);
   };
+
   const connect = async (isRetry: boolean) => {
     if (stopped) return;
+    if (connecting) {
+      reconnectQueued = true;
+      return;
+    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       wasOffline = true;
       onStatus('Sem conexão com a internet. Aguardando a rede para reconectar...');
       return;
     }
-    const previous = current;
-    current = null;
-    await release(previous);
-    if (stopped) return;
-    onStatus(isRetry ? 'Reconectando à transmissão...' : 'Conectando à transmissão...');
+    connecting = true;
     try {
+      const previous = current;
+      current = null;
+      await release(previous);
+      if (stopped) return;
+      onStatus(isRetry ? 'Reconectando à transmissão...' : 'Conectando à transmissão...');
       const connection = await subscribeArenaMedia(streamId, onRemoteStream, token, acceptanceId);
-      if (stopped) { void release(connection); return; }
+      if (stopped) {
+        void release(connection);
+        return;
+      }
       current = connection;
       publisherRevision = connection.publisherRevision;
       attempts = 0;
       onConnection(connection);
       const monitor = () => {
         if (stopped || current !== connection) return;
-        if (connection.pc.connectionState === 'connected') {
+        const connectionState = connection.pc.connectionState;
+        const iceState = connection.pc.iceConnectionState;
+        if (connectionState === 'connected' && iceState === 'connected') {
           if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
           disconnectTimer = null;
           attempts = 0;
           onStatus('Assistindo ao vivo');
-        } else if (connection.pc.connectionState === 'disconnected') {
+        } else if (connectionState === 'disconnected' || iceState === 'disconnected') {
           onStatus('Conexão instável. Tentando recuperar o sinal...');
           if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
           disconnectTimer = window.setTimeout(() => {
             disconnectTimer = null;
-            if (connection.pc.connectionState === 'disconnected') scheduleRetry('Reconectando após perda de sinal...', true);
+            if (connection.pc.connectionState === 'disconnected' || connection.pc.iceConnectionState === 'disconnected') {
+              scheduleRetry('Reconectando após perda de sinal...', true, true);
+            }
           }, 5000);
-        } else if (connection.pc.connectionState === 'failed') {
-          scheduleRetry('Sinal perdido. Reconectando...', true);
+        } else if (connectionState === 'failed' || iceState === 'failed' || connectionState === 'closed') {
+          scheduleRetry('Sinal perdido. Reconectando...', true, true);
         }
       };
       connection.pc.addEventListener('connectionstatechange', monitor);
+      connection.pc.addEventListener('iceconnectionstatechange', monitor);
       monitor();
     } catch {
       if (!stopped) scheduleRetry('Falha temporária na conexão. Preparando nova tentativa...');
+    } finally {
+      connecting = false;
+      if (reconnectQueued && !stopped) {
+        reconnectQueued = false;
+        scheduleRetry('Mudança de rede durante a conexão. Abrindo novamente o vídeo na conexão atual...', true, true);
+      }
     }
   };
+
   const handleOffline = () => {
     if (stopped) return;
     wasOffline = true;
@@ -498,11 +618,38 @@ export function startArenaViewerReconnect(
     clearTimers();
     scheduleRetry('Rede recuperada. Sincronizando a transmissão...', true, true);
   };
+  const handleNetworkChange = () => {
+    if (stopped) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      handleOffline();
+      return;
+    }
+    wasOffline = false;
+    if (networkChangeTimer !== null) window.clearTimeout(networkChangeTimer);
+    networkChangeTimer = window.setTimeout(() => {
+      networkChangeTimer = null;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      retryTimer = null;
+      scheduleRetry('Mudança de rede detectada. Reconectando à transmissão na conexão disponível...', true, true);
+    }, 1200);
+  };
+  const handleVisibility = () => {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      return;
+    }
+    if (stopped) return;
+    const resumedAfterBackground = hiddenAt !== null && Date.now() - hiddenAt >= 1500;
+    hiddenAt = null;
+    if (resumedAfterBackground) handleNetworkChange();
+  };
 
+  const removeNetworkChangeListener = addArenaNetworkChangeListener(handleNetworkChange);
   window.addEventListener('offline', handleOffline);
   window.addEventListener('online', handleOnline);
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('pageshow', handlePageShow);
+  document.addEventListener('visibilitychange', handleVisibility);
   statePollTimer = window.setInterval(async () => {
     try {
       const latestState = await getArenaStreamState(streamId, token);
@@ -512,7 +659,7 @@ export function startArenaViewerReconnect(
         publisherRevision = latestRevision;
       } else if (hasArenaPublisherRevisionChanged(publisherRevision, latestRevision)) {
         publisherRevision = latestRevision;
-        if (current) scheduleRetry('O professor restabeleceu o sinal. Sincronizando sua imagem...', true, true);
+        if (current || connecting) scheduleRetry('O professor restabeleceu o sinal. Sincronizando sua imagem...', true, true);
       }
     } catch {
       // O monitor de revisão é complementar; falhas momentâneas não interrompem o ciclo de reconexão.
@@ -532,10 +679,12 @@ export function startArenaViewerReconnect(
       clearTimers();
       if (statePollTimer !== null) window.clearInterval(statePollTimer);
       statePollTimer = null;
+      removeNetworkChangeListener();
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibility);
       releaseCurrent();
     },
   };

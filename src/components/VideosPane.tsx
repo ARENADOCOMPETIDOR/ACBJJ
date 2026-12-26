@@ -1724,7 +1724,7 @@ export default function VideosPane({
                 <Radio className="w-4 h-4 text-red-500 animate-pulse" />
                 Transmissões Disponíveis ({userAuthorizedStreams.length})
               </h3>
-              <span className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/30">
+              <span className="text-[10px] text-orange-300 font-bold uppercase tracking-wider bg-orange-500/10 px-2.5 py-1 rounded-full border border-orange-500/30">
                 Estúdio Arena Nativo (Oficial)
               </span>
             </div>
@@ -2462,7 +2462,7 @@ export default function VideosPane({
 
               <button
                 type="button"
-                onClick={triggerConfirmLeaveViewer}
+                onClick={isPublisher ? triggerConfirmLeaveRoom : triggerConfirmLeaveViewer}
                 className="py-1.5 px-3 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-800 transition cursor-pointer flex items-center gap-1.5"
               >
                 <X className="w-4 h-4" /> Sair da Sala
