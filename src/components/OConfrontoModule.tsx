@@ -18,6 +18,7 @@ import ModalCampeonatoAdminAuth, { CampeonatoAdminSession } from './ModalCampeon
 import ModalShareCampeonato from './ModalShareCampeonato';
 import { findChampionshipByUrlKey, slugifyChampionshipName } from '../utils/championshipSlug';
 import { OrganizadorTour, TourMenuModal } from './OrganizadorTour';
+import ArenaExternalLiveGate from './ArenaExternalLiveGate';
 import { ExamCountdown } from './avaliacoes/ExamCountdown';
 import { useServerNow } from '../hooks/useServerClock';
 import { maskCPF as safeMaskCPF, validarCPF as safeValidarCPF } from '../utils/cpfUtils';
@@ -138,6 +139,7 @@ export default function OConfrontoModule({
   const [publicChampToShare, setPublicChampToShare] = useState<any>(null);
   const [liveStreamsSnapshot, setLiveStreamsSnapshot] = useState<any[]>([]);
   const [liveStreamToPreview, setLiveStreamToPreview] = useState<any | null>(null);
+  const [externalLivePending, setExternalLivePending] = useState<any | null>(null);
 
   // Refresh public broadcasts independently from the championship data cache.
   useEffect(() => {
@@ -186,7 +188,7 @@ export default function OConfrontoModule({
       alert('O link desta transmissão ainda não foi configurado.');
       return;
     }
-    window.open(/^https?:\/\//i.test(externalUrl) ? externalUrl : `https://${externalUrl}`, '_blank', 'noopener,noreferrer');
+    setExternalLivePending(stream);
   };
 
   useEffect(() => {
@@ -2170,18 +2172,7 @@ export default function OConfrontoModule({
                               {/* Transmissão ao vivo se ativa */}
                               {linkedStream && (linkedStream.status === 'ao_vivo' || linkedStream.status === 'pausada') && (
                                 <button
-                                  onClick={() => {
-                                      if (linkedStream.tipoProvedor === 'estudio_arena') {
-                                        window.open(`/?arenaLive=${encodeURIComponent(linkedStream.id)}`, '_blank', 'noopener,noreferrer');
-                                        return;
-                                      }
-                                      const url = linkedStream.meetUrl?.trim() || linkedStream.streamUrl?.trim();
-                                      if (url && url.length > 5) {
-                                        window.open(/^https?:\/\//i.test(url) ? url : `https://${url}`, '_blank', 'noopener,noreferrer');
-                                      } else {
-                                        alert('A transmissão ao vivo ainda não foi iniciada pelo organizador.');
-                                      }
-                                    }}
+                                  onClick={() => openLiveStream(linkedStream)}
                                   className="w-full bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-red-600/25 cursor-pointer animate-pulse"
                                 >
                                   <Radio className="w-4 h-4 text-white" />
@@ -2339,18 +2330,7 @@ export default function OConfrontoModule({
 
                                 {linkedStream && (linkedStream.status === 'ao_vivo' || linkedStream.status === 'pausada') && (
                                   <button
-                                    onClick={() => {
-                                      if (linkedStream.tipoProvedor === 'estudio_arena') {
-                                        window.open(`/?arenaLive=${encodeURIComponent(linkedStream.id)}`, '_blank', 'noopener,noreferrer');
-                                        return;
-                                      }
-                                      const url = linkedStream.meetUrl?.trim() || linkedStream.streamUrl?.trim();
-                                      if (url && url.length > 5) {
-                                        window.open(/^https?:\/\//i.test(url) ? url : `https://${url}`, '_blank', 'noopener,noreferrer');
-                                      } else {
-                                        alert('A transmissão ao vivo ainda não foi iniciada pelo organizador. Aguarde alguns instantes.');
-                                      }
-                                    }}
+                                    onClick={() => openLiveStream(linkedStream)}
                                     className="w-full mt-3 bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-red-600/25 cursor-pointer animate-pulse"
                                   >
                                     <Radio className="w-4 h-4 text-white" />
@@ -4727,6 +4707,8 @@ export default function OConfrontoModule({
           </div>,
           document.body
         )}
+
+      {externalLivePending && <ArenaExternalLiveGate streamId={String(externalLivePending.id)} streamTitle={externalLivePending.titulo} targetUrl={String(externalLivePending.meetUrl || externalLivePending.streamUrl || '')} userName={currentUser?.nome || currentUser?.name || ''} token={currentUser?.token} onClose={() => setExternalLivePending(null)} />}
 
       {/* Modal de Autenticação do Administrador de Campeonatos (Terceiro) */}
       <ModalCampeonatoAdminAuth

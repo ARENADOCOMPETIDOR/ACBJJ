@@ -151,13 +151,16 @@ export async function publishArenaMedia(
   }
 }
 
+export type ArenaViewerConnection = { pc: RTCPeerConnection; sessionId: string; viewerKey: string };
+
 export async function subscribeArenaMedia(
   streamId: string,
   onRemoteStream: (stream: MediaStream) => void,
   token?: string | null,
   acceptanceId?: string | null,
-): Promise<{ pc: RTCPeerConnection; sessionId: string; viewerKey: string }> {
+): Promise<ArenaViewerConnection> {
   const pc = new RTCPeerConnection({ iceServers: await getIceServers(streamId, token) });
+  let subscribedSession: { sessionId: string; viewerKey: string } | null = null;
   const remoteStream = new MediaStream();
   pc.ontrack = (event) => {
     if (!remoteStream.getTracks().some((track) => track.id === event.track.id)) {
@@ -168,6 +171,7 @@ export async function subscribeArenaMedia(
 
   try {
     const result = await api<any>(streamId, 'subscribe', { method: 'POST', token, body: { acceptanceId: acceptanceId || null } });
+    subscribedSession = { sessionId: String(result.sessionId || ''), viewerKey: String(result.viewerKey || '') };
     if (!result.sessionDescription) throw new Error('A transmissão ainda não disponibilizou áudio ou vídeo.');
     await pc.setRemoteDescription(result.sessionDescription);
     const answer = await pc.createAnswer();
@@ -182,6 +186,7 @@ export async function subscribeArenaMedia(
     return { pc, sessionId: result.sessionId, viewerKey: result.viewerKey };
   } catch (error) {
     pc.close();
+    if (subscribedSession?.sessionId && subscribedSession.viewerKey) void leaveArenaMedia(streamId, subscribedSession.sessionId, subscribedSession.viewerKey, token);
     throw error;
   }
 }
@@ -209,6 +214,83 @@ export async function reportArenaUsage(
     token,
     body: { sessionId, viewerKey, cumulativeBytes },
   });
+}
+
+export type ArenaViewerReconnectHandle = { stop: () => void };
+
+export function startArenaViewerReconnect(
+  streamId: string,
+  onRemoteStream: (stream: MediaStream) => void,
+  token: string | null | undefined,
+  acceptanceId: string,
+  onStatus: (status: string) => void,
+  onConnection: (connection: ArenaViewerConnection) => void,
+): ArenaViewerReconnectHandle {
+  let stopped = false;
+  let attempts = 0;
+  let retryTimer: number | null = null;
+  let disconnectTimer: number | null = null;
+  let current: ArenaViewerConnection | null = null;
+  const release = (connection: ArenaViewerConnection | null) => {
+    if (!connection) return;
+    connection.pc.close();
+    void leaveArenaMedia(streamId, connection.sessionId, connection.viewerKey, token);
+  };
+  const clearTimers = () => {
+    if (retryTimer !== null) window.clearTimeout(retryTimer);
+    if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
+    retryTimer = null;
+    disconnectTimer = null;
+  };
+  const scheduleRetry = (message: string, immediate = false) => {
+    if (stopped || retryTimer !== null) return;
+    onStatus(message);
+    if (attempts >= 6) {
+      onStatus('Conexão perdida. Toque em tentar novamente para voltar à transmissão.');
+      return;
+    }
+    attempts += 1;
+    const delay = immediate ? 0 : Math.min(15000, 1000 * (2 ** (attempts - 1)));
+    retryTimer = window.setTimeout(() => { retryTimer = null; void connect(true); }, delay);
+  };
+  const connect = async (isRetry: boolean) => {
+    if (stopped) return;
+    const previous = current;
+    current = null;
+    release(previous);
+    onStatus(isRetry ? 'Reconectando à transmissão...' : 'Conectando à transmissão...');
+    try {
+      const connection = await subscribeArenaMedia(streamId, onRemoteStream, token, acceptanceId);
+      if (stopped) { release(connection); return; }
+      current = connection;
+      attempts = 0;
+      onConnection(connection);
+      const monitor = () => {
+        if (stopped || current !== connection) return;
+        if (connection.pc.connectionState === 'connected') {
+          if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
+          disconnectTimer = null;
+          attempts = 0;
+          onStatus('Assistindo ao vivo');
+        } else if (connection.pc.connectionState === 'disconnected') {
+          onStatus('Conexão instável. Tentando recuperar o sinal...');
+          if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
+          disconnectTimer = window.setTimeout(() => {
+            disconnectTimer = null;
+            if (connection.pc.connectionState === 'disconnected') scheduleRetry('Reconectando após perda de sinal...', true);
+          }, 5000);
+        } else if (connection.pc.connectionState === 'failed') {
+          scheduleRetry('Sinal perdido. Reconectando...', true);
+        }
+      };
+      connection.pc.addEventListener('connectionstatechange', monitor);
+      monitor();
+    } catch {
+      if (!stopped) scheduleRetry('Falha temporária na conexão. Preparando nova tentativa...');
+    }
+  };
+  void connect(false);
+  return { stop: () => { if (stopped) return; stopped = true; clearTimers(); release(current); current = null; } };
 }
 
 export async function leaveArenaMedia(
@@ -240,6 +322,10 @@ export async function acceptArenaLiveTerms(streamId: string, userName: string, t
   return api(streamId, 'accept-terms', { method: 'POST', token, body: { accepted: true, termsVersion: ARENA_LIVE_TERMS_VERSION, userName } });
 }
 
+export async function recordExternalLiveOpen(streamId: string, acceptanceId: string, token?: string | null): Promise<{ openedAt: string }> {
+  return api(streamId, 'external-open', { method: 'POST', token, body: { acceptanceId } });
+}
+
 export async function setArenaStreamOrientation(streamId: string, orientation: 'portrait' | 'landscape', token?: string | null): Promise<{ videoOrientation: 'portrait' | 'landscape' }> {
   return api(streamId, 'orientation', { method: 'POST', token, body: { orientation } });
 }
@@ -248,8 +334,9 @@ export async function sendArenaChatMessage(
   streamId: string,
   text: string,
   token?: string | null,
-): Promise<{ message: { id: string; sender: string; text: string; createdAt: string; isAdmin?: boolean } }> {
-  return api(streamId, 'chat', { method: 'POST', token, body: { text } });
+  acceptanceId?: string | null,
+): Promise<{ message: { id: string; sender: string; text: string; color?: string | null; createdAt: string; isAdmin?: boolean } }> {
+  return api(streamId, 'chat', { method: 'POST', token, body: { text, acceptanceId: acceptanceId || null } });
 }
 
 export async function getArenaMonthlyUsage(token?: string | null): Promise<ArenaSfuUsage> {

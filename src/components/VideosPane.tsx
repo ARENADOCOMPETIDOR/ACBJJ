@@ -2,8 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoItem, User, LiveStreamItem, LiveSponsor, Student, ClassUnit } from '../types';
 import { getSaoPauloDateTimeLocal } from '../utils/scheduleUtils';
-import { acceptArenaLiveTerms, publishArenaMedia, subscribeArenaMedia, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, sendArenaChatMessage, setArenaStreamOrientation, type ArenaSfuUsage } from '../utils/arenaSfuClient';
+import { acceptArenaLiveTerms, publishArenaMedia, startArenaViewerReconnect, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, sendArenaChatMessage, setArenaStreamOrientation, type ArenaSfuUsage, type ArenaViewerReconnectHandle } from '../utils/arenaSfuClient';
 import ArenaLiveAccessNotice from './ArenaLiveAccessNotice';
+import ArenaExternalLiveGate from './ArenaExternalLiveGate';
 import { getArenaOrientationVideoStyle, type ArenaVideoOrientation } from '../utils/arenaVideoOrientation';
 import {
   isGoogleMeet,
@@ -141,6 +142,9 @@ export default function VideosPane({
   const [streamVideoOrientation, setStreamVideoOrientation] = useState<ArenaVideoOrientation>('portrait');
   const [videoDimensions, setVideoDimensions] = useState({ width: 0, height: 0 });
   const [viewerConsentChecked, setViewerConsentChecked] = useState(false);
+  const [viewerDisplayName, setViewerDisplayName] = useState(user.nome || '');
+  const [externalLiveGateStream, setExternalLiveGateStream] = useState<LiveStreamItem | null>(null);
+  const [activeParticipantEntries, setActiveParticipantEntries] = useState<{ id: string; name: string; color?: string }[]>([]);
   const [viewerAcceptanceId, setViewerAcceptanceId] = useState<string | null>(null);
   const [viewerConsentSaving, setViewerConsentSaving] = useState(false);
   const [viewerConsentError, setViewerConsentError] = useState('');
@@ -163,7 +167,7 @@ export default function VideosPane({
   }>({ open: false, type: null });
 
   const [liveChatMessages, setLiveChatMessages] = useState<
-    { id: string; sender: string; text: string; time: string; isAdmin?: boolean }[]
+    { id: string; sender: string; text: string; time: string; color?: string | null; isAdmin?: boolean }[]
   >([
     { id: '1', sender: 'Sistema Arena', text: 'Bem-vindo ao Estúdio Arena — transmissão nativa da Arena.', time: 'Agora', isAdmin: true },
   ]);
@@ -183,7 +187,7 @@ export default function VideosPane({
     setViewerConsentSaving(true);
     setViewerConsentError('');
     try {
-      const result = await acceptArenaLiveTerms(selectedActiveViewerStream.id, user.nome || 'Visitante', user.token);
+      const result = await acceptArenaLiveTerms(selectedActiveViewerStream.id, viewerDisplayName.trim(), user.token);
       setViewerAcceptanceId(result.acceptanceId);
       addTechnicalLog('✅ ' + (user.nome || 'Espectador') + ' confirmou a leitura das regras de acesso.', 'success');
     } catch (error) {
@@ -274,7 +278,7 @@ export default function VideosPane({
       return;
     }
 
-    window.open(streamUrl, '_blank', 'noopener,noreferrer');
+    setExternalLiveGateStream(stream);
   };
 
   // Handler for Admin to Edit Stream
@@ -345,6 +349,8 @@ export default function VideosPane({
       setStreamVideoOrientation('portrait');
       setVideoDimensions({ width: 0, height: 0 });
       setViewerConsentChecked(false);
+      setViewerDisplayName(user.nome || '');
+      setActiveParticipantEntries([]);
       setViewerAcceptanceId(null);
       setViewerConsentSaving(false);
       setViewerConsentError('');
@@ -421,14 +427,46 @@ export default function VideosPane({
           const admissionLogs = Array.isArray(state.admissionLogs) ? state.admissionLogs : [];
           admissionLogs.forEach((entry: any) => {
             const id = String(entry?.id || '');
-            const eventKey = id + (entry.enteredAt ? ':entered' : ':accepted');
-            if (!id || admissionLogIdsRef.current.has(eventKey)) return;
-            admissionLogIdsRef.current.add(eventKey);
-            const action = entry.enteredAt ? 'aceitou as regras e entrou na transmissão' : 'aceitou as regras de acesso à transmissão';
-            addTechnicalLog(String(entry.viewerName || 'Espectador') + ' ' + action + '.', entry.enteredAt ? 'success' : 'info');
+            if (!id) return;
+            const sessionHistory = Array.isArray(entry.sessionHistory) ? entry.sessionHistory : [];
+            sessionHistory.forEach((session: any) => {
+              const sessionId = String(session?.viewerSessionId || 'session');
+              if (session?.disconnectedAt) {
+                const key = `${id}:${sessionId}:disconnected`;
+                if (!admissionLogIdsRef.current.has(key)) {
+                  admissionLogIdsRef.current.add(key);
+                  addTechnicalLog(String(entry.viewerName || 'Espectador') + ' perdeu a conexão com a transmissão.', 'warn');
+                }
+              } else if (session?.leftAt) {
+                const key = `${id}:${sessionId}:left`;
+                if (!admissionLogIdsRef.current.has(key)) {
+                  admissionLogIdsRef.current.add(key);
+                  addTechnicalLog(String(entry.viewerName || 'Espectador') + ' saiu da transmissão.', 'info');
+                }
+              }
+            });
+            const latestSessionHasHistory = sessionHistory.some((session: any) => String(session?.viewerSessionId || '') === String(entry?.viewerSessionId || ''));
+            if (!latestSessionHasHistory) {
+              const eventKey = id + (entry.disconnectedAt ? ':disconnected' : entry.leftAt ? ':left' : entry.enteredAt ? ':entered' : ':accepted');
+              if (!admissionLogIdsRef.current.has(eventKey)) {
+                admissionLogIdsRef.current.add(eventKey);
+                const action = entry.disconnectedAt ? 'perdeu a conexão com a transmissão' : entry.leftAt ? 'saiu da transmissão' : entry.enteredAt ? 'aceitou as regras e entrou na transmissão' : 'aceitou as regras de acesso à transmissão';
+                addTechnicalLog(String(entry.viewerName || 'Espectador') + ' ' + action + '.', entry.disconnectedAt ? 'warn' : entry.leftAt ? 'info' : entry.enteredAt ? 'success' : 'info');
+              }
+            }
           });
           const participants = Array.isArray(state.participants) ? state.participants : [];
-          const participantNames = participants.map((participant: any) => String(participant?.name || '').trim()).filter(Boolean);
+          const participantEntries = participants.map((participant: any, index: number) => ({
+            id: String(participant?.id || `viewer-${index}`),
+            name: String(participant?.name || '').trim(),
+            color: String(participant?.color || '#d4d4d8'),
+          })).filter((participant: any) => participant.name);
+          setActiveParticipantEntries([
+            { id: 'arena-professor', name: stream.professorNome || 'Mestre Responsável', color: '#fb923c' },
+            ...participantEntries,
+            ...(isPublisher ? [{ id: 'arena-publisher', name: user.nome || 'Equipe da Arena', color: '#f97316' }] : []),
+          ]);
+          const participantNames = participantEntries.map((participant: any) => participant.name);
           setActiveParticipantsList(Array.from(new Set([
             stream.professorNome || 'Mestre Responsável',
             ...participantNames,
@@ -440,6 +478,7 @@ export default function VideosPane({
             ...serverMessages.map((message: any) => ({
               id: String(message.id),
               sender: String(message.sender || 'Espectador'),
+              color: message.color || null,
               text: String(message.text || ''),
               time: message.createdAt ? new Date(message.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Agora',
               isAdmin: Boolean(message.isAdmin),
@@ -801,78 +840,62 @@ export default function VideosPane({
     }
   };
 
-  // Conecta espectadores ao SFU e contabiliza o tráfego recebido para proteger a franquia mensal.
+  // Conecta espectadores ao SFU e reconecta automaticamente após oscilações de rede.
   useEffect(() => {
     const stream = selectedActiveViewerStream;
     if (!stream || !isArenaStudio(stream) || stream.status !== 'ao_vivo' || isPublisher || !viewerAcceptanceId || !viewerJoinRequested) return;
-
     let cancelled = false;
-    let localPc: RTCPeerConnection | null = null;
-    let localSessionId = '';
-    let localViewerKey = '';
-
-    const connectViewer = async () => {
-      try {
-        setSfuConnectionStatus('Conectando à transmissão...');
-        const connection = await subscribeArenaMedia(stream.id, (remoteStream) => {
-          if (cancelled) return;
-          remoteMediaRef.current = remoteStream;
-          if (videoMediaRef.current) {
-            videoMediaRef.current.srcObject = remoteStream;
-            void videoMediaRef.current.play().then(() => setViewerPlaybackNeedsTap(false)).catch(() => setViewerPlaybackNeedsTap(true));
-          }
-          setIsRemoteVideoActive(remoteStream.getVideoTracks().length > 0);
-        }, user.token, viewerAcceptanceId);
-        if (cancelled) {
-          connection.pc.close();
-          void leaveArenaMedia(stream.id, connection.sessionId, connection.viewerKey, user.token);
-          return;
+    let manager: ArenaViewerReconnectHandle | null = null;
+    manager = startArenaViewerReconnect(
+      stream.id,
+      (remoteStream) => {
+        if (cancelled) return;
+        remoteMediaRef.current = remoteStream;
+        if (videoMediaRef.current) {
+          videoMediaRef.current.srcObject = remoteStream;
+          void videoMediaRef.current.play().then(() => setViewerPlaybackNeedsTap(false)).catch(() => setViewerPlaybackNeedsTap(true));
         }
-        localPc = connection.pc;
-        localSessionId = connection.sessionId;
-        localViewerKey = connection.viewerKey;
+        setIsRemoteVideoActive(remoteStream.getVideoTracks().some((track) => track.readyState === 'live'));
+      },
+      user.token,
+      viewerAcceptanceId,
+      (status) => {
+        if (!cancelled) {
+          setSfuConnectionStatus(status);
+          if (status.startsWith('Conexão perdida')) addTechnicalLog('A reconexão automática chegou ao limite. Use tentar novamente para voltar à transmissão.', 'warn');
+        }
+      },
+      (connection) => {
+        if (cancelled) return;
         subscriberPcRef.current = connection.pc;
         setSfuConnectionStatus('Assistindo ao vivo');
         addTechnicalLog('✅ Conectado à transmissão nativa do Estúdio Arena.', 'success');
-
+        if (usageIntervalRef.current !== null) window.clearInterval(usageIntervalRef.current);
         usageIntervalRef.current = window.setInterval(async () => {
-          if (!localPc || cancelled) return;
+          if (cancelled) return;
           try {
-            const cumulativeBytes = await getArenaReceivedBytes(localPc);
-            const result = await reportArenaUsage(stream.id, localSessionId, localViewerKey, cumulativeBytes, user.token);
+            const cumulativeBytes = await getArenaReceivedBytes(connection.pc);
+            const result = await reportArenaUsage(stream.id, connection.sessionId, connection.viewerKey, cumulativeBytes, user.token);
             setArenaUsage(result.usage);
             if (result.shouldEndStream) {
               setSfuConnectionStatus('Transmissão encerrada para proteger a franquia mensal');
               alert('A transmissão foi encerrada automaticamente para proteger a franquia mensal do Estúdio Arena.');
             }
-            if (result.usage.warning !== 'normal') {
-              setSfuConnectionStatus(`Consumo mensal: ${result.usage.percent.toFixed(1)}%`);
-            }
+            if (result.usage.warning !== 'normal') setSfuConnectionStatus(`Consumo mensal: ${result.usage.percent.toFixed(1)}%`);
           } catch (error) {
             addTechnicalLog(`Aviso ao contabilizar tráfego do Estúdio Arena: ${(error as Error).message}`, 'warn');
           }
         }, 15000);
-      } catch (error) {
-        if (!cancelled) {
-          setSfuConnectionStatus('Não foi possível conectar');
-          addTechnicalLog(`⚠️ Falha ao entrar na transmissão: ${(error as Error).message}`, 'error');
-          setViewerJoinRequested(false);
-        }
-      }
-    };
-
-    void connectViewer();
+      },
+    );
     return () => {
       cancelled = true;
+      manager?.stop();
       if (usageIntervalRef.current !== null) {
         window.clearInterval(usageIntervalRef.current);
         usageIntervalRef.current = null;
       }
-      if (localPc) localPc.close();
-      if (subscriberPcRef.current === localPc) subscriberPcRef.current = null;
-      if (localSessionId && localViewerKey) {
-        void leaveArenaMedia(stream.id, localSessionId, localViewerKey, user.token);
-      }
+      subscriberPcRef.current = null;
       setIsRemoteVideoActive(false);
     };
   }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, isPublisher, user.token, viewerAcceptanceId, viewerJoinRequested]);
@@ -1240,13 +1263,14 @@ export default function VideosPane({
 
     setChatInputText('');
     try {
-      const result = await sendArenaChatMessage(selectedActiveViewerStream.id, text, user.token);
+      const result = await sendArenaChatMessage(selectedActiveViewerStream.id, text, user.token, viewerAcceptanceId);
       const message = result.message;
       setLiveChatMessages((prev) => prev.some((item) => item.id === message.id) ? prev : [
         ...prev,
         {
           id: message.id,
           sender: message.sender,
+          color: message.color || null,
           text: message.text,
           time: new Date(message.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
           isAdmin: Boolean(message.isAdmin),
@@ -1298,6 +1322,7 @@ export default function VideosPane({
 
   return (
     <div className="space-y-6">
+      {externalLiveGateStream && <ArenaExternalLiveGate streamId={externalLiveGateStream.id} streamTitle={externalLiveGateStream.titulo} targetUrl={getExternalStreamUrl(externalLiveGateStream)} userName={user.nome || ''} token={user.token} onClose={() => setExternalLiveGateStream(null)} />}
       {/* MODULE MAIN HEADER */}
       <div className="bg-[#141414] p-6 rounded-3xl border border-neutral-800 shadow-xl relative overflow-hidden">
         <div className="absolute -top-12 -right-12 w-48 h-48 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -1664,7 +1689,7 @@ export default function VideosPane({
                   return (
                     <div
                       key={stream.id}
-                      className={`bg-[#141414] rounded-2xl border p-5 transition-all text-left flex flex-col justify-between relative overflow-hidden shadow-md ${
+                      className={`bg-[#141414] rounded-2xl border p-6 sm:p-7 transition-all text-left flex flex-col justify-between relative overflow-hidden shadow-md ${
                         isLive
                           ? 'border-red-500/60 shadow-[0_0_30px_rgba(239,68,68,0.15)] bg-gradient-to-b from-red-950/20 to-[#141414]'
                           : isEnded
@@ -2339,7 +2364,7 @@ export default function VideosPane({
       )}
       {selectedActiveViewerStream && createPortal(
         <div className="fixed inset-0 bg-black/95 backdrop-blur-2xl z-[99999] flex flex-col items-center justify-between p-3 md:p-6 overflow-y-auto text-left animate-fade-in">
-          {selectedActiveViewerStream.status === 'ao_vivo' && !isPublisher && !viewerAcceptanceId && <ArenaLiveAccessNotice streamTitle={selectedActiveViewerStream.titulo} checked={viewerConsentChecked} onCheckedChange={setViewerConsentChecked} onAccept={() => void handleAcceptViewerTerms()} onCancel={() => setSelectedActiveViewerStream(null)} accepting={viewerConsentSaving} error={viewerConsentError} />}
+          {selectedActiveViewerStream.status === 'ao_vivo' && !isPublisher && !viewerAcceptanceId && <ArenaLiveAccessNotice streamTitle={selectedActiveViewerStream.titulo} userName={viewerDisplayName} requiresName onUserNameChange={setViewerDisplayName} checked={viewerConsentChecked} onCheckedChange={setViewerConsentChecked} onAccept={() => void handleAcceptViewerTerms()} onCancel={() => setSelectedActiveViewerStream(null)} accepting={viewerConsentSaving} error={viewerConsentError} />}
           {/* HEADER TOP BAR */}
           <div className="w-full max-w-6xl flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-neutral-850">
             <div className="flex items-center gap-3">
@@ -2527,7 +2552,8 @@ export default function VideosPane({
                                 {!isPublisher && selectedActiveViewerStream.status === 'ao_vivo' && viewerAcceptanceId && !viewerJoinRequested && (
                                   <button type="button" onClick={() => setViewerJoinRequested(true)} className="z-10 flex min-h-16 w-full max-w-lg items-center justify-center gap-3 rounded-2xl bg-red-600 px-6 py-5 text-sm font-black uppercase text-white shadow-xl hover:bg-red-500"><Video className="h-6 w-6" /> ENTRAR NA TRANSMISSÃO AO VIVO</button>
                                 )}
-                                {!isPublisher && viewerJoinRequested && !isRemoteVideoActive && <p className="z-10 rounded-xl border border-neutral-700 bg-black/70 px-4 py-3 text-xs font-bold text-neutral-200">Conectando à transmissão. Aguarde o primeiro quadro de vídeo...</p>}
+                                {!isPublisher && viewerJoinRequested && !isRemoteVideoActive && <p className="z-10 rounded-xl border border-neutral-700 bg-black/70 px-4 py-3 text-xs font-bold text-neutral-200">{sfuConnectionStatus || 'Conectando à transmissão. Aguarde o primeiro quadro de vídeo...'}</p>}
+                                {!isPublisher && viewerJoinRequested && sfuConnectionStatus.startsWith('Conexão perdida') && <button type="button" onClick={() => { setViewerJoinRequested(false); window.setTimeout(() => setViewerJoinRequested(true), 0); }} className="z-10 rounded-xl border border-neutral-700 px-4 py-2 text-xs font-bold text-white">Tentar novamente</button>}
                                 {/* EQUALIZER SOUND BARS SIMULATION */}
                                 <div className="flex items-end gap-1.5 h-6 my-1 z-10">
                                   <span className="w-1.5 bg-orange-500 rounded-full animate-bounce h-full" style={{ animationDelay: '0ms' }} />
@@ -2861,18 +2887,20 @@ export default function VideosPane({
                       )}
                     </div>
 
-                    {activeParticipantsList.map((pName, idx) => {
+                    {(activeParticipantEntries.length ? activeParticipantEntries : activeParticipantsList.map((name, index) => ({ id: `participant-${index}`, name }))).map((participant, idx) => {
+                      const pName = participant.name;
+                      const participantColor = participant.color || '#d4d4d8';
                       const isProfessor = pName === selectedActiveViewerStream?.professorNome;
                       const isMe = pName === user.nome;
                       const isMuted = mutedParticipants.includes(pName);
                       const isHandUp = handRaisedUsers.includes(pName);
 
                       return (
-                        <div key={idx} className="p-2.5 rounded-xl bg-neutral-950 border border-neutral-850 flex items-center justify-between gap-2">
+                        <div key={participant.id} className="p-2.5 rounded-xl bg-neutral-950 border border-neutral-850 flex items-center justify-between gap-2" style={{ borderLeftColor: participantColor, borderLeftWidth: 3 }}>
                           <div className="flex items-center gap-2 truncate">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: participantColor }} />
                             <div className="truncate">
-                              <span className="font-bold text-neutral-200 block truncate">{pName}</span>
+                              <span className="font-bold block truncate" style={{ color: participantColor }}>{pName}</span>
                               {isMuted && <span className="text-[9px] text-red-400 font-mono block">🎙️ Microfone Silenciado</span>}
                             </div>
                           </div>
@@ -2915,7 +2943,7 @@ export default function VideosPane({
                     {liveChatMessages.map((msg) => (
                       <div key={msg.id} className="p-2.5 rounded-xl bg-neutral-950 border border-neutral-850 space-y-1">
                         <div className="flex items-center justify-between">
-                          <strong className={`text-[11px] font-bold ${msg.isAdmin ? 'text-orange-400' : 'text-neutral-300'}`}>
+                          <strong className={`text-[11px] font-bold ${msg.isAdmin ? 'text-orange-400' : 'text-neutral-300'}`} style={{ color: msg.color || undefined }}>
                             {msg.sender} {msg.isAdmin && '👑'}
                           </strong>
                           <span className="text-[9px] text-neutral-500">{msg.time}</span>

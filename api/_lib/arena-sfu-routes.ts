@@ -14,6 +14,14 @@ const MONTHLY_SAFETY_LIMIT_BYTES = 970 * 1_000_000_000;
 const MONTHLY_ALLOWANCE_BYTES = 1000 * 1_000_000_000;
 const USAGE_OVERHEAD_FACTOR = 1.10;
 
+function nextViewerColor(usedColors: Set<string>): string {
+  for (let index = 0; index < 360; index += 1) {
+    const color = `hsl(${Math.round((index * 137.508) % 360)} 78% 68%)`;
+    if (!usedColors.has(color)) return color;
+  }
+  return 'hsl(0 0% 80%)';
+}
+
 type AnyUser = NonNullable<AuthRequest['user']>;
 type LiveStream = {
   id: string;
@@ -284,9 +292,43 @@ router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response)
     if (!(await authorizeStreamAccess(stream, req, res))) return;
     const room = await getRoom(stream);
     const now = Date.now();
-    const activeSubscribers = Object.entries(room.subscribers || {}).filter(([, item]: [string, any]) => now - Number(item.lastSeenAt || 0) < 90_000);
+    const allSubscribers = Object.entries(room.subscribers || {}) as [string, any][];
+    const staleSubscribers = allSubscribers.filter(([, item]) => now - Number(item.lastSeenAt || 0) >= 90_000);
+    if (staleSubscribers.length) {
+      const subscribers = { ...(room.subscribers || {}) };
+      for (const [sessionId, item] of staleSubscribers) {
+        delete subscribers[sessionId];
+        const acceptanceId = String(item.acceptanceId || '');
+        if (acceptanceId) {
+          try {
+            const rows = await db.select().from(schema.auditLogs).where(eq(schema.auditLogs.id, acceptanceId)).limit(1);
+            const auditRow: any = rows[0];
+            const rawLog: any = auditRow?.rawLog || {};
+            if (auditRow && !rawLog.leftAt && !rawLog.disconnectedAt) {
+              const disconnectedAt = new Date().toISOString();
+              const sessionHistory = Array.isArray(rawLog.sessionHistory) ? rawLog.sessionHistory.map((entry: any) =>
+                String(entry.viewerSessionId || '') === sessionId ? { ...entry, disconnectedAt } : entry
+              ) : [];
+              await db.update(schema.auditLogs).set({
+                detalhe: String(rawLog.viewerName || 'Espectador') + ' perdeu a conexão com a transmissão ' + String(stream.titulo || stream.id) + '.',
+                rawLog: { ...rawLog, disconnectedAt, entryStatus: 'disconnected', sessionHistory },
+              }).where(eq(schema.auditLogs.id, acceptanceId));
+            }
+          } catch (auditError) { console.warn('[Arena Live Admission Audit] Falha ao registrar desconexão:', auditError); }
+        }
+        try { await sfuRequest(`/sessions/${encodeURIComponent(sessionId)}/tracks/close`, 'PUT', { force: true, tracks: (item.tracks || []).map((track: any) => ({ mid: String(track.mid) })) }); } catch {}
+      }
+      room.subscribers = subscribers;
+      stream.arenaSfuRoom = room;
+      await saveStream(stream);
+    }
+    const activeSubscribers = Object.entries(room.subscribers || {}).filter(([, item]: [string, any]) => now - Number(item.lastSeenAt || 0) < 90_000) as [string, any][];
     const usage = await getUsage();
-    const participants = activeSubscribers.map(([, item]: [string, any]) => ({ name: String(item.userName || 'Espectador') }));
+    const participants = activeSubscribers.map(([, item]) => ({
+      id: String(item.participantId || item.acceptanceId || crypto.randomBytes(6).toString('hex')),
+      name: String(item.userName || 'Espectador'),
+      color: String(item.viewerColor || 'hsl(210 12% 72%)'),
+    }));
     let admissionLogs: any[] = [];
     if (isStaff(getUser(req))) {
       const auditRows = await db.select().from(schema.auditLogs)
@@ -295,6 +337,8 @@ router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response)
       admissionLogs = auditRows.filter((row: any) => String((row.rawLog as any)?.streamId || '') === String(stream.id)).slice(0, 100).map((row: any) => ({
         id: String(row.id), viewerName: String((row.rawLog as any)?.viewerName || 'Espectador'),
         acceptedAt: (row.rawLog as any)?.acceptedAt || null, enteredAt: (row.rawLog as any)?.enteredAt || null,
+        leftAt: (row.rawLog as any)?.leftAt || null, disconnectedAt: (row.rawLog as any)?.disconnectedAt || null,
+        sessionHistory: Array.isArray((row.rawLog as any)?.sessionHistory) ? (row.rawLog as any).sessionHistory : [],
         entryStatus: (row.rawLog as any)?.entryStatus || 'accepted',
       }));
     }
@@ -321,9 +365,20 @@ router.post('/:streamId/chat', optionalAuth, async (req: Request, res: Response)
     if (!text) return deny(res, 400, 'Digite uma mensagem antes de enviar.', 'CHAT_MESSAGE_EMPTY');
     if (text.length > 500) return deny(res, 400, 'A mensagem deve ter no máximo 500 caracteres.', 'CHAT_MESSAGE_TOO_LONG');
     const user = getUser(req) as any;
+    const acceptanceId = String(req.body?.acceptanceId || '');
+    let acceptedViewer: any = null;
+    if (acceptanceId) {
+      const rows = await db.select().from(schema.auditLogs).where(eq(schema.auditLogs.id, acceptanceId)).limit(1);
+      const row: any = rows[0];
+      acceptedViewer = row?.rawLog || null;
+      if (!row || String(acceptedViewer?.streamId || '') !== String(stream.id) || !acceptedViewer?.enteredAt) return deny(res, 403, 'Confirme sua entrada antes de enviar mensagens no chat.', 'LIVE_CHAT_ENTRY_REQUIRED');
+    } else if (!isStaff(user)) {
+      return deny(res, 403, 'Confirme sua entrada antes de enviar mensagens no chat.', 'LIVE_CHAT_ENTRY_REQUIRED');
+    }
     const message = {
       id: crypto.randomBytes(12).toString('hex'),
-      sender: String(user?.nome || user?.name || 'Espectador').trim().slice(0, 80),
+      sender: String(acceptedViewer?.viewerName || user?.nome || user?.name || 'Espectador').trim().slice(0, 80),
+      color: acceptedViewer?.viewerColor || (isAdmin(user) ? '#fb923c' : null),
       text,
       createdAt: new Date().toISOString(),
       isAdmin: isAdmin(user),
@@ -385,18 +440,47 @@ router.post('/:streamId/publish', async (req: Request, res: Response) => {
 router.post('/:streamId/accept-terms', optionalAuth, async (req: Request, res: Response) => {
   try {
     const stream = await getStream(req.params.streamId);
-    if (!stream || stream.tipoProvedor !== 'estudio_arena') return deny(res, 404, 'Transmissão do Estúdio Arena não encontrada.', 'STREAM_NOT_FOUND');
+    if (!stream) return deny(res, 404, 'Transmissão não encontrada.', 'STREAM_NOT_FOUND');
     if (!(await authorizeStreamAccess(stream, req, res))) return;
-    if (stream.status !== 'ao_vivo') return deny(res, 409, 'A transmissão ainda não está ao vivo.', 'STREAM_NOT_LIVE');
+    if (stream.status !== 'ao_vivo' && !(stream.tipoProvedor !== 'estudio_arena' && stream.status === 'pausada')) return deny(res, 409, 'A transmissão ainda não está disponível.', 'STREAM_NOT_LIVE');
     if (req.body?.accepted !== true || String(req.body?.termsVersion || '') !== ARENA_LIVE_TERMS_VERSION) return deny(res, 400, 'Confirme a leitura das regras atuais para continuar.', 'LIVE_TERMS_NOT_ACCEPTED');
     const user = getUser(req) as any;
-    const viewerName = String(user?.nome || user?.name || req.body?.userName || 'Visitante').trim().slice(0, 80) || 'Visitante';
+    const viewerName = String(req.body?.userName || user?.nome || user?.name || 'Visitante').trim().slice(0, 80) || 'Visitante';
     const acceptedAt = new Date().toISOString();
     const acceptanceId = crypto.randomBytes(24).toString('hex');
     const rawLog = { event:'arena_live_viewer_terms_accepted', acceptanceId, streamId:String(stream.id), streamTitle:String(stream.titulo || 'Transmissão da Arena'), viewerId:user?.uid ? String(user.uid) : null, viewerName, role:user?.tipo || 'visitante', accepted:true, termsVersion:ARENA_LIVE_TERMS_VERSION, termsText:ARENA_LIVE_TERMS_TEXT, acceptedAt, entryStatus:'accepted' };
     await db.insert(schema.auditLogs).values({ id:acceptanceId, userId:user?.uid ? String(user.uid) : null, acao:'ARENA_LIVE_VIEWER_TERMS_ACCEPTED', detalhe:viewerName + ' aceitou as regras de acesso da transmissão ' + String(stream.titulo || stream.id) + '.', rawLog, createdAt:new Date(acceptedAt) });
     return res.json({ success:true, acceptanceId, acceptedAt });
   } catch (error: any) { return deny(res, error.status || 500, error.message || 'Não foi possível registrar o aceite.', error.code || 'ARENA_LIVE_TERMS_ACCEPT_FAILED'); }
+});
+
+router.post('/:streamId/external-open', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const stream = await getStream(req.params.streamId);
+    if (!stream || stream.tipoProvedor === 'estudio_arena') return deny(res, 404, 'Transmissão externa não encontrada.', 'EXTERNAL_STREAM_NOT_FOUND');
+    if (!(await authorizeStreamAccess(stream, req, res))) return;
+    const acceptanceId = String(req.body?.acceptanceId || '');
+    if (!acceptanceId) return deny(res, 403, 'Confirme as regras antes de abrir a transmissão.', 'LIVE_TERMS_ACCEPTANCE_REQUIRED');
+    const rows = await db.select().from(schema.auditLogs).where(eq(schema.auditLogs.id, acceptanceId)).limit(1);
+    const row: any = rows[0];
+    const rawLog: any = row?.rawLog || {};
+    const externalViewer = getUser(req) as any;
+    if (rawLog.viewerId && externalViewer?.uid && String(rawLog.viewerId) !== String(externalViewer.uid)) {
+      return deny(res, 403, 'Este aceite pertence a outra conta.', 'LIVE_TERMS_ACCEPTANCE_USER_MISMATCH');
+    }
+    if (!row || String(rawLog.streamId || '') !== String(stream.id) || rawLog.accepted !== true || String(rawLog.termsVersion || '') !== ARENA_LIVE_TERMS_VERSION) {
+      return deny(res, 403, 'O aceite não corresponde a esta transmissão.', 'LIVE_TERMS_ACCEPTANCE_INVALID');
+    }
+    const openedAt = new Date().toISOString();
+    await db.update(schema.auditLogs).set({
+      acao: 'ARENA_LIVE_EXTERNAL_PROVIDER_OPENED',
+      detalhe: String(rawLog.viewerName || 'Visitante') + ' confirmou as regras e abriu o link externo da transmissão ' + String(stream.titulo || stream.id) + '.',
+      rawLog: { ...rawLog, externalOpenedAt: openedAt, entryStatus: 'external_link_opened' },
+    }).where(eq(schema.auditLogs.id, acceptanceId));
+    return res.json({ success: true, openedAt, note: 'A Arena registra a abertura do link externo, não a entrada efetiva no serviço terceiro.' });
+  } catch (error: any) {
+    return deny(res, error.status || 500, error.message || 'Não foi possível registrar a abertura da transmissão externa.', error.code || 'EXTERNAL_LIVE_OPEN_FAILED');
+  }
 });
 
 router.post('/:streamId/orientation', optionalAuth, async (req: Request, res: Response) => {
@@ -449,7 +533,11 @@ router.post('/:streamId/subscribe', optionalAuth, async (req: Request, res: Resp
     const viewerKey = crypto.randomBytes(18).toString('hex');
     const subscribers = { ...(room.subscribers || {}) };
     const viewerUser = getUser(req) as any;
-    subscribers[sessionId] = { viewerKey, lastSeenAt: now, lastBytes: 0, userId: viewerUser?.uid || null, userName: String(viewerUser?.nome || viewerUser?.name || 'Espectador').trim().slice(0, 80), tracks: (result.tracks || []).filter((t: any) => !t.errorCode).map((t: any) => ({ mid: String(t.mid), trackName: String(t.trackName || '') })) };
+    const usedColors = new Set(Object.values(subscribers).map((item: any) => String(item.viewerColor || '')).filter(Boolean));
+    const viewerColor = String(acceptanceLog.viewerColor || nextViewerColor(usedColors));
+    const viewerName = String(acceptanceLog.viewerName || viewerUser?.nome || viewerUser?.name || 'Espectador').trim().slice(0, 80) || 'Espectador';
+    const participantId = crypto.randomBytes(12).toString('hex');
+    subscribers[sessionId] = { viewerKey, acceptanceId, participantId, viewerColor, lastSeenAt: now, lastBytes: 0, userId: viewerUser?.uid || null, userName: viewerName, tracks: (result.tracks || []).filter((t: any) => !t.errorCode).map((t: any) => ({ mid: String(t.mid), trackName: String(t.trackName || '') })) };
     stream.arenaSfuRoom = { ...room, subscribers };
     await saveStream(stream);
     const enteredAt = new Date().toISOString();
@@ -457,7 +545,7 @@ router.post('/:streamId/subscribe', optionalAuth, async (req: Request, res: Resp
       await db.update(schema.auditLogs).set({
         acao: 'ARENA_LIVE_VIEWER_ENTERED',
         detalhe: String(acceptanceLog.viewerName || 'Espectador') + ' aceitou as regras e entrou na transmissão ' + String(stream.titulo || stream.id) + '.',
-        rawLog: { ...acceptanceLog, enteredAt, entryStatus: 'connected', viewerSessionId: sessionId },
+        rawLog: { ...acceptanceLog, viewerName, viewerColor, participantId, enteredAt, leftAt: null, disconnectedAt: null, entryStatus: 'connected', viewerSessionId: sessionId, sessionHistory: [...(Array.isArray(acceptanceLog.sessionHistory) ? acceptanceLog.sessionHistory : []), { viewerSessionId: sessionId, enteredAt }] },
       }).where(eq(schema.auditLogs.id, acceptanceId));
     } catch (auditError) { console.warn('[Arena Live Admission Audit] Falha ao atualizar o registro de entrada:', auditError); }
     return res.json({ success: true, sessionId, viewerKey, sessionDescription: result.sessionDescription, usage: usageSnapshot(usage.totalBytes, usage.month) });
@@ -541,6 +629,22 @@ router.post('/:streamId/leave', optionalAuth, async (req: Request, res: Response
       delete subscribers[sessionId];
       stream.arenaSfuRoom = { ...room, subscribers };
       await saveStream(stream);
+      const acceptanceId = String(subscriber.acceptanceId || '');
+      if (acceptanceId) {
+        try {
+          const rows = await db.select().from(schema.auditLogs).where(eq(schema.auditLogs.id, acceptanceId)).limit(1);
+          const row: any = rows[0];
+          const rawLog: any = row?.rawLog || {};
+          if (row && !rawLog.leftAt) {
+            const leftAt = new Date().toISOString();
+            const sessionHistory = Array.isArray(rawLog.sessionHistory) ? rawLog.sessionHistory.map((entry: any) => String(entry.viewerSessionId || '') === sessionId ? { ...entry, leftAt } : entry) : [];
+            await db.update(schema.auditLogs).set({
+              detalhe: String(rawLog.viewerName || 'Espectador') + ' saiu da transmissão ' + String(stream.titulo || stream.id) + '.',
+              rawLog: { ...rawLog, leftAt, entryStatus: 'left', sessionHistory },
+            }).where(eq(schema.auditLogs.id, acceptanceId));
+          }
+        } catch (auditError) { console.warn('[Arena Live Admission Audit] Falha ao registrar saída:', auditError); }
+      }
     }
     return res.json({ success: true });
   } catch (error: any) {
