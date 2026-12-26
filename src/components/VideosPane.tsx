@@ -314,7 +314,7 @@ export default function VideosPane({
 
       const arenaRoom = getArenaRoomId(selectedActiveViewerStream);
       addTechnicalLog(`📡 Ambiente do Estúdio Arena aberto (${selectedActiveViewerStream.titulo}). Sala interna: ${arenaRoom}. Usuário local: ${userName} [${roleLabel}]`, 'info');
-      addTechnicalLog(`🎥 Câmera local: ${user.tipo === 'admin' ? 'Pronta para transmissão' : 'Desativada (Modo Espectador)'}`, 'info');
+      addTechnicalLog('🎥 Câmera local desativada até o operador autorizar o acesso ao dispositivo.', 'info');
       if (!ARENA_STUDIO_SFU_ENABLED) {
         addTechnicalLog('ℹ️ Servidor de transmissão indisponível neste ambiente.', 'warn');
       }
@@ -2381,8 +2381,13 @@ export default function VideosPane({
                               <video
                                 ref={(el) => {
                                   videoMediaRef.current = el;
+                                  if (el && (isPublisher || isCameraOn || isScreenSharing) && localMediaRef.current) {
+                                    if (el.srcObject !== localMediaRef.current) {
+                                      el.srcObject = localMediaRef.current;
+                                    }
+                                  }
                                   if (el && el.srcObject) {
-                                    el.play().catch(() => {});
+                                    void el.play().catch(() => {});
                                   }
                                 }}
                                 autoPlay
@@ -2857,7 +2862,8 @@ export default function VideosPane({
                   <form onSubmit={handleSendLiveChatMessage} className="flex gap-2">
                     <input
                       type="text"
-                      placeholder="Digite sua mensagem no chat local..."
+                      placeholder="Digite sua mensagem no chat da transmissão..."
+                      maxLength={500}
                       value={chatInputText}
                       onChange={(e) => setChatInputText(e.target.value)}
                       className="flex-1 bg-neutral-900 border border-neutral-800 text-white rounded-xl py-2 px-3 text-xs outline-none focus:border-orange-500"
@@ -2870,7 +2876,7 @@ export default function VideosPane({
                     </button>
                   </form>
                   <p className="text-[9px] text-neutral-500 italic text-center">
-                    💬 Este chat ainda é local nesta tela; não é sincronizado entre espectadores.
+                    💬 Mensagens sincronizadas com todos os participantes da transmissão.
                   </p>
                 </div>
               )}
