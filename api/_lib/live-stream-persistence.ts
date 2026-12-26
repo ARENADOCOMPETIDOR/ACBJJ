@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { db, pool, isD1Driver } from './db.js';
 import * as schema from './schema.js';
 
@@ -122,7 +123,7 @@ export async function appendLiveChatMessage(streamId: string, message: Record<st
     return;
   }
 
-  const rows = await db.select().from(schema.liveStreams).where((await import('drizzle-orm')).eq(schema.liveStreams.id, id)).limit(1);
+  const rows = await db.select().from(schema.liveStreams).where(eq(schema.liveStreams.id, id)).limit(1);
   if (!rows.length) throw new Error('A transmissão não está mais gravada no banco de dados.');
   const row = rows[0] as any;
   const stream = { ...((row.rawLive as any) || {}), id: String(row.id) };

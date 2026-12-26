@@ -5745,7 +5745,6 @@ export default function App() {
       try { localStorage.setItem('arena_live_streams', JSON.stringify(previousList)); } catch {}
       const message = err instanceof Error ? err.message : String(err);
       console.error('Erro ao deletar live stream:', message);
-      alert(`Não foi possível excluir a transmissão no servidor: ${message}`);
       return false;
     } finally {
       liveStreamsSyncInFlightRef.current = false;
