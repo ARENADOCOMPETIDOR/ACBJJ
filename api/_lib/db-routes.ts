@@ -13871,6 +13871,20 @@ router.post('/live-streams/save', requireAdmin, async (req: AuthRequest, res: Re
     const idStr = String(liveStream.id);
     const fullObj = { ...liveStream, id: liveStream.id };
     if (isDatabaseUrlConfigured) {
+      // arenaSfuRoom pertence ao servidor SFU. Nunca permita que um snapshot antigo
+      // enviado pelo navegador apague a sessão do publicador, os espectadores ou o chat.
+      const existingRows = await db.select({ rawLive: schema.liveStreams.rawLive })
+        .from(schema.liveStreams)
+        .where(eq(schema.liveStreams.id, idStr))
+        .limit(1);
+      if (existingRows.length) {
+        const persistedLive = (existingRows[0].rawLive || {}) as any;
+        if (persistedLive.arenaSfuRoom && typeof persistedLive.arenaSfuRoom === 'object') {
+          fullObj.arenaSfuRoom = persistedLive.arenaSfuRoom;
+        } else {
+          delete (fullObj as any).arenaSfuRoom;
+        }
+      }
       await db.insert(schema.liveStreams)
         .values({
           id: idStr,
