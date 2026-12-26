@@ -72,7 +72,7 @@ interface VideosPaneProps {
   onAddVideo: (titulo: string, descricao: string, url: string, base64Local: string | null) => void;
   onExcluirVideo: (id: number) => void;
   liveStreams?: LiveStreamItem[];
-  onUpdateLiveStreams?: (streams: LiveStreamItem[]) => void;
+  onUpdateLiveStreams?: (streams: LiveStreamItem[]) => Promise<boolean | void> | void;
   onExcluirLiveStream?: (id: string) => Promise<boolean | void> | void;
   alunos?: Student[];
   turmas?: ClassUnit[];
@@ -845,13 +845,11 @@ export default function VideosPane({
 
   // Helper to save live streams
   const saveLiveStreams = (newList: LiveStreamItem[]) => {
-    if (onUpdateLiveStreams) {
-      onUpdateLiveStreams(newList);
-    }
+    return onUpdateLiveStreams?.(newList);
   };
 
   // Create / Edit Live Stream
-  const handleSaveStreamSubmit = (e: React.FormEvent) => {
+  const handleSaveStreamSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const provider = getStreamProvider(streamForm.tipoProvedor);
@@ -898,7 +896,8 @@ export default function VideosPane({
         }
         return s;
       });
-      saveLiveStreams(updatedList);
+      const saved = await saveLiveStreams(updatedList);
+      if (saved === false) return;
       alert('Transmissão atualizada com sucesso!');
     } else {
       // Create new
@@ -928,7 +927,8 @@ export default function VideosPane({
       };
 
       const updatedList = [newStream, ...liveStreams];
-      saveLiveStreams(updatedList);
+      const saved = await saveLiveStreams(updatedList);
+      if (saved === false) return;
 
       // Trigger automatic notification for targeted audience
       if (onAddNotification) {
@@ -1276,7 +1276,7 @@ export default function VideosPane({
             <>
               <div className="flex items-end justify-between gap-3 text-xs">
                 <strong className="text-white tabular-nums">{(arenaUsage.usedBytes / 1_000_000_000).toFixed(1)} GB</strong>
-                <span className="text-neutral-500">Bloqueio preventivo em 900 GB</span>
+                <span className="text-neutral-500">Bloqueio preventivo em 970 GB</span>
               </div>
               <div className="h-2.5 rounded-full bg-neutral-800 overflow-hidden">
                 <div
@@ -1286,7 +1286,7 @@ export default function VideosPane({
               </div>
               <p className={`text-[11px] leading-relaxed ${arenaUsage.warning === 'critical' ? 'text-red-300' : arenaUsage.warning === 'normal' ? 'text-neutral-400' : 'text-amber-300'}`}>
                 {arenaUsage.warning === 'critical'
-                  ? 'A franquia está no limite preventivo. Novas transmissões serão bloqueadas e uma live em andamento será encerrada ao atingir 900 GB.'
+                  ? 'A franquia está no limite preventivo. Novas transmissões serão bloqueadas e uma live em andamento será encerrada ao atingir 970 GB.'
                   : arenaUsage.warning === 'high'
                   ? 'Atenção: o consumo já passou de 85%. Acompanhe a utilização antes de iniciar outra transmissão.'
                   : arenaUsage.warning === 'attention'
