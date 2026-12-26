@@ -46,6 +46,11 @@ export function hasPublicChampionshipLive(
 
   return streams.some((stream) => {
     if (!stream || typeof stream !== 'object') return false;
+
+    // O endpoint público aplica "todos" como padrão quando o campo legado não existe.
+    // O indicador usa o mesmo padrão sem flexibilizar status, vínculo ou privacidade.
+    const audience = String(stream.publicoAlvo || 'todos');
+    const visibility = stream.visibilidade || (audience === 'todos' ? 'publica' : 'privada');
     const championshipId = stream.campeonatoId;
 
     return (
@@ -54,8 +59,8 @@ export function hasPublicChampionshipLive(
       championshipId !== null &&
       String(championshipId).trim().length > 0 &&
       stream.status === 'ao_vivo' &&
-      stream.publicoAlvo === 'todos' &&
-      stream.visibilidade !== 'privada'
+      audience === 'todos' &&
+      visibility !== 'privada'
     );
   });
 }
