@@ -256,7 +256,7 @@ export default function ArenaPublicLivePage({ streamId, token, userName, isAdmin
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-black uppercase tracking-wider text-neutral-200">Franquia mensal do Estúdio Arena</p>
-                  <p className="mt-1 text-xs text-neutral-400">{(usage.usedBytes / 1_000_000_000).toFixed(1)} GB de 1.000 GB • limite preventivo em 900 GB</p>
+                  <p className="mt-1 text-xs text-neutral-400">{(usage.usedBytes / 1_000_000_000).toFixed(1)} GB de 1.000 GB • limite preventivo em 970 GB</p>
                 </div>
                 <span className={`rounded-full px-3 py-1 text-xs font-black ${isQuotaWarning ? 'bg-amber-500/10 text-amber-300' : 'bg-emerald-500/10 text-emerald-300'}`}>{usage.percent.toFixed(1)}%</span>
               </div>
