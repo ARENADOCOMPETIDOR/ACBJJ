@@ -9,8 +9,8 @@ export type LiveStreamProviderType =
   | 'vimeo';
 
 export const KNOWN_STREAM_PROVIDERS: readonly LiveStreamProviderType[] = [
-  'google_meet',
   'estudio_arena',
+  'google_meet',
   'zoom',
   'teams',
   'youtube',
@@ -32,12 +32,12 @@ export const ARENA_STUDIO_RECORDING_ENABLED = false;
 
 /**
  * Normaliza e identifica com segurança o provedor de uma transmissão ou string.
- * Retorna 'google_meet' por padrão se indefinido ou não reconhecido.
+ * Retorna 'estudio_arena' por padrão; registros legados com meetUrl continuam no Google Meet.
  */
 export function getStreamProvider(
-  target?: LiveStreamItem | { tipoProvedor?: string | null } | string | null
+  target?: Partial<LiveStreamItem> | string | null
 ): LiveStreamProviderType {
-  if (!target) return 'google_meet';
+  if (!target) return 'estudio_arena';
 
   const rawProvider =
     typeof target === 'string'
@@ -48,7 +48,13 @@ export function getStreamProvider(
     return rawProvider as LiveStreamProviderType;
   }
 
-  return 'google_meet';
+  // Compatibilidade: registros legados sem tipoProvedor, mas com link Meet,
+  // continuam abrindo no serviço externo em vez de serem convertidos para o nativo.
+  if (typeof target !== 'string' && String(target.meetUrl || '').trim()) {
+    return 'google_meet';
+  }
+
+  return 'estudio_arena';
 }
 
 /**
@@ -116,7 +122,7 @@ export function getProviderDisplayName(
     case 'vimeo':
       return 'Vimeo';
     default:
-      return 'Google Meet';
+      return 'Estúdio Arena';
   }
 }
 

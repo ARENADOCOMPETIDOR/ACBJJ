@@ -160,7 +160,7 @@ export default function VideosPane({
   const [technicalLogs, setTechnicalLogs] = useState<{ id: string; timestamp: string; level: 'info' | 'warn' | 'error' | 'success'; message: string }[]>([]);
   const [confirmModal, setConfirmModal] = useState<{
     open: boolean;
-    type: 'end_stream' | 'leave_room' | 'end_recording' | 'remove_participant' | 'mute_all' | null;
+    type: 'end_stream' | 'leave_room' | 'leave_viewer' | 'end_recording' | 'remove_participant' | 'mute_all' | null;
     participantName?: string;
     title?: string;
     message?: string;
@@ -227,7 +227,7 @@ export default function VideosPane({
     usuariosTargetIds: [] as number[],
     isCampeonato: false,
     campeonatoId: '',
-    tipoProvedor: 'google_meet' as 'google_meet' | 'estudio_arena' | 'zoom' | 'teams' | 'youtube' | 'vimeo',
+    tipoProvedor: 'estudio_arena' as 'google_meet' | 'estudio_arena' | 'zoom' | 'teams' | 'youtube' | 'vimeo',
     customMeetUrl: '',
   });
 
@@ -710,6 +710,34 @@ export default function VideosPane({
     });
   };
 
+  const triggerConfirmLeaveViewer = () => {
+    setConfirmModal({
+      open: true,
+      type: 'leave_viewer',
+      title: '🚪 Sair da transmissão?',
+      message: 'Deseja realmente sair desta transmissão ao vivo? A conexão será encerrada e esta visualização será fechada ou retornará à tela anterior.',
+      confirmAction: () => {
+        setConfirmModal({ open: false, type: null });
+        setViewerJoinRequested(false);
+        setSelectedActiveViewerStream(null);
+        setViewerAcceptanceId(null);
+        setIsRemoteVideoActive(false);
+        setViewerPlaybackNeedsTap(false);
+        remoteMediaRef.current = null;
+        if (videoMediaRef.current) videoMediaRef.current.srcObject = null;
+
+        // Fecha a aba/janela quando o navegador permite. No APK/PWA ou em abas
+        // que bloqueiam window.close(), usa o histórico para voltar à tela anterior.
+        const hasPreviousPage = window.history.length > 1;
+        window.close();
+        window.setTimeout(() => {
+          if (window.closed) return;
+          if (hasPreviousPage) window.history.back();
+        }, 180);
+      },
+    });
+  };
+
   const triggerConfirmRemoveParticipant = (pName: string) => {
     setConfirmModal({
       open: true,
@@ -1106,7 +1134,7 @@ export default function VideosPane({
       usuariosTargetIds: [],
       isCampeonato: false,
       campeonatoId: '',
-      tipoProvedor: 'google_meet',
+      tipoProvedor: 'estudio_arena',
       customMeetUrl: '',
     });
   };
@@ -1653,10 +1681,10 @@ export default function VideosPane({
               <div>
                 <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
                   <Shield className="w-4.5 h-4.5 text-orange-500" />
-                  Painel de Transmissões Ao Vivo — Google Meet & Estúdio Arena
+                  Painel de Transmissões Ao Vivo — Estúdio Arena
                 </h3>
                 <p className="text-xs text-neutral-400 mt-0.5">
-                  Agende e gerencie vídeo aulas ao vivo. Google Meet é a opção oficial e principal recomendada para máxima compatibilidade em todos os dispositivos.
+                  Agende e gerencie vídeo aulas ao vivo pela transmissão nativa do Estúdio Arena. Google Meet continua disponível como alternativa externa.
                 </p>
               </div>
 
@@ -1676,7 +1704,7 @@ export default function VideosPane({
                     usuariosTargetIds: [],
                     isCampeonato: false,
                     campeonatoId: '',
-                    tipoProvedor: 'google_meet',
+                    tipoProvedor: 'estudio_arena',
                     customMeetUrl: '',
                   });
                   setIsCreatingStreamModal(true);
@@ -1697,7 +1725,7 @@ export default function VideosPane({
                 Transmissões Disponíveis ({userAuthorizedStreams.length})
               </h3>
               <span className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/30">
-                Google Meet Integrado (Oficial)
+                Estúdio Arena Nativo (Oficial)
               </span>
             </div>
 
@@ -1708,7 +1736,7 @@ export default function VideosPane({
                   const isEnded = stream.status === 'encerrada';
                   const isScheduled = stream.status === 'agendada';
                   const isPaused = stream.status === 'pausada';
-                  const provider = stream.tipoProvedor || 'google_meet';
+                  const provider = getStreamProvider(stream);
 
                   return (
                     <div
@@ -2008,7 +2036,7 @@ export default function VideosPane({
                 <Radio className="w-12 h-12 text-neutral-700 mb-3" />
                 <p className="text-sm text-neutral-400 font-bold uppercase">Nenhuma transmissão agendada no momento.</p>
                 <p className="text-xs text-neutral-500 max-w-sm mt-1">
-                  O Administrador pode agendar e iniciar novas vídeo aulas ao vivo utilizando a integração oficial do Google Meet.
+                  O Administrador pode agendar e iniciar novas vídeo aulas ao vivo pelo Estúdio Arena nativo.
                 </p>
               </div>
             )}
@@ -2033,7 +2061,7 @@ export default function VideosPane({
                     {editingStreamId ? 'Editar Transmissão Ao Vivo' : 'Agendar Nova Transmissão Ao Vivo'}
                   </h3>
                   <p className="text-xs text-neutral-400 mt-0.5">
-                    Configure os detalhes da transmissão, selecione o método (Google Meet ou Estúdio Arena) e disponibilize para os alunos.
+                    Configure os detalhes da transmissão. O Estúdio Arena nativo já vem selecionado; Google Meet permanece como alternativa.
                   </p>
                 </div>
               </div>
@@ -2061,30 +2089,7 @@ export default function VideosPane({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* CARD 1: GOOGLE MEET (DEFAULT) */}
-                  <div
-                    onClick={() => setStreamForm({ ...streamForm, tipoProvedor: 'google_meet' })}
-                    className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
-                      streamForm.tipoProvedor === 'google_meet'
-                        ? 'bg-emerald-950/25 border-emerald-500 text-white shadow-md shadow-emerald-500/10'
-                        : 'bg-[#181818] border-neutral-800 text-neutral-400 hover:border-neutral-700'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2 font-black text-sm text-white">
-                        <Video className="w-4.5 h-4.5 text-emerald-400" />
-                        Google Meet
-                      </div>
-                      <span className="bg-emerald-500/20 text-emerald-300 font-extrabold text-[9px] uppercase px-2 py-0.5 rounded border border-emerald-500/30">
-                        Principal (Padrão)
-                      </span>
-                    </div>
-                    <p className="text-xs text-neutral-300 leading-relaxed">
-                      Conexão oficial do Google. Abre sem atrito em desktop, iPhone, Android e tablets.
-                    </p>
-                  </div>
-
-                  {/* CARD 2: ESTÚDIO ARENA (NATIVO) */}
+                  {/* CARD 1: ESTÚDIO ARENA (NATIVO — OFICIAL E PADRÃO) */}
                   <div
                     onClick={() => setStreamForm({ ...streamForm, tipoProvedor: 'estudio_arena' })}
                     className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
@@ -2099,11 +2104,34 @@ export default function VideosPane({
                         Estúdio Arena
                       </div>
                       <span className="bg-orange-500/20 text-orange-300 font-extrabold text-[9px] uppercase px-2 py-0.5 rounded border border-orange-500/30">
-                        WebRTC
+                        Principal (Padrão)
                       </span>
                     </div>
                     <p className="text-xs text-neutral-300 leading-relaxed">
-                      Transmissão WebRTC própria, com limite de 50 espectadores e controle de consumo mensal. O Google Meet permanece disponível como alternativa.
+                      Transmissão nativa WebRTC da Arena, com até 50 espectadores e controle de consumo mensal. Não precisa de link externo.
+                    </p>
+                  </div>
+
+                  {/* CARD 2: GOOGLE MEET (ALTERNATIVA) */}
+                  <div
+                    onClick={() => setStreamForm({ ...streamForm, tipoProvedor: 'google_meet' })}
+                    className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                      streamForm.tipoProvedor === 'google_meet'
+                        ? 'bg-emerald-950/25 border-emerald-500 text-white shadow-md shadow-emerald-500/10'
+                        : 'bg-[#181818] border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="flex items-center gap-2 font-black text-sm text-white">
+                        <Video className="w-4.5 h-4.5 text-emerald-400" />
+                        Google Meet
+                      </div>
+                      <span className="bg-emerald-500/20 text-emerald-300 font-extrabold text-[9px] uppercase px-2 py-0.5 rounded border border-emerald-500/30">
+                        Alternativa
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-300 leading-relaxed">
+                      Reunião externa do Google Meet. Pode ser selecionada manualmente quando necessário.
                     </p>
                   </div>
                 </div>
@@ -2433,7 +2461,8 @@ export default function VideosPane({
               )}
 
               <button
-                onClick={() => setSelectedActiveViewerStream(null)}
+                type="button"
+                onClick={triggerConfirmLeaveViewer}
                 className="py-1.5 px-3 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 font-bold text-xs rounded-xl border border-neutral-800 transition cursor-pointer flex items-center gap-1.5"
               >
                 <X className="w-4 h-4" /> Sair da Sala
@@ -3078,14 +3107,14 @@ export default function VideosPane({
                 onClick={() => setConfirmModal({ open: false, type: null })}
                 className="bg-neutral-800 hover:bg-neutral-750 text-neutral-300 font-extrabold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer"
               >
-                Cancelar
+                {confirmModal.type === 'leave_viewer' ? 'Não, continuar assistindo' : 'Cancelar'}
               </button>
               <button
                 type="button"
                 onClick={confirmModal.confirmAction}
                 className="bg-gradient-to-r from-red-600 to-orange-600 hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-5 rounded-xl transition shadow-lg shadow-red-600/20 cursor-pointer flex items-center gap-2"
               >
-                Sim, Confirmar Ação
+                {confirmModal.type === 'leave_viewer' ? 'Sim, sair da transmissão' : 'Sim, Confirmar Ação'}
               </button>
             </div>
           </div>

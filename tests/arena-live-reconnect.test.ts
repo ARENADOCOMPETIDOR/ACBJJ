@@ -1,4 +1,5 @@
 import { getArenaReconnectDelay, hasArenaPublisherRevisionChanged } from '../src/utils/arenaSfuClient';
+import { getStreamProvider } from '../src/utils/liveStreamProviderUtils';
 import { ARENA_SUBSCRIBER_STALE_AFTER_MS, isArenaSubscriberStale } from '../api/_lib/arena-sfu-presence';
 
 function assert(condition: boolean, message: string): void {
@@ -15,6 +16,10 @@ assert(!hasArenaPublisherRevisionChanged(null, 2), 'A primeira revisão observad
 assert(!hasArenaPublisherRevisionChanged(4, 4), 'A mesma revisão do publicador mantém a sessão atual');
 assert(hasArenaPublisherRevisionChanged(4, 5), 'Uma nova sessão do publicador força a ressincronização dos espectadores');
 assert(!hasArenaPublisherRevisionChanged(4, 'indisponível'), 'Uma revisão inválida não dispara a ressincronização');
+assert(getStreamProvider() === 'estudio_arena', 'O Estúdio Arena é o provedor padrão das novas transmissões');
+assert(getStreamProvider({ tipoProvedor: 'estudio_arena' }) === 'estudio_arena', 'O Estúdio Arena permanece selecionado quando explicitamente configurado');
+assert(getStreamProvider({ tipoProvedor: 'google_meet', meetUrl: 'https://meet.google.com/abc-defg-hij' }) === 'google_meet', 'Transmissões antigas do Google Meet continuam preservadas');
+assert(getStreamProvider({ meetUrl: 'https://meet.google.com/abc-defg-hij' }) === 'google_meet', 'Registros legados sem tipoProvedor mas com link Meet mantêm o provedor externo');
 
 const now = 2_000_000;
 assert(!isArenaSubscriberStale(now - 10_000, now), 'Um espectador com heartbeat recente permanece online');
