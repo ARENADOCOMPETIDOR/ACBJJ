@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - correcoes-live-sfu
+      - d1-otimizacao-consumo
   workflow_dispatch:
 
 permissions:

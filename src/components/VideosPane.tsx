@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoItem, User, LiveStreamItem, LiveSponsor, Student, ClassUnit } from '../types';
 import { getSaoPauloDateTimeLocal } from '../utils/scheduleUtils';
+import { shouldRefreshArenaAdmissionLogs } from '../utils/arenaAdmissionLogPolling';
 import { acceptArenaLiveTerms, publishArenaMedia, startArenaPublisherReconnect, startArenaViewerReconnect, getArenaReceivedBytes, reportArenaUsage, leaveArenaMedia, endArenaStream, getArenaStreamState, getArenaMonthlyUsage, sendArenaChatMessage, setArenaStreamOrientation, type ArenaSfuUsage, type ArenaPublisherReconnectHandle, type ArenaViewerReconnectHandle } from '../utils/arenaSfuClient';
 import ArenaLiveAccessNotice from './ArenaLiveAccessNotice';
 import ArenaExternalLiveGate from './ArenaExternalLiveGate';
@@ -109,6 +110,7 @@ export default function VideosPane({
   const remoteMediaRef = useRef<MediaStream | null>(null);
   const usageIntervalRef = useRef<number | null>(null);
   const admissionLogIdsRef = useRef<Set<string>>(new Set());
+  const lastAdmissionLogsRefreshAtRef = useRef(0);
 
   const [selectedModuleTab, setSelectedModuleTab] = useState<'video_aulas' | 'ao_vivo'>('video_aulas');
 
@@ -420,10 +422,19 @@ export default function VideosPane({
       return;
     }
     let active = true;
+    let requestInFlight = false;
     const refresh = async () => {
+      if (requestInFlight) return;
+      requestInFlight = true;
       try {
-        const state = await getArenaStreamState(stream.id, user.token);
+        const canReadAdmissionLogs = ['admin', 'professor', 'instrutor'].includes(String(user.tipo || '').toLowerCase());
+        const includeAdmissionLogs = canReadAdmissionLogs
+          && shouldRefreshArenaAdmissionLogs(lastAdmissionLogsRefreshAtRef.current);
+        const state = await getArenaStreamState(stream.id, user.token, includeAdmissionLogs);
         if (active) {
+          if (includeAdmissionLogs && Array.isArray(state.admissionLogs)) {
+            lastAdmissionLogsRefreshAtRef.current = Date.now();
+          }
           setArenaViewerCount(Number(state.viewers) || 0);
           setStreamVideoOrientation(state.videoOrientation === 'landscape' ? 'landscape' : 'portrait');
           if (state.usage) setArenaUsage(state.usage as ArenaSfuUsage);
@@ -490,6 +501,8 @@ export default function VideosPane({
         }
       } catch {
         // A consulta de presença é eventual; falhas de rede não interrompem a mídia.
+      } finally {
+        requestInFlight = false;
       }
     };
     void refresh();
@@ -498,7 +511,7 @@ export default function VideosPane({
       active = false;
       window.clearInterval(interval);
     };
-  }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, user.token, user.nome, isPublisher]);
+  }, [selectedActiveViewerStream?.id, selectedActiveViewerStream?.status, user.token, user.nome, user.tipo, isPublisher]);
 
   // Espelha a orientação física do telefone do responsável para todos os espectadores.
   useEffect(() => {

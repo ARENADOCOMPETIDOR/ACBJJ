@@ -1,5 +1,6 @@
 import { getArenaReconnectDelay, hasArenaPublisherRevisionChanged } from '../src/utils/arenaSfuClient';
 import { getStreamProvider, hasPublicChampionshipLive } from '../src/utils/liveStreamProviderUtils';
+import { ARENA_ADMISSION_LOGS_REFRESH_INTERVAL_MS, shouldRefreshArenaAdmissionLogs } from '../src/utils/arenaAdmissionLogPolling';
 import { ARENA_SUBSCRIBER_STALE_AFTER_MS, isArenaSubscriberStale } from '../api/_lib/arena-sfu-presence';
 
 function assert(condition: boolean, message: string): void {
@@ -12,6 +13,9 @@ assert(getArenaReconnectDelay(2) === 2000, 'A segunda tentativa aumenta o interv
 assert(getArenaReconnectDelay(3) === 4000, 'A terceira tentativa aumenta o intervalo para 4 segundos');
 assert(getArenaReconnectDelay(6) === 30000, 'O intervalo de reconexão tem limite máximo de 30 segundos');
 assert(getArenaReconnectDelay(20) === 30000, 'A reconexão continua com intervalo limitado após muitas tentativas');
+assert(shouldRefreshArenaAdmissionLogs(0, 1000), 'O histórico de entradas é consultado no primeiro estado da sala');
+assert(!shouldRefreshArenaAdmissionLogs(1000, 1000 + ARENA_ADMISSION_LOGS_REFRESH_INTERVAL_MS - 1), 'O histórico não é relido antes de completar 15 segundos');
+assert(shouldRefreshArenaAdmissionLogs(1000, 1000 + ARENA_ADMISSION_LOGS_REFRESH_INTERVAL_MS), 'O histórico volta a atualizar após 15 segundos');
 assert(!hasArenaPublisherRevisionChanged(null, 2), 'A primeira revisão observada não dispara uma reconexão redundante');
 assert(!hasArenaPublisherRevisionChanged(4, 4), 'A mesma revisão do publicador mantém a sessão atual');
 assert(hasArenaPublisherRevisionChanged(4, 5), 'Uma nova sessão do publicador força a ressincronização dos espectadores');

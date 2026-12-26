@@ -721,8 +721,12 @@ export async function endArenaStream(streamId: string, token?: string | null): P
   await api(streamId, 'end', { method: 'POST', token, body: {} });
 }
 
-export async function getArenaStreamState(streamId: string, token?: string | null): Promise<any> {
-  return api(streamId, 'state', { token });
+export async function getArenaStreamState(
+  streamId: string,
+  token?: string | null,
+  includeAdmissionLogs = false,
+): Promise<any> {
+  return api(streamId, includeAdmissionLogs ? 'state?includeAdmissionLogs=1' : 'state', { token });
 }
 
 export async function acceptArenaLiveTerms(streamId: string, userName: string, token?: string | null): Promise<{ acceptanceId: string; acceptedAt: string }> {

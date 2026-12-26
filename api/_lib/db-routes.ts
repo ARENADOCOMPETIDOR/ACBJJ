@@ -7546,7 +7546,7 @@ router.delete('/mensalidades/:id', requireAdmin, async (req: AuthRequest, res: R
     await db.insert(schema.auditLogs).values({
       id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       acao: 'MENSALIDADE_EXCLUIDA',
-      detalhe: `Mensalidade ${id} excluída fisicamente do PostgreSQL`,
+      detalhe: `Mensalidade ${id} removida do registro financeiro da Arena`,
       rawLog: { mensalidadeId: id },
     }).catch(() => {});
 
@@ -7559,9 +7559,25 @@ router.delete('/mensalidades/:id', requireAdmin, async (req: AuthRequest, res: R
 router.get('/mensalidades/:id/historico', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const logs = await db.select().from(schema.auditLogs);
-    const filtered = logs.filter((l) => l.detalhe?.includes(id) || (l.rawLog as any)?.mensalidadeId === id);
-    res.json({ success: true, historico: filtered });
+    const monthlyId = String(id);
+    const monthlyAuditActions = [
+      'MENSALIDADE_CRIADA_OU_EDITADA',
+      'MENSALIDADE_EXCLUIDA',
+      'PAGAMENTO_REGISTRADO',
+      'MENSALIDADE_CANCELADA',
+      'PAGAMENTO_ESTORNADO',
+    ];
+    const historico = await db.select().from(schema.auditLogs)
+      .where(or(
+        sql`CAST(json_extract(${schema.auditLogs.rawLog}, '$.mensalidadeId') AS TEXT) = ${monthlyId}`,
+        and(
+          inArray(schema.auditLogs.acao, monthlyAuditActions),
+          like(schema.auditLogs.detalhe, `%${monthlyId}%`),
+          sql`json_extract(${schema.auditLogs.rawLog}, '$.mensalidadeId') IS NULL`
+        )
+      ))
+      .orderBy(desc(schema.auditLogs.createdAt));
+    res.json({ success: true, historico });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch historico', details: err instanceof Error ? err.message : String(err) });
   }

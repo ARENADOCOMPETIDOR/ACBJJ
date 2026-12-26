@@ -1,6 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import crypto from 'crypto';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db, pool, isDatabaseUrlConfigured, isD1Driver } from './db.js';
 import * as schema from './schema.js';
 import { requireAuth, type AuthRequest } from './auth.js';
@@ -334,12 +334,17 @@ router.get('/:streamId/state', optionalAuth, async (req: Request, res: Response)
       name: String(item.userName || 'Espectador'),
       color: String(item.viewerColor || 'hsl(210 12% 72%)'),
     }));
-    let admissionLogs: any[] = [];
-    if (isStaff(getUser(req))) {
+    let admissionLogs: any[] | undefined;
+    const includeAdmissionLogs = ['1', 'true'].includes(String(req.query.includeAdmissionLogs || '').toLowerCase());
+    if (isStaff(getUser(req)) && includeAdmissionLogs) {
       const auditRows = await db.select().from(schema.auditLogs)
-        .where(inArray(schema.auditLogs.acao, ['ARENA_LIVE_VIEWER_TERMS_ACCEPTED', 'ARENA_LIVE_VIEWER_ENTERED']))
-        .orderBy(desc(schema.auditLogs.createdAt)).limit(250);
-      admissionLogs = auditRows.filter((row: any) => String((row.rawLog as any)?.streamId || '') === String(stream.id)).slice(0, 100).map((row: any) => ({
+        .where(and(
+          inArray(schema.auditLogs.acao, ['ARENA_LIVE_VIEWER_TERMS_ACCEPTED', 'ARENA_LIVE_VIEWER_ENTERED']),
+          sql`json_extract(${schema.auditLogs.rawLog}, '$.streamId') = ${String(stream.id)}`
+        ))
+        .orderBy(desc(schema.auditLogs.createdAt))
+        .limit(100);
+      admissionLogs = auditRows.map((row: any) => ({
         id: String(row.id), viewerName: String((row.rawLog as any)?.viewerName || 'Espectador'),
         acceptedAt: (row.rawLog as any)?.acceptedAt || null, enteredAt: (row.rawLog as any)?.enteredAt || null,
         leftAt: (row.rawLog as any)?.leftAt || null, disconnectedAt: (row.rawLog as any)?.disconnectedAt || null,
